@@ -41,7 +41,8 @@ os.environ['PYTHONPATH'] = f'{parent_folder_path}:{current_folder_path}:{existin
 
 # local imports now that path is prepped
 from toshy_common.env_context import EnvironmentInfo
-from toshy_polo_state import PoloStateReader, state_file_path
+from toshy_polo_state import (PoloStateReader, state_file_path,
+                                ERR_NO_POLO_APP_CLASS, ERR_NO_POLO_WDW_TITLE)
 
 if os.name == 'posix' and os.geteuid() == 0:
     error("This app should not be run as root/superuser.")
@@ -116,6 +117,30 @@ CHECK_INTERVAL_SECS             = 2     # diagnostic check of the state file in 
 
 polo_reader = PoloStateReader(state_file_path(), LOG_PFX, debug, error)
 
+PLACEHOLDER_ANSWER              = {'app_id': ERR_NO_POLO_APP_CLASS, 'title': ERR_NO_POLO_WDW_TITLE}
+logged_failure_kinds            = set()
+
+
+def safe_active_window():
+    """The reader's answer, or the placeholders if the reader fails in a way it does not
+    handle itself: nothing may raise out to D-Bus (the keymapper would turn remapping off)
+    or to the GLib timer (which would stop). Each kind of failure is logged once."""
+    try:
+        return polo_reader.get_active_window()
+    except Exception as reader_err:
+        failure_kind = type(reader_err).__name__
+        if failure_kind not in logged_failure_kinds:
+            logged_failure_kinds.add(failure_kind)
+            error(f"{LOG_PFX}: Unexpected '{failure_kind}' while reading state file "
+                    f"'{polo_reader.state_path}': {reader_err}. Answering with placeholders.")
+        return dict(PLACEHOLDER_ANSWER)
+
+
+def periodic_check():
+    """GLib timer callback: logs changes even while no key is pressed."""
+    safe_active_window()
+    return True     # keep calling
+
 
 class DBUS_Object(dbus.service.Object):
     """Class to handle D-Bus interactions"""
@@ -127,7 +152,7 @@ class DBUS_Object(dbus.service.Object):
     @dbus.service.method(TOSHY_POLO_DBUS_SVC_IFACE, out_signature='a{sv}')
     def GetActiveWindow(self):
         # debug(f'{LOG_PFX}: GetActiveWindow() called...')
-        return polo_reader.get_active_window()
+        return safe_active_window()
 
 
 def main():
@@ -148,8 +173,8 @@ def main():
             f"checked every {CHECK_INTERVAL_SECS}s for changes to log. Runs until stopped.")
 
     # Log the provider's condition now, and any change of it while no key is pressed
-    polo_reader.periodic_check()
-    GLib.timeout_add_seconds(CHECK_INTERVAL_SECS, polo_reader.periodic_check)
+    periodic_check()
+    GLib.timeout_add_seconds(CHECK_INTERVAL_SECS, periodic_check)
 
     # Run the main loop
     # dbus.mainloop.glib.DBusGMainLoop().run()

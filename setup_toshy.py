@@ -968,9 +968,9 @@ def check_kde_app_switcher():
 def check_polo_window_info():
     """
     Ask up front whether to install the root-owned helper that gives Toshy the focused
-    window's name and title on the Polo compositor (MATE on Wayland). Applies when the
-    session runs on Polo, or when Polo is installed and the user installs from another
-    session. Stores the answer in 'cnfg.polo_window_info_wanted'.
+    window's name and title on the Polo compositor (MATE on Wayland). Applies only when the
+    desktop is MATE and either the session runs on Polo or a 'polo' program is on the PATH
+    (a MATE session that is not Polo). Stores the answer in 'cnfg.polo_window_info_wanted'.
     """
     polo_session    = cnfg.WINDOW_MGR == 'polo'
     polo_installed  = shutil.which('polo') is not None
@@ -4904,7 +4904,10 @@ def polo_install_paths(prefix=polo_install_prefix):
 
 def polo_state_file_path():
     """Path of the state file the helper publishes (see 'polo-provider/')."""
-    runtime_dir = os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}'
+    # The helper's rule: XDG_RUNTIME_DIR only when it is an absolute path
+    runtime_dir = os.environ.get('XDG_RUNTIME_DIR', '')
+    if not os.path.isabs(runtime_dir):
+        runtime_dir = '/run/user/{}'.format(os.getuid())
     return os.path.join(runtime_dir, 'toshy-window-info', 'state.json')
 
 
@@ -5075,6 +5078,24 @@ def polo_resolve_base_interpreter(venv_path, venv_info):
             continue    # the venv's own copy, not the system interpreter
         if os.path.isfile(real_path):
             return real_path
+    return None
+
+
+polo_min_python_version     = (3, 8)    # the helper needs 3.8+, and pywayland 0.4.17+ needs 3.8
+
+
+def polo_python_version_problem(version_str):
+    """Returns why Python 'version_str' ("major.minor") cannot run the helper, or None."""
+    try:
+        version_tpl = tuple(int(part) for part in str(version_str).split('.')[:2])
+    except ValueError:
+        version_tpl = ()
+    min_str = '.'.join(str(part) for part in polo_min_python_version)
+    if len(version_tpl) != 2:
+        return "the Python version of the Toshy venv ('{}') is not known".format(version_str)
+    if version_tpl < polo_min_python_version:
+        return ("the Toshy venv uses Python '{}', but the helper needs Python {} or newer"
+                .format(version_str, min_str))
     return None
 
 
@@ -5315,6 +5336,12 @@ def install_polo_window_info():
         print(skip_msg)
         return
 
+    version_problem = polo_python_version_problem(venv_info.get('version'))
+    if version_problem:
+        error(f"Cannot install the helper: {version_problem}.")
+        print(skip_msg)
+        return
+
     interp_path     = polo_resolve_base_interpreter(cnfg.venv_path, venv_info)
     interp_problem  = polo_interpreter_problem(interp_path, venv_info.get('version'))
     if interp_problem:
@@ -5545,7 +5572,8 @@ def polo_update_trusted_components(add):
         if add:
             print(f"Polo's settings schema '{polo_gsettings_schema}' was not found, so "
                     f"{entry_desc} could not be added to its trusted components.")
-            print("Once Polo is installed, add it by running this from the Toshy download folder:")
+            print("Once Polo's settings schema is available, add it by running this from the "
+                    "Toshy download folder:")
             print(f"    ./{this_file_name} apply-tweaks")
         else:
             print(f"Polo's settings schema '{polo_gsettings_schema}' was not found. "
@@ -5589,61 +5617,72 @@ def polo_update_trusted_components(add):
 
 
 def uninstall_polo_window_info():
-    """Remove the Polo helper: autostart entry and (after asking) the running helper and the two
-    root-owned folders. The trusted components entry is removed by remove_desktop_tweaks()."""
-    paths           = polo_install_paths()
+    """Remove the Polo helper's autostart entry (no elevation needed). The root-owned folders
+    are handled at the end of the uninstall by polo_ask_remove_helper_folders() and
+    polo_remove_helper_folders(), so that a failed elevation cannot stop the rest of the
+    uninstall. The trusted components entry is removed by remove_desktop_tweaks()."""
     dest_path       = os.path.join(autostart_dir_path, polo_autostart_file_name)
+    if not os.path.lexists(dest_path):
+        return
+
+    print(f'\n\n§  Removing the Polo window information helper autostart entry...\n{cnfg.separator}')
+    try:
+        os.remove(dest_path)
+        print(f"Removed autostart entry '{dest_path}'.")
+    except OSError as file_err:
+        error(f"Problem removing autostart entry '{dest_path}':\n\t{file_err}")
+
+
+# The helper is signalled only after its folders are gone: while its files are in place, Polo
+# would just start it again for the rest of the session.
+polo_keeps_running_msg      = ("A running helper keeps running until the next logout. It will not be "
+                                "started after that, because its autostart entry is gone.")
+
+
+def polo_ask_remove_helper_folders():
+    """Ask whether to remove the root-owned helper folders. Returns the list of folders to
+    remove (empty when there are none, when they look unexpected, or when the answer is no)."""
+    paths           = polo_install_paths()
     folders_present = [path for path in [paths['libexec_dir'], paths['lib_dir']]
                         if os.path.lexists(path)]
-    if not folders_present and not os.path.lexists(dest_path):
-        return
-
-    print(f'\n\n§  Removing the Polo window information helper...\n{cnfg.separator}')
-
-    if os.path.lexists(dest_path):
-        try:
-            os.remove(dest_path)
-            print(f"Removed autostart entry '{dest_path}'.")
-        except OSError as file_err:
-            error(f"Problem removing autostart entry '{dest_path}':\n\t{file_err}")
-
-    # The helper is signalled only when its folders are about to be removed: while its files are
-    # in place, Polo would just start it again for the rest of the session.
-    keeps_running_msg = ("A running helper keeps running until the next logout. It will not be "
-                            "started after that, because its autostart entry is gone.")
-
     if not folders_present:
-        return
+        return []
 
+    print(f'\n\n§  Removing the Polo window information helper folders...\n{cnfg.separator}')
     paths_problem = polo_existing_paths_problem(paths)
     if paths_problem:
         error(f"Not removing anything under '{polo_install_prefix}': {paths_problem}.")
-        print(keeps_running_msg)
-        return
+        print(polo_keeps_running_msg)
+        return []
 
     response = input(f"Remove the root-owned Polo helper folders '{paths['libexec_dir']}' "
                         f"and '{paths['lib_dir']}'? [y/N]: ")
     if response.lower() != 'y':
         print("Leaving the Polo helper folders in place.")
-        print(keeps_running_msg)
-        return
+        print(polo_keeps_running_msg)
+        return []
+    return folders_present
 
-    if cnfg.priv_elev_cmd is None:
-        elevate_privileges()
-    polo_signal_running_provider(paths['provider_path'],
-                                    "It will not be started again.")
+
+def polo_remove_helper_folders(folders_present):
+    """Remove the folders (elevation must already be established), then ask a running helper
+    to exit. The running process keeps working without its files; Polo's relaunch of the
+    removed file then fails."""
+    paths   = polo_install_paths()
     cmd_lst = [cnfg.priv_elev_cmd, 'rm', '-rf', '--'] + folders_present
     try:
         call_attn_to_pwd_prompt_if_needed()
         subprocess.run(cmd_lst, check=True)
     except (OSError, subprocess.CalledProcessError) as proc_err:
         error(f"Problem removing the Polo helper folders:\n\t{proc_err}")
-        return
     still_present = [path for path in folders_present if os.path.lexists(path)]
     if still_present:
         error(f"These folders are still present: {still_present}")
-    else:
-        print("Removed the Polo helper folders.")
+        print(polo_keeps_running_msg)
+        return
+    print("Removed the Polo helper folders.")
+    polo_signal_running_provider(paths['provider_path'],
+                                    "Its files are gone, so Polo cannot start it again.")
 
 
 ###################################################################################################
@@ -6939,7 +6978,7 @@ def uninstall_toshy():
 
     remove_desktop_tweaks()     # also removes the Polo helper from Polo's trusted components
 
-    uninstall_polo_window_info()
+    uninstall_polo_window_info()    # autostart entry only; the root-owned folders come last
 
     # stop Toshy manual script if it is running
     toshy_cfg_stop_cmd = os.path.join(home_local_bin, 'toshy-config-stop')
@@ -7033,9 +7072,15 @@ def uninstall_toshy():
     except subprocess.CalledProcessError as proc_err:
         error(f'Problem removing Toshy bin commands apps:\n\t{proc_err}')
 
+    # Steps that need elevation come last, so a failed elevation cannot stop the steps above.
+    # One elevation serves both when both answers are yes.
+    polo_folders_to_remove = polo_ask_remove_helper_folders()
     response_rm_udev_rules = input('Remove the Toshy "udev/uinput" rules file? [y/N]: ')
-    if response_rm_udev_rules.lower() == 'y':
+    if polo_folders_to_remove or response_rm_udev_rules.lower() == 'y':
         elevate_privileges()
+    if polo_folders_to_remove:
+        polo_remove_helper_folders(polo_folders_to_remove)
+    if response_rm_udev_rules.lower() == 'y':
         # define the udev rules file path
         udev_rules_file = '/etc/udev/rules.d/70-toshy-keymapper-input.rules'
         # remove the 'udev' rules file

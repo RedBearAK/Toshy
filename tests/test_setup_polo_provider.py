@@ -272,6 +272,41 @@ def test_autostart_entry_content():
     return True
 
 
+def test_python_version_floor():
+    """The helper needs Python 3.8 or newer; older or unknown versions are refused."""
+    for version_str in ['3.8', '3.9', '3.13', '3.14', '4.0']:
+        assert installer.polo_python_version_problem(version_str) is None, version_str
+    for version_str in ['3.6', '3.7', '2.7']:
+        problem = installer.polo_python_version_problem(version_str)
+        assert problem and "'{}'".format(version_str) in problem and '3.8 or newer' in problem, problem
+    for version_str in [None, '', 'three', '3']:
+        problem = installer.polo_python_version_problem(version_str)
+        assert problem and 'is not known' in problem, (version_str, problem)
+    print('PASS test_python_version_floor')
+    return True
+
+
+def test_state_file_path_rule():
+    """Same rule as the helper: XDG_RUNTIME_DIR only when absolute, else /run/user/<uid>."""
+    fallback = '/run/user/{}/toshy-window-info/state.json'.format(os.getuid())
+    saved = os.environ.get('XDG_RUNTIME_DIR')
+    try:
+        os.environ['XDG_RUNTIME_DIR'] = '/run/example-runtime'
+        assert installer.polo_state_file_path() == '/run/example-runtime/toshy-window-info/state.json'
+        for value in ['relative/runtime', '']:
+            os.environ['XDG_RUNTIME_DIR'] = value
+            assert installer.polo_state_file_path() == fallback, value
+        del os.environ['XDG_RUNTIME_DIR']
+        assert installer.polo_state_file_path() == fallback
+    finally:
+        if saved is None:
+            os.environ.pop('XDG_RUNTIME_DIR', None)
+        else:
+            os.environ['XDG_RUNTIME_DIR'] = saved
+    print('PASS test_state_file_path_rule')
+    return True
+
+
 def main() -> int:
     test_fns = [
         test_trusted_list_add_to_empty_forms,
@@ -287,6 +322,8 @@ def main() -> int:
         test_manifest_missing_install_differs,
         test_path_guard_refuses_unexpected_paths,
         test_autostart_entry_content,
+        test_python_version_floor,
+        test_state_file_path_rule,
     ]
     results_lst = []
     for test_fn in test_fns:

@@ -201,6 +201,44 @@ def test_unparsable_and_bad_shapes() -> bool:
     return all_ok
 
 
+def test_parse_failures_recover() -> bool:
+    print('\n--- files that fail to parse never raise, and a good file afterwards is read ---')
+    all_ok = True
+    deep_text = '[' * 60000
+    all_ok = _report('nested test file is 60000 characters, under the size limit',
+                     len(deep_text) == 60000 and len(deep_text) <= polo_state.STATE_MAX_BYTES) and all_ok
+    for label, content, expected_text in (
+            ('60000 nested brackets', deep_text, 'cannot be parsed'),
+            ('top-level list', '[{"format": 1}]', 'does not hold a JSON object'),
+            ('top-level string', '"state"', 'does not hold a JSON object'),
+            ('top-level number', '12345', 'does not hold a JSON object')):
+        with tempfile.TemporaryDirectory() as folder:
+            reader, path, log = _reader(folder)
+            _write_atomic(path, content)
+            try:
+                answers = [reader.get_active_window() for _ in range(3)]
+                raised = ''
+            except Exception as reader_exc:     # RecursionError for the nested file before the fix
+                answers, raised = [], type(reader_exc).__name__
+            all_ok = _report(f'{label}: no exception{" (raised " + raised + ")" if raised else ""}',
+                             not raised) and all_ok
+            all_ok = _report(f'{label}: placeholder answer on every call',
+                             len(answers) == 3 and all(answer == PLACEHOLDER_ANSWER for answer in answers)) and all_ok
+            all_ok = _report(f"{label}: one line saying '{expected_text}'",
+                             len(log.error_lines) == 1 and expected_text in log.error_lines[0]) and all_ok
+            all_ok = _report(f'{label}: never says the file was not read yet',
+                             not any('was not read yet' in line for line in log.error_lines)) and all_ok
+            _write_atomic(path, _state())
+            try:
+                recovered = reader.get_active_window()
+            except Exception:
+                recovered = None
+            all_ok = _report(f'{label}: good file written afterwards is picked up',
+                             recovered == {'app_id': 'org.mate.Terminal', 'title': 'Terminal'}) and all_ok
+    assert all_ok
+    return all_ok
+
+
 def test_too_large_file() -> bool:
     print('\n--- a file over the size limit is not parsed ---')
     big_title = 'x' * (polo_state.STATE_MAX_BYTES + 10)
@@ -324,6 +362,39 @@ def test_provider_identity() -> bool:
     return all_ok
 
 
+def test_pid_reuse_during_command_line_read() -> bool:
+    print('\n--- a pid reused while its command line is read counts as not running ---')
+    saved_identity, saved_runs = polo_state.proc_identity, polo_state.pid_runs_provider
+    events = []
+    identities = iter([('old process', 1), ('new process', 2)])
+
+    def changing_identity(pid):
+        identity = next(identities, ('new process', 2))
+        events.append(('identity', identity))
+        return identity
+
+    def provider_command_line(pid):
+        events.append(('command line', pid))
+        return True
+    try:
+        polo_state.proc_identity = changing_identity
+        polo_state.pid_runs_provider = provider_command_line
+        with tempfile.TemporaryDirectory() as folder:
+            reader, path, log = _reader(folder)
+            _write_atomic(path, _state())
+            answer = reader.get_active_window()
+    finally:
+        polo_state.proc_identity, polo_state.pid_runs_provider = saved_identity, saved_runs
+    all_ok = _report('identity read, command line read, identity read again',
+                     [kind for kind, _ in events] == ['identity', 'command line', 'identity'])
+    all_ok = _report('changed identity: placeholder answer', answer == PLACEHOLDER_ANSWER) and all_ok
+    all_ok = _report('changed identity: logged stale',
+                     len(log.error_lines) == 1 and 'is stale' in log.error_lines[0]) and all_ok
+    all_ok = _report('changed identity: nothing cached', reader.provider_identity is None) and all_ok
+    assert all_ok
+    return all_ok
+
+
 def test_non_string_values() -> bool:
     print('\n--- non-string app_id/title in the file become strings ---')
     all_ok = True
@@ -440,11 +511,15 @@ def test_diagnostic_lines() -> bool:
 
 
 def test_state_file_path() -> bool:
-    print('\n--- state file path follows XDG_RUNTIME_DIR, else /run/user/<uid> ---')
+    print('\n--- state file path follows an absolute XDG_RUNTIME_DIR, else /run/user/<uid> ---')
     saved = os.environ.get('XDG_RUNTIME_DIR')
     try:
         os.environ['XDG_RUNTIME_DIR'] = '/somewhere/runtime'
         with_var = polo_state.state_file_path()
+        os.environ['XDG_RUNTIME_DIR'] = 'relative/runtime'
+        relative_var = polo_state.state_file_path()
+        os.environ['XDG_RUNTIME_DIR'] = ''
+        empty_var = polo_state.state_file_path()
         del os.environ['XDG_RUNTIME_DIR']
         without_var = polo_state.state_file_path()
     finally:
@@ -455,6 +530,8 @@ def test_state_file_path() -> bool:
     all_ok = _report('with XDG_RUNTIME_DIR', with_var == '/somewhere/runtime/toshy-window-info/state.json')
     all_ok = _report('without XDG_RUNTIME_DIR',
                      without_var == f'/run/user/{os.getuid()}/toshy-window-info/state.json') and all_ok
+    all_ok = _report('relative or empty XDG_RUNTIME_DIR falls back like the provider',
+                     relative_var == without_var and empty_var == without_var) and all_ok
     assert all_ok
     return all_ok
 
@@ -466,10 +543,12 @@ def main() -> int:
         test_unavailable_each_reason,
         test_missing_file,
         test_unparsable_and_bad_shapes,
+        test_parse_failures_recover,
         test_too_large_file,
         test_wrong_format,
         test_dead_provider_pid,
         test_provider_identity,
+        test_pid_reuse_during_command_line_read,
         test_non_string_values,
         test_replaced_file_is_picked_up,
         test_unchanged_file_not_reread,

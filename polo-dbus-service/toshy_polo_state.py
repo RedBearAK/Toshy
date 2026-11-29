@@ -51,7 +51,10 @@ REASON_HINTS = {
 
 def state_file_path():
     """Path of the state file published by the Polo provider 'toshy-window-info'."""
-    runtime_dir = os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}'
+    # The provider's rule: XDG_RUNTIME_DIR only when it is an absolute path
+    runtime_dir = os.environ.get('XDG_RUNTIME_DIR', '')
+    if not os.path.isabs(runtime_dir):
+        runtime_dir = f'/run/user/{os.getuid()}'
     return os.path.join(runtime_dir, 'toshy-window-info', 'state.json')
 
 
@@ -140,6 +143,7 @@ class PoloStateReader:
         self.read_count += 1
         self.file_key = file_key
         self.provider_identity = None   # a (re)read file gets the full command line check
+        self.file_problem = 'could not be checked'      # replaced below by the actual result
         if len(raw_bytes) > STATE_MAX_BYTES:
             self.file_problem = f'is larger than {STATE_MAX_BYTES} bytes'
             return
@@ -147,6 +151,10 @@ class PoloStateReader:
             content = json.loads(raw_bytes.decode('utf-8', errors='replace'))
         except ValueError as json_err:
             self.file_problem = f'cannot be parsed ({json_err})'
+            return
+        except (RecursionError, MemoryError) as json_err:
+            # A deeply nested file exhausts the parser; the cached key then records this problem
+            self.file_problem = f'cannot be parsed ({type(json_err).__name__})'
             return
         if not isinstance(content, dict):
             self.file_problem = 'does not hold a JSON object'
