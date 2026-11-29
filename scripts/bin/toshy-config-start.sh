@@ -30,6 +30,9 @@ nohup "${HOME}/.local/bin/toshy-kwin-dbus-service" >/dev/null 2>&1 &
 # start COSMIC D-Bus service in case we are using cosmic-comp (it will stop itself if not)
 nohup "${HOME}/.local/bin/toshy-cosmic-dbus-service" >/dev/null 2>&1 &
 
+# start Polo D-Bus service in case we are using the Polo compositor (it will stop itself if not)
+nohup "${HOME}/.local/bin/toshy-polo-dbus-service" >/dev/null 2>&1 &
+
 # start Wlroots D-Bus service in case we are using a wlroots-based WM (it will stop itself if not)
 nohup "${HOME}/.local/bin/toshy-wlroots-dbus-service" >/dev/null 2>&1 &
 

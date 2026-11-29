@@ -52,6 +52,7 @@ echo -e "\nRemoving Toshy systemd services...\n"
 # Include "toshy-kde-dbus.service" to clean up from previous installations
 service_names=(
     "toshy-cosmic-dbus.service"
+    "toshy-polo-dbus.service"
     "toshy-kde-dbus.service"
     "toshy-kwin-dbus.service"
     "toshy-wlroots-dbus.service"

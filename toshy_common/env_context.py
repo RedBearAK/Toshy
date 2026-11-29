@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261114'
+__version__ = '20261129'
 
 import os
 import re
@@ -788,8 +788,10 @@ class EnvironmentInfo:
             'icewm':            ['icewm'],
             'labwc':            ['labwc'],
             'lxde':             ['openbox'],
-            # TODO: Polo not supported by keymapper yet (as of 2026-11-14). Remove this comment when
-            # it is supported. Track issue https://github.com/KeremSoke/polo/issues/7
+            # Polo (MATE on Wayland, process name 'polo') is supported through the keymapper's
+            # ('wayland', 'polo') provider and the Toshy Polo D-Bus service, fed by the trusted
+            # Toshy provider 'toshy-window-info'. See https://github.com/KeremSoke/polo/issues/7
+            # Polo does not run 'marco' (it skips the session's window manager component).
             'mate':             ['marco', 'polo', 'wayfire'],
             'miracle-wm':       ['miracle-wm'],
             'miriway':          ['miriway-shell', 'miriway'],

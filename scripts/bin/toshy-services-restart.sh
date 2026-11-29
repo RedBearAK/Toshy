@@ -58,6 +58,8 @@ systemctl --user daemon-reload
 
 systemctl --user stop toshy-cosmic-dbus.service
 show_progress
+systemctl --user stop toshy-polo-dbus.service
+show_progress
 systemctl --user stop toshy-kwin-dbus.service
 show_progress
 systemctl --user stop toshy-wlroots-dbus.service
@@ -66,6 +68,8 @@ show_progress
 sleep 0.1
 
 systemctl --user start toshy-cosmic-dbus.service
+show_progress
+systemctl --user start toshy-polo-dbus.service
 show_progress
 systemctl --user start toshy-kwin-dbus.service
 show_progress

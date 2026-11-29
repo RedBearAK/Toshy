@@ -50,6 +50,8 @@ echo "Stopping Toshy systemd services..."
 
 systemctl --user stop toshy-cosmic-dbus.service
 sleep 0.1
+systemctl --user stop toshy-polo-dbus.service
+sleep 0.1
 systemctl --user stop toshy-kwin-dbus.service
 sleep 0.1
 systemctl --user stop toshy-wlroots-dbus.service

@@ -42,6 +42,7 @@ USER="$(whoami)"
 TOSHY_DBUS_SVCS=(                                                   \
     "toshy-kwin-dbus.service"                                        \
     "toshy-cosmic-dbus.service"                                     \
+    "toshy-polo-dbus.service"                                       \
     "toshy-wlroots-dbus.service"                                    \
 )
 

@@ -49,6 +49,8 @@ echo -e "\nStarting Toshy systemd services..."
 
 systemctl --user start toshy-cosmic-dbus.service
 sleep 0.1
+systemctl --user start toshy-polo-dbus.service
+sleep 0.1
 systemctl --user start toshy-kwin-dbus.service
 sleep 0.1
 systemctl --user start toshy-wlroots-dbus.service

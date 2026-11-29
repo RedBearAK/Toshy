@@ -56,6 +56,7 @@ ln -sf "${TOSHY_BIN}/toshy-kblayout-check.sh"           "${LOCAL_BIN}/toshy-kbla
 ln -sf "${TOSHY_BIN}/toshy-detector-check.sh"           "${LOCAL_BIN}/toshy-detector-check"
 ln -sf "${TOSHY_BIN}/toshy-kwin-dbus-service.sh"        "${LOCAL_BIN}/toshy-kwin-dbus-service"
 ln -sf "${TOSHY_BIN}/toshy-cosmic-dbus-service.sh"      "${LOCAL_BIN}/toshy-cosmic-dbus-service"
+ln -sf "${TOSHY_BIN}/toshy-polo-dbus-service.sh"        "${LOCAL_BIN}/toshy-polo-dbus-service"
 ln -sf "${TOSHY_BIN}/toshy-wlroots-dbus-service.sh"     "${LOCAL_BIN}/toshy-wlroots-dbus-service"
 
 
@@ -95,6 +96,7 @@ echo "- toshy-kblayout-check"
 echo "- toshy-detector-check"
 echo "- toshy-kwin-dbus-service"
 echo "- toshy-cosmic-dbus-service"
+echo "- toshy-polo-dbus-service"
 echo "- toshy-wlroots-dbus-service"
 echo ""
 echo "The commands may not be available until you close the current terminal, or "
