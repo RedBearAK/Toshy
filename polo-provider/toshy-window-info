@@ -1,0 +1,615 @@
+#!/usr/bin/python3 -I
+__version__ = '20261129'
+
+# toshy-window-info: tells Toshy which window has focus on the Polo compositor.
+#
+# Why a separate program: Polo offers its window-information protocol 'mate_appmenu_manager_v1' only to a
+# program that Polo itself starts from an autostart entry, that is a root-owned file run directly, that has
+# only root-owned code loaded, and whose name is on the GSettings list 'org.mate.polo.session'
+# 'trusted-components'. Toshy's own venv is user-owned, so this small root-owned provider binds the protocol
+# and publishes the focused window in a JSON state file under $XDG_RUNTIME_DIR, which Toshy reads.
+#
+# Why it never exits just because it cannot work: with 'X-MATE-AutoRestart=true' Polo relaunches the entry
+# after any exit, and five exits within 60 seconds stop restarts for the whole session. So when it is not
+# trusted, has no Wayland connection or cannot load its modules, it publishes "unavailable" and stays idle.
+# It exits on SIGTERM or SIGINT (status 0), on a lost compositor connection (3), or on an unexpected error
+# (4). It never reconnects: only the connection Polo hands over in WAYLAND_SOCKET is trusted.
+#
+# Why it finds its modules relative to its own real path: a trusted program must not be redirectable to
+# user-owned code, so no environment variable chooses what it imports, and it runs in isolated mode (-I).
+
+import os
+import sys
+
+sys.dont_write_bytecode = True   # the install folders are root-owned; write nothing but the state file
+
+import importlib
+import json
+import selectors
+import signal
+import stat
+import time
+import traceback
+
+PROGRAM = 'toshy-window-info'
+GLOBAL_NAME = 'mate_appmenu_manager_v1'
+STATE_FORMAT = 1
+STATUS_INTERVAL = 1800.0
+SET_SINGLE_FILE = 'protocols_scanner_0419'   # generic Global[...]/Resource[...] classes, pywayland >= 0.4.19
+SET_FOLDER = 'protocols_scanner_0418'        # folder per protocol, loads under pywayland 0.4.14 to 0.4.19
+SET_ENTRY_FILES = {SET_SINGLE_FILE: 'mate_appmenu_v1.py', SET_FOLDER: 'mate_appmenu_v1/__init__.py'}
+EXIT_STOPPED = 0
+EXIT_USAGE = 2
+EXIT_CONNECTION_LOST = 3
+EXIT_UNEXPECTED = 4
+
+UNAVAILABLE_HINTS = {
+    'global_missing': (
+        f"the compositor does not offer '{GLOBAL_NAME}' to this program. Only Polo offers it, and only to a "
+        f"trusted program: '{PROGRAM}' must be on the GSettings list 'org.mate.polo.session trusted-components' "
+        f"and must be started by Polo from its autostart entry (after the first install, log out and back in)"),
+    'no_wayland': (
+        f"there is no Wayland connection. '{PROGRAM}' must be started by Polo from its autostart entry, with "
+        f"'{PROGRAM}' on the GSettings list 'org.mate.polo.session trusted-components' (after the first "
+        f"install, log out and back in)"),
+    'protocol_modules': (
+        "no protocol module set could be loaded from the install folder; reinstall Toshy to restore them"),
+    'pywayland_missing': (
+        "pywayland cannot be imported from the site folder or the interpreter's own path; reinstall Toshy, "
+        "which copies pywayland into the site folder"),
+}
+
+
+def say(message):
+    print(f'{PROGRAM}: {message}', file=sys.stderr, flush=True)
+
+
+def site_folder_for(script_path):
+    here = os.path.dirname(os.path.realpath(script_path))
+    return os.path.normpath(os.path.join(here, '..', '..', 'lib', 'toshy-provider', 'site'))
+
+
+def runtime_dir():
+    value = os.environ.get('XDG_RUNTIME_DIR', '')
+    return value if os.path.isabs(value) else f'/run/user/{os.getuid()}'
+
+
+def state_paths(base_dir=None):
+    folder = os.path.join(base_dir or runtime_dir(), 'toshy-window-info')
+    return folder, os.path.join(folder, 'state.json')
+
+
+# Nothing received from a compositor is trusted (maintainer's rule): app_id and title are always str,
+# window_pid is always a non-negative int, whatever arrives.
+def as_text(value):
+    if isinstance(value, str):
+        return str(value)
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).decode('utf-8', errors='replace')
+    return ''
+
+
+def as_pid(value):
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return 0
+    return int(value)
+
+
+def build_state(status, reason='', app_id='', title='', window_pid=0, pywayland_version=''):
+    return {
+        'format': STATE_FORMAT,
+        'provider_pid': os.getpid(),
+        'provider_version': __version__,
+        'pywayland_version': as_text(pywayland_version),
+        'status': status,
+        'reason': reason,
+        'app_id': as_text(app_id),
+        'title': as_text(title),
+        'window_pid': as_pid(window_pid),
+        'updated_unix': time.time(),
+    }
+
+
+def ensure_state_folder(folder):
+    try:
+        os.mkdir(folder, 0o700)
+    except FileExistsError:
+        pass
+    info = os.lstat(folder)
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        raise PermissionError(f"State folder '{folder}' is not a folder owned by this user")
+    if stat.S_IMODE(info.st_mode) != 0o700:
+        os.chmod(folder, 0o700)
+
+
+def write_state(folder, path, state):
+    ensure_state_folder(folder)
+    temp_path = path + '.tmp'
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC
+    handle = os.open(temp_path, flags, 0o600)
+    with os.fdopen(handle, 'w', encoding='utf-8') as temp_file:
+        temp_file.write(json.dumps(state) + '\n')
+    os.replace(temp_path, path)
+
+
+def read_fresh_state(path):
+    """The reader's rule: the parsed state, or None when it must be treated as stale."""
+    try:
+        with open(path, 'rb') as state_file:
+            state = json.loads(state_file.read(1 << 20))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(state, dict) or state.get('format') != STATE_FORMAT or isinstance(state.get('format'), bool):
+        return None
+    pid = state.get('provider_pid')
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        return None
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return None
+    except PermissionError:
+        pass
+    except OSError:
+        return None
+    return state
+
+
+class Problems:
+    """Reports each kind of problem once, then only counts it, so a repeating fault cannot flood the log."""
+
+    def __init__(self):
+        self.counts = {}
+
+    def report(self, kind, error):
+        count = self.counts.get(kind, 0) + 1
+        self.counts[kind] = count
+        if count == 1:
+            say(f"problem '{kind}': {type(error).__name__}: {error} (reported once; later ones are only counted)")
+
+
+class Publisher:
+
+    def __init__(self, folder, path, problems):
+        self.folder, self.path, self.problems = folder, path, problems
+        self.pywayland_version = ''
+        self.last_key = None
+        self.published = 0
+        self.status = ''
+        self.reason = ''
+
+    def publish(self, status, reason='', app_id='', title='', window_pid=0):
+        state = build_state(status, reason, app_id, title, window_pid, self.pywayland_version)
+        key = tuple(state[name] for name in ('status', 'reason', 'app_id', 'title', 'window_pid'))
+        self.status, self.reason = status, reason
+        if key == self.last_key:
+            return
+        try:
+            write_state(self.folder, self.path, state)
+        except Exception as error:
+            self.problems.report('state_file', error)
+            return
+        self.last_key = key
+        self.published += 1
+
+
+def generics_supported(protocol_core):
+    try:
+        protocol_core.Global[object]
+        protocol_core.Resource[object]
+    except Exception:
+        return False
+    return True
+
+
+def protocol_set_order(single_file_ok):
+    return [SET_SINGLE_FILE, SET_FOLDER] if single_file_ok else [SET_FOLDER, SET_SINGLE_FILE]
+
+
+def forget_protocol_modules():
+    for name in [name for name in sys.modules if name == 'mate_appmenu_v1' or name.startswith('mate_appmenu_v1.')]:
+        del sys.modules[name]
+
+
+def load_protocol_set(base_dir, order):
+    """Returns (set name, interface class, [(set name, error text)...]); the name is None when none loads."""
+    failures = []
+    for set_name in order:
+        folder = os.path.join(base_dir, set_name)
+        if not os.path.isfile(os.path.join(folder, SET_ENTRY_FILES[set_name])):
+            failures.append((set_name, f"'{os.path.join(folder, SET_ENTRY_FILES[set_name])}' is missing"))
+            continue
+        sys.path.insert(0, folder)
+        try:
+            module = importlib.import_module('mate_appmenu_v1')
+            return set_name, module.MateAppmenuManagerV1, failures
+        except Exception as error:
+            failures.append((set_name, f'{type(error).__name__}: {error}'))
+            sys.path.remove(folder)
+            forget_protocol_modules()
+    return None, None, failures
+
+
+def null_probe():
+    pass
+
+
+def null_string_decoding_broken(message_class, argument_class, argument_type, ffi):
+    probe = message_class(null_probe, [argument_class(argument_type.String, nullable=True)], None)
+    try:
+        return probe.c_to_arguments(ffi.new('union wl_argument[]', 1)) != [None]
+    except Exception:
+        return True
+
+
+INVALID_UTF8_PROBE = b'caf\xe9'   # Latin-1 'café', as an old X11 program may send it in a title
+
+
+def invalid_utf8_decoding_broken(message_class, argument_class, argument_type, ffi):
+    probe = message_class(null_probe, [argument_class(argument_type.String)], None)
+    text = ffi.new('char[]', INVALID_UTF8_PROBE)
+    slots = ffi.new('union wl_argument[]', 1)
+    slots[0].s = text
+    try:
+        return probe.c_to_arguments(slots) != [INVALID_UTF8_PROBE.decode('utf-8', errors='replace')]
+    except Exception:
+        return True
+
+
+def lenient_text_or_none(raw):
+    """None when 'raw' is valid UTF-8 (pywayland's own decoder can take it), else the text with
+    U+FFFD in place of each invalid sequence."""
+    try:
+        raw.decode('utf-8')
+    except UnicodeDecodeError:
+        return raw.decode('utf-8', errors='replace')
+    return None
+
+
+# pywayland 0.4.17 to 0.4.19 have two string decoding defects that raise inside the cffi callback, so the
+# whole event is dropped, including the valid values in it:
+# - they test the wl_argument union instead of its string pointer for NULL, so a NULL 'allow-null' string
+#   raises (every active_window for a window without a menu);
+# - they decode strings strictly as UTF-8, so a title with invalid bytes (an old X11 program's Latin-1
+#   title, for example) raises.
+# Only for a message with such a string argument, the original decoder runs on a copy with an empty string
+# in each such place, and None or the leniently decoded text is put back; every other message, every other
+# argument type and every valid string go through pywayland's own code unchanged. Each fix is switched on
+# only when the start-up probe found that defect.
+def install_string_decoding_workaround(message_class, string_type, ffi, fix_null=True, fix_invalid=True):
+    original = message_class.c_to_arguments
+    empty_string = ffi.new('char[]', b'')
+
+    def c_to_arguments(self, args_ptr):
+        replacements = {}
+        for index, argument in enumerate(self.arguments):
+            if argument.argument_type != string_type:
+                continue
+            pointer = args_ptr[index].s
+            if pointer == ffi.NULL:
+                if fix_null and argument.nullable:
+                    replacements[index] = None
+            elif fix_invalid:
+                text = lenient_text_or_none(ffi.string(pointer))
+                if text is not None:
+                    replacements[index] = text
+        if not replacements:
+            return original(self, args_ptr)
+        count = len(self.arguments)
+        copy = ffi.new('union wl_argument[]', count)
+        ffi.memmove(copy, args_ptr, ffi.sizeof('union wl_argument') * count)
+        for index in replacements:
+            copy[index].s = empty_string
+        values = original(self, copy)
+        if len(values) != count:
+            raise RuntimeError(f"cannot place decoded strings back into message '{self.name}'")
+        for index, value in replacements.items():
+            values[index] = value
+        return values
+
+    message_class.c_to_arguments = c_to_arguments
+
+
+class Runtime:
+    """What the start-up found: pywayland, the protocol set and the workaround, or the reason it failed."""
+
+    def __init__(self, here, site):
+        self.here, self.site = here, site
+        self.pywayland = None
+        self.pywayland_error = ''
+        self.interface = None
+        self.set_name = None
+        self.set_reason = ''
+        self.set_failures = []
+        self.workaround_needed = None
+        self.workaround_works = None
+        self.null_broken = None
+        self.invalid_broken = None
+
+    def load(self, apply_workaround=True):
+        if os.path.isdir(self.site):
+            sys.path.insert(0, self.site)
+        try:
+            import pywayland
+            from pywayland.protocol_core import message as message_module
+            from pywayland import protocol_core
+        except Exception as error:
+            self.pywayland_error = f'{type(error).__name__}: {error}'
+            return
+        self.pywayland = pywayland
+        single_file_ok = generics_supported(protocol_core)
+        if single_file_ok:
+            self.set_reason = ("pywayland's Global and Resource accept subscripts, so the single-file set from "
+                               "the 0.4.19 scanner comes first")
+        else:
+            self.set_reason = ("pywayland's Global or Resource does not accept subscripts, so the folder set "
+                               "from the 0.4.18 scanner comes first")
+        self.set_name, self.interface, self.set_failures = load_protocol_set(
+            self.here, protocol_set_order(single_file_ok))
+        argument_type = protocol_core.ArgumentType
+        probe_args = (message_module.Message, protocol_core.Argument, argument_type, pywayland.ffi)
+        self.null_broken = null_string_decoding_broken(*probe_args)
+        self.invalid_broken = invalid_utf8_decoding_broken(*probe_args)
+        self.workaround_needed = self.null_broken or self.invalid_broken
+        if self.workaround_needed and apply_workaround:
+            install_string_decoding_workaround(message_module.Message, argument_type.String, pywayland.ffi,
+                                               fix_null=self.null_broken, fix_invalid=self.invalid_broken)
+            self.workaround_works = not (null_string_decoding_broken(*probe_args)
+                                         or invalid_utf8_decoding_broken(*probe_args))
+
+    def defects_found(self):
+        defects = []
+        if self.null_broken:
+            defects.append("a NULL nullable string raises (drops every 'active_window' for a window without a menu)")
+        if self.invalid_broken:
+            defects.append("a string with invalid UTF-8 raises (drops the event of a window with such a title)")
+        return '; '.join(defects)
+
+    def pywayland_origin(self):
+        folder = os.path.dirname(os.path.dirname(os.path.realpath(self.pywayland.__file__)))
+        where = 'the site folder' if folder == os.path.realpath(self.site) else "the interpreter's own path"
+        return f"pywayland {self.pywayland.__version__} from '{folder}' ({where})"
+
+    def report(self):
+        if self.pywayland is None:
+            say(f"cannot import pywayland (site folder '{self.site}'): {self.pywayland_error}")
+            return
+        say(self.pywayland_origin())
+        for set_name, error in self.set_failures:
+            say(f"protocol set '{set_name}' did not load: {error}")
+        if self.set_name:
+            fallback = ' as the fallback' if self.set_failures else ''
+            say(f"loaded protocol set '{self.set_name}'{fallback} (order: {self.set_reason})")
+        if self.workaround_needed:
+            works = '' if self.workaround_works else ', BUT IT DID NOT FIX THE PROBES; such events will be lost'
+            say(f"string decoding workaround active for this pywayland's defects: {self.defects_found()}{works}")
+        elif self.workaround_needed is False:
+            say('string decoding workaround not needed: this pywayland decodes NULL nullable strings and '
+                'invalid UTF-8 without raising')
+
+
+def run_check(here, site):
+    print(f'{PROGRAM} {__version__}')
+    print(f"interpreter: '{sys.executable}' (Python {sys.version.split()[0]}, isolated={bool(sys.flags.isolated)})")
+    print(f"site folder: '{site}' ({'present' if os.path.isdir(site) else 'MISSING'})")
+    runtime = Runtime(here, site)
+    runtime.load(apply_workaround=False)
+    if runtime.pywayland is None:
+        print(f'pywayland: cannot be imported: {runtime.pywayland_error}')
+    else:
+        print(f'pywayland: {runtime.pywayland_origin()}')
+        for set_name, error in runtime.set_failures:
+            print(f"protocol set '{set_name}': did not load: {error}")
+        print(f"protocol set: '{runtime.set_name}' would load" if runtime.set_name else 'protocol set: NONE loads')
+        if runtime.workaround_needed:
+            print(f'string decoding workaround: would be active ({runtime.defects_found()})')
+        else:
+            print('string decoding workaround: not needed')
+    can_start = runtime.pywayland is not None and runtime.set_name is not None
+    print(f"verdict: {'the provider can start' if can_start else 'the provider CANNOT start'}")
+    return 0 if can_start else 1
+
+
+class Stop(Exception):
+    pass
+
+
+class ConnectionLost(Exception):
+    pass
+
+
+class Provider:
+
+    def __init__(self, runtime, publisher, problems):
+        self.runtime, self.publisher, self.problems = runtime, publisher, problems
+        self.stop_signal = None
+        self.display = None
+        self.manager = None
+        self.manager_name = None
+        self.wake_read = None
+
+    def install_signal_handlers(self):
+        # The handler only records the signal; the wake-up pipe ends the select() at once. Raising from the
+        # handler instead could land inside a cffi callback, where the exception would be swallowed.
+        self.wake_read, wake_write = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+        signal.set_wakeup_fd(wake_write, warn_on_full_buffer=False)
+
+        def on_signal(number, frame):
+            self.stop_signal = number
+        signal.signal(signal.SIGTERM, on_signal)
+        signal.signal(signal.SIGINT, on_signal)
+
+    def check_stop(self):
+        if self.stop_signal is not None:
+            raise Stop(signal.Signals(self.stop_signal).name)
+
+    def on_active_window(self, proxy, *values):
+        if self.stop_signal is not None:
+            return
+        try:
+            values = values + (None,) * 3
+            self.publisher.publish('active', '', values[0], values[1], values[2])
+        except Exception as error:
+            self.problems.report('active_window', error)
+
+    def on_no_active_window(self, proxy, *values):
+        if self.stop_signal is not None:
+            return
+        try:
+            self.publisher.publish('no_window')
+        except Exception as error:
+            self.problems.report('no_active_window', error)
+
+    def on_global(self, registry, name, interface, version):
+        try:
+            if interface != GLOBAL_NAME or self.manager is not None:
+                return
+            self.manager = registry.bind(name, self.runtime.interface, 1)
+            self.manager_name = name
+            self.manager.dispatcher['active_window'] = self.on_active_window
+            self.manager.dispatcher['no_active_window'] = self.on_no_active_window
+            say(f"bound '{GLOBAL_NAME}'; publishing the active window to '{self.publisher.path}'")
+        except Exception as error:
+            self.problems.report('bind', error)
+
+    def on_global_remove(self, registry, name):
+        try:
+            if self.manager is not None and name == self.manager_name:
+                self.manager = None
+                self.announce_unavailable('global_missing')
+        except Exception as error:
+            self.problems.report('global_remove', error)
+
+    def announce_unavailable(self, reason):
+        if self.stop_signal is not None:
+            return
+        self.publisher.publish('unavailable', reason)
+        say(f"unavailable ('{reason}'): {UNAVAILABLE_HINTS[reason]}. Staying idle so that Polo does not count "
+            "restarts; this ends on SIGTERM or SIGINT")
+
+    def connect(self):
+        from pywayland.client import Display
+        display = Display()
+        try:
+            display.connect()
+        except Exception as error:
+            say(f'cannot connect to a Wayland compositor: {type(error).__name__}: {error}')
+            return False
+        self.display = display
+        registry = display.get_registry()
+        registry.dispatcher['global'] = self.on_global
+        registry.dispatcher['global_remove'] = self.on_global_remove
+        self.roundtrip()
+        if self.manager is None:
+            self.announce_unavailable('global_missing')
+            return True
+        self.roundtrip()
+        self.check_stop()
+        if self.publisher.published == 0:
+            say("no window event arrived right after binding; publishing 'no_window' until one does")
+            self.publisher.publish('no_window')
+        return True
+
+    def roundtrip(self):
+        if self.display.roundtrip() < 0:
+            raise ConnectionLost('the roundtrip to the compositor failed')
+
+    def status_line(self):
+        if self.publisher.status == 'unavailable':
+            return (f"still unavailable ('{self.publisher.reason}'), idle; this ends on SIGTERM or SIGINT")
+        counted = ', '.join(f"'{kind}' x{count}" for kind, count in sorted(self.problems.counts.items()))
+        problems = f'; problems so far: {counted}' if counted else ''
+        return (f"following the active window (state '{self.publisher.status}', {self.publisher.published} "
+                f"updates published{problems}); runs until SIGTERM, SIGINT or the end of the connection")
+
+    def serve(self):
+        selector = selectors.DefaultSelector()
+        selector.register(self.wake_read, selectors.EVENT_READ, 'wake')
+        if self.display is not None:
+            selector.register(self.display.get_fd(), selectors.EVENT_READ, 'wayland')
+            if self.publisher.status != 'unavailable':
+                say('waiting for window events on the compositor connection; this ends on SIGTERM or SIGINT '
+                    f'(exit {EXIT_STOPPED}) or when the compositor closes the connection (exit {EXIT_CONNECTION_LOST})')
+        next_status = time.monotonic() + STATUS_INTERVAL
+        while True:
+            self.check_stop()
+            if self.display is not None and self.display.flush() < 0:
+                raise ConnectionLost('sending to the compositor failed')
+            ready = selector.select(max(0.0, next_status - time.monotonic()))
+            self.check_stop()
+            for key, _ in ready:
+                if key.data == 'wake':
+                    try:
+                        while os.read(self.wake_read, 512):
+                            pass
+                    except BlockingIOError:
+                        pass
+                    continue
+                try:
+                    self.display.read()
+                    self.display.dispatch()
+                except RuntimeError as error:
+                    raise ConnectionLost(error) from None
+            if time.monotonic() >= next_status:
+                say(self.status_line())
+                next_status = time.monotonic() + STATUS_INTERVAL
+
+
+def main(argv):
+    options = argv[1:]
+    if options not in ([], ['--version'], ['--check']):
+        print(f'usage: {PROGRAM} [--version | --check]', file=sys.stderr)
+        return EXIT_USAGE
+    here = os.path.dirname(os.path.realpath(__file__))
+    site = site_folder_for(__file__)
+    if options == ['--version']:
+        print(__version__)
+        return 0
+    if options == ['--check']:
+        return run_check(here, site)
+    if os.geteuid() == 0:
+        say('refusing to run as root; Polo starts this program in the user session')
+        return EXIT_USAGE
+
+    problems = Problems()
+    folder, path = state_paths()
+    publisher = Publisher(folder, path, problems)
+    runtime = Runtime(here, site)
+    provider = Provider(runtime, publisher, problems)
+    provider.install_signal_handlers()
+    say(f'version {__version__} starting (pid {os.getpid()})')
+    try:
+        runtime.load()
+        runtime.report()
+        if runtime.pywayland is None:
+            provider.announce_unavailable('pywayland_missing')
+        else:
+            publisher.pywayland_version = runtime.pywayland.__version__
+            if runtime.set_name is None:
+                provider.announce_unavailable('protocol_modules')
+            elif not provider.connect():
+                provider.announce_unavailable('no_wayland')
+        provider.serve()
+    except Stop as stop:
+        say(f'stopped by {stop}; the state file stays, readers see the exit through its pid; exit {EXIT_STOPPED}')
+        return EXIT_STOPPED
+    except ConnectionLost as error:
+        say(f'lost the connection to the compositor ({error}); exiting with status {EXIT_CONNECTION_LOST} so that '
+            'Polo can start a new trusted instance')
+        return EXIT_CONNECTION_LOST
+    except Exception:
+        traceback.print_exc()
+        say(f'unexpected error; exiting with status {EXIT_UNEXPECTED}')
+        return EXIT_UNEXPECTED
+
+
+if __name__ == '__main__':
+    exit_status = main(sys.argv)
+    # Skip the interpreter's finalizers: at exit, cffi may free pywayland's wl_display before the proxies that
+    # point into it, which ended an idle untrusted instance with SIGSEGV instead of status 0 after SIGTERM.
+    # Nothing here needs cleaning up; the state file is complete on disk.
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(exit_status)
+
+# End of file #
