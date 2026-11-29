@@ -336,6 +336,86 @@ class Wl_COSMIC_WindowContext(WindowContextProviderInterface):
         return {"wm_class": self.app_id, "wm_name": self.title, "wndw_ctxt_error": False}
 
 
+class Wl_Polo_WindowContext(WindowContextProviderInterface):
+    """
+    Window context provider object for Wayland+Polo environments (MATE on Wayland).
+    Nearly identical to the COSMIC context provider class, but talks to the 
+    Toshy Polo D-Bus service, which is fed by a trusted Toshy provider program 
+    that Polo starts and gives its window information protocol.
+    """
+
+    def __init__(self):
+        from dbus.exceptions import DBusException
+
+        self.DBusException      = DBusException
+        self.session_bus        = dbus.SessionBus()
+
+        self.app_id             = None
+        self.title              = None
+
+        self.toshy_dbus_obj     = 'org.toshy.Polo'
+        self.toshy_dbus_path    = '/org/toshy/Polo'
+        self.dbus_svc_name      = 'Toshy Polo D-Bus service'
+
+        while True:
+            try:
+                self.proxy_toshy_svc = self.session_bus.get_object( self.toshy_dbus_obj,
+                                                                    self.toshy_dbus_path)
+                self.iface_toshy_svc = dbus.Interface(  self.proxy_toshy_svc,
+                                                        self.toshy_dbus_obj)
+                break
+            except self.DBusException as dbus_error:
+                error(f'Error getting {self.dbus_svc_name} interface.\n\t{dbus_error}')
+            time.sleep(3)
+
+    @classmethod
+    def get_supported_environments(cls):
+        """
+        This class supports the Polo compositor on Wayland, by talking
+        to the Toshy Polo D-Bus service at 'org.toshy.Polo'. 
+        """
+        return [
+            # Window manager (compositor) process name is 'polo'
+            ('wayland', 'polo'),
+        ]
+
+    def get_window_context(self):
+        """
+        Return window context to KeyContext
+        Gets window context info from Toshy Polo D-Bus service, fed by the Toshy Polo provider.
+        """
+        try:
+            # Convert to native Python dict type from 'dbus.Dictionary()' type
+            window_info_dct     = dict(self.iface_toshy_svc.GetActiveWindow())
+        except self.DBusException as dbus_error:
+            error(f'{self.dbus_svc_name} interface stale?:\n\t{dbus_error}')
+            error(f'Trying to refresh {self.dbus_svc_name} interface...')
+            try:
+                self.proxy_toshy_svc = self.session_bus.get_object( self.toshy_dbus_obj,
+                                                                    self.toshy_dbus_path)
+                self.iface_toshy_svc = dbus.Interface(  self.proxy_toshy_svc,
+                                                        self.toshy_dbus_obj)
+            except self.DBusException as dbus_error:
+                error(f'Error refreshing {self.dbus_svc_name} interface.\n\t{dbus_error}')
+            try:
+                # Convert to native Python dict type from 'dbus.Dictionary()' type
+                window_info_dct     = dict(self.iface_toshy_svc.GetActiveWindow())
+                debug(f'{self.dbus_svc_name} interface restored!')
+            except self.DBusException as dbus_error: 
+                debug(f'Error returned from {self.dbus_svc_name}:\n\t{dbus_error}')
+                return NO_CONTEXT_WAS_ERROR
+
+        # native_dict = {str(key): str(value) for key, value in dbus_dict.items()}
+        new_wdw_info_dct    = {str(key): str(value) for key, value in window_info_dct.items()}
+
+        self.app_id         = new_wdw_info_dct.get('app_id', '')
+        self.title          = new_wdw_info_dct.get('title', '')
+
+        debug(f"POLO_DBUS_SVC: Using D-Bus interface '{self.toshy_dbus_obj}' for window context", ctx='CX')
+
+        return {"wm_class": self.app_id, "wm_name": self.title, "wndw_ctxt_error": False}
+
+
 class Wl_Wlroots_WindowContext(WindowContextProviderInterface):
     """Window context provider object for Wayland+Wlroots environments"""
 

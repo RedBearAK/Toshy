@@ -54,6 +54,7 @@ Requiring Toshy components (D-Bus services, shell extensions, or KWin scripts th
 - **Plasma 5 and Plasma 6 (KDE)** (Toshy KWin script and D-Bus service)
 - **Cinnamon 6.0 or later** (Toshy custom shell extension)
 - **COSMIC desktop environment** (Toshy D-Bus service)
+- **Polo compositor (MATE on Wayland)** (Toshy Polo window information provider and D-Bus service)
 
 The full, current list with requirements is kept updated in the [Toshy README](https://github.com/RedBearAK/toshy#currently-working-desktop-environments-or-window-managers). For trying the `wlroots` method on untested compositors, see the [wlroots wiki article](https://github.com/RedBearAK/toshy/wiki/Wlroots-Based-Wayland-Compositors) on the Toshy repo.
 
