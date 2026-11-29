@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Toshy Polo Window Info
+GenericName=Toshy Polo Window Info
+# Starts Toshy's small root-owned helper that tells Toshy which window has focus in a
+# MATE session on the Polo compositor. Polo shows that information only to a trusted
+# program it starts itself, so the Exec line must be the bare absolute path of the
+# installed helper (no 'env', no 'sh -c', no interpreter in front of it).
+# The installer copies this file into ~/.config/autostart as a real file (not a symlink).
+Exec=/usr/local/libexec/toshy-provider/toshy-window-info
+Terminal=false
+NoDisplay=true
+OnlyShowIn=MATE;
+X-MATE-AutoRestart=true
+Comment=Shares the focused window's name and title with Toshy in MATE sessions on Polo
+Categories=Utility;

@@ -472,6 +472,7 @@ You will find these distro groupings in the Wiki article:
     - **COSMIC desktop environment** - _[uses D-Bus service]_
     - **GNOME 3.38, and 40 or later** - _[needs shell extension, see [**Requirements**](#requirements)]_
     - **Hyprland** - _[currently uses `hyprpy` Python module]_
+    - **MATE on Polo** - _[uses a small root-owned helper trusted by Polo, set up by the installer]_
     - **MiracleWM** - _[via `wlroots` method]_
     - **Niri** - _[via `wlroots` method]_
     - **Pantheon** - _[uses D-Bus queries to Gala WM]_

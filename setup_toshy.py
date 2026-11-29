@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261107'                        # CLI option "--version" will print this out.
+__version__ = '20261129'                        # CLI option "--version" will print this out.
 
 import os
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'     # prevent this script from creating cache files
@@ -11,9 +11,11 @@ import copy
 import glob
 import json
 import random
+import stat
 import shutil
 import signal
 import string
+import hashlib
 import sqlite3
 import zipfile
 import argparse
@@ -288,6 +290,10 @@ class InstallerSettings:
         self.use_dev_keymapper      = None
 
         self.app_switcher           = None      # Install/upgrade Application Switcher KWin script
+
+        # Install the root-owned Polo window information helper (MATE on Polo, asked up front).
+        # None: not asked/not relevant, True: user agreed, False: user declined or cannot install.
+        self.polo_window_info_wanted = None
 
         self.tweak_applied          = None
         self.remind_extensions      = None
@@ -957,6 +963,55 @@ def check_kde_app_switcher():
         elif result.casefold() not in ['n', 'no']:
             error("Invalid input. Run the installer and try again.")
             safe_shutdown(1)
+
+
+def check_polo_window_info():
+    """
+    Ask up front whether to install the root-owned helper that gives Toshy the focused
+    window's name and title on the Polo compositor (MATE on Wayland). Applies when the
+    session runs on Polo, or when Polo is installed and the user installs from another
+    session. Stores the answer in 'cnfg.polo_window_info_wanted'.
+    """
+    polo_session    = cnfg.WINDOW_MGR == 'polo'
+    polo_installed  = shutil.which('polo') is not None
+    if cnfg.DESKTOP_ENV != 'mate' or (not polo_session and not polo_installed):
+        # Not relevant here: a "yes" pre-answered on the command line must not install anything
+        cnfg.polo_window_info_wanted = None
+        return
+
+    if cnfg.unprivileged_user:
+        print()
+        print("Polo window information support needs an administrator, because it installs")
+        print("root-owned files under '/usr/local'. Skipping it for this unprivileged install.")
+        cnfg.polo_window_info_wanted = False
+        return
+
+    if cnfg.polo_window_info_wanted is not None:
+        answer_str = 'yes' if cnfg.polo_window_info_wanted else 'no'
+        print()
+        print(f"Polo window information helper: pre-answered '{answer_str}' on the command line.")
+        return
+
+    print()
+    print(cnfg.separator)
+    print("Polo (the MATE Wayland compositor) shows the focused window's name and title only")
+    print("to trusted programs. To make app-specific shortcuts work there, the installer can:")
+    print("  - install a small Toshy helper and a copy of two Python libraries (pywayland, cffi)")
+    print("    root-owned under '/usr/local'")
+    print("  - add an autostart entry that lets Polo start the helper at login")
+    print("  - add 'toshy-window-info' to Polo's list of trusted components, which lets that")
+    print("    helper see the focused window's name and title")
+    print("You will need to log out and back in once afterwards.")
+    print()
+    result = input("Install the Polo window information helper? [Y/n]: ")
+    if result.casefold() in ['y', 'yes', '']:
+        cnfg.polo_window_info_wanted = True
+    elif result.casefold() in ['n', 'no']:
+        cnfg.polo_window_info_wanted = False
+        print("Skipping Polo window information support. App-specific shortcuts will be limited.")
+    else:
+        error("Invalid input. Run the installer and try again.")
+        safe_shutdown(1)
 
 
 def ask_admin_capability():
@@ -4763,6 +4818,839 @@ def install_pip_packages():
     show_task_completed_msg()
 
 
+###################################################################################################
+##  POLO WINDOW INFORMATION HELPER - START
+###################################################################################################
+
+# Polo (MATE on Wayland) offers its window information protocol only to a program that Polo
+# starts itself from an autostart entry, that is a root-owned file run directly, that has only
+# root-owned code loaded, and whose program name is on Polo's GSettings list of trusted
+# components. Toshy installs a small root-owned helper for that ('polo-provider/' in the repo),
+# which publishes the focused window in a state file that the rest of Toshy reads.
+
+polo_install_prefix         = '/usr/local'
+polo_trusted_component      = 'toshy-window-info'
+polo_gsettings_schema       = 'org.mate.polo.session'
+polo_gsettings_key          = 'trusted-components'
+polo_autostart_file_name    = 'Toshy_Polo_Window_Info.desktop'
+polo_src_dir_name           = 'polo-provider'
+polo_site_pkg_dir_names     = ['pywayland', 'pywayland.libs', 'cffi', 'pycparser']
+polo_dist_info_rgx          = re.compile(r'^(pywayland|cffi|pycparser)-[^/]+\.dist-info$')
+polo_cffi_backend_rgx       = re.compile(r'^_cffi_backend[^/]*\.so$')
+
+# Asks the venv's own Python where the packages the helper needs really are.
+polo_venv_query_code        = '''
+import json, os, sys
+found = {}
+for name in ("pywayland", "cffi", "_cffi_backend", "pycparser"):
+    try:
+        module = __import__(name)
+    except Exception:
+        continue
+    module_file = getattr(module, "__file__", None)
+    if module_file:
+        found[name] = os.path.realpath(module_file)
+pywayland_module = sys.modules.get("pywayland")
+print(json.dumps({
+    "version": "%d.%d" % sys.version_info[:2],
+    "prefix": os.path.realpath(sys.prefix),
+    "base_executable": getattr(sys, "_base_executable", "") or "",
+    "modules": found,
+    "pywayland_version": getattr(pywayland_module, "__version__", "") or "",
+}))
+'''
+
+# Run with elevated rights as: sh -c <this> sh <staging folder> <prefix>
+# Swaps in the library copy, replaces the helper's other files, then renames the new helper
+# script over the old one, so a running helper keeps its file until it exits.
+polo_install_shell_script   = '''
+set -eu
+umask 022
+stage=$1
+prefix=$2
+libexec_dir="$prefix/libexec/toshy-provider"
+lib_dir="$prefix/lib/toshy-provider"
+mkdir -p "$libexec_dir" "$lib_dir"
+find "$lib_dir" -mindepth 1 -maxdepth 1 ! -name site -exec rm -rf {} +
+cp -R "$stage/lib/toshy-provider/site" "$lib_dir/.site.new"
+if [ -e "$lib_dir/site" ]; then mv "$lib_dir/site" "$lib_dir/.site.old"; fi
+mv "$lib_dir/.site.new" "$lib_dir/site"
+rm -rf "$lib_dir/.site.old"
+find "$libexec_dir" -mindepth 1 -maxdepth 1 ! -name toshy-window-info -exec rm -rf {} +
+for item in "$stage/libexec/toshy-provider"/*; do
+    name=${item##*/}
+    if [ "$name" = toshy-window-info ]; then continue; fi
+    cp -R "$item" "$libexec_dir/$name"
+done
+cp "$stage/libexec/toshy-provider/toshy-window-info" "$libexec_dir/.toshy-window-info.new"
+mv -f "$libexec_dir/.toshy-window-info.new" "$libexec_dir/toshy-window-info"
+find "$libexec_dir" "$lib_dir" -name __pycache__ -prune -exec rm -rf {} +
+chown -R root:root "$libexec_dir" "$lib_dir"
+chmod -R go-w "$libexec_dir" "$lib_dir"
+'''
+
+
+def polo_install_paths(prefix=polo_install_prefix):
+    """Return the folders and the helper path that the Polo helper install owns under 'prefix'."""
+    libexec_dir             = os.path.join(prefix, 'libexec', 'toshy-provider')
+    lib_dir                 = os.path.join(prefix, 'lib', 'toshy-provider')
+    return {
+        'libexec_dir':      libexec_dir,
+        'lib_dir':          lib_dir,
+        'site_dir':         os.path.join(lib_dir, 'site'),
+        'provider_path':    os.path.join(libexec_dir, polo_trusted_component),
+    }
+
+
+def polo_state_file_path():
+    """Path of the state file the helper publishes (see 'polo-provider/')."""
+    runtime_dir = os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}'
+    return os.path.join(runtime_dir, 'toshy-window-info', 'state.json')
+
+
+def polo_sha256_of_bytes(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def polo_file_entry(file_path, split_shebang=False):
+    """Describe one file for the manifest. For the helper script the first line (the shebang)
+    is kept apart from the rest, so a different interpreter shows up as its own difference."""
+    with open(file_path, 'rb') as file:
+        data = file.read()
+    if split_shebang:
+        first_line, _, body = data.partition(b'\n')
+        return ('script', first_line.decode('utf-8', 'replace'), len(body),
+                polo_sha256_of_bytes(body))
+    return ('file', len(data), polo_sha256_of_bytes(data))
+
+
+def polo_tree_manifest(root_dir, rel_prefix, script_rel_path=None):
+    """Map 'rel_prefix/relative path' to a description of each folder, file and symbolic link
+    under 'root_dir'. Returns an empty dict when 'root_dir' does not exist."""
+    manifest = {}
+    if not os.path.lexists(root_dir):
+        return manifest
+    if os.path.islink(root_dir) or not os.path.isdir(root_dir):
+        manifest[rel_prefix] = ('not-a-folder',)
+        return manifest
+    for dir_path, dir_names, file_names in os.walk(root_dir):
+        dir_names.sort()
+        rel_dir = os.path.relpath(dir_path, root_dir)
+        rel_dir = rel_prefix if rel_dir == '.' else os.path.join(rel_prefix, rel_dir)
+        manifest[rel_dir] = ('dir',)
+        # os.walk() lists a symbolic link to a folder among the folders and does not follow it
+        for name in dir_names + sorted(file_names):
+            full_path   = os.path.join(dir_path, name)
+            rel_path    = os.path.join(rel_dir, name)
+            if os.path.islink(full_path):
+                manifest[rel_path] = ('link', os.readlink(full_path))
+            elif name in file_names:
+                manifest[rel_path] = polo_file_entry(full_path,
+                                                        split_shebang=rel_path == script_rel_path)
+    return manifest
+
+
+def polo_build_manifest(prefix):
+    """Manifest of the Polo helper layout under 'prefix' (the real prefix or a staging folder)."""
+    paths           = polo_install_paths(prefix)
+    script_rel_path = os.path.join('libexec', 'toshy-provider', polo_trusted_component)
+    manifest        = {}
+    manifest.update(polo_tree_manifest(paths['libexec_dir'], os.path.join('libexec', 'toshy-provider'),
+                                        script_rel_path=script_rel_path))
+    manifest.update(polo_tree_manifest(paths['lib_dir'], os.path.join('lib', 'toshy-provider')))
+    return manifest
+
+
+def polo_manifest_entries_match(wanted_entry, installed_entry):
+    """True when two manifest entries describe the same thing (for the helper script: the same
+    shebang line and the same content after it)."""
+    return wanted_entry == installed_entry
+
+
+def polo_manifest_differences(wanted, installed):
+    """Return readable differences between the wanted and the installed manifest (empty list
+    when they match)."""
+    differences = []
+    for rel_path in sorted(set(wanted) | set(installed)):
+        wanted_entry    = wanted.get(rel_path)
+        installed_entry = installed.get(rel_path)
+        if wanted_entry is None:
+            differences.append(f"not part of this version: '{rel_path}'")
+        elif installed_entry is None:
+            differences.append(f"not installed yet: '{rel_path}'")
+        elif polo_manifest_entries_match(wanted_entry, installed_entry):
+            continue
+        elif wanted_entry[0] == 'script' and installed_entry[0] == 'script' \
+                and wanted_entry[1] != installed_entry[1]:
+            differences.append(f"interpreter line differs: '{rel_path}' "
+                                f"('{installed_entry[1]}' becomes '{wanted_entry[1]}')")
+        else:
+            differences.append(f"content differs: '{rel_path}'")
+    return differences
+
+
+def polo_tree_ownership_problems(root_dirs):
+    """Walk each folder: every folder and file must be owned by root:root and must not be
+    writable by group or others; no symbolic links and no '__pycache__' folders."""
+    problems = []
+    for root_dir in root_dirs:
+        if os.path.islink(root_dir) or not os.path.isdir(root_dir):
+            problems.append(f"'{root_dir}' is missing or is not a folder")
+            continue
+        for dir_path, dir_names, file_names in os.walk(root_dir):
+            check_paths = [dir_path] + [os.path.join(dir_path, name)
+                                        for name in sorted(dir_names) + sorted(file_names)]
+            for path in check_paths:
+                path_stat = os.lstat(path)
+                if stat.S_ISLNK(path_stat.st_mode):
+                    problems.append(f"'{path}' is a symbolic link")
+                    continue
+                if path_stat.st_uid != 0 or path_stat.st_gid != 0:
+                    problems.append(f"'{path}' is owned by uid {path_stat.st_uid}, "
+                                    f"gid {path_stat.st_gid}, not root:root")
+                if path_stat.st_mode & 0o022:
+                    problems.append(f"'{path}' is writable by group or others "
+                                    f"(mode {oct(stat.S_IMODE(path_stat.st_mode))})")
+            if os.path.basename(dir_path) == '__pycache__':
+                problems.append(f"'{dir_path}' is a cache folder that should not be there")
+    return problems
+
+
+def polo_existing_paths_problem(paths, prefix=polo_install_prefix):
+    """Check that the helper's folders are exactly the expected paths and, where they exist,
+    real folders owned by root (not symbolic links), and that an existing helper is a regular
+    file. Returns a description of the first problem, or None."""
+    expected = polo_install_paths(prefix)
+    for key in ['libexec_dir', 'lib_dir']:
+        path = paths.get(key)
+        if path != expected[key]:
+            return f"'{path}' is not the expected path '{expected[key]}'"
+        if not os.path.lexists(path):
+            continue
+        if os.path.islink(path):
+            return f"'{path}' is a symbolic link"
+        if not os.path.isdir(path):
+            return f"'{path}' is not a folder"
+        if os.lstat(path).st_uid != 0:
+            return f"'{path}' is not owned by root, so this installer did not create it"
+    provider_path = paths.get('provider_path')
+    if provider_path != expected['provider_path']:
+        return f"'{provider_path}' is not the expected path '{expected['provider_path']}'"
+    if os.path.lexists(provider_path):
+        provider_stat = os.lstat(provider_path)
+        if not stat.S_ISREG(provider_stat.st_mode):
+            return f"'{provider_path}' is not a regular file"
+    return None
+
+
+def polo_read_pyvenv_cfg(venv_path):
+    """Return the 'key = value' pairs of the venv's 'pyvenv.cfg' (empty dict if unreadable)."""
+    cfg_values = {}
+    try:
+        with open(os.path.join(venv_path, 'pyvenv.cfg'), 'r', encoding='utf-8') as file:
+            for line in file:
+                key, sep, value = line.partition('=')
+                if sep:
+                    cfg_values[key.strip().casefold()] = value.strip()
+    except OSError:
+        pass
+    return cfg_values
+
+
+def polo_resolve_base_interpreter(venv_path, venv_info):
+    """Return the real path of the system interpreter the venv was created from, or None."""
+    cfg_values      = polo_read_pyvenv_cfg(venv_path)
+    candidates      = []
+    if cfg_values.get('executable'):
+        candidates.append(cfg_values['executable'])
+    if cfg_values.get('home'):
+        candidates.append(os.path.join(cfg_values['home'], f"python{venv_info.get('version')}"))
+        candidates.append(os.path.join(cfg_values['home'], 'python3'))
+    if venv_info.get('base_executable'):
+        candidates.append(venv_info['base_executable'])
+    venv_real_path  = os.path.realpath(venv_path)
+    for candidate in candidates:
+        real_path = os.path.realpath(candidate)
+        if real_path.startswith(venv_real_path + os.sep):
+            continue    # the venv's own copy, not the system interpreter
+        if os.path.isfile(real_path):
+            return real_path
+    return None
+
+
+def polo_interpreter_problem(interp_path, venv_version_str):
+    """Polo trusts the helper only if its interpreter is a root-owned file. Returns a
+    description of why 'interp_path' is unsuitable, or None if it is suitable."""
+    if not interp_path:
+        return "the system Python that the Toshy venv was created from could not be found"
+    if any(char.isspace() for char in interp_path):
+        return f"the interpreter path '{interp_path}' contains white space"
+    try:
+        interp_stat = os.stat(interp_path)
+    except OSError as os_err:
+        return f"the interpreter '{interp_path}' cannot be read ({os_err})"
+    if not stat.S_ISREG(interp_stat.st_mode):
+        return f"the interpreter '{interp_path}' is not a regular file"
+    if interp_stat.st_uid != 0:
+        return f"the interpreter '{interp_path}' is not owned by root"
+    if interp_stat.st_mode & 0o022:
+        return f"the interpreter '{interp_path}' is writable by group or others"
+    cmd_lst = [interp_path, '-I', '-c', 'import sys; print("%d.%d" % sys.version_info[:2])']
+    try:
+        result = subprocess.run(cmd_lst, stdout=PIPE, stderr=PIPE, universal_newlines=True,
+                                timeout=30)
+    except (OSError, subprocess.SubprocessError) as run_err:
+        return f"the interpreter '{interp_path}' could not be run ({run_err})"
+    if result.returncode != 0 or result.stdout.strip() != venv_version_str:
+        return (f"the interpreter '{interp_path}' reports version '{result.stdout.strip()}', "
+                f"but the Toshy venv uses Python '{venv_version_str}'")
+    return None
+
+
+def polo_query_venv(venv_python_path):
+    """Ask the venv's own Python where pywayland and cffi are. Returns a dict, or None."""
+    cmd_lst = [venv_python_path, '-I', '-c', polo_venv_query_code]
+    try:
+        result = subprocess.run(cmd_lst, stdout=PIPE, stderr=PIPE, universal_newlines=True,
+                                timeout=60)
+        if result.returncode != 0:
+            error(f"Asking the venv Python '{venv_python_path}' about its packages failed:"
+                    f"\n\t{result.stderr.strip()}")
+            return None
+        return json.loads(result.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError) as query_err:
+        error(f"Asking the venv Python '{venv_python_path}' about its packages failed:"
+                f"\n\t{query_err}")
+        return None
+
+
+def polo_collect_site_items(venv_info, venv_path):
+    """Return (list of paths to copy from the venv's site folders, problem or None)."""
+    modules         = venv_info.get('modules') or {}
+    for required_name in ['pywayland', 'cffi', '_cffi_backend']:
+        if required_name not in modules:
+            return [], f"the Toshy venv has no usable '{required_name}' module"
+    site_dirs       = []
+    for name, module_file in sorted(modules.items()):
+        if name == '_cffi_backend':
+            site_dir = os.path.dirname(module_file)
+        else:
+            site_dir = os.path.dirname(os.path.dirname(module_file))   # <site>/<pkg>/__init__.py
+        if site_dir not in site_dirs:
+            site_dirs.append(site_dir)
+    venv_real_path  = os.path.realpath(venv_path)
+    items_by_name   = {}
+    for site_dir in site_dirs:
+        if not site_dir.startswith(venv_real_path + os.sep):
+            return [], f"the folder '{site_dir}' is outside the Toshy venv '{venv_real_path}'"
+        for name in sorted(os.listdir(site_dir)):
+            full_path = os.path.join(site_dir, name)
+            wanted = (
+                (name in polo_site_pkg_dir_names and os.path.isdir(full_path)) or
+                (polo_dist_info_rgx.match(name) and os.path.isdir(full_path)) or
+                (polo_cffi_backend_rgx.match(name) and os.path.isfile(full_path))
+            )
+            if not wanted:
+                continue
+            if name in items_by_name and items_by_name[name] != full_path:
+                return [], f"'{name}' is present in two site folders of the venv"
+            items_by_name[name] = full_path
+    return [items_by_name[name] for name in sorted(items_by_name)], None
+
+
+def polo_stage_files(stage_prefix, src_dir, site_item_paths, interp_path):
+    """Lay out the helper under 'stage_prefix' exactly as it will be installed under the real
+    prefix, with the helper's first line pointing at 'interp_path'."""
+    paths           = polo_install_paths(stage_prefix)
+    ignore_fn       = shutil.ignore_patterns('__pycache__', '*.pyc')
+    os.makedirs(paths['libexec_dir'])
+    os.makedirs(paths['site_dir'])
+
+    with open(os.path.join(src_dir, polo_trusted_component), 'rb') as file:
+        script_data = file.read()
+    if not script_data.startswith(b'#!'):
+        raise ValueError(f"'{os.path.join(src_dir, polo_trusted_component)}' has no '#!' line")
+    _, _, script_body = script_data.partition(b'\n')
+    with open(paths['provider_path'], 'wb') as file:
+        file.write(f'#!{interp_path} -I\n'.encode() + script_body)
+
+    for name in sorted(os.listdir(src_dir)):
+        full_path = os.path.join(src_dir, name)
+        if name.startswith('protocols_scanner_') and os.path.isdir(full_path) \
+                and not os.path.islink(full_path):
+            shutil.copytree(full_path, os.path.join(paths['libexec_dir'], name), ignore=ignore_fn)
+
+    for item_path in site_item_paths:
+        dest_path = os.path.join(paths['site_dir'], os.path.basename(item_path))
+        if os.path.isdir(item_path):
+            shutil.copytree(item_path, dest_path, ignore=ignore_fn)
+        else:
+            shutil.copy2(item_path, dest_path)
+
+    for root_dir in [paths['libexec_dir'], paths['lib_dir']]:
+        for dir_path, dir_names, file_names in os.walk(root_dir):
+            os.chmod(dir_path, 0o755)
+            for name in file_names:
+                file_path = os.path.join(dir_path, name)
+                is_exec = os.stat(file_path).st_mode & 0o111
+                os.chmod(file_path, 0o755 if is_exec else 0o644)
+    os.chmod(paths['provider_path'], 0o755)
+
+
+def polo_signal_running_provider(provider_path, after_msg):
+    """Ask a running helper to exit (after an update, so that Polo starts the newly installed
+    file in its place; or at uninstall). Signals only the pid from the helper's state file, only
+    if that process belongs to this user and runs 'provider_path', and only once (repeated
+    exits stop Polo's restarts). 'after_msg' is printed after the signal was sent."""
+    state_path = polo_state_file_path()
+    try:
+        with open(state_path, 'r', encoding='utf-8') as file:
+            state_data = json.load(file)
+    except FileNotFoundError:
+        print(f"No helper state file '{state_path}'. No running helper to restart.")
+        return
+    except (OSError, ValueError) as read_err:
+        print(f"Could not read the helper state file '{state_path}' ({read_err}). "
+                "Not signalling anything.")
+        return
+
+    provider_pid = state_data.get('provider_pid') if isinstance(state_data, dict) else None
+    if not isinstance(provider_pid, int) or isinstance(provider_pid, bool) or provider_pid <= 1:
+        print(f"The helper state file '{state_path}' names no valid pid. Not signalling anything.")
+        return
+
+    try:
+        with open(f'/proc/{provider_pid}/cmdline', 'rb') as file:
+            cmdline_args = [arg.decode('utf-8', 'replace') for arg in file.read().split(b'\0')]
+        proc_owner_uid = os.stat(f'/proc/{provider_pid}').st_uid
+    except OSError:
+        print(f"The helper (pid {provider_pid}) is not running. Nothing to restart.")
+        return
+
+    if provider_path not in cmdline_args or proc_owner_uid != os.getuid():
+        print(f"Process {provider_pid} is not this user's '{provider_path}'. Not signalling it.")
+        return
+
+    try:
+        os.kill(provider_pid, signal.SIGTERM)
+        print(f"Asked the running helper (pid {provider_pid}) to exit. {after_msg}")
+    except OSError as kill_err:
+        print(f"Could not signal the helper (pid {provider_pid}): {kill_err}")
+
+
+def polo_verify_installed(paths):
+    """Check the installed helper as the user. Returns True when everything is in order."""
+    print("Checking owner and permissions of every installed file and folder...")
+    problems = polo_tree_ownership_problems([paths['libexec_dir'], paths['lib_dir']])
+    for problem in problems[:20]:
+        error(f"  {problem}")
+    if len(problems) > 20:
+        error(f"  ... and {len(problems) - 20} more problems")
+
+    check_timeout = 30
+    print(f"Running the installed helper's self-check '{paths['provider_path']} --check' "
+            f"(waits for it to finish, at most {check_timeout} seconds)...")
+    check_env = {key: value for key, value in os.environ.items() if key != 'PYTHONPATH'}
+    check_ok = False
+    try:
+        result = subprocess.run([paths['provider_path'], '--check'], stdout=PIPE,
+                                stderr=subprocess.STDOUT, universal_newlines=True,
+                                timeout=check_timeout, env=check_env)
+        for line in result.stdout.strip().splitlines():
+            print(f"    {line}")
+        check_ok = result.returncode == 0
+        if not check_ok:
+            error(f"The helper's self-check failed (exit status {result.returncode}).")
+    except (OSError, subprocess.SubprocessError) as run_err:
+        error(f"The helper's self-check could not be run: {run_err}")
+
+    return check_ok and not problems
+
+
+def polo_install_autostart_entry():
+    """Copy the helper's autostart entry into the autostart folder as a real file. Polo judges a
+    user's entry by the program on its 'Exec=' line, so the file is copied, not linked."""
+    src_path    = os.path.join(cnfg.toshy_dir_path, 'desktop', polo_autostart_file_name)
+    dest_path   = os.path.join(autostart_dir_path, polo_autostart_file_name)
+    try:
+        with open(src_path, 'rb') as file:
+            entry_data = file.read()
+        if os.path.isfile(dest_path) and not os.path.islink(dest_path):
+            with open(dest_path, 'rb') as file:
+                if file.read() == entry_data:
+                    print(f"Autostart entry '{dest_path}' is already in place.")
+                    return True
+        ensure_XDG_autostart_dir_exists()
+        if os.path.islink(dest_path):
+            os.remove(dest_path)
+        tmp_path = dest_path + '.tmp'
+        with open(tmp_path, 'wb') as file:
+            file.write(entry_data)
+        os.replace(tmp_path, dest_path)
+        print(f"Installed autostart entry '{dest_path}'.")
+        return True
+    except OSError as file_err:
+        error(f"Problem installing the autostart entry '{dest_path}':\n\t{file_err}")
+        return False
+
+
+def install_polo_window_info():
+    """Install the root-owned Polo window information helper, its root-owned copy of pywayland
+    and cffi from the Toshy venv, and its autostart entry. Skips (with a message) instead of
+    installing anything Polo would refuse to trust."""
+    print(f'\n\n§  Installing the Polo window information helper...\n{cnfg.separator}')
+
+    paths           = polo_install_paths()
+    src_dir         = os.path.join(cnfg.toshy_dir_path, polo_src_dir_name)
+    skip_msg        = "Skipping Polo window information support. The rest of Toshy is not affected."
+
+    if not os.path.isfile(os.path.join(src_dir, polo_trusted_component)):
+        error(f"The helper source folder '{src_dir}' is missing or incomplete.")
+        print(skip_msg)
+        return
+
+    venv_python     = os.path.join(cnfg.venv_path, 'bin', 'python')
+    venv_info       = polo_query_venv(venv_python)
+    if venv_info is None:
+        print(skip_msg)
+        return
+
+    interp_path     = polo_resolve_base_interpreter(cnfg.venv_path, venv_info)
+    interp_problem  = polo_interpreter_problem(interp_path, venv_info.get('version'))
+    if interp_problem:
+        error(f"Polo would not trust the helper: {interp_problem}.")
+        print("The helper must run on a root-owned system Python of the same version as the")
+        print("Toshy venv. Create the venv with the distro's Python to get Polo support.")
+        print(skip_msg)
+        return
+    print(f"Helper interpreter: '{interp_path}' (pywayland '{venv_info.get('pywayland_version')}')")
+
+    site_items, site_problem = polo_collect_site_items(venv_info, cnfg.venv_path)
+    if site_problem:
+        error(f"Cannot copy the libraries the helper needs: {site_problem}.")
+        print(skip_msg)
+        return
+
+    paths_problem   = polo_existing_paths_problem(paths)
+    if paths_problem:
+        error(f"Unexpected file layout under '{polo_install_prefix}': {paths_problem}.")
+        print(skip_msg)
+        return
+
+    installed_manifest  = polo_build_manifest(polo_install_prefix)
+    was_installed       = bool(installed_manifest)
+    stage_dir           = tempfile.mkdtemp(prefix='toshy-polo-stage-')
+    try:
+        try:
+            polo_stage_files(stage_dir, src_dir, site_items, interp_path)
+        except (OSError, ValueError, shutil.Error) as stage_err:
+            error(f"Problem preparing the helper files in '{stage_dir}':\n\t{stage_err}")
+            print(skip_msg)
+            return
+        wanted_manifest = polo_build_manifest(stage_dir)
+        differences     = polo_manifest_differences(wanted_manifest, installed_manifest)
+        owner_problems  = []
+        if was_installed:
+            owner_problems = polo_tree_ownership_problems([paths['libexec_dir'], paths['lib_dir']])
+
+        if not differences and not owner_problems:
+            print(f"The installed helper in '{paths['libexec_dir']}' is up to date. Nothing to do.")
+            return_early = True
+        else:
+            return_early = False
+            if was_installed:
+                print("The installed helper differs from this version:")
+                for difference in (differences + owner_problems)[:10]:
+                    print(f"    {difference}")
+                if len(differences + owner_problems) > 10:
+                    print(f"    ... and {len(differences + owner_problems) - 10} more")
+            print(f"Installing the helper into '{paths['libexec_dir']}' and "
+                    f"'{paths['lib_dir']}' (needs elevated privileges)...")
+            cmd_lst = [cnfg.priv_elev_cmd, 'sh', '-c', polo_install_shell_script, 'sh',
+                        stage_dir, polo_install_prefix]
+            try:
+                call_attn_to_pwd_prompt_if_needed()
+                subprocess.run(cmd_lst, check=True)
+            except (OSError, subprocess.CalledProcessError) as proc_err:
+                error(f"Problem installing the Polo helper files:\n\t{proc_err}")
+                print("Run the installer again. If this repeats, report it on the GitHub repo.")
+                print(skip_msg)
+                return
+    finally:
+        shutil.rmtree(stage_dir, ignore_errors=True)
+
+    if not return_early:
+        if not polo_verify_installed(paths):
+            error("The installed Polo helper did not pass verification (see above).")
+            print("Polo will not trust it in this state. Run the installer again; if this")
+            print("repeats, report it on the GitHub repo with the messages above.")
+            return
+        print("The installed helper passed verification.")
+        if was_installed:
+            polo_signal_running_provider(paths['provider_path'],
+                                            "Polo starts the new version in its place.")
+
+    if polo_install_autostart_entry():
+        show_task_completed_msg()
+
+
+def polo_trusted_entry_wanted():
+    """True when the desktop tweaks step should add the helper to Polo's trusted list: the user
+    did not decline it in this run, and the helper is installed."""
+    provider_path = polo_install_paths()['provider_path']
+    return cnfg.polo_window_info_wanted is not False and os.path.isfile(provider_path)
+
+
+def polo_parse_gvariant_str_array(text):
+    """Parse the GVariant text of a string array as 'gsettings get' prints it, for example
+    "@as []", "[]" or "['one', \"it's\"]". Returns a list of strings; raises ValueError."""
+    src         = text.strip()
+    if src.startswith('@as'):
+        src = src[3:].lstrip()
+    length      = len(src)
+    simple_escapes = {'\\': '\\', "'": "'", '"': '"', 'n': '\n', 't': '\t', 'r': '\r',
+                        'a': '\a', 'b': '\b', 'f': '\f', 'v': '\v'}
+
+    def skip_space(idx):
+        while idx < length and src[idx].isspace():
+            idx += 1
+        return idx
+
+    if not src.startswith('['):
+        raise ValueError(f"not a string array: '{text.strip()}'")
+    items       = []
+    idx         = skip_space(1)
+    if idx < length and src[idx] == ']':
+        idx += 1
+    else:
+        while True:
+            idx = skip_space(idx)
+            if idx >= length or src[idx] not in ('"', "'"):
+                raise ValueError(f"expected a quoted string at position {idx}: '{text.strip()}'")
+            quote_char = src[idx]
+            idx += 1
+            chars = []
+            while True:
+                if idx >= length:
+                    raise ValueError(f"unterminated string: '{text.strip()}'")
+                char = src[idx]
+                if char == '\\':
+                    idx += 1
+                    if idx >= length:
+                        raise ValueError(f"unterminated escape: '{text.strip()}'")
+                    esc_char = src[idx]
+                    if esc_char in simple_escapes:
+                        chars.append(simple_escapes[esc_char])
+                        idx += 1
+                    elif esc_char in ('u', 'U'):
+                        hex_len = 4 if esc_char == 'u' else 8
+                        hex_str = src[idx + 1:idx + 1 + hex_len]
+                        if len(hex_str) != hex_len or \
+                                any(c not in string.hexdigits for c in hex_str):
+                            raise ValueError(f"bad unicode escape: '{text.strip()}'")
+                        chars.append(chr(int(hex_str, 16)))
+                        idx += 1 + hex_len
+                    else:
+                        chars.append(esc_char)
+                        idx += 1
+                elif char == quote_char:
+                    idx += 1
+                    break
+                else:
+                    chars.append(char)
+                    idx += 1
+            items.append(''.join(chars))
+            idx = skip_space(idx)
+            if idx < length and src[idx] == ',':
+                idx += 1
+                continue
+            if idx < length and src[idx] == ']':
+                idx += 1
+                break
+            raise ValueError(f"expected ',' or ']' at position {idx}: '{text.strip()}'")
+    if src[idx:].strip():
+        raise ValueError(f"unexpected text after the array: '{text.strip()}'")
+    return items
+
+
+def polo_quote_gvariant_str(value):
+    """Quote one string as GVariant text (single quotes, backslash escapes)."""
+    out_chars = []
+    for char in value:
+        if char == '\\':
+            out_chars.append('\\\\')
+        elif char == "'":
+            out_chars.append("\\'")
+        elif char == '\n':
+            out_chars.append('\\n')
+        elif char == '\t':
+            out_chars.append('\\t')
+        elif ord(char) < 0x20 or ord(char) == 0x7f:
+            out_chars.append('\\u%04x' % ord(char))
+        else:
+            out_chars.append(char)
+    return "'" + ''.join(out_chars) + "'"
+
+
+def polo_format_gvariant_str_array(items):
+    """GVariant text for a string array, '@as []' when empty."""
+    if not items:
+        return '@as []'
+    return '[' + ', '.join(polo_quote_gvariant_str(item) for item in items) + ']'
+
+
+def polo_edit_trusted_list_text(current_text, add, entry=polo_trusted_component):
+    """Add 'entry' to (add=True) or remove every copy of it from (add=False) the string array in
+    'current_text', keeping all other entries and their order. Returns (new text, changed).
+    Raises ValueError when 'current_text' cannot be parsed."""
+    items = polo_parse_gvariant_str_array(current_text)
+    if add:
+        if entry in items:
+            return current_text, False
+        new_items = items + [entry]
+    else:
+        if entry not in items:
+            return current_text, False
+        new_items = [item for item in items if item != entry]
+    return polo_format_gvariant_str_array(new_items), True
+
+
+def polo_gsettings_schema_installed():
+    """True if 'gsettings' exists and lists Polo's session settings schema."""
+    if shutil.which('gsettings') is None:
+        return False
+    try:
+        result = subprocess.run(['gsettings', 'list-schemas'], stdout=PIPE, stderr=DEVNULL,
+                                universal_newlines=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return polo_gsettings_schema in result.stdout.split()
+
+
+def polo_gsettings_get_trusted():
+    """Return the current GVariant text of Polo's trusted components list."""
+    result = subprocess.run(['gsettings', 'get', polo_gsettings_schema, polo_gsettings_key],
+                            stdout=PIPE, stderr=PIPE, universal_newlines=True, timeout=30)
+    if result.returncode != 0:
+        raise OSError(result.stderr.strip() or f'exit status {result.returncode}')
+    return result.stdout.strip()
+
+
+def polo_update_trusted_components(add):
+    """Add the helper to (add=True) or remove it from (add=False) Polo's trusted components,
+    keeping every other entry. Writes only when the list changes, then reads it back."""
+    entry_desc = f"'{polo_trusted_component}'"
+    list_desc  = f"Polo's trusted components ('{polo_gsettings_schema}' '{polo_gsettings_key}')"
+    if not polo_gsettings_schema_installed():
+        if add:
+            print(f"Polo's settings schema '{polo_gsettings_schema}' was not found, so "
+                    f"{entry_desc} could not be added to its trusted components.")
+            print("Once Polo is installed, add it by running this from the Toshy download folder:")
+            print(f"    ./{this_file_name} apply-tweaks")
+        else:
+            print(f"Polo's settings schema '{polo_gsettings_schema}' was not found. "
+                    "No trusted components entry to remove.")
+        return
+
+    try:
+        current_text = polo_gsettings_get_trusted()
+        new_text, changed = polo_edit_trusted_list_text(current_text, add)
+    except (OSError, ValueError, subprocess.SubprocessError) as read_err:
+        error(f"Could not read {list_desc}: {read_err}")
+        print("Change it with 'dconf-editor' or 'gsettings' instead, keeping the other entries.")
+        return
+
+    if not changed:
+        if add:
+            print(f"{entry_desc} is already in {list_desc}.")
+        else:
+            print(f"{entry_desc} is not in {list_desc}. Nothing to remove.")
+        return
+
+    try:
+        subprocess.run(['gsettings', 'set', polo_gsettings_schema, polo_gsettings_key, new_text],
+                        check=True, timeout=30)
+        reread_text = polo_gsettings_get_trusted()
+        reread_items = polo_parse_gvariant_str_array(reread_text)
+    except (OSError, ValueError, subprocess.SubprocessError) as write_err:
+        error(f"Problem changing {list_desc}: {write_err}")
+        return
+
+    if reread_items != polo_parse_gvariant_str_array(new_text):
+        error(f"{list_desc} did not keep the change. It reads: {reread_text}")
+        print("Is a D-Bus session running? Without one, 'gsettings' cannot store settings.")
+        return
+
+    if add:
+        print(f"Added {entry_desc} to {list_desc}.")
+        print("Polo reads this list when a session starts: log out and back in once.")
+    else:
+        print(f"Removed {entry_desc} from {list_desc}.")
+
+
+def uninstall_polo_window_info():
+    """Remove the Polo helper: autostart entry and (after asking) the running helper and the two
+    root-owned folders. The trusted components entry is removed by remove_desktop_tweaks()."""
+    paths           = polo_install_paths()
+    dest_path       = os.path.join(autostart_dir_path, polo_autostart_file_name)
+    folders_present = [path for path in [paths['libexec_dir'], paths['lib_dir']]
+                        if os.path.lexists(path)]
+    if not folders_present and not os.path.lexists(dest_path):
+        return
+
+    print(f'\n\n§  Removing the Polo window information helper...\n{cnfg.separator}')
+
+    if os.path.lexists(dest_path):
+        try:
+            os.remove(dest_path)
+            print(f"Removed autostart entry '{dest_path}'.")
+        except OSError as file_err:
+            error(f"Problem removing autostart entry '{dest_path}':\n\t{file_err}")
+
+    # The helper is signalled only when its folders are about to be removed: while its files are
+    # in place, Polo would just start it again for the rest of the session.
+    keeps_running_msg = ("A running helper keeps running until the next logout. It will not be "
+                            "started after that, because its autostart entry is gone.")
+
+    if not folders_present:
+        return
+
+    paths_problem = polo_existing_paths_problem(paths)
+    if paths_problem:
+        error(f"Not removing anything under '{polo_install_prefix}': {paths_problem}.")
+        print(keeps_running_msg)
+        return
+
+    response = input(f"Remove the root-owned Polo helper folders '{paths['libexec_dir']}' "
+                        f"and '{paths['lib_dir']}'? [y/N]: ")
+    if response.lower() != 'y':
+        print("Leaving the Polo helper folders in place.")
+        print(keeps_running_msg)
+        return
+
+    if cnfg.priv_elev_cmd is None:
+        elevate_privileges()
+    polo_signal_running_provider(paths['provider_path'],
+                                    "It will not be started again.")
+    cmd_lst = [cnfg.priv_elev_cmd, 'rm', '-rf', '--'] + folders_present
+    try:
+        call_attn_to_pwd_prompt_if_needed()
+        subprocess.run(cmd_lst, check=True)
+    except (OSError, subprocess.CalledProcessError) as proc_err:
+        error(f"Problem removing the Polo helper folders:\n\t{proc_err}")
+        return
+    still_present = [path for path in folders_present if os.path.lexists(path)]
+    if still_present:
+        error(f"These folders are still present: {still_present}")
+    else:
+        print("Removed the Polo helper folders.")
+
+
+###################################################################################################
+##  POLO WINDOW INFORMATION HELPER - END
+###################################################################################################
+
+
 def install_bin_commands():
     """Install the convenient terminal commands (symlinks to scripts) to manage Toshy"""
     print(f'\n\n§  Installing Toshy terminal commands...\n{cnfg.separator}')
@@ -5959,6 +6847,11 @@ def apply_desktop_tweaks():
 
     print(f'\n\n§  Applying any known desktop environment tweaks...\n{cnfg.separator}')
 
+    # Window information is needed with a barebones config too, so this comes before the
+    # barebones early return below.
+    if polo_trusted_entry_wanted():
+        polo_update_trusted_components(add=True)
+
     if cnfg.barebones_config or is_barebones_config_file():
         print('Not applying tweaks due to barebones config flag or file.')
         show_task_completed_msg()
@@ -6003,6 +6896,11 @@ def remove_desktop_tweaks():
 
     print(f'\n\n§  Removing any applied desktop environment tweaks...\n{cnfg.separator}')
 
+    # Polo's trusted list entry is not a keymapper tweak, so it is removed even when the
+    # barebones early return below applies. Never 'gsettings reset': that drops other entries.
+    if polo_gsettings_schema_installed():
+        polo_update_trusted_components(add=False)
+
     if cnfg.barebones_config or is_barebones_config_file():
         print('Not removing tweaks due to barebones config flag or file.')
         show_task_completed_msg()
@@ -6039,7 +6937,9 @@ def uninstall_toshy():
 
     get_environment_info()
 
-    remove_desktop_tweaks()
+    remove_desktop_tweaks()     # also removes the Polo helper from Polo's trusted components
+
+    uninstall_polo_window_info()
 
     # stop Toshy manual script if it is running
     toshy_cfg_stop_cmd = os.path.join(home_local_bin, 'toshy-config-stop')
@@ -6199,6 +7099,8 @@ def run_install_sequence(cnfg: InstallerSettings):
             # that are actually compatible with the KWin script (5/6).
             check_kde_app_switcher()
 
+        check_polo_window_info()
+
     if not cnfg.unprivileged_user:
         elevate_privileges()
 
@@ -6236,6 +7138,10 @@ def run_install_sequence(cnfg: InstallerSettings):
         prep_keymapper_files()
         setup_python_vir_env()
         install_pip_packages()
+
+        if cnfg.polo_window_info_wanted and not cnfg.unprivileged_user:
+            # Needs the venv's pywayland and cffi; its trusted-list entry is added with the tweaks
+            install_polo_window_info()
 
         install_bin_commands()
         install_desktop_apps()
@@ -6443,6 +7349,9 @@ def run_user_files_sequence(cnfg: InstallerSettings):
 
     autostart_config_nonsystemd()
 
+    # The Polo window information helper (install_polo_window_info) is not set up here: it needs
+    # root-owned files under '/usr/local', which an external (Nix) setup would have to provide.
+
     autostart_tray_icon()
     apply_desktop_tweaks()
 
@@ -6555,6 +7464,12 @@ def main():
         help=argparse.SUPPRESS      # internal latch, passed by bootstrap.sh
     )
 
+    subparser_install.add_argument(
+        '--polo-window-info',
+        choices=['yes', 'no'],
+        help=argparse.SUPPRESS      # pre-answers the Polo helper question (unattended installs)
+    )
+
     subparser_user_files        = subparsers.add_parser(
         'install-user-files',
         help='Install only user-level files/services (runtime/system managed externally)'
@@ -6647,6 +7562,9 @@ def main():
 
         if args.admin_capable:
             cnfg.admin_capable_answer = 'y' if args.admin_capable == 'yes' else 'n'
+
+        if args.polo_window_info:
+            cnfg.polo_window_info_wanted = args.polo_window_info == 'yes'
 
         if args.skip_update_check:
             cnfg.skip_update_check = True
