@@ -1842,7 +1842,11 @@ pip_pkgs   = [
     # But it does not appear that the bug is ever likely to be fixed.
     "python-xlib==0.31",        # Python interface to X11 library for X11 session support
 
-    "pywayland",                # Python bindings for Wayland display protocol
+    # NOTE: Capped at the newest tested release. The 0.4.19 scanner changed its output format, and
+    # the generated protocol modules shipped in 'polo-provider/' are tied to the library version.
+    # Raise the cap only after testing a new release with the shipped modules. No lower bound on
+    # purpose: old interpreters must still be able to install whatever release they can get.
+    "pywayland<=0.4.19",        # Python bindings for Wayland display protocol
     "six"                       # Python 2/3 compatibility library (dependency for other packages)
 
 ]
