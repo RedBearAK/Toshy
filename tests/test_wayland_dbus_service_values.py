@@ -1,0 +1,303 @@
+#!/usr/bin/env python3
+"""
+tests/test_wayland_dbus_service_values.py
+
+Checks that the COSMIC and wlroots D-Bus services only ever answer GetActiveWindow with strings,
+and do not keep a closed or unknown window as the answer. Each service script is loaded with stub
+modules in place of dbus, GLib, pywayland, the xwaykeyz logger, the generated protocol modules and
+the environment check, so no compositor, bus or pywayland is needed; the Wayland event handlers are
+then called directly with the values a compositor (or a pywayland decoder) might hand them: str,
+None, bytes with invalid UTF-8, a number. The write of the process name to '/proc/self/comm' and the
+signal handlers are suppressed while a service loads.
+
+Runnable standalone (accumulates a score in main) and collectable by pytest (each test asserts and
+returns a bool).
+"""
+__version__ = '20261129'
+
+import os
+import sys
+import types
+import struct
+import signal
+import builtins
+import importlib.util
+import importlib.machinery
+
+sys.dont_write_bytecode = True
+
+REPO_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+sys.path.insert(0, REPO_DIR)
+
+WLROOTS_PATH = os.path.join(REPO_DIR, 'wlroots-dbus-service', 'toshy_wlroots_dbus_service.py')
+COSMIC_PATH = os.path.join(REPO_DIR, 'cosmic-dbus-service', 'toshy_cosmic_dbus_service.py')
+
+ACTIVATED_STATE = struct.pack('I', 2)       # 'activated' is 2 in both protocols
+MAXIMIZED_STATE = struct.pack('I', 0)
+
+
+def _report(label_str: str, ok: bool) -> bool:
+    print(f"  [{'ok  ' if ok else 'FAIL'}] {label_str}")
+    return ok
+
+
+def _finish(name_str: str, results_lst: 'list[bool]') -> bool:
+    all_ok = all(results_lst)
+    assert all_ok, f'{name_str}: {results_lst.count(False)} check(s) failed'
+    return all_ok
+
+
+def _module(name, **attributes):
+    module = types.ModuleType(name)
+    module.__dict__.update(attributes)
+    return module
+
+
+class _StubDBusObject:
+    def __init__(self, *args, **kwargs):
+        pass
+
+
+class _StubEnvironmentInfo:
+    def get_env_info(self):
+        return {'SESSION_TYPE': 'wayland', 'DESKTOP_ENV': 'cosmic'}
+
+
+class _StubHandle:
+    """A Wayland proxy as the services use it: hashable, with a dispatcher table."""
+
+    def __init__(self, label):
+        self.label = label
+        self.dispatcher = {}
+
+    def __repr__(self):
+        return f'<handle {self.label}>'
+
+
+def _state_enum():
+    activated = types.SimpleNamespace(value=2)
+    return types.SimpleNamespace(state=types.SimpleNamespace(activated=activated))
+
+
+def _stub_modules():
+    handle_class = _state_enum()
+    protocol_names = {
+        'protocols.wlr_foreign_toplevel_management_unstable_v1.zwlr_foreign_toplevel_manager_v1': dict(
+            ZwlrForeignToplevelManagerV1=object, ZwlrForeignToplevelManagerV1Proxy=object,
+            ZwlrForeignToplevelHandleV1=handle_class),
+        'protocols.cosmic_toplevel_info_unstable_v1.zcosmic_toplevel_info_v1': dict(
+            ZcosmicToplevelInfoV1=object, ZcosmicToplevelInfoV1Proxy=object, ZcosmicToplevelHandleV1=handle_class),
+        'protocols.ext_foreign_toplevel_list_v1.ext_foreign_toplevel_list_v1': dict(
+            ExtForeignToplevelListV1=object, ExtForeignToplevelListV1Proxy=object, ExtForeignToplevelHandleV1=object),
+    }
+    modules = {
+        'dbus': _module('dbus', SessionBus=lambda: None),
+        'dbus.service': _module('dbus.service', Object=_StubDBusObject, BusName=lambda *a, **k: None,
+                                method=lambda *a, **k: (lambda func: func)),
+        'dbus.mainloop': _module('dbus.mainloop'),
+        'dbus.mainloop.glib': _module('dbus.mainloop.glib', DBusGMainLoop=lambda **k: None),
+        'dbus.exceptions': _module('dbus.exceptions', DBusException=Exception),
+        'gi': _module('gi'),
+        'gi.repository': _module('gi.repository', GLib=types.SimpleNamespace()),
+        'pywayland': _module('pywayland'),
+        'pywayland.client': _module('pywayland.client', Display=object),
+        'xwaykeyz': _module('xwaykeyz'),
+        'xwaykeyz.lib': _module('xwaykeyz.lib'),
+        'xwaykeyz.lib.logger': _module('xwaykeyz.lib.logger', VERBOSE=False,
+                                       debug=lambda *a, **k: None, error=lambda *a, **k: None),
+        'toshy_common.env_context': _module('toshy_common.env_context', EnvironmentInfo=_StubEnvironmentInfo),
+    }
+    for full_name, attributes in protocol_names.items():
+        parts = full_name.split('.')
+        for depth in range(1, len(parts)):
+            modules.setdefault('.'.join(parts[:depth]), _module('.'.join(parts[:depth])))
+        modules[full_name] = _module(full_name, **attributes)
+    for name, module in modules.items():     # 'import dbus.service' then 'dbus.service.Object' needs the link
+        parent, _, child = name.rpartition('.')
+        if parent in modules:
+            setattr(modules[parent], child, module)
+    return modules
+
+
+def _load_service(path, module_name):
+    stubs = _stub_modules()
+    saved_modules = {name: sys.modules.get(name) for name in stubs}
+    saved_open, saved_signal, saved_path = builtins.open, signal.signal, list(sys.path)
+
+    def open_without_comm(file, *args, **kwargs):
+        if file == '/proc/self/comm':
+            return saved_open(os.devnull, *args, **kwargs)
+        return saved_open(file, *args, **kwargs)
+
+    sys.modules.update(stubs)
+    builtins.open = open_without_comm
+    signal.signal = lambda *args: None
+    try:
+        loader = importlib.machinery.SourceFileLoader(module_name, path)
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        return module
+    finally:
+        builtins.open, signal.signal = saved_open, saved_signal
+        sys.path[:] = saved_path
+        for name, previous in saved_modules.items():
+            if previous is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = previous
+
+
+wlroots = _load_service(WLROOTS_PATH, 'toshy_wlroots_dbus_service_under_test')
+cosmic = _load_service(COSMIC_PATH, 'toshy_cosmic_dbus_service_under_test')
+
+
+def _answer(service, client):
+    service.wl_client = client
+    return service.DBUS_Object(None, None, None).GetActiveWindow()
+
+
+def _all_text(answer):
+    return all(type(value) is str for value in answer.values())
+
+
+def test_wlroots_values() -> bool:
+    service = wlroots
+    no_class, no_title = service.ERR_NO_WLR_APP_CLASS, service.ERR_NO_WLR_WDW_TITLE
+    client = service.WaylandClient()
+    alpha, bravo = _StubHandle('alpha'), _StubHandle('bravo')
+    client.handle_toplevel_event(None, alpha)
+    client.handle_app_id_change(alpha, 'alphaterm')
+    client.handle_title_change(alpha, 'Alpha window')
+    client.handle_state_change(alpha, ACTIVATED_STATE)
+    first = _answer(service, client)
+    client.handle_toplevel_event(None, bravo)
+    client.handle_app_id_change(bravo, b'bad\xffclass')
+    client.handle_title_change(bravo, None)
+    client.handle_state_change(bravo, ACTIVATED_STATE)
+    odd = _answer(service, client)
+    client.handle_title_change(bravo, 7)
+    number = _answer(service, client)
+    stored_text = all(type(value) is str for info in client.wdw_handles_dct.values() for value in info.values())
+    client.handle_window_closed(alpha)
+    after_other_closed = _answer(service, client)
+    client.handle_window_closed(bravo)
+    after_active_closed = _answer(service, client)
+    late_title_for_closed = client.handle_title_change(bravo, 'Late title') or _answer(service, client)
+    client.active_app_class, client.active_wdw_title = None, b'raw\xfe'
+    raw_state = _answer(service, client)
+    results_lst = [
+        _report('a good window is reported', first == {'app_id': 'alphaterm', 'title': 'Alpha window'}),
+        _report('bytes with invalid UTF-8 and None become text and the placeholder',
+                odd == {'app_id': 'bad\ufffdclass', 'title': no_title}),
+        _report('a number as title becomes its text', number['title'] == '7'),
+        _report('every stored app_id and title is a str', stored_text),
+        _report('closing another window keeps the answer', after_other_closed == number),
+        _report('closing the active window gives the placeholders, not the closed window',
+                after_active_closed == {'app_id': no_class, 'title': no_title} and client.active_handle is None),
+        _report('a late title for the closed window does not become the answer',
+                late_title_for_closed == {'app_id': no_class, 'title': no_title}),
+        _report('GetActiveWindow turns None and bytes in the active values into text',
+                raw_state == {'app_id': no_class, 'title': 'raw\ufffd'}),
+        _report('every answer is all str', all(_all_text(answer) for answer in
+                (first, odd, number, after_other_closed, after_active_closed, raw_state))),
+    ]
+    return _finish('test_wlroots_values', results_lst)
+
+
+class _StubCosmicManager:
+    def get_cosmic_toplevel(self, foreign_handle):
+        return _StubHandle(f'cosmic {foreign_handle.label}')
+
+
+def _cosmic_window(client, label):
+    foreign = _StubHandle(label)
+    client.handle_toplevel_event_v2(None, foreign)
+    cosmic_handle = next(key for key, value in client.cosmic_to_foreign_map.items() if value is foreign)
+    return foreign, cosmic_handle
+
+
+def test_cosmic_values() -> bool:
+    service = cosmic
+    no_class, no_title = service.ERR_NO_COSMIC_APP_CLASS, service.ERR_NO_COSMIC_WDW_TITLE
+    client = service.WaylandClient()
+    client.cosmic_protocol_ver = 2
+    client.cosmic_toplvl_mgr = _StubCosmicManager()
+    alpha, alpha_cosmic = _cosmic_window(client, 'alpha')
+    client.handle_state_change(alpha_cosmic, ACTIVATED_STATE)
+    before_names = _answer(service, client)
+    client.handle_app_id_change(alpha, 'alphaterm')
+    client.handle_title_change(alpha, 'Alpha window')
+    first = _answer(service, client)
+    bravo, bravo_cosmic = _cosmic_window(client, 'bravo')
+    client.handle_app_id_change(bravo, None)
+    client.handle_title_change(bravo, b'Caf\xe9 title')
+    client.handle_state_change(bravo_cosmic, ACTIVATED_STATE)
+    odd = _answer(service, client)
+    client.handle_state_change(bravo_cosmic, MAXIMIZED_STATE)
+    not_activated = _answer(service, client)
+    stored_text = all(type(info[key]) is str for info in client.wdw_handles_dct.values()
+                      for key in ('app_id', 'title'))
+    unknown_error = ''
+    try:
+        client.handle_state_change(_StubHandle('unknown cosmic'), ACTIVATED_STATE)
+    except Exception as error:
+        unknown_error = f'{type(error).__name__}: {error}'
+    unknown = _answer(service, client)
+    client.handle_state_change(alpha_cosmic, ACTIVATED_STATE)
+    back_to_alpha = _answer(service, client)
+    client.handle_window_closed(bravo)
+    after_other_closed = _answer(service, client)
+    client.handle_window_closed(alpha)
+    after_active_closed = _answer(service, client)
+    client.active_app_class, client.active_wdw_title = None, b'raw\xfe'
+    raw_state = _answer(service, client)
+    results_lst = [
+        _report('activated before app_id and title arrive: the placeholders, not None',
+                before_names == {'app_id': no_class, 'title': no_title}),
+        _report('app_id and title arriving afterwards update the answer',
+                first == {'app_id': 'alphaterm', 'title': 'Alpha window'}),
+        _report('None and bytes with invalid UTF-8 become the placeholder and text',
+                odd == {'app_id': no_class, 'title': 'Caf\ufffd title'}),
+        _report('a state event without activated keeps the answer', not_activated == odd),
+        _report('every stored app_id and title is a str', stored_text),
+        _report('an unknown handle activated raises nothing', unknown_error == ''),
+        _report('an unknown handle activated gives the placeholders, not the previous window',
+                unknown == {'app_id': no_class, 'title': no_title}),
+        _report('a known window activated again is reported', back_to_alpha == first),
+        _report('closing another window keeps the answer', after_other_closed == first),
+        _report('closing the active window gives the placeholders, not the closed window',
+                after_active_closed == {'app_id': no_class, 'title': no_title}
+                and client.active_foreign_handle is None),
+        _report('GetActiveWindow turns None and bytes in the active values into text',
+                raw_state == {'app_id': no_class, 'title': 'raw\ufffd'}),
+        _report('every answer is all str', all(_all_text(answer) for answer in
+                (before_names, first, odd, unknown, back_to_alpha, after_active_closed, raw_state))),
+    ]
+    if unknown_error:
+        print(f'    unknown handle raised: {unknown_error}')
+    return _finish('test_cosmic_values', results_lst)
+
+
+def main() -> int:
+    tests_lst = [
+        test_wlroots_values,
+        test_cosmic_values,
+    ]
+    results_lst = []
+    for test in tests_lst:
+        print(f'{test.__name__}:')
+        try:
+            results_lst.append(test())
+        except AssertionError as error:
+            print(f'  {error}')
+            results_lst.append(False)
+    passed_cnt = sum(1 for result in results_lst if result)
+    print(f'\nScore: {passed_cnt}/{len(results_lst)} test groups passed')
+    return 0 if passed_cnt == len(results_lst) else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
+
+# End of File #
