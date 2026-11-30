@@ -5,9 +5,9 @@ tests/test_wayland_string_decoding.py
 Unit checks for toshy_common.wayland_string_decoding, the pywayland string decoding workaround
 used by the COSMIC and wlroots D-Bus services, with a fake cffi and a fake decoder that behaves
 like pywayland 0.4.17 to 0.4.19 (a NULL string pointer raises, invalid UTF-8 raises): the two
-probes, the wrapper for NULL nullable strings and for invalid UTF-8, the start-up check and its
-log line, and text_or_placeholder, which turns any value into a str for D-Bus. No pywayland and
-no compositor needed.
+probes, the wrapper for NULL nullable strings and for invalid UTF-8 and its check on the length of
+the original decoder's result, the start-up check and its log line, and text_or_placeholder,
+which turns any value into a str for D-Bus. No pywayland and no compositor needed.
 
 Runnable standalone (accumulates a score in main) and collectable by pytest (each test asserts and
 returns a bool).
@@ -197,6 +197,46 @@ def test_invalid_utf8_workaround() -> bool:
     return _finish('test_invalid_utf8_workaround', results_lst)
 
 
+def test_short_decoder_result_raises() -> bool:
+    ffi = _FakeFFI()
+
+    class ShortMessage:
+        """An original decoder that returns one value fewer than the message has arguments."""
+
+        def __init__(self, func, arguments, version):
+            self.name, self.arguments, self.version = func.__name__, arguments, version
+
+        def c_to_arguments(self, args_ptr):
+            values = []
+            for index, argument in enumerate(self.arguments[:-1]):
+                slot = args_ptr[index]
+                if argument.argument_type == _FakeArgumentType.String:
+                    values.append(ffi.string(slot.s).decode('utf-8'))
+                else:
+                    values.append(slot.u)
+            return values
+
+    decoding.install_string_decoding_workaround(ShortMessage, _FakeArgumentType.String, ffi)
+    # The invalid string sits where the short result still has a place, so without the length
+    # check the text would be put back silently into a list that has lost a value.
+    message = ShortMessage(_event, [_FakeArgument('string'), _FakeArgument('string'), _FakeArgument('uint')], None)
+    slots = ffi.new('union wl_argument[]', 3)
+    slots[0].s = _text(ffi, b'org.example.App')
+    slots[1].s = _text(ffi, b'bad\xff title')
+    slots[2].u = 42
+    try:
+        decoded = message.c_to_arguments(slots)
+        raised = False
+    except Exception as error:
+        decoded = None
+        raised = type(error) is RuntimeError and "cannot place decoded strings back into message '_event'" in str(error)
+    results_lst = [
+        _report('a decoder result shorter than the arguments raises instead of placing text at a wrong index',
+                raised and decoded is None),
+    ]
+    return _finish('test_short_decoder_result_raises', results_lst)
+
+
 def test_start_up_check() -> bool:
     broken_ffi = _FakeFFI()
     broken_class = _fake_message_class(broken_ffi)
@@ -301,6 +341,7 @@ def main() -> int:
     tests_lst = [
         test_null_string_workaround,
         test_invalid_utf8_workaround,
+        test_short_decoder_result_raises,
         test_start_up_check,
         test_text_or_placeholder,
     ]
