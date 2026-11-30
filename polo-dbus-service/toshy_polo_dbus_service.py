@@ -133,7 +133,9 @@ def safe_active_window():
             logged_failure_kinds.add(failure_kind)
             error(f"{LOG_PFX}: Unexpected '{failure_kind}' while reading state file "
                     f"'{polo_reader.state_path}': {reader_err}. Answering with placeholders.")
-        return dict(PLACEHOLDER_ANSWER)
+        return dict(PLACEHOLDER_ANSWER,
+                    problem=f"Unexpected '{failure_kind}' in the Toshy Polo D-Bus service while "
+                            f"reading state file '{polo_reader.state_path}': {reader_err}")
 
 
 def periodic_check():

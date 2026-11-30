@@ -19,6 +19,8 @@ __version__ = '20261129'
 #     in the keymapper's verbose log that window information is missing. Raising a D-Bus
 #     error instead would make the keymapper use its error context ('wndw_ctxt_error'),
 #     which turns ALL remapping off (pass-through), and log a refresh attempt per key press.
+#   - Every answer also has 'problem': why window information is unavailable (the text logged
+#     here), or an empty string. The keymapper logs it, so the reason shows in its journal too.
 
 import os
 import json
@@ -226,7 +228,7 @@ class PoloStateReader:
                             f"state file '{self.state_path}'.")
 
     def get_active_window(self):
-        """The answer for 'GetActiveWindow': always a dict of two str values."""
+        """The answer for 'GetActiveWindow': always a dict of three str values."""
         self._read_file()
         problem = ''
         if self.file_state is None:
@@ -245,10 +247,10 @@ class PoloStateReader:
                         f"{reason_hint + ' ' if reason_hint else ''}{CHECK_HINT}")
         self._report(problem)
         if problem:
-            return {'app_id': ERR_NO_POLO_APP_CLASS, 'title': ERR_NO_POLO_WDW_TITLE}
+            return {'app_id': ERR_NO_POLO_APP_CLASS, 'title': ERR_NO_POLO_WDW_TITLE, 'problem': problem}
         if self.file_state['status'] == 'no_window':
-            return {'app_id': '', 'title': ''}
-        return {'app_id': self.file_state['app_id'], 'title': self.file_state['title']}
+            return {'app_id': '', 'title': '', 'problem': ''}
+        return {'app_id': self.file_state['app_id'], 'title': self.file_state['title'], 'problem': ''}
 
     def periodic_check(self):
         """GLib timer callback: logs changes even while no key is pressed."""

@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 import toshy_polo_state as polo_state
 
 LOG_PFX = 'TOSHY_POLO_DBUS_SVC'
-PLACEHOLDER_ANSWER = {'app_id': polo_state.ERR_NO_POLO_APP_CLASS, 'title': polo_state.ERR_NO_POLO_WDW_TITLE}
+PROBLEM_START = 'No Polo window information: '
 
 
 class LogRecorder:
@@ -89,8 +89,20 @@ def _reader(folder: str):
 
 
 def _strings_only(answer) -> bool:
-    return (isinstance(answer, dict) and sorted(answer) == ['app_id', 'title']
+    return (isinstance(answer, dict) and sorted(answer) == ['app_id', 'problem', 'title']
             and all(type(value) is str for value in answer.values()))
+
+
+def _is_placeholder(answer) -> bool:
+    """The placeholders, with a 'problem' entry saying why there is no window information."""
+    return (_strings_only(answer) and answer['app_id'] == polo_state.ERR_NO_POLO_APP_CLASS
+            and answer['title'] == polo_state.ERR_NO_POLO_WDW_TITLE
+            and answer['problem'].startswith(PROBLEM_START))
+
+
+def _logged_problem(error_line: str) -> str:
+    """The problem text of an error line, without the log prefix."""
+    return error_line[len(f'{LOG_PFX}: '):]
 
 
 def _dead_pid() -> int:
@@ -110,8 +122,9 @@ def test_active_state() -> bool:
     print('\n--- fresh active state gives the window ---')
     answer, errors = _answer_for(_state())
     all_ok = _report('answer is app_id and title of the window',
-                     answer == {'app_id': 'org.mate.Terminal', 'title': 'Terminal'})
+                     answer == {'app_id': 'org.mate.Terminal', 'title': 'Terminal', 'problem': ''})
     all_ok = _report('answer holds only strings', _strings_only(answer)) and all_ok
+    all_ok = _report('problem entry is empty', answer['problem'] == '') and all_ok
     all_ok = _report('no problem logged', errors == []) and all_ok
     assert all_ok
     return all_ok
@@ -120,11 +133,12 @@ def test_active_state() -> bool:
 def test_no_window_state() -> bool:
     print('\n--- no_window gives empty strings ---')
     answer, errors = _answer_for(_state(status='no_window', app_id='', title='', window_pid=0))
-    all_ok = _report('answer is two empty strings', answer == {'app_id': '', 'title': ''})
+    all_ok = _report('answer is empty strings, problem entry empty',
+                     answer == {'app_id': '', 'title': '', 'problem': ''})
     # Leftover values in a no_window file are not used
     answer, _ = _answer_for(_state(status='no_window', app_id='leftover', title='leftover'))
     all_ok = _report('leftover app_id/title ignored for no_window',
-                     answer == {'app_id': '', 'title': ''}) and all_ok
+                     answer == {'app_id': '', 'title': '', 'problem': ''}) and all_ok
     all_ok = _report('no problem logged', errors == []) and all_ok
     assert all_ok
     return all_ok
@@ -136,10 +150,12 @@ def test_unavailable_each_reason() -> bool:
     for reason in ('global_missing', 'no_wayland', 'protocol_modules', 'pywayland_missing',
                    'some_future_reason', ''):
         answer, errors = _answer_for(_state(status='unavailable', reason=reason, app_id='', title=''))
-        all_ok = _report(f"reason '{reason}': placeholder answer", answer == PLACEHOLDER_ANSWER) and all_ok
+        all_ok = _report(f"reason '{reason}': placeholder answer", _is_placeholder(answer)) and all_ok
         all_ok = _report(f"reason '{reason}': one line naming the reason and the state file",
                          len(errors) == 1 and f"reason '{reason}'" in errors[0]
                          and 'state.json' in errors[0] and 'trusted-components' in errors[0]) and all_ok
+        all_ok = _report(f"reason '{reason}': problem entry is the logged text",
+                         len(errors) == 1 and answer['problem'] == _logged_problem(errors[0])) and all_ok
         hint = polo_state.REASON_HINTS.get(reason)
         if hint:
             all_ok = _report(f"reason '{reason}': reason hint included", hint in errors[0]) and all_ok
@@ -152,16 +168,19 @@ def test_missing_file() -> bool:
     with tempfile.TemporaryDirectory() as folder:
         reader, path, log = _reader(folder)
         answer = reader.get_active_window()
-        all_ok = _report('placeholder answer', answer == PLACEHOLDER_ANSWER)
+        all_ok = _report('placeholder answer', _is_placeholder(answer))
         all_ok = _report('one line saying the file is missing',
                          len(log.error_lines) == 1 and 'is missing' in log.error_lines[0]
                          and f"'{path}'" in log.error_lines[0]) and all_ok
+        all_ok = _report('problem entry is the logged text',
+                         answer['problem'] == _logged_problem(log.error_lines[0])
+                         and 'is missing' in answer['problem']) and all_ok
         all_ok = _report('nothing was read', reader.read_count == 0) and all_ok
         # The file appears later: picked up on the next call
         _write_atomic(path, _state())
         answer = reader.get_active_window()
         all_ok = _report('file appearing later is picked up',
-                         answer == {'app_id': 'org.mate.Terminal', 'title': 'Terminal'}) and all_ok
+                         answer == {'app_id': 'org.mate.Terminal', 'title': 'Terminal', 'problem': ''}) and all_ok
         all_ok = _report('one line saying the provider is available',
                          len(log.info_lines) == 1 and 'is available' in log.info_lines[0]) and all_ok
     assert all_ok
@@ -194,7 +213,7 @@ def test_unparsable_and_bad_shapes() -> bool:
             expected_text = 'cannot be parsed'
         else:
             answer, errors = _answer_for(content)
-        all_ok = _report(f'{label}: placeholder answer', answer == PLACEHOLDER_ANSWER) and all_ok
+        all_ok = _report(f'{label}: placeholder answer', _is_placeholder(answer)) and all_ok
         all_ok = _report(f"{label}: logged '{expected_text}'",
                          len(errors) == 1 and expected_text in errors[0]) and all_ok
     assert all_ok
@@ -223,7 +242,7 @@ def test_parse_failures_recover() -> bool:
             all_ok = _report(f'{label}: no exception{" (raised " + raised + ")" if raised else ""}',
                              not raised) and all_ok
             all_ok = _report(f'{label}: placeholder answer on every call',
-                             len(answers) == 3 and all(answer == PLACEHOLDER_ANSWER for answer in answers)) and all_ok
+                             len(answers) == 3 and all(_is_placeholder(answer) for answer in answers)) and all_ok
             all_ok = _report(f"{label}: one line saying '{expected_text}'",
                              len(log.error_lines) == 1 and expected_text in log.error_lines[0]) and all_ok
             all_ok = _report(f'{label}: never says the file was not read yet',
@@ -234,7 +253,7 @@ def test_parse_failures_recover() -> bool:
             except Exception:
                 recovered = None
             all_ok = _report(f'{label}: good file written afterwards is picked up',
-                             recovered == {'app_id': 'org.mate.Terminal', 'title': 'Terminal'}) and all_ok
+                             recovered == {'app_id': 'org.mate.Terminal', 'title': 'Terminal', 'problem': ''}) and all_ok
     assert all_ok
     return all_ok
 
@@ -243,7 +262,7 @@ def test_too_large_file() -> bool:
     print('\n--- a file over the size limit is not parsed ---')
     big_title = 'x' * (polo_state.STATE_MAX_BYTES + 10)
     answer, errors = _answer_for(_state(title=big_title))
-    all_ok = _report('placeholder answer', answer == PLACEHOLDER_ANSWER)
+    all_ok = _report('placeholder answer', _is_placeholder(answer))
     all_ok = _report('logged the size limit', len(errors) == 1 and 'larger than' in errors[0]) and all_ok
     # Exactly at the limit is still read
     at_limit = json.dumps(_state(title=''))
@@ -263,10 +282,10 @@ def test_wrong_format() -> bool:
     for label, value in (('format 2', 2), ('format "1"', '1'), ('format true', True),
                          ('format 1.0', 1.0), ('format null', None)):
         answer, errors = _answer_for(_state(format=value))
-        all_ok = _report(f'{label}: placeholder answer', answer == PLACEHOLDER_ANSWER) and all_ok
+        all_ok = _report(f'{label}: placeholder answer', _is_placeholder(answer)) and all_ok
         all_ok = _report(f'{label}: logged the format', len(errors) == 1 and 'has format' in errors[0]) and all_ok
     answer, errors = _answer_for({k: v for k, v in _state().items() if k != 'format'})
-    all_ok = _report('format missing: placeholder answer', answer == PLACEHOLDER_ANSWER) and all_ok
+    all_ok = _report('format missing: placeholder answer', _is_placeholder(answer)) and all_ok
     assert all_ok
     return all_ok
 
@@ -277,9 +296,11 @@ def test_dead_provider_pid() -> bool:
     all_ok = _report(f'pid {dead_pid} is really gone', not os.path.exists(f'/proc/{dead_pid}'))
     for status in ('active', 'no_window'):
         answer, errors = _answer_for(_state(provider_pid=dead_pid, status=status))
-        all_ok = _report(f'{status} with dead pid: placeholder answer', answer == PLACEHOLDER_ANSWER) and all_ok
+        all_ok = _report(f'{status} with dead pid: placeholder answer', _is_placeholder(answer)) and all_ok
         all_ok = _report(f'{status} with dead pid: logged stale and the pid',
                          len(errors) == 1 and 'is stale' in errors[0] and str(dead_pid) in errors[0]) and all_ok
+        all_ok = _report(f'{status} with dead pid: problem entry is the logged text',
+                         len(errors) == 1 and answer['problem'] == _logged_problem(errors[0])) and all_ok
     # A provider that dies while its file stays unchanged is noticed without a re-read
     with tempfile.TemporaryDirectory() as folder:
         reader, path, log = _reader(folder)
@@ -293,7 +314,7 @@ def test_dead_provider_pid() -> bool:
         second = reader.get_active_window()
         all_ok = _report('alive provider: window answer', first['app_id'] == 'org.mate.Terminal') and all_ok
         all_ok = _report('same file after the provider died: placeholder answer',
-                         second == PLACEHOLDER_ANSWER) and all_ok
+                         _is_placeholder(second)) and all_ok
         all_ok = _report('file read once for both calls', reader.read_count == 1) and all_ok
     assert all_ok
     return all_ok
@@ -303,7 +324,7 @@ def test_provider_identity() -> bool:
     print('\n--- a live pid must also be the provider; the check is cached by /proc identity ---')
     # A live process that is not the provider (this test process): stale
     answer, errors = _answer_for(_state(provider_pid=os.getpid()))
-    all_ok = _report('live pid that is not the provider: placeholder answer', answer == PLACEHOLDER_ANSWER)
+    all_ok = _report('live pid that is not the provider: placeholder answer', _is_placeholder(answer))
     all_ok = _report('live pid that is not the provider: logged stale and the pid',
                      len(errors) == 1 and 'is stale' in errors[0] and str(os.getpid()) in errors[0]) and all_ok
     saved_identity, saved_runs = polo_state.proc_identity, polo_state.pid_runs_provider
@@ -317,7 +338,7 @@ def test_provider_identity() -> bool:
         polo_state.proc_identity = lambda pid: None
         answer, errors = _answer_for(_state())
         all_ok = _report('pid whose /proc folder cannot be checked: placeholder answer',
-                         answer == PLACEHOLDER_ANSWER and 'is stale' in errors[0]) and all_ok
+                         _is_placeholder(answer) and 'is stale' in errors[0]) and all_ok
         polo_state.proc_identity = saved_identity
 
         # '/proc/<pid>/cmdline' cannot be read: stale
@@ -331,7 +352,7 @@ def test_provider_identity() -> bool:
         finally:
             del polo_state.open
         all_ok = _report('pid whose command line cannot be read: placeholder answer',
-                         answer == PLACEHOLDER_ANSWER and 'is stale' in errors[0]) and all_ok
+                         _is_placeholder(answer) and 'is stale' in errors[0]) and all_ok
 
         # The command line is read once per file read and when the /proc identity changes
         polo_state.pid_runs_provider = counting_runs
@@ -387,7 +408,7 @@ def test_pid_reuse_during_command_line_read() -> bool:
         polo_state.proc_identity, polo_state.pid_runs_provider = saved_identity, saved_runs
     all_ok = _report('identity read, command line read, identity read again',
                      [kind for kind, _ in events] == ['identity', 'command line', 'identity'])
-    all_ok = _report('changed identity: placeholder answer', answer == PLACEHOLDER_ANSWER) and all_ok
+    all_ok = _report('changed identity: placeholder answer', _is_placeholder(answer)) and all_ok
     all_ok = _report('changed identity: logged stale',
                      len(log.error_lines) == 1 and 'is stale' in log.error_lines[0]) and all_ok
     all_ok = _report('changed identity: nothing cached', reader.provider_identity is None) and all_ok
@@ -406,14 +427,14 @@ def test_non_string_values() -> bool:
         answer, errors = _answer_for(_state(app_id=value, title=value))
         all_ok = _report(f'{label}: only strings', _strings_only(answer)) and all_ok
         all_ok = _report(f'{label}: value {expected!r}',
-                         answer == {'app_id': expected, 'title': expected}) and all_ok
+                         answer == {'app_id': expected, 'title': expected, 'problem': ''}) and all_ok
         # Lone surrogates and NUL must also survive UTF-8 encoding for D-Bus
         all_ok = _report(f'{label}: encodes as UTF-8 without NUL',
                          all('\x00' not in v and v.encode('utf-8') is not None for v in answer.values())) and all_ok
     # Missing keys
     content = {k: v for k, v in _state().items() if k not in ('app_id', 'title')}
     answer, _ = _answer_for(content)
-    all_ok = _report('missing app_id/title: empty strings', answer == {'app_id': '', 'title': ''}) and all_ok
+    all_ok = _report('missing app_id/title: empty strings', answer == {'app_id': '', 'title': '', 'problem': ''}) and all_ok
     # bytes cannot come from JSON, but the conversion handles them too
     all_ok = _report('bytes are decoded with replacement',
                      polo_state.as_text(b'ab\xffc') == 'ab\ufffdc') and all_ok
@@ -438,10 +459,10 @@ def test_replaced_file_is_picked_up() -> bool:
         second = reader.get_active_window()
         _write_atomic(path, _state(status='no_window', app_id='', title=''))
         third = reader.get_active_window()
-        all_ok = _report('first answer', first == {'app_id': 'alphaterm', 'title': 'Alpha window'})
+        all_ok = _report('first answer', first == {'app_id': 'alphaterm', 'title': 'Alpha window', 'problem': ''})
         all_ok = _report('replacement differs only by inode', same_but_inode) and all_ok
-        all_ok = _report('second answer after replace', second == {'app_id': 'betaterm_', 'title': 'Beta window_'}) and all_ok
-        all_ok = _report('third answer after replace', third == {'app_id': '', 'title': ''}) and all_ok
+        all_ok = _report('second answer after replace', second == {'app_id': 'betaterm_', 'title': 'Beta window_', 'problem': ''}) and all_ok
+        all_ok = _report('third answer after replace', third == {'app_id': '', 'title': '', 'problem': ''}) and all_ok
         all_ok = _report('three reads', reader.read_count == 3) and all_ok
         # Rewritten in place (same inode) with a new modification time
         with open(path, 'w') as same_file:
@@ -449,7 +470,7 @@ def test_replaced_file_is_picked_up() -> bool:
         os.utime(path, ns=(time.time_ns(), time.time_ns() + 5_000_000))
         fourth = reader.get_active_window()
         all_ok = _report('in-place rewrite with new mtime is picked up',
-                         fourth == {'app_id': 'gammaterm', 'title': 'Gamma'}) and all_ok
+                         fourth == {'app_id': 'gammaterm', 'title': 'Gamma', 'problem': ''}) and all_ok
         all_ok = _report('no problem logged', log.error_lines == []) and all_ok
     assert all_ok
     return all_ok
@@ -484,9 +505,11 @@ def test_diagnostic_lines() -> bool:
                 reader.get_active_window()
             all_ok = _report('missing: one line for five calls', len(log.error_lines) == 1)
             polo_state.REMINDER_SECS = 0
-            reader.get_active_window()
+            reminded = reader.get_active_window()
             all_ok = _report('reminder after the interval',
                              len(log.error_lines) == 2 and '(reminder)' in log.error_lines[1]) and all_ok
+            all_ok = _report('problem entry has no reminder prefix',
+                             reminded['problem'] == _logged_problem(log.error_lines[0])) and all_ok
             polo_state.REMINDER_SECS = saved_interval
             _write_atomic(path, _state(status='unavailable', reason='global_missing', app_id='', title=''))
             reader.get_active_window()
