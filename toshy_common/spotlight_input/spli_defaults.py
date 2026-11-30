@@ -52,15 +52,6 @@ LAUNCHER_DEFAULTS_DCT = {
 # GNOME pre-45 launcher differs.
 LAUNCHER_GNOME_PRE45 = 'Super-s'
 
-# MATE launcher exceptions by DISTRO_ID, used instead of the live Run
-# dialog read when the window manager is not Polo: Mint's menu opened
-# with Alt+Space (requires user shortcut match), Ubuntu MATE's Brisk Menu
-# with a Super tap. Under Polo the Run dialog key always applies.
-LAUNCHER_MATE_DISTRO_DCT = {
-    'mint':         'Alt-Space',
-    'ubuntu':       'Super',
-}
-
 # Input switching defaults per DE: slot -> combo. KDE matches macOS
 # (primary = last-used); GNOME-family offers forward/backward cycling.
 INPUT_DEFAULTS_DCT = {

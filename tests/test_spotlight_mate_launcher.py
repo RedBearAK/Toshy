@@ -4,9 +4,10 @@ tests/test_spotlight_mate_launcher.py
 
 Focused tests for the launcher slot on MATE: the live read of Marco's
 'panel-run-dialog' key (bound, disabled, schema missing) on Polo and on
-plain MATE, the Mint (Alt-Space) and Ubuntu (Super tap) exceptions off
-Polo, other desktops unaffected by window manager and distro, and
-WINDOW_MGR and DISTRO_ID reaching the resolver from the config globals.
+plain MATE, the live mintMenu (Mint) and Brisk Menu (Ubuntu MATE)
+hotkeys off Polo with their fall-through to the Run dialog key, other
+desktops unaffected by window manager and distro, and WINDOW_MGR and
+DISTRO_ID reaching the resolver from the config globals.
 
 The gsettings subprocess is replaced by a fake; the host's settings are
 never read.
@@ -44,6 +45,10 @@ from toshy_common.spotlight_input.spli_resolver import resolve_outputs
 
 
 _MARCO_SCHEMA = 'org.mate.Marco.global-keybindings'
+_MENU_SCHEMA_DCT = {
+    'mint':     ('com.linuxmint.mintmenu', 'mintMenu hot-key'),
+    'ubuntu':   ('com.solus-project.brisk-menu', 'Brisk Menu hot-key'),
+}
 
 
 def _check(label_str: str, ok: bool) -> bool:
@@ -177,21 +182,66 @@ def test_plain_mate_disabled() -> bool:
     return all_ok
 
 
-def test_distro_exceptions_off_polo() -> bool:
+def test_distro_menu_bound_off_polo() -> bool:
     all_ok = True
-    bound_values_dct = {(_MARCO_SCHEMA, 'panel-run-dialog'): "'<Super>space'"}
     for window_mgr in _PLAIN_WINDOW_MGRS:
-        for distro_id, expected_combo in (('mint', 'Alt-Space'), ('Mint', 'Alt-Space'),
-                                            ('ubuntu', 'Super')):
-            with _FakeGsettings(bound_values_dct) as fake:
-                result = _launcher(resolve_outputs('mate', None, window_mgr=window_mgr,
+        for distro_id, menu_key in (('mint', 'mint'), ('Mint', 'mint'), ('ubuntu', 'ubuntu')):
+            menu_schema, menu_note = _MENU_SCHEMA_DCT[menu_key]
+            for raw_value, expected_combo in (("'Super_L'", 'Super'),
+                                                ("'<Alt>space'", 'Alt-Space')):
+                values_dct = {
+                    (_MARCO_SCHEMA, 'panel-run-dialog'): "'<Super>space'",
+                    (menu_schema, 'hot-key'): raw_value,
+                }
+                with _FakeGsettings(values_dct) as fake:
+                    result = _launcher(resolve_outputs('mate', None, window_mgr=window_mgr,
+                                                        distro_id=distro_id))
+                all_ok &= _check(f"MATE wm {window_mgr!r} distro {distro_id!r} "
+                                    f"hot-key {raw_value}: live {expected_combo}",
+                    result.status == STATUS_RESOLVED and result.combo == expected_combo
+                    and result.source == SOURCE_LIVE_SETTINGS
+                    and result.note == menu_note and result.raw == raw_value.strip("'")
+                    and (menu_schema, 'hot-key') in fake.queries_lst)
+    print('\n--- MATE off Polo: Mint and Ubuntu menu hotkeys bound ---')
+    return all_ok
+
+
+def test_distro_menu_unresolved_off_polo() -> bool:
+    all_ok = True
+    for distro_id in ('mint', 'ubuntu'):
+        menu_schema, _menu_note = _MENU_SCHEMA_DCT[distro_id]
+        run_dialog_dct = {(_MARCO_SCHEMA, 'panel-run-dialog'): "'<Super>space'"}
+        cases_lst = [
+            ('menu schema missing, Run dialog bound', run_dialog_dct,
+                'Super-Space', SOURCE_LIVE_SETTINGS),
+            ('menu and Marco schemas missing', {}, 'Alt-F2', SOURCE_DEFAULTS_TABLE),
+            ('menu hot-key empty, Run dialog bound',
+                {**run_dialog_dct, (menu_schema, 'hot-key'): "''"},
+                'Super-Space', SOURCE_LIVE_SETTINGS),
+            ('menu hot-key empty, Marco schema missing',
+                {(menu_schema, 'hot-key'): "''"}, 'Alt-F2', SOURCE_DEFAULTS_TABLE),
+            ("menu hot-key 'disabled', Run dialog bound",
+                {**run_dialog_dct, (menu_schema, 'hot-key'): "'disabled'"},
+                'Super-Space', SOURCE_LIVE_SETTINGS),
+            ('menu hot-key unparseable, Run dialog bound',
+                {**run_dialog_dct, (menu_schema, 'hot-key'): "'<Hyper>space'"},
+                'Super-Space', SOURCE_LIVE_SETTINGS),
+        ]
+        for label_str, values_dct, expected_combo, expected_source in cases_lst:
+            with _FakeGsettings(values_dct) as fake:
+                result = _launcher(resolve_outputs('mate', None, window_mgr='marco',
                                                     distro_id=distro_id))
-            all_ok &= _check(f"MATE wm {window_mgr!r} distro {distro_id!r}: "
-                                f"table {expected_combo}, no gsettings query",
+            all_ok &= _check(f"{distro_id!r}, {label_str}: {expected_combo}",
                 result.status == STATUS_RESOLVED and result.combo == expected_combo
-                and result.source == SOURCE_DEFAULTS_TABLE
-                and fake.queries_lst == [])
-    print('\n--- MATE off Polo: Mint and Ubuntu exceptions ---')
+                and result.source == expected_source
+                and (menu_schema, 'hot-key') in fake.queries_lst)
+        with _FakeGsettings({(_MARCO_SCHEMA, 'panel-run-dialog'): "'disabled'",
+                                (menu_schema, 'hot-key'): "''"}):
+            result = _launcher(resolve_outputs('mate', None, window_mgr='marco',
+                                                distro_id=distro_id))
+        all_ok &= _check(f"{distro_id!r}, menu hot-key empty and Run dialog 'disabled': DISABLED",
+            result.status == STATUS_DISABLED and result.combo is None)
+    print('\n--- MATE off Polo: menu hotkey unresolved, Run dialog key applies ---')
     return all_ok
 
 
@@ -208,7 +258,16 @@ def test_distro_exceptions_ignored_on_polo() -> bool:
                                                 distro_id=distro_id))
         all_ok &= _check(f"Polo on {distro_id!r}, schema missing: table Alt-F2",
             result.combo == 'Alt-F2' and result.source == SOURCE_DEFAULTS_TABLE)
-    print('\n--- MATE on Polo: distro exceptions do not apply ---')
+        menu_schema, _menu_note = _MENU_SCHEMA_DCT[distro_id]
+        with _FakeGsettings({(_MARCO_SCHEMA, 'panel-run-dialog'): "'<Super>space'",
+                                (menu_schema, 'hot-key'): "'<Alt>space'"}) as fake:
+            result = _launcher(resolve_outputs('mate', None, window_mgr='polo',
+                                                distro_id=distro_id))
+        all_ok &= _check(f"Polo on {distro_id!r}, menu hot-key bound: Run dialog key, "
+                            f"menu schema not queried",
+            result.combo == 'Super-Space' and result.source == SOURCE_LIVE_SETTINGS
+            and all(query[0] != menu_schema for query in fake.queries_lst))
+    print('\n--- MATE on Polo: distro menu hotkeys do not apply ---')
     return all_ok
 
 
@@ -290,21 +349,31 @@ def test_environment_from_config_globals() -> bool:
     all_ok &= _check('WINDOW_MGR absent from globals: plain MATE emits the live Run dialog key',
         _default_launcher_action(api) == [('IEF2NT',), ('COMBO', 'Super-Space')])
 
-    api = _FakeAPI()
-    with _FakeGsettings(bound_values_dct):
-        setup_spotlight_input_keymaps(api.namespace(WINDOW_MGR='marco', DISTRO_ID='mint'))
-    all_ok &= _check('DISTRO_ID mint in globals: Cmd+Space emits Alt-Space',
-        _default_launcher_action(api) == [('IEF2NT',), ('COMBO', 'Alt-Space')])
+    fake_key = types.SimpleNamespace(LEFT_META='META_TAP', RIGHT_META='RIGHT_META_TAP')
+    for distro_id in ('mint', 'ubuntu'):
+        menu_schema, _menu_note = _MENU_SCHEMA_DCT[distro_id]
+        for raw_value, expected_action in (
+                ("'Super_L'", [('IEF2NT',), 'META_TAP']),
+                ("'Super_R'", [('IEF2NT',), 'RIGHT_META_TAP']),
+                ("'<Alt>space'", [('IEF2NT',), ('COMBO', 'Alt-Space')])):
+            api = _FakeAPI()
+            with _FakeGsettings({**bound_values_dct, (menu_schema, 'hot-key'): raw_value}):
+                setup_spotlight_input_keymaps(api.namespace(
+                    WINDOW_MGR='marco', DISTRO_ID=distro_id, Key=fake_key))
+            all_ok &= _check(f"DISTRO_ID {distro_id} in globals, hot-key {raw_value}: "
+                                f"Cmd+Space emits {expected_action[1]!r}",
+                _default_launcher_action(api) == expected_action)
+
+        api = _FakeAPI()
+        with _FakeGsettings(bound_values_dct):
+            setup_spotlight_input_keymaps(api.namespace(WINDOW_MGR='marco', DISTRO_ID=distro_id))
+        all_ok &= _check(f"DISTRO_ID {distro_id} in globals, menu schema missing: "
+                            f"Cmd+Space emits the live Run dialog key",
+            _default_launcher_action(api) == [('IEF2NT',), ('COMBO', 'Super-Space')])
 
     api = _FakeAPI()
-    with _FakeGsettings(bound_values_dct):
-        setup_spotlight_input_keymaps(api.namespace(WINDOW_MGR='marco', DISTRO_ID='ubuntu',
-                                                    Key=types.SimpleNamespace(LEFT_META='META_TAP')))
-    all_ok &= _check('DISTRO_ID ubuntu in globals: Cmd+Space emits a bare Super tap',
-        _default_launcher_action(api) == [('IEF2NT',), 'META_TAP'])
-
-    api = _FakeAPI()
-    with _FakeGsettings(bound_values_dct):
+    with _FakeGsettings({**bound_values_dct,
+                            ('com.linuxmint.mintmenu', 'hot-key'): "'Super_L'"}):
         setup_spotlight_input_keymaps(api.namespace(WINDOW_MGR='polo', DISTRO_ID='mint'))
     all_ok &= _check('WINDOW_MGR polo and DISTRO_ID mint: Cmd+Space emits the live Run dialog key',
         _default_launcher_action(api) == [('IEF2NT',), ('COMBO', 'Super-Space')])
@@ -321,7 +390,8 @@ def main():
         test_plain_mate_bound(),
         test_plain_mate_schema_missing(),
         test_plain_mate_disabled(),
-        test_distro_exceptions_off_polo(),
+        test_distro_menu_bound_off_polo(),
+        test_distro_menu_unresolved_off_polo(),
         test_distro_exceptions_ignored_on_polo(),
         test_other_desktops_ignore_window_mgr_and_distro(),
         test_environment_from_config_globals(),
