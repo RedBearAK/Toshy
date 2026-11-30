@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20251220'
+__version__ = '20261129'
 
 # Reference for generating the protocol modules with pywayland scanner:
 # https://github.com/flacjacket/pywayland/issues/8#issuecomment-987040284
@@ -56,6 +56,11 @@ os.environ['PYTHONPATH'] = f'{parent_folder_path}:{current_folder_path}:{existin
 
 # local imports now that path is prepped
 from toshy_common.env_context import EnvironmentInfo
+from toshy_common.wayland_string_decoding import check_and_fix_string_decoding, text_or_placeholder
+
+# Before the protocol modules load: pywayland may drop a whole event whose title or app ID is not
+# valid UTF-8 (or has a NULL nullable string), which would leave stale window info here.
+debug(check_and_fix_string_decoding().summary())
 
 from protocols.cosmic_toplevel_info_unstable_v1.zcosmic_toplevel_info_v1 import (
     ZcosmicToplevelInfoV1,
@@ -280,6 +285,7 @@ class WaylandClient:
     def handle_app_id_change(self, handle, app_id):
         if handle not in self.wdw_handles_dct:
             self.wdw_handles_dct[handle] = {}
+        app_id = text_or_placeholder(app_id, ERR_NO_COSMIC_APP_CLASS)
         self.wdw_handles_dct[handle]['app_id'] = app_id
         # Deal with possible out-of-order Wayland events
         if handle == self.active_foreign_handle:
@@ -288,6 +294,7 @@ class WaylandClient:
     def handle_title_change(self, handle, title):
         if handle not in self.wdw_handles_dct:
             self.wdw_handles_dct[handle] = {}
+        title = text_or_placeholder(title, ERR_NO_COSMIC_WDW_TITLE)
         self.wdw_handles_dct[handle]['title'] = title
         # Deal with possible out-of-order Wayland events
         if handle == self.active_foreign_handle:
@@ -295,6 +302,12 @@ class WaylandClient:
 
     def handle_window_closed(self, handle):
         """Remove window from local state."""
+
+        # A closed window must not stay the answer until another window is activated
+        if handle is not None and handle == self.active_foreign_handle:
+            self.active_foreign_handle  = None
+            self.active_app_class       = ERR_NO_COSMIC_APP_CLASS
+            self.active_wdw_title       = ERR_NO_COSMIC_WDW_TITLE
 
         if self.cosmic_protocol_ver >= 2:
             # Using list() as a wrapper creates a copy of dictionary.items() (which 
@@ -349,9 +362,12 @@ class WaylandClient:
         if ZcosmicToplevelHandleV1.state.activated.value in state_values:
 
             if self.cosmic_protocol_ver >= 2:
+                # An unknown or closed window, or one whose app_id or title has not arrived yet,
+                # gets the placeholders, never the previous window's values or only half of them
+                window_info = self.wdw_handles_dct.get(foreign_handle) or {}
                 self.active_foreign_handle = foreign_handle
-                self.active_app_class = self.wdw_handles_dct[foreign_handle]['app_id']
-                self.active_wdw_title = self.wdw_handles_dct[foreign_handle]['title']
+                self.active_app_class = text_or_placeholder(window_info.get('app_id'), ERR_NO_COSMIC_APP_CLASS)
+                self.active_wdw_title = text_or_placeholder(window_info.get('title'), ERR_NO_COSMIC_WDW_TITLE)
 
             elif self.cosmic_protocol_ver == 1:
                 self.active_app_class = self.wdw_handles_dct[handle]['app_id']
@@ -375,8 +391,8 @@ class DBUS_Object(dbus.service.Object):
     @dbus.service.method(TOSHY_COSMIC_DBUS_SVC_IFACE, out_signature='a{sv}')
     def GetActiveWindow(self):
         # debug(f'{LOG_PFX}: GetActiveWindow() called...')
-        return {'app_id':           wl_client.active_app_class,
-                'title':            wl_client.active_wdw_title}
+        return {'app_id':   text_or_placeholder(wl_client.active_app_class, ERR_NO_COSMIC_APP_CLASS),
+                'title':    text_or_placeholder(wl_client.active_wdw_title, ERR_NO_COSMIC_WDW_TITLE)}
 
 
 def wayland_event_callback(fd, condition, display: Display):
