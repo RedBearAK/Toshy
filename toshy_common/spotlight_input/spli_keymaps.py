@@ -71,6 +71,7 @@ def setup_spotlight_input_keymaps(config_globals_dct: dict, when=None,
     desktop_env = config_globals_dct.get('DESKTOP_ENV')
     de_maj_ver  = config_globals_dct.get('DE_MAJ_VER')
     window_mgr  = config_globals_dct.get('WINDOW_MGR')
+    distro_id   = config_globals_dct.get('DISTRO_ID')
     if desktop_env is None:
         raise ValueError(
             'setup_spotlight_input_keymaps() needs DESKTOP_ENV in the '
@@ -78,7 +79,7 @@ def setup_spotlight_input_keymaps(config_globals_dct: dict, when=None,
 
     if results_dct is None:
         results_dct = resolve_outputs(desktop_env, de_maj_ver, combo_fn=C,
-                                        window_mgr=window_mgr)
+                                        window_mgr=window_mgr, distro_id=distro_id)
     else:
         # Pre-resolved results (diagnostics path) have not met C() yet.
         validate_combos(results_dct, C, 'SPOTL')

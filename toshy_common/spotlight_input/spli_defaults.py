@@ -35,7 +35,7 @@ LAUNCHER_DEFAULTS_DCT = {
     # with a loud journal error instead of falling through to these.
     'gnome':        'Shift-C-Space',    # Toshy-setup toggle-overview binding
     'cinnamon':     'Super',            # menu applet overlay-key default Super_L
-    'mate':         'Alt-Space',        # Mint menu (requires user shortcut match)
+    'mate':         'Alt-F2',           # Run dialog (Marco/Polo 'panel-run-dialog' default)
     'cosmic':       'Super',
     'pop':          'Super',
     'dde':          'Super',
@@ -52,9 +52,14 @@ LAUNCHER_DEFAULTS_DCT = {
 # GNOME pre-45 launcher differs.
 LAUNCHER_GNOME_PRE45 = 'Super-s'
 
-# MATE on Polo: Run dialog, Polo's built-in 'panel-run-dialog' default
-# (used when the org.mate.Marco schemas are not installed).
-LAUNCHER_MATE_POLO = 'Alt-F2'
+# MATE launcher exceptions by DISTRO_ID, used instead of the live Run
+# dialog read when the window manager is not Polo: Mint's menu opened
+# with Alt+Space (requires user shortcut match), Ubuntu MATE's Brisk Menu
+# with a Super tap. Under Polo the Run dialog key always applies.
+LAUNCHER_MATE_DISTRO_DCT = {
+    'mint':         'Alt-Space',
+    'ubuntu':       'Super',
+}
 
 # Input switching defaults per DE: slot -> combo. KDE matches macOS
 # (primary = last-used); GNOME-family offers forward/backward cycling.

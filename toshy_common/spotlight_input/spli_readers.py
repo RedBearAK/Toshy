@@ -163,20 +163,20 @@ def read_cosmic() -> dict:
     return read_cosmic_shortcuts(_COSMIC_ACTION_SLOT_DCT)
 
 
-# MATE on Polo (Wayland compositor): Alt+Space is Polo's window menu and
-# the panel's main menu has no keyboard route, so the launcher stand-in
-# is the Run dialog. Polo binds Marco's 'panel-run-dialog' key (type 's',
-# default '<Alt>F2', 'disabled' when unbound) and runs
-# 'mate-panel --run-dialog'. Without the org.mate.Marco schemas (the
-# 'marco' package) the read finds nothing and Polo's built-in default
-# applies (static table, LAUNCHER_MATE_POLO).
+# MATE (Marco on X11, Polo on Wayland): Alt+Space is the window menu, so
+# the launcher stand-in is the Run dialog. Marco and Polo both bind Marco's
+# 'panel-run-dialog' key (type 's', default '<Alt>F2', 'disabled' when
+# unbound). Without the org.mate.Marco schemas the read finds nothing
+# and the static table default applies (Alt-F2). Mint and Ubuntu MATE
+# off Polo use their menu keys instead (LAUNCHER_MATE_DISTRO_DCT; the
+# resolver skips this read for them).
 _MARCO_GLOBAL_KB_SCHEMA = 'org.mate.Marco.global-keybindings'
 
 
-def read_mate_polo() -> dict:
+def read_mate() -> dict:
     return read_gsettings_family(
         _MARCO_GLOBAL_KB_SCHEMA, {SLOT_LAUNCHER_UI: 'panel-run-dialog'},
-        notes_dct={SLOT_LAUNCHER_UI: 'Marco panel-run-dialog (Polo Run dialog)'})
+        notes_dct={SLOT_LAUNCHER_UI: 'Marco panel-run-dialog (Run dialog)'})
 
 
 READERS_DCT = {
@@ -185,6 +185,7 @@ READERS_DCT = {
     'gnome':    read_gnome,
     'cinnamon': lambda ver: read_cinnamon(),
     'cosmic':   lambda ver: read_cosmic(),
+    'mate':     lambda ver: read_mate(),
 }
 
 # End of file #
