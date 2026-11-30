@@ -10,7 +10,7 @@ Defaults are seeded from Toshy's long-standing static per-DE remaps in
 the default config (battle-tested provenance), pending per-DE source
 verification passes.
 """
-__version__ = '20260805'
+__version__ = '20261129'
 
 
 SLOT_LAUNCHER_UI            = 'launcher_ui'
@@ -35,7 +35,7 @@ LAUNCHER_DEFAULTS_DCT = {
     # with a loud journal error instead of falling through to these.
     'gnome':        'Shift-C-Space',    # Toshy-setup toggle-overview binding
     'cinnamon':     'Super',            # menu applet overlay-key default Super_L
-    'mate':         'Alt-Space',        # Mint menu (requires user shortcut match)
+    'mate':         'Alt-F2',           # Run dialog (Marco/Polo 'panel-run-dialog' default)
     'cosmic':       'Super',
     'pop':          'Super',
     'dde':          'Super',

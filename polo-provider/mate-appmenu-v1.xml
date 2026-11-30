@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="mate_appmenu_v1">
+  <copyright>
+    Copyright © 2026 Kerem Soke
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice (including the next
+    paragraph) shall be included in all copies or substantial portions of the
+    Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
+    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+  </copyright>
+
+  <description summary="the menu of the active window">
+    This protocol lets MATE's global menu show the menu of the active window.
+    Applications export their menus over D-Bus and tell the compositor where,
+    for example with KDE's org_kde_kwin_appmenu protocol or with
+    xdg_dbus_annotation_v1 for the com.canonical.dbusmenu interface. This
+    protocol passes that address on for whichever window is active, with the
+    window's app id, title and process id, so the menu can be read from D-Bus.
+
+    It reveals which window is active and what it is called, so a compositor
+    should offer the global only to trusted MATE components such as the panel,
+    and never to clients in a sandbox.
+
+    Versioning. This protocol follows the usual Wayland rules. A later version
+    only adds requests and events.
+  </description>
+
+  <interface name="mate_appmenu_manager_v1" version="1">
+    <description summary="follows the active window">
+      Right after binding, the compositor sends active_window for the active
+      window, or no_active_window when there is none. It sends one of them
+      again whenever another window becomes active, and active_window again
+      when the active window's app id, title or menu address changes.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="stop following the active window"/>
+    </request>
+
+    <event name="active_window">
+      <description summary="the active window and its menu">
+        The window that has keyboard focus. Its menu address is the D-Bus
+        service name and object path the window gave the compositor for its
+        menu, or null when it gave none.
+        pid is 0 when the compositor does not know it.
+      </description>
+      <arg name="app_id" type="string"/>
+      <arg name="title" type="string"/>
+      <arg name="pid" type="uint"/>
+      <arg name="service_name" type="string" allow-null="true"/>
+      <arg name="object_path" type="string" allow-null="true"/>
+    </event>
+
+    <event name="no_active_window">
+      <description summary="no window is active">
+        No window has keyboard focus, for example when the desktop has it.
+      </description>
+    </event>
+  </interface>
+</protocol>

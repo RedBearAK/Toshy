@@ -1,4 +1,4 @@
-__version__ = '20260520'
+__version__ = '20261129'
 
 import os
 import time
@@ -153,6 +153,7 @@ class ServiceManager:
         services_to_enable = [
             'toshy-session-monitor.service',
             'toshy-cosmic-dbus.service', 
+            'toshy-polo-dbus.service',
             'toshy-kwin-dbus.service',
             'toshy-wlroots-dbus.service',
             'toshy-config.service',  # Last, as it may depend on others
@@ -190,6 +191,7 @@ class ServiceManager:
         services_to_disable = [
             'toshy-config.service',  # First, as others support it
             'toshy-cosmic-dbus.service',
+            'toshy-polo-dbus.service',
             'toshy-kwin-dbus.service', 
             'toshy-wlroots-dbus.service',
             'toshy-session-monitor.service',  # Last

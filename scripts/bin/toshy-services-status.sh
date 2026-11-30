@@ -53,6 +53,10 @@ systemctl --user status toshy-cosmic-dbus.service
 
 echo "--------------------------------------------------------------------------------"
 
+systemctl --user status toshy-polo-dbus.service
+
+echo "--------------------------------------------------------------------------------"
+
 systemctl --user status toshy-kwin-dbus.service
 
 echo "--------------------------------------------------------------------------------"

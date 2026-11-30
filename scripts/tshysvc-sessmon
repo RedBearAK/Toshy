@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # -*- mode: sh -*-
 # vim: set ft=sh:
-SCRIPT_VERSION="20260726"
+SCRIPT_VERSION="20261129"
 echo "Toshy Session Monitor Service Version: $SCRIPT_VERSION"
 
 
@@ -44,6 +44,7 @@ stop_toshy_services() {
     sleep 0.5
     systemctl --user stop toshy-kwin-dbus.service >/dev/null 2>&1
     systemctl --user stop toshy-cosmic-dbus.service >/dev/null 2>&1
+    systemctl --user stop toshy-polo-dbus.service >/dev/null 2>&1
     systemctl --user stop toshy-wlroots-dbus.service >/dev/null 2>&1
     STOPPED_BY_ME="true"
 }
@@ -53,6 +54,7 @@ start_toshy_services() {
     if [[ "$STOPPED_BY_ME" == "true" ]]; then
         systemctl --user restart toshy-kwin-dbus.service >/dev/null 2>&1
         systemctl --user restart toshy-cosmic-dbus.service >/dev/null 2>&1
+        systemctl --user restart toshy-polo-dbus.service >/dev/null 2>&1
         systemctl --user restart toshy-wlroots-dbus.service >/dev/null 2>&1
         sleep 0.5
         systemctl --user restart toshy-config.service >/dev/null 2>&1
@@ -93,6 +95,7 @@ while true; do
         systemctl --user stop toshy-config.service
         systemctl --user stop toshy-kwin-dbus.service
         systemctl --user stop toshy-cosmic-dbus.service
+        systemctl --user stop toshy-polo-dbus.service
         systemctl --user stop toshy-wlroots-dbus.service
         # User is logged out entirely if there are no sessions, 
         # so in this case stop the session monitor too:

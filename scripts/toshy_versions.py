@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261107'
+__version__ = '20261129'
 
 
 # Script to get and print out the versions of various Toshy components. 
@@ -120,6 +120,7 @@ show_all_modules    = '--all' in user_args or '-a' in user_args
 # ~/.config/toshy/scripts/toshy-runtime-env.sh
 
 # ~/.config/toshy/cosmic-dbus-service/toshy_cosmic_dbus_service.py
+# ~/.config/toshy/polo-dbus-service/toshy_polo_dbus_service.py
 # ~/.config/toshy/kwin-dbus-service/toshy_kwin_dbus_service.py
 # ~/.config/toshy/wlroots-dbus-service/toshy_wlroots_dbus_service.py
 
@@ -202,6 +203,8 @@ runtime_env_path        = os.path.join(toshy_dir_path, 'scripts', 'toshy-runtime
 
 cosmic_dbus_path        = os.path.join(toshy_dir_path,
                             'cosmic-dbus-service', 'toshy_cosmic_dbus_service.py')
+polo_dbus_path          = os.path.join(toshy_dir_path,
+                            'polo-dbus-service', 'toshy_polo_dbus_service.py')
 kwin_dbus_path          = os.path.join(toshy_dir_path,
                             'kwin-dbus-service', 'toshy_kwin_dbus_service.py')
 wlroots_dbus_path       = os.path.join(toshy_dir_path,
@@ -331,6 +334,7 @@ components = [
     ("Runtime Env Resolver",        runtime_env_path),
     (None, None),                   # Spacing
     ("D-Bus Service: COSMIC",       cosmic_dbus_path),
+    ("D-Bus Service: Polo",         polo_dbus_path),
     ("D-Bus Service: KWin",         kwin_dbus_path),
     ("D-Bus Service: Wlroots",      wlroots_dbus_path),
     (None, None),                   # Spacing

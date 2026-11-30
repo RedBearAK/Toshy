@@ -142,6 +142,7 @@ print_success "Source directory exists: $SYSD_UNIT_PATH"
 print_info "Checking for source service files..."
 SERVICE_FILES=(
     "toshy-cosmic-dbus.service"
+    "toshy-polo-dbus.service"
     "toshy-kwin-dbus.service"
     "toshy-wlroots-dbus.service"
     "toshy-config.service"
@@ -456,6 +457,7 @@ exit $EXIT_CODE
 # eval "$LOCAL_BIN_PATH/toshy-systemd-remove"
 
 # cp -f "$SYSD_UNIT_PATH/toshy-cosmic-dbus.service"           "$USER_SYSD_PATH/"
+# cp -f "$SYSD_UNIT_PATH/toshy-polo-dbus.service"             "$USER_SYSD_PATH/"
 # cp -f "$SYSD_UNIT_PATH/toshy-kwin-dbus.service"              "$USER_SYSD_PATH/"
 # cp -f "$SYSD_UNIT_PATH/toshy-wlroots-dbus.service"          "$USER_SYSD_PATH/"
 # cp -f "$SYSD_UNIT_PATH/toshy-config.service"                "$USER_SYSD_PATH/"
@@ -484,6 +486,7 @@ exit $EXIT_CODE
 
 # service_names=(
 #     "toshy-cosmic-dbus.service"
+#     "toshy-polo-dbus.service"
 #     "toshy-kwin-dbus.service"
 #     "toshy-wlroots-dbus.service"
 #     "toshy-config.service"
@@ -501,6 +504,11 @@ exit $EXIT_CODE
 # echo -e "\nDisplaying status of Toshy systemd services...\n"
 
 # systemctl --user status toshy-cosmic-dbus.service
+# echo ""
+
+# sleep $DELAY
+
+# systemctl --user status toshy-polo-dbus.service
 # echo ""
 
 # sleep $DELAY

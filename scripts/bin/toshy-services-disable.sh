@@ -49,6 +49,8 @@ echo -e "\nDisabling Toshy systemd services..."
 
 systemctl --user disable toshy-cosmic-dbus.service
 sleep 0.5
+systemctl --user disable toshy-polo-dbus.service
+sleep 0.5
 systemctl --user disable toshy-kwin-dbus.service
 sleep 0.5
 systemctl --user disable toshy-wlroots-dbus.service

@@ -68,7 +68,7 @@ from toshy_common.keycheck_rgx import (
 )
 
 
-__version__ = '20260715'
+__version__ = '20261129'
 
 
 # ANSI bits (kept minimal; disabled when stdout is not a tty or NO_COLOR set)
@@ -106,6 +106,7 @@ _TOSHY_CFG_DIR = os.path.join(os.path.expanduser('~'), '.config', 'toshy')
 _COMPANION_DBUS_COMMANDS = [
     'toshy-kwin-dbus-service',
     'toshy-cosmic-dbus-service',
+    'toshy-polo-dbus-service',
     'toshy-wlroots-dbus-service',
 ]
 

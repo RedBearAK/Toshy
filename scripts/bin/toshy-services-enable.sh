@@ -49,6 +49,8 @@ echo -e "\nRe-enabling Toshy systemd services..."
 
 systemctl --user reenable toshy-cosmic-dbus.service
 sleep 0.5
+systemctl --user reenable toshy-polo-dbus.service
+sleep 0.5
 systemctl --user reenable toshy-kwin-dbus.service
 sleep 0.5
 systemctl --user reenable toshy-wlroots-dbus.service

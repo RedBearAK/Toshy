@@ -5,7 +5,7 @@ toshy_common/spotlight_input/spli_readers.py
 Per-DE readers for launcher and input-source-switching shortcuts. Thin
 domain wrappers over toshy_common.shortcut_detect mechanics.
 """
-__version__ = '20260831'
+__version__ = '20261130'
 
 from toshy_common.logger import error
 from toshy_common.shortcut_detect import (
@@ -163,12 +163,54 @@ def read_cosmic() -> dict:
     return read_cosmic_shortcuts(_COSMIC_ACTION_SLOT_DCT)
 
 
+# MATE (Marco on X11, Polo on Wayland): Alt+Space is the window menu, so
+# the launcher stand-in is the Run dialog. Marco and Polo both bind Marco's
+# 'panel-run-dialog' key (type 's', default '<Alt>F2', 'disabled' when
+# unbound). Without the org.mate.Marco schemas the read finds nothing
+# and the static table default applies (Alt-F2). Mint and Ubuntu MATE
+# off Polo and Wayfire prefer their menu key (read_mate_distro_menu, below).
+_MARCO_GLOBAL_KB_SCHEMA = 'org.mate.Marco.global-keybindings'
+
+
+def read_mate() -> dict:
+    return read_gsettings_family(
+        _MARCO_GLOBAL_KB_SCHEMA, {SLOT_LAUNCHER_UI: 'panel-run-dialog'},
+        notes_dct={SLOT_LAUNCHER_UI: 'Marco panel-run-dialog (Run dialog)'})
+
+
+# MATE menu applets by DISTRO_ID (X11 key grabs, so not used under Polo
+# or Wayfire):
+# mintMenu on Mint and Brisk Menu on Ubuntu MATE. Both keep the hotkey
+# in a 'hot-key' key (type 's', default 'Super_L', a GTK accelerator; an
+# empty value binds nothing). Only a resolved key counts: unbound, empty,
+# unparseable or schema missing leaves the Run dialog key in charge.
+_MATE_DISTRO_MENU_DCT = {
+    'mint':     ('com.linuxmint.mintmenu',          'mintMenu hot-key'),
+    'ubuntu':   ('com.solus-project.brisk-menu',    'Brisk Menu hot-key'),
+}
+
+
+def read_mate_distro_menu(distro_id_str: str) -> dict:
+    menu_entry = _MATE_DISTRO_MENU_DCT.get(distro_id_str)
+    if menu_entry is None:
+        return {}
+    schema_str, note_str = menu_entry
+    results_dct = read_gsettings_family(
+        schema_str, {SLOT_LAUNCHER_UI: 'hot-key'},
+        notes_dct={SLOT_LAUNCHER_UI: note_str})
+    launcher_result = results_dct.get(SLOT_LAUNCHER_UI)
+    if launcher_result is None or launcher_result[0] != STATUS_RESOLVED:
+        return {}
+    return results_dct
+
+
 READERS_DCT = {
     'kde':      read_kde,
     'plasma':   read_kde,
     'gnome':    read_gnome,
     'cinnamon': lambda ver: read_cinnamon(),
     'cosmic':   lambda ver: read_cosmic(),
+    'mate':     lambda ver: read_mate(),
 }
 
 # End of file #

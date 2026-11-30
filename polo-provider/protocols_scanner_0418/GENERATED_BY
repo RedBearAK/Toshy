@@ -1,0 +1,3 @@
+pywayland scanner 0.4.18
+source: mate-appmenu-v1.xml, sha256 a9b621031c33a50973b525d48c3e6301eca8aa7a320d024afd8a141d7e72809f
+Do not edit the generated files; regenerate with scripts/dev/regen-polo-protocols.sh

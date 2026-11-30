@@ -52,6 +52,7 @@ mkdir -p "$HOME/.config/autostart"
 eval "$LOCAL_BIN_PATH/toshy-systemd-remove"
 
 cp -f "$SYSD_UNIT_PATH/toshy-cosmic-dbus.service"           "$USER_SYSD_PATH/"
+cp -f "$SYSD_UNIT_PATH/toshy-polo-dbus.service"             "$USER_SYSD_PATH/"
 cp -f "$SYSD_UNIT_PATH/toshy-kwin-dbus.service"              "$USER_SYSD_PATH/"
 cp -f "$SYSD_UNIT_PATH/toshy-wlroots-dbus.service"          "$USER_SYSD_PATH/"
 cp -f "$SYSD_UNIT_PATH/toshy-config.service"                "$USER_SYSD_PATH/"
@@ -80,6 +81,7 @@ echo -e "\nStarting Toshy systemd services..."
 
 service_names=(
     "toshy-cosmic-dbus.service"
+    "toshy-polo-dbus.service"
     "toshy-kwin-dbus.service"
     "toshy-wlroots-dbus.service"
     "toshy-config.service"
@@ -97,6 +99,11 @@ export SYSTEMD_PAGER=""
 echo -e "\nDisplaying status of Toshy systemd services...\n"
 
 systemctl --user status toshy-cosmic-dbus.service
+echo ""
+
+sleep $DELAY
+
+systemctl --user status toshy-polo-dbus.service
 echo ""
 
 sleep $DELAY
