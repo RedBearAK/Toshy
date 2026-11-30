@@ -242,7 +242,7 @@ def null_string_decoding_broken(message_class, argument_class, argument_type, ff
         return True
 
 
-INVALID_UTF8_PROBE = b'caf\xe9'   # Latin-1 'café', as an old X11 program may send it in a title
+INVALID_UTF8_PROBE = b'caf\xe9'   # Latin-1 'café', as a native client may put it in a title or app ID
 
 
 def invalid_utf8_decoding_broken(message_class, argument_class, argument_type, ffi):
@@ -270,8 +270,8 @@ def lenient_text_or_none(raw):
 # whole event is dropped, including the valid values in it:
 # - they test the wl_argument union instead of its string pointer for NULL, so a NULL 'allow-null' string
 #   raises (every active_window for a window without a menu);
-# - they decode strings strictly as UTF-8, so a title with invalid bytes (an old X11 program's Latin-1
-#   title, for example) raises.
+# - they decode strings strictly as UTF-8, so a title or app ID with invalid bytes raises (Polo converts
+#   X11 titles and classes, but passes a native client's bytes through as they are).
 # Only for a message with such a string argument, the original decoder runs on a copy with an empty string
 # in each such place, and None or the leniently decoded text is put back; every other message, every other
 # argument type and every valid string go through pywayland's own code unchanged. Each fix is switched on
