@@ -29,7 +29,7 @@ in one keymap per arrangement: the modmaps make them context-disjoint.
 Input primary = input_switch_last where the DE offers it (KDE, matching
 macOS), else input_switch_next; secondary = next-after-last, or prev.
 """
-__version__ = '20260831'
+__version__ = '20261129'
 
 from toshy_common.logger import debug
 from toshy_common.spotlight_input.spli_defaults import (
@@ -70,13 +70,15 @@ def setup_spotlight_input_keymaps(config_globals_dct: dict, when=None,
 
     desktop_env = config_globals_dct.get('DESKTOP_ENV')
     de_maj_ver  = config_globals_dct.get('DE_MAJ_VER')
+    window_mgr  = config_globals_dct.get('WINDOW_MGR')
     if desktop_env is None:
         raise ValueError(
             'setup_spotlight_input_keymaps() needs DESKTOP_ENV in the '
             'provided namespace. Pass the config globals() as the first argument.')
 
     if results_dct is None:
-        results_dct = resolve_outputs(desktop_env, de_maj_ver, combo_fn=C)
+        results_dct = resolve_outputs(desktop_env, de_maj_ver, combo_fn=C,
+                                        window_mgr=window_mgr)
     else:
         # Pre-resolved results (diagnostics path) have not met C() yet.
         validate_combos(results_dct, C, 'SPOTL')

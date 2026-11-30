@@ -5,7 +5,7 @@ toshy_common/spotlight_input/spli_readers.py
 Per-DE readers for launcher and input-source-switching shortcuts. Thin
 domain wrappers over toshy_common.shortcut_detect mechanics.
 """
-__version__ = '20260831'
+__version__ = '20261129'
 
 from toshy_common.logger import error
 from toshy_common.shortcut_detect import (
@@ -161,6 +161,22 @@ _COSMIC_ACTION_SLOT_DCT = {
 
 def read_cosmic() -> dict:
     return read_cosmic_shortcuts(_COSMIC_ACTION_SLOT_DCT)
+
+
+# MATE on Polo (Wayland compositor): Alt+Space is Polo's window menu and
+# the panel's main menu has no keyboard route, so the launcher stand-in
+# is the Run dialog. Polo binds Marco's 'panel-run-dialog' key (type 's',
+# default '<Alt>F2', 'disabled' when unbound) and runs
+# 'mate-panel --run-dialog'. Without the org.mate.Marco schemas (the
+# 'marco' package) the read finds nothing and Polo's built-in default
+# applies (static table, LAUNCHER_MATE_POLO).
+_MARCO_GLOBAL_KB_SCHEMA = 'org.mate.Marco.global-keybindings'
+
+
+def read_mate_polo() -> dict:
+    return read_gsettings_family(
+        _MARCO_GLOBAL_KB_SCHEMA, {SLOT_LAUNCHER_UI: 'panel-run-dialog'},
+        notes_dct={SLOT_LAUNCHER_UI: 'Marco panel-run-dialog (Polo Run dialog)'})
 
 
 READERS_DCT = {

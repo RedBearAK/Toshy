@@ -10,7 +10,7 @@ Defaults are seeded from Toshy's long-standing static per-DE remaps in
 the default config (battle-tested provenance), pending per-DE source
 verification passes.
 """
-__version__ = '20260805'
+__version__ = '20261129'
 
 
 SLOT_LAUNCHER_UI            = 'launcher_ui'
@@ -51,6 +51,10 @@ LAUNCHER_DEFAULTS_DCT = {
 
 # GNOME pre-45 launcher differs.
 LAUNCHER_GNOME_PRE45 = 'Super-s'
+
+# MATE on Polo: Run dialog, Polo's built-in 'panel-run-dialog' default
+# (used when the org.mate.Marco schemas are not installed).
+LAUNCHER_MATE_POLO = 'Alt-F2'
 
 # Input switching defaults per DE: slot -> combo. KDE matches macOS
 # (primary = last-used); GNOME-family offers forward/backward cycling.
