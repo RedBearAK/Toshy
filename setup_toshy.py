@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261129'                        # CLI option "--version" will print this out.
+__version__ = '20261130'                        # CLI option "--version" will print this out.
 
 import os
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'     # prevent this script from creating cache files
@@ -293,7 +293,8 @@ class InstallerSettings:
         self.app_switcher           = None      # Install/upgrade Application Switcher KWin script
 
         # Install the root-owned Polo window information helper (MATE on Polo, asked up front).
-        # None: not asked/not relevant, True: user agreed, False: user declined or cannot install.
+        # None: not asked/not relevant, True: user agreed, False: user declined or cannot install,
+        # or the installed helper failed its check in this run (see polo_withdraw_failed_helper).
         self.polo_window_info_wanted = None
         self.polo_helper_ready      = None      # True once the helper and its autostart entry are in place
         self.polo_relogin_needed    = None      # True when the helper starts only at the next login
@@ -4837,7 +4838,7 @@ polo_gsettings_schema       = 'org.mate.polo.session'
 polo_gsettings_key          = 'trusted-components'
 polo_autostart_file_name    = 'Toshy_Polo_Window_Info.desktop'
 polo_src_dir_name           = 'polo-provider'
-polo_site_pkg_dir_names     = ['pywayland', 'pywayland.libs', 'cffi', 'pycparser']
+polo_site_pkg_dir_names     = ['pywayland', 'pywayland.libs', 'cffi', 'cffi.libs', 'pycparser']
 polo_dist_info_rgx          = re.compile(r'^(pywayland|cffi|pycparser)-[^/]+\.dist-info$')
 polo_cffi_backend_rgx       = re.compile(r'^_cffi_backend[^/]*\.so$')
 
@@ -5020,6 +5021,18 @@ def polo_tree_ownership_problems(root_dirs):
             if os.path.basename(dir_path) == '__pycache__':
                 problems.append(f"'{dir_path}' is a cache folder that should not be there")
     return problems
+
+
+def polo_os_error_desc(os_err):
+    """Describe a file error with the path it names, for example "'<path>': Permission denied"."""
+    if getattr(os_err, 'filename', None):
+        return f"'{os_err.filename}': {os_err.strerror or os_err}"
+    return str(os_err)
+
+
+polo_unreadable_msg         = (f"Check the permissions under '{polo_install_prefix}/libexec/toshy-provider' and\n"
+                                f"'{polo_install_prefix}/lib/toshy-provider' (or remove those folders), then run "
+                                "the installer again.")
 
 
 def polo_existing_paths_problem(paths, prefix=polo_install_prefix):
@@ -5265,7 +5278,10 @@ def polo_signal_running_provider(provider_path, after_msg):
 def polo_verify_installed(paths):
     """Check the installed helper as the user. Returns True when everything is in order."""
     print("Checking owner and permissions of every installed file and folder...")
-    problems = polo_tree_ownership_problems([paths['libexec_dir'], paths['lib_dir']])
+    try:
+        problems = polo_tree_ownership_problems([paths['libexec_dir'], paths['lib_dir']])
+    except OSError as read_err:
+        problems = [f"could not check the installed files: {polo_os_error_desc(read_err)}"]
     for problem in problems[:20]:
         error(f"  {problem}")
     if len(problems) > 20:
@@ -5289,6 +5305,29 @@ def polo_verify_installed(paths):
         error(f"The helper's self-check could not be run: {run_err}")
 
     return check_ok and not problems
+
+
+def polo_withdraw_failed_helper(paths):
+    """After a failed verification: count the helper as not wanted for the rest of this run, so
+    that the tweaks step does not add it to Polo's trusted components, and remove an autostart
+    entry and a trusted entry left by an earlier install, so that Polo neither starts nor trusts
+    a helper that cannot work. The root-owned files stay, so that a rerun can repair them."""
+    cnfg.polo_window_info_wanted = False
+    print("Polo window information support is turned off for this run: the helper is not added")
+    print("to Polo's trusted components, and an autostart entry or trusted entry left by an")
+    print("earlier install is removed, so that Polo neither starts nor trusts a broken helper.")
+    dest_path = os.path.join(autostart_dir_path, polo_autostart_file_name)
+    if os.path.lexists(dest_path):
+        try:
+            os.remove(dest_path)
+            print(f"Removed autostart entry '{dest_path}'.")
+        except OSError as file_err:
+            error(f"Problem removing autostart entry '{dest_path}':\n\t{file_err}")
+    if polo_gsettings_schema_installed():
+        polo_update_trusted_components(add=False)
+    print(f"The helper's files stay in '{paths['libexec_dir']}' and '{paths['lib_dir']}'.")
+    print("Run the installer again to repair them; if this repeats, report it on the GitHub repo")
+    print("with the messages above.")
 
 
 def polo_install_autostart_entry():
@@ -5367,7 +5406,13 @@ def install_polo_window_info():
         print(skip_msg)
         return
 
-    installed_manifest  = polo_build_manifest(polo_install_prefix)
+    try:
+        installed_manifest  = polo_build_manifest(polo_install_prefix)
+    except OSError as read_err:
+        error(f"Could not read the installed helper: {polo_os_error_desc(read_err)}")
+        print(polo_unreadable_msg)
+        print(skip_msg)
+        return
     was_installed       = bool(installed_manifest)
     stage_dir           = tempfile.mkdtemp(prefix='toshy-polo-stage-')
     try:
@@ -5377,17 +5422,23 @@ def install_polo_window_info():
             error(f"Problem preparing the helper files in '{stage_dir}':\n\t{stage_err}")
             print(skip_msg)
             return
-        wanted_manifest = polo_build_manifest(stage_dir)
-        differences     = polo_manifest_differences(wanted_manifest, installed_manifest)
-        owner_problems  = []
-        if was_installed:
-            owner_problems = polo_tree_ownership_problems([paths['libexec_dir'], paths['lib_dir']])
+        try:
+            wanted_manifest = polo_build_manifest(stage_dir)
+            differences     = polo_manifest_differences(wanted_manifest, installed_manifest)
+            owner_problems  = []
+            if was_installed:
+                owner_problems = polo_tree_ownership_problems([paths['libexec_dir'], paths['lib_dir']])
+        except OSError as read_err:
+            error(f"Could not compare the helper files: {polo_os_error_desc(read_err)}")
+            print(polo_unreadable_msg)
+            print(skip_msg)
+            return
 
         if not differences and not owner_problems:
-            print(f"The installed helper in '{paths['libexec_dir']}' is up to date. Nothing to do.")
-            return_early = True
+            print(f"The installed helper in '{paths['libexec_dir']}' is up to date. Nothing to install.")
+            up_to_date = True
         else:
-            return_early = False
+            up_to_date = False
             if was_installed:
                 print("The installed helper differs from this version:")
                 for difference in (differences + owner_problems)[:10]:
@@ -5409,16 +5460,15 @@ def install_polo_window_info():
     finally:
         shutil.rmtree(stage_dir, ignore_errors=True)
 
-    if not return_early:
-        if not polo_verify_installed(paths):
-            error("The installed Polo helper did not pass verification (see above).")
-            print("Polo will not trust it in this state. Run the installer again; if this")
-            print("repeats, report it on the GitHub repo with the messages above.")
-            return
-        print("The installed helper passed verification.")
-        if was_installed:
-            polo_signal_running_provider(paths['provider_path'],
-                                            "Polo starts the new version in its place.")
+    # Also when up to date: a helper that failed in an earlier run must not be trusted on a rerun
+    if not polo_verify_installed(paths):
+        error("The installed Polo helper did not pass verification (see above).")
+        polo_withdraw_failed_helper(paths)
+        return
+    print("The installed helper passed verification.")
+    if was_installed and not up_to_date:
+        polo_signal_running_provider(paths['provider_path'],
+                                        "Polo starts the new version in its place.")
 
     if polo_install_autostart_entry():
         cnfg.polo_helper_ready = True
@@ -5695,6 +5745,8 @@ def polo_ask_remove_helper_folders():
         print(polo_keeps_running_msg)
         return []
 
+    print("Other user accounts that use Toshy in a Polo session share this helper, and lose")
+    print("window information on Polo too until Toshy is installed again.")
     response = input(f"Remove the root-owned Polo helper folders '{paths['libexec_dir']}' "
                         f"and '{paths['lib_dir']}'? [y/N]: ")
     if response.lower() != 'y':
@@ -7597,7 +7649,8 @@ def main():
 
     subparser_apply_tweaks      = subparsers.add_parser(
         'apply-tweaks',
-        help='Apply desktop environment tweaks only, no install'
+        help='Apply desktop environment tweaks only, no install '
+                '(also adds an installed Polo helper to Polo\'s trusted components)'
     )
 
     subparser_apply_tweaks.add_argument(
@@ -7608,7 +7661,8 @@ def main():
 
     subparser_remove_tweaks     = subparsers.add_parser(
         'remove-tweaks',
-        help='Remove desktop environment tweaks only, no install'
+        help='Remove desktop environment tweaks only, no install '
+                '(also removes the Polo helper from Polo\'s trusted components)'
     )
 
     subparser_install_font      = subparsers.add_parser(

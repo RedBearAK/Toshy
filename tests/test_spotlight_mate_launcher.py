@@ -5,14 +5,15 @@ tests/test_spotlight_mate_launcher.py
 Focused tests for the launcher slot on MATE: the live read of Marco's
 'panel-run-dialog' key (bound, disabled, schema missing) on Polo and on
 plain MATE, the live mintMenu (Mint) and Brisk Menu (Ubuntu MATE)
-hotkeys off Polo with their fall-through to the Run dialog key, other
-desktops unaffected by window manager and distro, and WINDOW_MGR and
-DISTRO_ID reaching the resolver from the config globals.
+hotkeys off Polo and Wayfire with their fall-through to the Run dialog
+key, the Run dialog key under Wayfire on MATE, other desktops unaffected
+by window manager and distro, and WINDOW_MGR and DISTRO_ID reaching the
+resolver from the config globals.
 
 The gsettings subprocess is replaced by a fake; the host's settings are
 never read.
 """
-__version__ = '20261129'
+__version__ = '20261130'
 
 import os
 import sys
@@ -271,6 +272,45 @@ def test_distro_exceptions_ignored_on_polo() -> bool:
     return all_ok
 
 
+def test_distro_exceptions_ignored_on_wayfire() -> bool:
+    """MATE on Wayfire: the X11 menu applets cannot grab a key, so the Run
+    dialog key applies as on plain MATE, and the menu schema is not read."""
+    all_ok = True
+    run_dialog_dct = {(_MARCO_SCHEMA, 'panel-run-dialog'): "'<Super>space'"}
+    for window_mgr in ('wayfire', 'Wayfire'):
+        for distro_id in ('mint', 'ubuntu'):
+            menu_schema, _menu_note = _MENU_SCHEMA_DCT[distro_id]
+            with _FakeGsettings({**run_dialog_dct,
+                                    (menu_schema, 'hot-key'): "'<Alt>space'"}) as fake:
+                result = _launcher(resolve_outputs('mate', None, window_mgr=window_mgr,
+                                                    distro_id=distro_id))
+            all_ok &= _check(f"{window_mgr!r} on {distro_id!r}, menu hot-key bound: live Run "
+                                f"dialog key, menu schema not queried",
+                result.status == STATUS_RESOLVED and result.combo == 'Super-Space'
+                and result.source == SOURCE_LIVE_SETTINGS
+                and result.note == 'Marco panel-run-dialog (Run dialog)'
+                and all(query[0] != menu_schema for query in fake.queries_lst))
+            with _FakeGsettings({(menu_schema, 'hot-key'): "'<Alt>space'"}):
+                result = _launcher(resolve_outputs('mate', None, window_mgr=window_mgr,
+                                                    distro_id=distro_id))
+            all_ok &= _check(f"{window_mgr!r} on {distro_id!r}, Marco schema missing: table Alt-F2",
+                result.combo == 'Alt-F2' and result.source == SOURCE_DEFAULTS_TABLE)
+        with _FakeGsettings(run_dialog_dct):
+            result = _launcher(resolve_outputs('mate', None, window_mgr=window_mgr,
+                                                distro_id='fedora'))
+        all_ok &= _check(f"{window_mgr!r} on 'fedora': live Run dialog key Super-Space",
+            result.combo == 'Super-Space' and result.source == SOURCE_LIVE_SETTINGS)
+
+    api = _FakeAPI()
+    with _FakeGsettings({**run_dialog_dct, ('com.linuxmint.mintmenu', 'hot-key'): "'Super_L'"}):
+        setup_spotlight_input_keymaps(api.namespace(WINDOW_MGR='wayfire', DISTRO_ID='mint'))
+    all_ok &= _check('WINDOW_MGR wayfire and DISTRO_ID mint in globals: Cmd+Space emits the '
+                        'live Run dialog key',
+        _default_launcher_action(api) == [('IEF2NT',), ('COMBO', 'Super-Space')])
+    print('\n--- MATE on Wayfire: distro menu hotkeys do not apply ---')
+    return all_ok
+
+
 def test_other_desktops_ignore_window_mgr_and_distro() -> bool:
     all_ok = True
     with _FakeGsettings({}):
@@ -393,6 +433,7 @@ def main():
         test_distro_menu_bound_off_polo(),
         test_distro_menu_unresolved_off_polo(),
         test_distro_exceptions_ignored_on_polo(),
+        test_distro_exceptions_ignored_on_wayfire(),
         test_other_desktops_ignore_window_mgr_and_distro(),
         test_environment_from_config_globals(),
     ]

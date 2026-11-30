@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-__version__ = '20261129'
+__version__ = '20261130'
 
 # toshy-window-info: tells Toshy which window has focus on the Polo compositor.
 #
@@ -130,29 +130,6 @@ def write_state(folder, path, state):
     with os.fdopen(handle, 'w', encoding='utf-8') as temp_file:
         temp_file.write(json.dumps(state) + '\n')
     os.replace(temp_path, path)
-
-
-def read_fresh_state(path):
-    """The reader's rule: the parsed state, or None when it must be treated as stale."""
-    try:
-        with open(path, 'rb') as state_file:
-            state = json.loads(state_file.read(1 << 20))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(state, dict) or state.get('format') != STATE_FORMAT or isinstance(state.get('format'), bool):
-        return None
-    pid = state.get('provider_pid')
-    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
-        return None
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return None
-    except PermissionError:
-        pass
-    except OSError:
-        return None
-    return state
 
 
 class Problems:
@@ -533,6 +510,7 @@ class Provider:
         next_status = time.monotonic() + STATUS_INTERVAL
         while True:
             self.check_stop()
+            # -1 also comes with EAGAIN (socket full); out of reach, as this loop sends at most a small bind request
             if self.display is not None and self.display.flush() < 0:
                 raise ConnectionLost('sending to the compositor failed')
             ready = selector.select(max(0.0, next_status - time.monotonic()))

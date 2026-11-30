@@ -5,7 +5,7 @@ toshy_common/spotlight_input/spli_resolver.py
 Resolution for the Spotlight/input-switching slots: live readers over
 static defaults via the shared tiering, with standard DT-context logging.
 """
-__version__ = '20261129'
+__version__ = '20261130'
 
 from toshy_common.shortcut_detect import (
     SOURCE_DEFAULTS_TABLE,
@@ -21,6 +21,10 @@ from toshy_common.spotlight_input.spli_defaults import (
     SLOT_NAMES,
 )
 from toshy_common.spotlight_input.spli_readers import READERS_DCT, read_mate_distro_menu
+
+# MATE's Wayland compositors: mintMenu and Brisk Menu grab their hotkey
+# through X11, so the distro menu hotkey does not apply under these.
+MATE_WAYLAND_WINDOW_MGRS = ('polo', 'wayfire')
 
 
 def _defaults_for(desktop_env_str: str, de_maj_ver) -> dict:
@@ -43,15 +47,16 @@ def resolve_outputs(desktop_env_str: str, de_maj_ver=None, combo_fn=None,
     resolved combos it rejects are downgraded to unresolved (loudly)
     before the resolution log is written.
     window_mgr, distro_id: WINDOW_MGR and DISTRO_ID from the environment,
-    when known; on MATE off Polo, Mint and Ubuntu prefer the live menu
-    hotkey over the Run dialog key."""
+    when known; on MATE off Polo and Wayfire (Marco, or a window manager
+    not known), Mint and Ubuntu prefer the live menu hotkey over the Run
+    dialog key."""
     desktop_env_str = (desktop_env_str or '').strip().lower()
     window_mgr_str = (window_mgr or '').strip().lower()
     distro_id_str = (distro_id or '').strip().lower()
 
     reader_fn = READERS_DCT.get(desktop_env_str)
     live_dct = reader_fn(de_maj_ver) if reader_fn else {}
-    if desktop_env_str == 'mate' and window_mgr_str != 'polo':
+    if desktop_env_str == 'mate' and window_mgr_str not in MATE_WAYLAND_WINDOW_MGRS:
         live_dct.update(read_mate_distro_menu(distro_id_str))
     table_dct = _defaults_for(desktop_env_str, de_maj_ver)
 

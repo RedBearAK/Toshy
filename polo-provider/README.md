@@ -53,5 +53,6 @@ folders. Set `TOSHY_PODMAN_FLAGS` to pass global podman flags such as `--root` a
 ## Tests
 
 `tests/test_polo_provider.py` covers what needs no compositor (value conversion, the state file, the
-reader's staleness rule, the choice of protocol set, the string decoding workaround for NULL strings and
-invalid UTF-8 with a fake cffi).
+choice of protocol set, the string decoding workaround for NULL strings and invalid UTF-8 with a fake
+cffi). The reader's rule for a stale state file belongs to the D-Bus service
+(`polo-dbus-service/toshy_polo_state.py`) and is covered by `tests/test_polo_dbus_service.py`.

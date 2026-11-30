@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-__version__ = '20261129'
+__version__ = '20261130'
 """
 tests/test_polo_provider.py
 
 Unit checks for the Polo provider 'polo-provider/toshy-window-info' that need no compositor and no
 pywayland: the conversion of compositor values, the state-file writer (all keys, atomic replace, folder
-mode), the reader's staleness rule, the choice of protocol module set with fake modules, the string
+mode), the choice of protocol module set with fake modules, the string
 decoding workaround (NULL strings and invalid UTF-8) with a fake cffi, and the '--version' option. The provider has no '.py' suffix, so it is
 loaded with importlib machinery; bytecode writing is turned off so nothing lands in the repo.
 
@@ -146,37 +146,6 @@ def test_publisher() -> bool:
         broken.publish('active', '', 'app', 'x', 1)
         results_lst.append(_report('write failures counted, not raised', problems.counts.get('state_file') == 2))
     return _finish('test_publisher', results_lst)
-
-
-def test_reader_staleness() -> bool:
-    results_lst = []
-    with tempfile.TemporaryDirectory() as tmp:
-        path = os.path.join(tmp, 'state.json')
-        results_lst.append(_report('missing file is stale', provider.read_fresh_state(path) is None))
-
-        def write(text):
-            with open(path, 'w') as state_file:
-                state_file.write(text)
-
-        write('{not json')
-        results_lst.append(_report('unparsable file is stale', provider.read_fresh_state(path) is None))
-        write('[1, 2]')
-        results_lst.append(_report('non-object is stale', provider.read_fresh_state(path) is None))
-        good = provider.build_state('no_window')
-        write(json.dumps(dict(good, format=2)))
-        results_lst.append(_report('format 2 is stale', provider.read_fresh_state(path) is None))
-        write(json.dumps(dict(good, format=True)))
-        results_lst.append(_report('format true is stale', provider.read_fresh_state(path) is None))
-        write(json.dumps(dict(good, provider_pid='1')))
-        results_lst.append(_report('text pid is stale', provider.read_fresh_state(path) is None))
-        finished = subprocess.Popen([sys.executable, '-c', 'pass'])
-        finished.wait()
-        write(json.dumps(dict(good, provider_pid=finished.pid)))
-        results_lst.append(_report('pid of an exited process is stale', provider.read_fresh_state(path) is None))
-        write(json.dumps(good))
-        fresh = provider.read_fresh_state(path)
-        results_lst.append(_report('live pid is fresh', fresh is not None and fresh['status'] == 'no_window'))
-    return _finish('test_reader_staleness', results_lst)
 
 
 def test_paths() -> bool:
@@ -461,7 +430,6 @@ def main() -> int:
         test_state_content,
         test_state_writer,
         test_publisher,
-        test_reader_staleness,
         test_paths,
         test_protocol_set_choice,
         test_null_string_workaround,

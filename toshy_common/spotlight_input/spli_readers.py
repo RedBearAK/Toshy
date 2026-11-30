@@ -5,7 +5,7 @@ toshy_common/spotlight_input/spli_readers.py
 Per-DE readers for launcher and input-source-switching shortcuts. Thin
 domain wrappers over toshy_common.shortcut_detect mechanics.
 """
-__version__ = '20261129'
+__version__ = '20261130'
 
 from toshy_common.logger import error
 from toshy_common.shortcut_detect import (
@@ -168,7 +168,7 @@ def read_cosmic() -> dict:
 # 'panel-run-dialog' key (type 's', default '<Alt>F2', 'disabled' when
 # unbound). Without the org.mate.Marco schemas the read finds nothing
 # and the static table default applies (Alt-F2). Mint and Ubuntu MATE
-# off Polo prefer their menu key (read_mate_distro_menu, below).
+# off Polo and Wayfire prefer their menu key (read_mate_distro_menu, below).
 _MARCO_GLOBAL_KB_SCHEMA = 'org.mate.Marco.global-keybindings'
 
 
@@ -178,7 +178,8 @@ def read_mate() -> dict:
         notes_dct={SLOT_LAUNCHER_UI: 'Marco panel-run-dialog (Run dialog)'})
 
 
-# MATE menu applets by DISTRO_ID (X11 key grabs, so not used under Polo):
+# MATE menu applets by DISTRO_ID (X11 key grabs, so not used under Polo
+# or Wayfire):
 # mintMenu on Mint and Brisk Menu on Ubuntu MATE. Both keep the hotkey
 # in a 'hot-key' key (type 's', default 'Super_L', a GTK accelerator; an
 # empty value binds nothing). Only a resolved key counts: unbound, empty,
