@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20260419'
+__version__ = '20261129'
 
 # Reference for generating the protocol modules with pywayland scanner:
 # https://github.com/flacjacket/pywayland/issues/8#issuecomment-987040284
@@ -52,6 +52,11 @@ os.environ['PYTHONPATH'] = f'{parent_folder_path}:{current_folder_path}:{existin
 
 # local imports now that path is prepped
 from toshy_common.env_context import EnvironmentInfo
+from toshy_common.wayland_string_decoding import check_and_fix_string_decoding, text_or_placeholder
+
+# Before the protocol modules load: pywayland may drop a whole event whose title or app ID is not
+# valid UTF-8 (or has a NULL nullable string), which would leave stale window info here.
+debug(check_and_fix_string_decoding().summary())
 
 from protocols.wlr_foreign_toplevel_management_unstable_v1.zwlr_foreign_toplevel_manager_v1 import (
     ZwlrForeignToplevelManagerV1,
@@ -239,6 +244,7 @@ class WaylandClient:
     def handle_app_id_change(self, handle, app_id):
         if handle not in self.wdw_handles_dct:
             self.wdw_handles_dct[handle] = {}
+        app_id = text_or_placeholder(app_id, ERR_NO_WLR_APP_CLASS)
         self.wdw_handles_dct[handle]['app_id'] = app_id
         # Don't rely only on state handler to set active window info in asynchronous event situations
         # Only update active window app_id if this event is for the active handle
@@ -248,6 +254,7 @@ class WaylandClient:
     def handle_title_change(self, handle, title):
         if handle not in self.wdw_handles_dct:
             self.wdw_handles_dct[handle] = {}
+        title = text_or_placeholder(title, ERR_NO_WLR_WDW_TITLE)
         self.wdw_handles_dct[handle]['title'] = title
         # Don't rely only on state handler to set active window info in asynchronous event situations
         # Only update active window title if this event is for the active handle
@@ -257,6 +264,11 @@ class WaylandClient:
     def handle_window_closed(self, handle):
         if handle in self.wdw_handles_dct:
             del self.wdw_handles_dct[handle]
+        # A closed window must not stay the answer until another window is activated
+        if handle == self.active_handle:
+            self.active_handle      = None
+            self.active_app_class   = ERR_NO_WLR_APP_CLASS
+            self.active_wdw_title   = ERR_NO_WLR_WDW_TITLE
         # print(f"Window {handle} has been closed.")
 
     def handle_state_change(self, handle, states_bytes):
@@ -312,8 +324,8 @@ class DBUS_Object(dbus.service.Object):
     @dbus.service.method(TOSHY_WLR_DBUS_SVC_IFACE, out_signature='a{sv}')
     def GetActiveWindow(self):
         # debug(f'{LOG_PFX}: GetActiveWindow() called...')
-        return {'app_id':           wl_client.active_app_class,
-                'title':            wl_client.active_wdw_title}
+        return {'app_id':   text_or_placeholder(wl_client.active_app_class, ERR_NO_WLR_APP_CLASS),
+                'title':    text_or_placeholder(wl_client.active_wdw_title, ERR_NO_WLR_WDW_TITLE)}
 
 
 def wayland_event_callback(fd, condition, display: Display):
