@@ -127,8 +127,17 @@ def report_failure(kind: str, name: str, exc: Exception, conditional=None, where
         where_str = f' ({where})' if where else ''
         error(f'{LOG_PREFIX}: {kind} {name!r}{where_str} raised '
                 f'{exc.__class__.__name__}: {exc}.{hint}')
-        error(f'{LOG_PREFIX}: this {kind} is disabled (treated as non-matching) '
-                f'until the config is fixed and the keymapper restarted.')
+        if kind == 'event dispatch':
+            # The dispatch guard drops only the event that raised; nothing is disabled
+            error(f'{LOG_PREFIX}: processing of this event stopped where it raised, so it '
+                    f'may not have reached the output. Later events are still processed, '
+                    f'and repeats of this failure are counted.')
+        elif kind == 'window context':
+            error(f'{LOG_PREFIX}: no window context for this key, so it passes through '
+                    f'unmapped, as do later keys while the error lasts. Repeats are counted.')
+        else:
+            error(f'{LOG_PREFIX}: this {kind} is disabled (treated as non-matching) '
+                    f'until the config is fixed and the keymapper restarted.')
         tb_str = ''.join(traceback.format_exception(type(exc), exc, exc.__traceback__))
         for line in tb_str.rstrip().splitlines():
             error(f'    {line}')

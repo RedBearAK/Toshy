@@ -1,6 +1,44 @@
+import os
+import traceback
+
 from ..models.key import Key
 from evdev import InputDevice
+from .conditional_guard import report_failure
+from .logger import debug
 from .window_context import WindowContextProviderInterface as WCPI, NO_CONTEXT_WAS_ERROR
+
+
+def _as_text(value):
+    """str stays as is, bytes become text with replacement, anything else
+    becomes "" (which the properties below turn into their error strings)."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).decode('utf-8', 'replace')
+    return ""
+
+
+def _report_provider_failure(exc):
+    """Log a provider exception once per type and raise site, then count repeats."""
+    site = 'unknown'
+    frames = traceback.extract_tb(exc.__traceback__)
+    if frames:
+        site = f'{os.path.basename(frames[-1].filename)}:{frames[-1].lineno}'
+    report_failure('window context', f'{exc.__class__.__name__} at {site}', exc)
+
+
+def _text_context(ctx):
+    """
+    Every provider's result enters here, once per query: make sure the matchers
+    only ever see str for wm_class and wm_name, whatever the provider returned.
+    """
+    if not isinstance(ctx, dict):
+        return NO_CONTEXT_WAS_ERROR
+    return {
+        "wm_class":         _as_text(ctx.get("wm_class")),
+        "wm_name":          _as_text(ctx.get("wm_name")),
+        "wndw_ctxt_error":  bool(ctx.get("wndw_ctxt_error", True)),
+    }
 
 
 class KeyContext:
@@ -28,7 +66,17 @@ class KeyContext:
             return
         # Make sure that the window context provider is valid before query
         if self._win_ctx_provider is not None:
-            self._X_ctx = self._win_ctx_provider.get_window_context()
+            try:
+                provider_ctx = self._win_ctx_provider.get_window_context()
+            except Exception as exc:
+                # A provider that raises must not make the key disappear: treat it
+                # as no context, which passes keys through unmapped.
+                debug(f"KeyContext: window context lookup failed "
+                        f"('{exc.__class__.__name__}': '{exc}'), key passes through unmapped",
+                        ctx='CX')
+                _report_provider_failure(exc)
+                provider_ctx = NO_CONTEXT_WAS_ERROR
+            self._X_ctx = _text_context(provider_ctx)
         # No valid window context provider? Prevent crash, use context error
         else:
             self._X_ctx = NO_CONTEXT_WAS_ERROR
