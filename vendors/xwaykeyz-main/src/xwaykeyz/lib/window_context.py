@@ -359,9 +359,7 @@ class Wl_Polo_WindowContext(WindowContextProviderInterface):
         self.toshy_dbus_path    = '/org/toshy/Polo'
         self.dbus_svc_name      = 'Toshy Polo D-Bus service'
 
-        self.problem_text       = None      # reason last logged for missing window info, or None
-        self.problem_repeat_cnt = 0         # lookups with that same reason since its last line
-        self.max_problem_repeat = 15        # reminder when the count reaches this, then re-rolled
+        self.init_problem_logging()
 
         while True:
             try:
@@ -373,6 +371,12 @@ class Wl_Polo_WindowContext(WindowContextProviderInterface):
             except self.DBusException as dbus_error:
                 error(f'Error getting {self.dbus_svc_name} interface.\n\t{dbus_error}')
             time.sleep(3)
+
+    def init_problem_logging(self):
+        """Starting state of the missing window information lines (log_window_info_problem)."""
+        self.problem_text       = None      # reason last logged for missing window info, or None
+        self.problem_repeat_cnt = 0         # lookups with that same reason since its last line
+        self.max_problem_repeat = 15        # reminder when the count reaches this, then re-rolled
 
     @classmethod
     def get_supported_environments(cls):
@@ -425,8 +429,9 @@ class Wl_Polo_WindowContext(WindowContextProviderInterface):
 
     def log_window_info_problem(self, window_info_dct):
         """
-        Log an error while the service has no window information (the reply's 'problem'
-        entry, or the placeholder app_id from a service that does not send that entry):
+        Log an error while the service has no window information: 'App-specific shortcuts
+        will not match.' followed by the reply's 'problem' entry, or by a pointer to the
+        service's log when the placeholder app_id comes from a service without that entry;
         on the first occurrence, when the reason changes, and as a reminder when the count of
         further lookups with the same reason reaches max_problem_repeat (15 at first, then a
         random 12 to 17 each time, as the GNOME provider does). One line when it is available again.
@@ -434,7 +439,8 @@ class Wl_Polo_WindowContext(WindowContextProviderInterface):
         """
         problem = window_info_dct.get('problem', '')
         if not problem and window_info_dct.get('app_id') == self.PLACEHOLDER_APP_CLASS:
-            problem = ( f"The {self.dbus_svc_name} gave no reason; see its log "
+            problem = ( "No window information from the Polo provider, and the "
+                        f"{self.dbus_svc_name} gave no reason; see its log "
                         f"(on systemd: 'journalctl --user -u toshy-polo-dbus').")
         if problem:
             if problem == self.problem_text:
@@ -445,15 +451,13 @@ class Wl_Polo_WindowContext(WindowContextProviderInterface):
                 reminder = '(reminder) '
             else:
                 reminder = ''
-            error(  f"POLO_DBUS_SVC: {reminder}No window information from the Polo provider, "
-                    f"app-specific shortcuts will not match: {problem}")
+            error(f"POLO_DBUS_SVC: {reminder}App-specific shortcuts will not match. {problem}")
             self.problem_text       = problem
             self.problem_repeat_cnt = 0
         elif self.problem_text is not None:
             info(   "POLO_DBUS_SVC: Window information from the Polo provider is available "
                     "again, app-specific shortcuts match again.")
             self.problem_text       = None
-            self.problem_repeat_cnt = 0
 
 
 class Wl_Wlroots_WindowContext(WindowContextProviderInterface):
