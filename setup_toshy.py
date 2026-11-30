@@ -16,6 +16,7 @@ import shutil
 import signal
 import string
 import hashlib
+import importlib.util
 import sqlite3
 import zipfile
 import argparse
@@ -294,6 +295,8 @@ class InstallerSettings:
         # Install the root-owned Polo window information helper (MATE on Polo, asked up front).
         # None: not asked/not relevant, True: user agreed, False: user declined or cannot install.
         self.polo_window_info_wanted = None
+        self.polo_helper_ready      = None      # True once the helper and its autostart entry are in place
+        self.polo_relogin_needed    = None      # True when the helper starts only at the next login
 
         self.tweak_applied          = None
         self.remind_extensions      = None
@@ -5418,6 +5421,7 @@ def install_polo_window_info():
                                             "Polo starts the new version in its place.")
 
     if polo_install_autostart_entry():
+        cnfg.polo_helper_ready = True
         show_task_completed_msg()
 
 
@@ -5426,6 +5430,42 @@ def polo_trusted_entry_wanted():
     did not decline it in this run, and the helper is installed."""
     provider_path = polo_install_paths()['provider_path']
     return cnfg.polo_window_info_wanted is not False and os.path.isfile(provider_path)
+
+
+def polo_helper_trusted():
+    """True when the helper is on Polo's trusted components list as it reads now."""
+    if not polo_gsettings_schema_installed():
+        return False
+    try:
+        return polo_trusted_component in polo_parse_gvariant_str_array(polo_gsettings_get_trusted())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def polo_helper_live():
+    """True when the helper runs in this session and publishes window information, judged by the
+    installed Polo D-Bus service's own reader ('polo-dbus-service/toshy_polo_state.py'): a valid
+    state file, its pid a running 'toshy-window-info', and a status other than 'unavailable'."""
+    module_path = os.path.join(cnfg.toshy_dir_path, 'polo-dbus-service', 'toshy_polo_state.py')
+    try:
+        module_spec = importlib.util.spec_from_file_location('toshy_polo_state', module_path)
+        state_module = importlib.util.module_from_spec(module_spec)
+        module_spec.loader.exec_module(state_module)
+    except Exception as import_err:
+        debug(f"Could not load the Polo state reader '{module_path}': {import_err}")
+        return False
+    reader = state_module.PoloStateReader(polo_state_file_path(), 'Polo helper check', debug, debug)
+    reader.get_active_window()
+    return reader.last_problem == ''
+
+
+def polo_helper_needs_relogin():
+    """True when the session runs on Polo, the helper was installed (or found up to date) in this
+    run and is trusted, but no live helper runs yet: Polo starts it only when a session starts.
+    Derived from the current state, so it holds until a login starts the helper."""
+    if cnfg.WINDOW_MGR != 'polo' or not cnfg.polo_helper_ready:
+        return False
+    return polo_helper_trusted() and not polo_helper_live()
 
 
 def polo_parse_gvariant_str_array(text):
@@ -7224,15 +7264,28 @@ def run_install_sequence(cnfg: InstallerSettings):
                         pass
                 cnfg.should_reboot = False
 
+        # Decided after the check above, so that working device permissions cannot cancel it.
+        # Derived from the session's state, so it comes back on every run until a login starts
+        # the helper.
+        permissions_reboot          = cnfg.should_reboot
+        cnfg.polo_relogin_needed    = polo_helper_needs_relogin()
+        if cnfg.polo_relogin_needed:
+            cnfg.should_reboot      = True
+
         if cnfg.should_reboot:
             # create reboot reminder temp file, in case installer is run again before a reboot
-            if not os.path.exists(cnfg.reboot_tmp_file):
+            # (not for the Polo helper alone: that condition is derived again on the next run)
+            if permissions_reboot and not os.path.exists(cnfg.reboot_tmp_file):
                 os.mknod(cnfg.reboot_tmp_file)
             lb = cnfg.sep_char * 2      # shorter variable name for left border chars
             show_reboot_prompt()
             print(f'{lb}  Toshy install complete. Report issues on the GitHub repo.')
             print(f'{lb}  https://github.com/RedBearAK/toshy/issues/')
-            print(f'{lb}  >>  ALERT: Permissions changed. You MUST reboot for Toshy to work.')
+            if permissions_reboot:
+                print(f'{lb}  >>  ALERT: Permissions changed. You MUST reboot for Toshy to work.')
+            if cnfg.polo_relogin_needed:
+                print(f'{lb}  >>  ALERT: Polo starts the window information helper at login. Log out')
+                print(f'{lb}  >>  and back in (or reboot) for app-specific shortcuts to work.')
             print(cnfg.separator)
             print(cnfg.separator)
             print()

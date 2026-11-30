@@ -5,8 +5,9 @@ tests/test_setup_polo_provider.py
 Tests for the Polo window information helper steps in 'setup_toshy.py' that can run without
 root, gsettings or a compositor: editing the GVariant text of Polo's trusted components list,
 the manifest comparison that decides whether the installed helper must be replaced, the path
-guard that refuses to install over or remove anything unexpected, and the content of the
-helper's autostart entry.
+guard that refuses to install over or remove anything unexpected, the content of the
+helper's autostart entry, and the decision to show the login notice when the helper starts
+only at the next login.
 
 'setup_toshy.py' is a script, but its install sequence runs only under "__main__", so it is
 imported here as a module. Importing it still sanitizes PATH, overrides print() and installs
@@ -307,6 +308,79 @@ def test_state_file_path_rule():
     return True
 
 
+def test_relogin_notice_decision():
+    """The login notice is forced only in a Polo session, with the helper installed in this run
+    and trusted, while no live helper runs."""
+    # 'cnfg' exists only when the script runs as "__main__"; a stand-in holds what is read here
+    installer.cnfg = types.SimpleNamespace(WINDOW_MGR=None, polo_helper_ready=None)
+    saved = (installer.polo_helper_trusted, installer.polo_helper_live)
+    try:
+        for session_name in ['polo', 'marco', 'kwin']:
+            for helper_ready in [True, False, None]:
+                for helper_trusted in [True, False]:
+                    for helper_live in [True, False]:
+                        installer.cnfg.WINDOW_MGR = session_name
+                        installer.cnfg.polo_helper_ready = helper_ready
+                        installer.polo_helper_trusted = lambda answer=helper_trusted: answer
+                        installer.polo_helper_live = lambda answer=helper_live: answer
+                        expected = (session_name == 'polo' and helper_ready is True
+                                    and helper_trusted and not helper_live)
+                        case = (session_name, helper_ready, helper_trusted, helper_live)
+                        assert installer.polo_helper_needs_relogin() == expected, case
+    finally:
+        installer.polo_helper_trusted, installer.polo_helper_live = saved
+        del installer.cnfg
+    print('PASS test_relogin_notice_decision')
+    return True
+
+
+def test_helper_live_rule():
+    """A helper counts as live only with a valid state file whose pid runs 'toshy-window-info'
+    and whose status is not 'unavailable' (the D-Bus service's reader, loaded from the repo)."""
+    import json
+    import subprocess
+    saved_environ = dict(os.environ)
+    runtime_dir = tempfile.mkdtemp(prefix='toshy-polo-test-live-')
+    fake_helper = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)',
+                                    os.path.join(runtime_dir, ENTRY)])
+    try:
+        os.environ['XDG_RUNTIME_DIR'] = runtime_dir
+        installer.cnfg = types.SimpleNamespace(toshy_dir_path=REPO_DIR)
+        state_dir = os.path.join(runtime_dir, ENTRY)
+        os.mkdir(state_dir, 0o700)
+        state_path = os.path.join(state_dir, 'state.json')
+
+        def write_state(provider_pid, status):
+            with open(state_path, 'w', encoding='utf-8') as state_file:
+                json.dump({'format': 1, 'provider_pid': provider_pid, 'status': status,
+                            'reason': '', 'app_id': 'editor', 'title': 'notes'}, state_file)
+
+        assert not installer.polo_helper_live(), 'no state file'
+        write_state(fake_helper.pid, 'active')
+        assert installer.polo_helper_live(), 'running helper, active'
+        write_state(fake_helper.pid, 'no_window')
+        assert installer.polo_helper_live(), 'running helper, no window'
+        write_state(fake_helper.pid, 'unavailable')
+        assert not installer.polo_helper_live(), 'running helper, unavailable'
+        write_state(os.getpid(), 'active')
+        assert not installer.polo_helper_live(), 'pid of a process that is not the helper'
+        with open(state_path, 'w', encoding='utf-8') as state_file:
+            state_file.write('not json')
+        assert not installer.polo_helper_live(), 'unreadable state file'
+        installer.cnfg.toshy_dir_path = os.path.join(runtime_dir, 'missing-toshy-folder')
+        write_state(fake_helper.pid, 'active')
+        assert not installer.polo_helper_live(), 'state reader cannot be loaded'
+    finally:
+        fake_helper.kill()
+        fake_helper.wait(timeout=10)
+        installer.__dict__.pop('cnfg', None)
+        os.environ.clear()
+        os.environ.update(saved_environ)
+        shutil.rmtree(runtime_dir, ignore_errors=True)
+    print('PASS test_helper_live_rule')
+    return True
+
+
 def main() -> int:
     test_fns = [
         test_trusted_list_add_to_empty_forms,
@@ -324,6 +398,8 @@ def main() -> int:
         test_autostart_entry_content,
         test_python_version_floor,
         test_state_file_path_rule,
+        test_relogin_notice_decision,
+        test_helper_live_rule,
     ]
     results_lst = []
     for test_fn in test_fns:
