@@ -18,7 +18,7 @@ from i3ipc import Con
 # Removing the typing import to avoid trouble with Python 3.15+
 # from typing import Dict, Optional
 
-from .logger import error, debug
+from .logger import error, debug, info
 
 # Provider classes for window context info
 
@@ -344,6 +344,8 @@ class Wl_Polo_WindowContext(WindowContextProviderInterface):
     that Polo starts and gives its window information protocol.
     """
 
+    PLACEHOLDER_APP_CLASS   = 'ERR_no_polo_app_class'     # service answer without window info
+
     def __init__(self):
         from dbus.exceptions import DBusException
 
@@ -356,6 +358,10 @@ class Wl_Polo_WindowContext(WindowContextProviderInterface):
         self.toshy_dbus_obj     = 'org.toshy.Polo'
         self.toshy_dbus_path    = '/org/toshy/Polo'
         self.dbus_svc_name      = 'Toshy Polo D-Bus service'
+
+        self.problem_text       = None      # reason last logged for missing window info, or None
+        self.problem_repeat_cnt = 0         # lookups with that same reason since its last line
+        self.max_problem_repeat = 15        # reminder when the count reaches this, then re-rolled
 
         while True:
             try:
@@ -411,9 +417,43 @@ class Wl_Polo_WindowContext(WindowContextProviderInterface):
         self.app_id         = new_wdw_info_dct.get('app_id', '')
         self.title          = new_wdw_info_dct.get('title', '')
 
+        self.log_window_info_problem(new_wdw_info_dct)
+
         debug(f"POLO_DBUS_SVC: Using D-Bus interface '{self.toshy_dbus_obj}' for window context", ctx='CX')
 
         return {"wm_class": self.app_id, "wm_name": self.title, "wndw_ctxt_error": False}
+
+    def log_window_info_problem(self, window_info_dct):
+        """
+        Log an error while the service has no window information (the reply's 'problem'
+        entry, or the placeholder app_id from a service that does not send that entry):
+        on the first occurrence, when the reason changes, and as a reminder when the count of
+        further lookups with the same reason reaches max_problem_repeat (15 at first, then a
+        random 12 to 17 each time, as the GNOME provider does). One line when it is available again.
+        The returned context is not changed, so general remapping keeps working.
+        """
+        problem = window_info_dct.get('problem', '')
+        if not problem and window_info_dct.get('app_id') == self.PLACEHOLDER_APP_CLASS:
+            problem = ( f"The {self.dbus_svc_name} gave no reason; see its log "
+                        f"(on systemd: 'journalctl --user -u toshy-polo-dbus').")
+        if problem:
+            if problem == self.problem_text:
+                self.problem_repeat_cnt += 1
+                if self.problem_repeat_cnt < self.max_problem_repeat:
+                    return
+                self.max_problem_repeat = randint(12, 17)
+                reminder = '(reminder) '
+            else:
+                reminder = ''
+            error(  f"POLO_DBUS_SVC: {reminder}No window information from the Polo provider, "
+                    f"app-specific shortcuts will not match: {problem}")
+            self.problem_text       = problem
+            self.problem_repeat_cnt = 0
+        elif self.problem_text is not None:
+            info(   "POLO_DBUS_SVC: Window information from the Polo provider is available "
+                    "again, app-specific shortcuts match again.")
+            self.problem_text       = None
+            self.problem_repeat_cnt = 0
 
 
 class Wl_Wlroots_WindowContext(WindowContextProviderInterface):
