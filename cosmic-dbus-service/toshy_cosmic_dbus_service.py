@@ -58,8 +58,8 @@ os.environ['PYTHONPATH'] = f'{parent_folder_path}:{current_folder_path}:{existin
 from toshy_common.env_context import EnvironmentInfo
 from toshy_common.wayland_string_decoding import check_and_fix_string_decoding, text_or_placeholder
 
-# Before the protocol modules load: pywayland may drop a whole event whose title or app ID is not
-# valid UTF-8 (or has a NULL nullable string), which would leave stale window info here.
+# At start-up, before the Wayland display is connected: pywayland may drop a whole event whose
+# title or app ID is not valid UTF-8, which would leave stale window info here.
 debug(check_and_fix_string_decoding().summary())
 
 from protocols.cosmic_toplevel_info_unstable_v1.zcosmic_toplevel_info_v1 import (

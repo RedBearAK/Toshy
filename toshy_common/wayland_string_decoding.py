@@ -9,15 +9,18 @@ __version__ = '20261129'
 # the valid values in it (upstream issues flacjacket/pywayland#85 and #86):
 # - a NULL 'allow-null' string raises, because the wl_argument union is tested for NULL instead
 #   of its string pointer;
-# - a string that is not valid UTF-8 raises, because it is decoded strictly. libwayland does not
-#   validate strings, so a native client can put any bytes in its title or app ID, and the
-#   compositor passes them on.
+# - a string that is not valid UTF-8 raises, because it is decoded strictly. Such strings do
+#   arrive: on sway 1.11 (wlroots 0.19.3) an invalid app ID from a native client, and an X11
+#   window's Latin-1 'WM_NAME' through Xwayland, reach the client as raw bytes (an invalid title
+#   from a native xdg client is rejected with a protocol error instead); cosmic-comp 1.11 was seen
+#   to replace or convert such strings itself. Other compositors and versions were not measured,
+#   so nothing here assumes how they behave.
 # A dropped 'title' or 'app_id' event leaves the service answering with the old value.
 #
 # The probes below run a one-argument message through pywayland's own decoder, so each fix is
 # switched on only when that defect is present, and a pywayland that has fixed it is left alone.
-# Adapted from the self-contained copy in 'polo-provider/toshy-window-info', which cannot import
-# this module.
+# The Polo window info helper on the 'polo-support' branch keeps its own self-contained copy of
+# this code, because it may only load root-owned code.
 #
 # Nothing here imports pywayland at module level, so the module loads (and can be tested)
 # without it.
@@ -35,7 +38,7 @@ def null_string_decoding_broken(message_class, argument_class, argument_type, ff
         return True
 
 
-INVALID_UTF8_PROBE = b'caf\xe9'   # Latin-1 'café', as a native client may put it in a title or app ID
+INVALID_UTF8_PROBE = b'caf\xe9'   # Latin-1 'café', as an X11 'WM_NAME' may arrive through Xwayland
 
 
 def invalid_utf8_decoding_broken(message_class, argument_class, argument_type, ffi):
