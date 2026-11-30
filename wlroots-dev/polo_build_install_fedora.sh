@@ -55,8 +55,14 @@ build_packages=(
 # Fedora spec, the README's portal and screenshot programs, and a few programs
 # Polo calls or trusts by default (zenity dialogs, the 'swaylock -f' locker
 # default, the polkit agent, notifications, a terminal, dbus-run-session).
+# mate-session-manager is not started (Polo is the session manager), but it
+# ships the org.mate.session schemas: without them Polo finds no required
+# components and never starts the panel or Caja, and mate-screensaver aborts.
+# mate-themes has the Menta window theme Polo draws title bars with, and
+# mate-backgrounds the wallpaper that org.mate.background names by default.
 runtime_packages=(
     xorg-x11-server-Xwayland mate-panel caja mate-settings-daemon dconf
+    mate-session-manager mate-themes mate-backgrounds
     xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr
     mate-screensaver mate-utils
     grim wl-clipboard slurp
