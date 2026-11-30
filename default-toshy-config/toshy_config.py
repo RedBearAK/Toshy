@@ -920,10 +920,17 @@ ntfy = NotificationManager(icon_file_active, title='Toshy Alert (Config)')
 _broken_cond_notify_cnt = 0
 _broken_cond_notify_max = 2
 
+# Kinds the keymapper's guard also reports that are not config errors (nothing is disabled)
+_guard_log_only_kinds = ('event dispatch', 'window context')
+
 
 def _on_broken_conditional(kind, name, exc):
     """Surface a broken `when` conditional on the desktop, at most twice."""
     global _broken_cond_notify_cnt
+    if kind in _guard_log_only_kinds:
+        error(f"Keymapper reported '{kind}' failure '{name}' (traceback above). "
+                f"Not a config error, nothing in the config is disabled.", ctx="CG")
+        return
     _broken_cond_notify_cnt += 1
     if _broken_cond_notify_cnt > _broken_cond_notify_max:
         return

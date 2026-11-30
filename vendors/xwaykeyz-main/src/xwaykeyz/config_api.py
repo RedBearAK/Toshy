@@ -578,15 +578,24 @@ def get_configuration():
 def on_conditional_error(handler_fn):
     """
     Register an optional callback `fn(kind, name, exc)` that fires once per
-    broken conditional. Not required for the guard to work; pass None to
-    clear. The keymapper never depends on it and ignores exceptions it raises.
-    Keep it quick or hand off to a subprocess: it runs in the input path.
+    (kind, name) failure. Besides a broken conditional (kind 'keymap',
+    'modmap' and so on, which is then disabled), it fires for an exception
+    while dispatching an event (kind 'event dispatch', that event may not
+    reach the output) and for a window context provider that raised (kind
+    'window context', keys pass through unmapped); in those two kinds
+    nothing is disabled and `name` is the exception type and raise site.
+    Not required for the guard to work; pass None to clear. The keymapper
+    never depends on it and ignores exceptions it raises. Keep it quick or
+    hand off to a subprocess: it runs in the input path.
     """
     _set_conditional_error_handler(handler_fn)
 
 
 def broken_conditionals():
-    """Snapshot dict of {(kind, name): {'exc': str, 'count': int}} so far."""
+    """
+    Snapshot dict of {(kind, name): {'exc': str, 'count': int}} so far, for
+    every kind of failure on_conditional_error() reports, not only conditionals.
+    """
     return _get_broken_conditionals()
 
 
