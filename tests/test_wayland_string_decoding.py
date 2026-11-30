@@ -73,11 +73,12 @@ class _FakeFFI:
             destination[index].s, destination[index].u = source[index].s, source[index].u
 
 
-def _fake_message_class(ffi, fixed=False):
+def _fake_message_class(ffi, null_ok=False, invalid_ok=False, empty_raises=False):
     class FakeMessage:
         """Decodes like pywayland 0.4.17 to 0.4.19: a NULL string pointer raises, and so does invalid
-        UTF-8 (the decoding is strict). With 'fixed', it decodes like a pywayland without the
-        defects (None for a NULL nullable string, U+FFFD for invalid bytes)."""
+        UTF-8 (the decoding is strict). 'null_ok' gives None for a NULL nullable string and
+        'invalid_ok' gives U+FFFD for invalid bytes, as a pywayland without that defect would;
+        'empty_raises' makes an empty string raise, a decoder the workaround cannot help."""
 
         def __init__(self, func, arguments, version):
             self.name, self.arguments, self.version = func.__name__, arguments, version
@@ -90,11 +91,13 @@ def _fake_message_class(ffi, fixed=False):
                 slot = args_ptr[index]
                 if argument.argument_type == _FakeArgumentType.String:
                     if slot.s is ffi.NULL:
-                        if fixed and argument.nullable:
+                        if null_ok and argument.nullable:
                             values.append(None)
                             continue
                         raise RuntimeError("cannot use string() on <cdata 'char *' NULL>")
-                    values.append(slot.s[1].decode('utf-8', errors='replace' if fixed else 'strict'))
+                    if empty_raises and slot.s[1] == b'':
+                        raise RuntimeError('empty string')
+                    values.append(slot.s[1].decode('utf-8', errors='replace' if invalid_ok else 'strict'))
                 else:
                     values.append(slot.u)
             return values
@@ -202,7 +205,7 @@ def test_start_up_check() -> bool:
     broken.pywayland_version = '0.4.19'
     broken.run(broken_class, _FakeArgument, _FakeArgumentType, broken_ffi)
     fixed_ffi = _FakeFFI()
-    fixed_class = _fake_message_class(fixed_ffi, fixed=True)
+    fixed_class = _fake_message_class(fixed_ffi, null_ok=True, invalid_ok=True)
     fixed_original = fixed_class.c_to_arguments
     fixed = decoding.StringDecodingCheck()
     fixed.pywayland_version = '0.5.0'
@@ -212,6 +215,19 @@ def test_start_up_check() -> bool:
     off_original = off_class.c_to_arguments
     off = decoding.StringDecodingCheck().run(off_class, _FakeArgument, _FakeArgumentType, off_ffi,
                                              apply_workaround=False)
+    one_ffi = _FakeFFI()
+    one_class = _fake_message_class(one_ffi, null_ok=True)
+    one = decoding.StringDecodingCheck().run(one_class, _FakeArgument, _FakeArgumentType, one_ffi)
+    one_message = one_class(_event, [_FakeArgument('string', nullable=True), _FakeArgument('string')], None)
+    one_slots = one_ffi.new('union wl_argument[]', 2)
+    one_slots[1].s = _text(one_ffi, b'ok')
+    one_null_decoded = one_message.c_to_arguments(one_slots)
+    one_null_pointers = list(one_message.seen_pointers)
+    one_slots[1].s = _text(one_ffi, b'bad\xff')
+    one_invalid_decoded = one_message.c_to_arguments(one_slots)
+    hostile_ffi = _FakeFFI()
+    hostile_class = _fake_message_class(hostile_ffi, empty_raises=True)
+    hostile = decoding.StringDecodingCheck().run(hostile_class, _FakeArgument, _FakeArgumentType, hostile_ffi)
     saved_pywayland = sys.modules.get('pywayland', 'absent')
     sys.modules['pywayland'] = None     # makes 'import pywayland' raise ImportError
     try:
@@ -239,6 +255,14 @@ def test_start_up_check() -> bool:
         _report('with the workaround switched off, defects found but nothing installed',
                 off.null_broken and off.invalid_broken and not off.installed
                 and off_class.c_to_arguments is off_original and off.summary().endswith('workaround not active')),
+        _report('only the invalid UTF-8 defect: only that fix is switched on',
+                one.null_broken is False and one.invalid_broken is True and one.works is True),
+        _report('  so a NULL nullable string goes to the original decoder with the same pointer',
+                one_null_decoded == [None, 'ok'] and one_null_pointers == [one_slots]),
+        _report('  and invalid bytes are still replaced',
+                one_invalid_decoded == [None, 'bad\ufffd'] and one_message.seen_pointers[-1] is not one_slots),
+        _report('a decoder the workaround cannot help: installed, the re-probe says it does not work',
+                hostile.installed and hostile.works is False and 'probe still fails' in hostile.summary()),
         _report('a missing pywayland does not raise and is reported',
                 'pywayland' in missing.probe_error and 'could not be probed' in missing.summary()),
     ]
