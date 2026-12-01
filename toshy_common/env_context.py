@@ -371,9 +371,9 @@ class EnvironmentInfo:
             else:
                 self.DISTRO_VER = 'none_detected'
 
-        # Parse out major and minor distro version
-        distro_ver_parts        = self.DISTRO_VER.split('.') if self.DISTRO_VER else []
-        self.distro_mjr_ver     = distro_ver_parts[0] if distro_ver_parts else 'NO_VER'
+        # Parse out major and minor distro version (DISTRO_VER is never empty here)
+        distro_ver_parts        = self.DISTRO_VER.split('.')
+        self.distro_mjr_ver     = distro_ver_parts[0]
         self.distro_mnr_ver     = distro_ver_parts[1] if len(distro_ver_parts) > 1 else 'no_mnr_ver'
 
 
@@ -898,7 +898,8 @@ class EnvironmentInfo:
 
     def get_window_manager_version(self):
         """Login to set self.WDW_MGR_VER, if ever necessary"""
-        if not self.WDW_MGR_VER:
+        # getattr() because __init__ keeps WDW_MGR_VER commented out until it is needed
+        if not getattr(self, 'WDW_MGR_VER', None):
             self.WDW_MGR_VER = 'no_logic_for_wdw_mgr'
 
 

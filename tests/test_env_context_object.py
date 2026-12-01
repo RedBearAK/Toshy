@@ -574,6 +574,22 @@ def test_unmatched_desktop_kept_lower_case() -> bool:
     return _finish('test_unmatched_desktop_kept_lower_case', results_lst)
 
 
+def test_window_manager_version_reserve() -> bool:
+    print('test_window_manager_version_reserve')
+    with _PatchedDetector(read_release_files=_no_release_files):
+        env_getter = EnvironmentInfo()
+        try:
+            env_getter.get_window_manager_version()
+            wm_version = env_getter.WDW_MGR_VER
+        except AttributeError as attr_err:
+            wm_version = attr_err
+    results_lst = [
+        _report("get_window_manager_version() on a fresh detector gives 'no_logic_for_wdw_mgr', "
+                "no AttributeError", wm_version == 'no_logic_for_wdw_mgr'),
+    ]
+    return _finish('test_window_manager_version_reserve', results_lst)
+
+
 def main():
     results_lst = []
     for test_func in (test_object_carries_detector_values, test_fields_are_read_only,
@@ -584,7 +600,8 @@ def main():
                       test_session_type_found_but_not_x11_or_wayland,
                       test_session_type_nothing_found,
                       test_desktop_names_match_whole_names,
-                      test_unmatched_desktop_kept_lower_case):
+                      test_unmatched_desktop_kept_lower_case,
+                      test_window_manager_version_reserve):
         try:
             results_lst.append(test_func())
         except AssertionError as assert_err:
