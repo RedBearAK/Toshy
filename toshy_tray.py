@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-__version__ = '20261107'
+__version__ = '20261201'
 
 # Indicator tray icon menu app for Toshy, using pygobject/gi
 TOSHY_PART      = 'tray'   # CUSTOMIZE TO SPECIFIC TOSHY COMPONENT! (gui, tray, config)
@@ -56,7 +56,7 @@ runtime = initialize_toshy_runtime()
 import toshy_common.terminal_utils as term_utils
 from toshy_common import logger
 from toshy_common.logger import *
-from toshy_common.env_context import EnvironmentInfo
+from toshy_common.env_context import detect_environment
 from toshy_common.settings_class import Settings
 from toshy_common.modifier_modes import CAPSLOCK_MODES, CAPSLOCK_MODE_LABELS
 from toshy_common.process_manager import ProcessManager
@@ -104,33 +104,8 @@ icon_file_grayscale             = "toshy_app_icon_rainbow_inverse_grayscale"
 icon_file_inverse               = "toshy_app_icon_rainbow_inverse"
 
 
-DISTRO_ID       = None
-DISTRO_VER      = None
-VARIANT_ID      = None
-SESSION_TYPE    = None
-DESKTOP_ENV     = None
-DE_MAJ_VER      = None
-WINDOW_MGR      = None
-
-
-def check_environment():
-    """Retrieve the current environment from EnvironmentInfo class"""
-    global DISTRO_ID, DISTRO_VER, VARIANT_ID, SESSION_TYPE, DESKTOP_ENV, DE_MAJ_VER, WINDOW_MGR
-
-    env_ctxt_getter = EnvironmentInfo()
-    env_info_dct    = env_ctxt_getter.get_env_info()
-
-    DISTRO_ID       = str(env_info_dct.get('DISTRO_ID',      'keymissing')).casefold()
-    DISTRO_VER      = str(env_info_dct.get('DISTRO_VER',     'keymissing')).casefold()
-    VARIANT_ID      = str(env_info_dct.get('VARIANT_ID',     'keymissing')).casefold()
-    SESSION_TYPE    = str(env_info_dct.get('SESSION_TYPE',   'keymissing')).casefold()
-    DESKTOP_ENV     = str(env_info_dct.get('DESKTOP_ENV',    'keymissing')).casefold()
-    DE_MAJ_VER      = str(env_info_dct.get('DE_MAJ_VER',     'keymissing')).casefold()
-    WINDOW_MGR      = str(env_info_dct.get('WINDOW_MGR',     'keymissing')).casefold()
-
-
-# Populate environment globals at module load time
-check_environment()
+# Detect the environment at module load time
+env_ctx         = detect_environment()
 
 
 # =============================================================================
@@ -187,13 +162,13 @@ def cinnamon_version_below(threshold_tup) -> bool:
 # context menus" -- Mint blog, next release scheduled around Christmas
 # 2026), so the warning is gated to versions below 6.8. If the fix turns
 # out incomplete, lower/adjust the threshold or remove the gate.
-if (DESKTOP_ENV == 'cinnamon' and SESSION_TYPE == 'wayland'
+if (env_ctx.DESKTOP_ENV == 'cinnamon' and env_ctx.SESSION_TYPE == 'wayland'
         and cinnamon_version_below((6, 8))):
     show_cinnamon_wayland_warning()
 
 
 # COSMIC: Desktop environment messes with tray icon, so use 'grayscale' icon for all states
-if DESKTOP_ENV == 'cosmic':
+if env_ctx.DESKTOP_ENV == 'cosmic':
     icon_file_active    = icon_file_grayscale
     icon_file_inverse   = icon_file_grayscale
 
@@ -262,7 +237,7 @@ def fn_open_config_folder(widget):
 
     # Sometimes xdg-open script is unpatched for Plasma 6 (e.g., Leap 16), so use kde-open instead
     opener_cmd = 'xdg-open'
-    if DESKTOP_ENV == 'kde' and DE_MAJ_VER == '6' and shutil.which('kde-open'):
+    if env_ctx.DESKTOP_ENV == 'kde' and env_ctx.DE_MAJ_VER == '6' and shutil.which('kde-open'):
         opener_cmd = 'kde-open'
 
     launch_detached([opener_cmd, runtime.config_dir])
@@ -270,7 +245,7 @@ def fn_open_config_folder(widget):
 
 def fn_show_services_log(widget):
     try:
-        term_utils.run_cmd_lst_in_terminal(['toshy-services-log'], desktop_env=DESKTOP_ENV)
+        term_utils.run_cmd_lst_in_terminal(['toshy-services-log'], desktop_env=env_ctx.DESKTOP_ENV)
     except term_utils.TerminalNotFoundError as term_err:
         # If we reach this, we failed to find a terminal app to use, so show a notification.
         _ntfy_icon_file = icon_file_inverse  # predefined path to icon file
@@ -822,7 +797,7 @@ def main():
     global loop
 
     # On distros known to not use 'systemd', use 'inverse' icon (except on COSMIC)
-    if DESKTOP_ENV != 'cosmic' and not runtime.is_systemd:
+    if env_ctx.DESKTOP_ENV != 'cosmic' and not runtime.is_systemd:
         tray_indicator.set_icon_full(icon_file_inverse, "Toshy Tray Icon Inactive")
 
     def on_settings_changed():
