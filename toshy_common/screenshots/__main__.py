@@ -10,8 +10,8 @@ from the default input combos.
 Run as:
     python3 -m toshy_common.screenshots
 
-The desktop environment comes from Toshy's canonical EnvironmentInfo
-detector (same as the kblayout_detect package does).
+The desktop environment comes from Toshy's canonical detector,
+detect_environment() (same as the kblayout_detect package does).
 """
 __version__ = '20261201'
 

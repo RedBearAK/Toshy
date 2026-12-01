@@ -36,6 +36,7 @@ used by the keymap builder and the diagnostic commands.
 __version__ = '20261201'
 
 
+from toshy_common.env_context import EnvironmentContext
 from toshy_common.logger import debug
 from toshy_common.shortcut_detect import (
     SOURCE_DEFAULTS_TABLE,
@@ -215,7 +216,6 @@ def build_keymap_entries(input_combos_dct: dict, desktop_env: str, de_maj_ver=No
             f'Valid slot names: {valid_names_str}')
 
     # Keeps its loose arguments for config-side callers (see the module docstring).
-    from toshy_common.env_context import EnvironmentContext
     results_dct = resolve_outputs(EnvironmentContext(DESKTOP_ENV=desktop_env, DE_MAJ_VER=de_maj_ver))
 
     entries_dct = {}

@@ -1011,17 +1011,16 @@ def detect_environment() -> "EnvironmentContext":
 
 
 if __name__ == "__main__":
-    env_info_getter = EnvironmentInfo()
-    _env_info = env_info_getter.get_env_info()
+    env_ctx = detect_environment()
     print('')
     debug(  f'Toshy env_context module sees this environment:'
-            f'\n\t\t DISTRO_NAME     = \'{_env_info["DISTRO_NAME"]}\''
-            f'\n\t\t DISTRO_ID       = \'{_env_info["DISTRO_ID"]}\''
-            f'\n\t\t DISTRO_VER      = \'{_env_info["DISTRO_VER"]}\''
-            f'\n\t\t VARIANT_ID      = \'{_env_info["VARIANT_ID"]}\''
-            f'\n\t\t SESSION_TYPE    = \'{_env_info["SESSION_TYPE"]}\''
-            f'\n\t\t DESKTOP_ENV     = \'{_env_info["DESKTOP_ENV"]}\''
-            f'\n\t\t DE_MAJ_VER      = \'{_env_info["DE_MAJ_VER"]}\''
-            f'\n\t\t WINDOW_MGR      = \'{_env_info["WINDOW_MGR"]}\''
-            # f'\n\t\t WDW_MGR_VER     = \'{_env_info["WDW_MGR_VER"]}\''
+            f'\n\t\t DISTRO_NAME     = \'{env_ctx.DISTRO_NAME}\''
+            f'\n\t\t DISTRO_ID       = \'{env_ctx.DISTRO_ID}\''
+            f'\n\t\t DISTRO_VER      = \'{env_ctx.DISTRO_VER}\''
+            f'\n\t\t VARIANT_ID      = \'{env_ctx.VARIANT_ID}\''
+            f'\n\t\t SESSION_TYPE    = \'{env_ctx.SESSION_TYPE}\''
+            f'\n\t\t DESKTOP_ENV     = \'{env_ctx.DESKTOP_ENV}\''
+            f'\n\t\t DE_MAJ_VER      = \'{env_ctx.DE_MAJ_VER}\''
+            f'\n\t\t WINDOW_MGR      = \'{env_ctx.WINDOW_MGR}\''
+            # f'\n\t\t WDW_MGR_VER     = \'{env_ctx.WDW_MGR_VER}\''
             f'\n', ctx="EV")

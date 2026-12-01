@@ -65,7 +65,8 @@ class KeyboardLayoutDetector:
 
     The caller should inject the desktop environment and session type (the
     keymapper already computes them); when omitted they come from Toshy's
-    EnvironmentInfo. The change callback fires on the backend's watcher thread.
+    detect_environment(). The change callback fires on the backend's watcher
+    thread.
     """
 
     def __init__(self, desktop_env=None, session_type=None):

@@ -436,12 +436,12 @@ def get_environment_info():
 
     if cnfg.prep_only and not os.environ.get('XDG_SESSION_DESKTOP'):
         # su-ing to an admin user will show no graphical environment info
-        # we don't care what it is, just that it is set to avoid errors in get_env_info()
+        # we don't care what it is, just that it is set to avoid errors in detect_environment()
         os.environ['XDG_SESSION_DESKTOP'] = 'gnome'
 
     if cnfg.prep_only and not os.environ.get('XDG_SESSION_TYPE'):
         # su-ing to an admin user will show no graphical environment info
-        # we don't care what it is, just that it is set to avoid errors in get_env_info()
+        # we don't care what it is, just that it is set to avoid errors in detect_environment()
         os.environ['XDG_SESSION_TYPE'] = 'x11'
 
     # Every field comes back as a non-empty string, with the distro version already split
