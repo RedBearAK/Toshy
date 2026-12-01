@@ -5,7 +5,8 @@ tests/test_env_context_object.py
 Checks the EnvironmentContext result object and detect_environment(): the object carries the
 detector's values (including None), assigning to or deleting a field raises, reading a misspelled
 field raises AttributeError, replace() returns a changed copy and leaves the original alone,
-from_mapping() takes only the field names from any mapping, and EnvironmentInfo.get_env_info()
+from_mapping() takes only the field names from any mapping, two objects with the same field values
+compare and hash equal (and never equal a dict or None), and EnvironmentInfo.get_env_info()
 still returns the same dict keys as before. The detector's methods are patched, so no real detection runs and the host's release
 files are never read. With no desktop detected and with no release file giving an ID, the detector
 returns the word 'none_detected' for the desktop (and its version) and for the distro values, and
@@ -217,6 +218,35 @@ def test_from_mapping_takes_field_names() -> bool:
                 all(value is None for value in EnvironmentContext.from_mapping({}).as_dict().values())),
     ]
     return _finish('test_from_mapping_takes_field_names', results_lst)
+
+
+def test_equality_by_field_values() -> bool:
+    print('test_equality_by_field_values')
+    first_ctx = EnvironmentContext(**SAMPLE_VALUES)
+    second_ctx = EnvironmentContext.from_mapping(dict(SAMPLE_VALUES))
+    differing_ctx = first_ctx.replace(WINDOW_MGR='kwin_wayland')
+    unchanged_copy = first_ctx.replace()
+    try:
+        equals_dict = first_ctx == SAMPLE_VALUES
+        equals_none = first_ctx == None     # noqa: E711, the comparison itself is under test
+        foreign_compare_raised = False
+    except Exception:
+        equals_dict = equals_none = None
+        foreign_compare_raised = True
+    results_lst = [
+        _report('two objects with the same field values compare equal', first_ctx == second_ctx),
+        _report('they are not reported unequal', not (first_ctx != second_ctx)),
+        _report('they hash the same', hash(first_ctx) == hash(second_ctx)),
+        _report('a set of the two holds one object', len({first_ctx, second_ctx}) == 1),
+        _report('one differing field compares unequal',
+                differing_ctx != first_ctx and not (differing_ctx == first_ctx)),
+        _report('replace() with no changes equals the original', unchanged_copy == first_ctx),
+        _report('and is a different object', unchanged_copy is not first_ctx),
+        _report('comparing with a dict or None does not raise', not foreign_compare_raised),
+        _report('a dict of the same values is not equal', equals_dict is False),
+        _report('None is not equal', equals_none is False),
+    ]
+    return _finish('test_equality_by_field_values', results_lst)
 
 
 def _no_detection(self):
@@ -656,7 +686,8 @@ def main():
     results_lst = []
     for test_func in (test_object_carries_detector_values, test_fields_are_read_only,
                       test_misspelled_field_raises, test_replace_returns_changed_copy,
-                      test_from_mapping_takes_field_names, test_get_env_info_keys_unchanged,
+                      test_from_mapping_takes_field_names, test_equality_by_field_values,
+                      test_get_env_info_keys_unchanged,
                       test_undetected_desktop_gets_word, test_no_distro_id_gets_word,
                       test_session_type_found_and_valid,
                       test_session_type_found_but_not_x11_or_wayland,

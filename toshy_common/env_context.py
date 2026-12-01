@@ -912,7 +912,8 @@ class EnvironmentContext:
     A plain class with __slots__ rather than a frozen dataclass, because
     the setup script imports this module and still runs on Python 3.6.
     Assigning or deleting a field raises AttributeError, and so does
-    reading a name that is not a field.
+    reading a name that is not a field. Two contexts with the same field
+    values compare equal and hash the same.
     """
 
     __slots__ = (
@@ -944,6 +945,21 @@ class EnvironmentContext:
     def __repr__(self):
         fields_str = ', '.join(f'{name}={getattr(self, name)!r}' for name in self.__slots__)
         return f'EnvironmentContext({fields_str})'
+
+    def _field_values(self):
+        return tuple(getattr(self, name) for name in self.__slots__)
+
+    def __eq__(self, other):
+        """Two contexts are equal when all their fields are equal"""
+        if not isinstance(other, EnvironmentContext):
+            return NotImplemented
+        return self._field_values() == other._field_values()
+
+    def __hash__(self):
+        # Defining __eq__ alone would make the class unhashable. The fields
+        # cannot change, so a hash over the same fields keeps it usable in
+        # sets and as a dict key.
+        return hash(self._field_values())
 
     def as_dict(self) -> "dict[str, str | None]":
         """Return the fields as a new dict with the same keys as get_env_info()"""
