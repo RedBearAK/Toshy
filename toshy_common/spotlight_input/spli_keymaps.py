@@ -29,7 +29,7 @@ in one keymap per arrangement: the modmaps make them context-disjoint.
 Input primary = input_switch_last where the DE offers it (KDE, matching
 macOS), else input_switch_next; secondary = next-after-last, or prev.
 """
-__version__ = '20261130'
+__version__ = '20261201'
 
 from toshy_common.logger import debug
 from toshy_common.spotlight_input.spli_defaults import (

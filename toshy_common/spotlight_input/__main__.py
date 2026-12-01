@@ -6,7 +6,7 @@ CLI diagnostic for Spotlight/input-switching shortcut discovery:
     toshy-spotlight-check [--de DE] [--de-ver VER] [--wm WM] [--distro DISTRO]
 Shows slot resolution and the literal keymaps for BOTH arrangements.
 """
-__version__ = '20261130'
+__version__ = '20261201'
 
 import os
 import sys

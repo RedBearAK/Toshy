@@ -5,7 +5,7 @@ toshy_common/spotlight_input/spli_resolver.py
 Resolution for the Spotlight/input-switching slots: live readers over
 static defaults via the shared tiering, with standard DT-context logging.
 """
-__version__ = '20261130'
+__version__ = '20261201'
 
 from toshy_common.shortcut_detect import (
     SOURCE_DEFAULTS_TABLE,

@@ -13,7 +13,7 @@ signal handlers are suppressed while a service loads.
 Runnable standalone (accumulates a score in main) and collectable by pytest (each test asserts and
 returns a bool).
 """
-__version__ = '20261130'
+__version__ = '20261201'
 
 import os
 import sys
