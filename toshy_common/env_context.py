@@ -67,6 +67,18 @@ class EnvironmentInfo:
         self._get_window_manager()
         # self.get_window_manager_version()                 # Just in case we need it later
 
+        # Every value leaves detection as a non-empty, stripped, lower-case string, so
+        # consumers can compare it with lower-case words. This runs after all the steps
+        # above, so each of them still sees the values as they were first stored.
+        for attr_name in (  'DISTRO_NAME', 'DISTRO_ID', 'DISTRO_VER', 'VARIANT_ID',
+                            'SESSION_TYPE', 'DESKTOP_ENV', 'DE_MAJ_VER', 'WINDOW_MGR',
+                            'distro_mjr_ver', 'distro_mnr_ver'):
+            attr_value = getattr(self, attr_name)
+            attr_value = attr_value.strip().casefold() if isinstance(attr_value, str) else ''
+            if not attr_value:
+                attr_value = 'no_mnr_ver' if attr_name == 'distro_mnr_ver' else 'none_detected'
+            setattr(self, attr_name, attr_value)
+
         # Collect all info into a dictionary
         self.env_info_dct = {
             'DISTRO_NAME':      self.DISTRO_NAME,
@@ -690,7 +702,7 @@ class EnvironmentInfo:
             self.DE_MAJ_VER = 'none_detected'
 
         if not self.DE_MAJ_VER:
-            self.DE_MAJ_VER = 'no_logic_for_DE'
+            self.DE_MAJ_VER = 'no_logic_for_de'
 
     def get_gnome_version(self):
         cmd_lst = ["gnome-shell", "--version"]

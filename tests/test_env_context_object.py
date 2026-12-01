@@ -10,7 +10,9 @@ compare and hash equal (and never equal a dict or None), and EnvironmentInfo.get
 still returns the same dict keys as before. The detector's methods are patched, so no real detection runs and the host's release
 files are never read. With no desktop detected and with no release file giving an ID, the detector
 returns the word 'none_detected' for the desktop (and its version) and for the distro values, and
-every one of the ten values is a non-empty string; those cases patch os.environ (a copy without
+every one of the ten values is a non-empty, stripped, lower-case string, as it also is when the
+release file, session type and desktop name are given with capitals and spaces; those cases patch
+os.environ (a copy without
 the desktop variables, restored after), the process checks and the release files. The session
 type is kept lower-cased when found (even when it is neither 'x11' nor 'wayland', with an error
 logged) and is 'none_detected' instead of an exception when nothing is found; those cases also
@@ -408,9 +410,20 @@ def _detect_patched(release_files_fn, **extra_vars):
     return env_info_dct, env_ctx
 
 
+def _release_files_with_capitals(self):
+    return {'/etc/os-release': [
+        'NAME="Example Linux"',
+        'ID=ExampleLinux',
+        'VERSION_ID=" 42.1RC "',
+        'VARIANT_ID="Workstation Edition"',
+    ]}
+
+
 def _all_non_empty_strings(env_info_dct) -> bool:
+    """The ten keys, each value a non-empty str that is already stripped and lower-case."""
     return (sorted(env_info_dct) == sorted(EXPECTED_KEYS)
-            and all(isinstance(value, str) and value != '' for value in env_info_dct.values()))
+            and all(isinstance(value, str) and value != ''
+                    and value == value.strip().casefold() for value in env_info_dct.values()))
 
 
 def test_undetected_desktop_gets_word() -> bool:
@@ -427,9 +440,40 @@ def test_undetected_desktop_gets_word() -> bool:
                 (env_info_dct['DISTRO_ID'], env_info_dct['DISTRO_VER'], env_info_dct['VARIANT_ID'])
                 == ('examplelinux', '42.1', 'workstation')),
         _report('detect_environment() carries the same values', env_ctx.as_dict() == env_info_dct),
-        _report('every one of the ten values is a non-empty str', _all_non_empty_strings(env_info_dct)),
+        _report('every one of the ten values is a non-empty, stripped, lower-case str',
+                _all_non_empty_strings(env_info_dct)),
     ]
     return _finish('test_undetected_desktop_gets_word', results_lst)
+
+
+def test_detected_values_lower_case() -> bool:
+    print('test_detected_values_lower_case')
+    env_info_dct, env_ctx = _detect_patched(
+        _release_files_with_capitals, XDG_SESSION_TYPE='Wayland', XDG_CURRENT_DESKTOP='Regolith')
+    results_lst = [
+        _report(f"VERSION_ID ' 42.1RC ' gives DISTRO_VER '42.1rc' (got {env_info_dct['DISTRO_VER']!r})",
+                env_info_dct['DISTRO_VER'] == '42.1rc'),
+        _report(f"the version splits to '42' and '1rc' "
+                f"(got {(env_info_dct['distro_mjr_ver'], env_info_dct['distro_mnr_ver'])!r})",
+                (env_info_dct['distro_mjr_ver'], env_info_dct['distro_mnr_ver']) == ('42', '1rc')),
+        _report(f"VARIANT_ID 'Workstation Edition' gives 'workstation edition' "
+                f"(got {env_info_dct['VARIANT_ID']!r})",
+                env_info_dct['VARIANT_ID'] == 'workstation edition'),
+        _report(f"DISTRO_NAME and DISTRO_ID are lower-case "
+                f"(got {(env_info_dct['DISTRO_NAME'], env_info_dct['DISTRO_ID'])!r})",
+                (env_info_dct['DISTRO_NAME'], env_info_dct['DISTRO_ID'])
+                == ('example linux', 'examplelinux')),
+        _report(f"session 'Wayland' and desktop 'Regolith' are stored lower-case "
+                f"(got {(env_info_dct['SESSION_TYPE'], env_info_dct['DESKTOP_ENV'])!r})",
+                (env_info_dct['SESSION_TYPE'], env_info_dct['DESKTOP_ENV']) == ('wayland', 'regolith')),
+        _report(f"a found desktop with no version logic gives 'no_logic_for_de' "
+                f"(got {env_info_dct['DE_MAJ_VER']!r})",
+                env_info_dct['DE_MAJ_VER'] == 'no_logic_for_de'),
+        _report('detect_environment() carries the same values', env_ctx.as_dict() == env_info_dct),
+        _report('every one of the ten values is a non-empty, stripped, lower-case str',
+                _all_non_empty_strings(env_info_dct)),
+    ]
+    return _finish('test_detected_values_lower_case', results_lst)
 
 
 def test_no_distro_id_gets_word() -> bool:
@@ -451,11 +495,12 @@ def test_no_distro_id_gets_word() -> bool:
                     == ('none_detected', 'no_mnr_ver')),
             _report(f"{label_str}: the desktop still comes from the environment",
                     env_info_dct['DESKTOP_ENV'] == 'mate'),
-            _report(f"{label_str}: a found desktop with no version logic keeps 'no_logic_for_DE'",
-                    env_info_dct['DE_MAJ_VER'] == 'no_logic_for_DE'),
+            _report(f"{label_str}: a found desktop with no version logic gives 'no_logic_for_de'",
+                    env_info_dct['DE_MAJ_VER'] == 'no_logic_for_de'),
             _report(f'{label_str}: detect_environment() carries the same values',
                     env_ctx.as_dict() == env_info_dct),
-            _report(f'{label_str}: every one of the ten values is a non-empty str',
+            _report(f'{label_str}: every one of the ten values is a non-empty, stripped, '
+                    f'lower-case str',
                     _all_non_empty_strings(env_info_dct)),
         ]
     return _finish('test_no_distro_id_gets_word', results_lst)
@@ -688,7 +733,8 @@ def main():
                       test_misspelled_field_raises, test_replace_returns_changed_copy,
                       test_from_mapping_takes_field_names, test_equality_by_field_values,
                       test_get_env_info_keys_unchanged,
-                      test_undetected_desktop_gets_word, test_no_distro_id_gets_word,
+                      test_undetected_desktop_gets_word, test_detected_values_lower_case,
+                      test_no_distro_id_gets_word,
                       test_session_type_found_and_valid,
                       test_session_type_found_but_not_x11_or_wayland,
                       test_session_type_nothing_found,

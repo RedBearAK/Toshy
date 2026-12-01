@@ -998,7 +998,7 @@ def test_environment_override_distro():
     detected = installer.EnvironmentContext(
         DISTRO_NAME='opensuse tumbleweed', DISTRO_ID='opensuse-tumbleweed', DISTRO_VER='20261103',
         VARIANT_ID='none_detected', SESSION_TYPE='wayland', DESKTOP_ENV='hyprland',
-        DE_MAJ_VER='no_logic_for_DE', WINDOW_MGR='hyprland', distro_mjr_ver='20261103',
+        DE_MAJ_VER='no_logic_for_de', WINDOW_MGR='hyprland', distro_mjr_ver='20261103',
         distro_mnr_ver='no_mnr_ver')
     for override_distro, expected_id in [(None, 'opensuse-tumbleweed'), ('Fedora', 'fedora')]:
         fake_cnfg = types.SimpleNamespace(separator='-' * 20, init_system=None, prep_only=None,
