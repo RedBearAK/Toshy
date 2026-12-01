@@ -12,7 +12,8 @@ only at the next login, collecting and staging the venv's packages (with and wit
 'chown' that does nothing, the choice and checks of the helper's interpreter, the trusted
 list update with a fake gsettings, the up-front question with a fake input(), the
 withdrawal of a helper that fails its check after the install, and an unreadable installed
-file ending the Polo step with a message instead of an exception.
+file ending the Polo step with a message instead of an exception. One more test covers the
+environment the installer keeps after detection, with and without '--override-distro'.
 
 'setup_toshy.py' is a script, but its install sequence runs only under "__main__", so it is
 imported here as a module. Importing it still sanitizes PATH, overrides print() and installs
@@ -22,7 +23,7 @@ stubbed before the import, the same way the sibling test files do it.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261130'
+__version__ = '20261201'
 
 import io
 import os
@@ -320,15 +321,16 @@ def test_state_file_path_rule():
 def test_relogin_notice_decision():
     """The login notice is forced only in a Polo session, with the helper installed in this run
     and trusted, while no live helper runs."""
-    # 'cnfg' exists only when the script runs as "__main__"; a stand-in holds what is read here
-    installer.cnfg = types.SimpleNamespace(WINDOW_MGR=None, polo_helper_ready=None)
-    saved = (installer.polo_helper_trusted, installer.polo_helper_live)
+    # 'cnfg' exists only when the script runs as "__main__"; a stand-in holds what is read here,
+    # and another one stands in for the detected environment in 'env_ctx'
+    installer.cnfg = types.SimpleNamespace(polo_helper_ready=None)
+    saved = (installer.polo_helper_trusted, installer.polo_helper_live, installer.env_ctx)
     try:
         for session_name in ['polo', 'marco', 'kwin']:
             for helper_ready in [True, False, None]:
                 for helper_trusted in [True, False]:
                     for helper_live in [True, False]:
-                        installer.cnfg.WINDOW_MGR = session_name
+                        installer.env_ctx = types.SimpleNamespace(WINDOW_MGR=session_name)
                         installer.cnfg.polo_helper_ready = helper_ready
                         installer.polo_helper_trusted = lambda answer=helper_trusted: answer
                         installer.polo_helper_live = lambda answer=helper_live: answer
@@ -337,7 +339,7 @@ def test_relogin_notice_decision():
                         case = (session_name, helper_ready, helper_trusted, helper_live)
                         assert installer.polo_helper_needs_relogin() == expected, case
     finally:
-        installer.polo_helper_trusted, installer.polo_helper_live = saved
+        installer.polo_helper_trusted, installer.polo_helper_live, installer.env_ctx = saved
         del installer.cnfg
     print('PASS test_relogin_notice_decision')
     return True
@@ -777,14 +779,14 @@ def test_check_polo_window_info():
         def fake_shutdown(exit_code):
             raise _ShutdownCalled(exit_code)
 
-        fake_cnfg = types.SimpleNamespace(DESKTOP_ENV=desktop_env, WINDOW_MGR=window_mgr,
-                                          unprivileged_user=unprivileged, separator='-' * 20,
+        fake_cnfg = types.SimpleNamespace(unprivileged_user=unprivileged, separator='-' * 20,
                                           polo_window_info_wanted=pre_answer)
+        fake_env_ctx = types.SimpleNamespace(DESKTOP_ENV=desktop_env, WINDOW_MGR=window_mgr)
         fake_shutil = types.SimpleNamespace(
             which=lambda name: '/usr/bin/polo' if name == 'polo' and polo_on_path else None)
         messages = _Messages()
-        with _StandIn(cnfg=fake_cnfg, input=fake_input, safe_shutdown=fake_shutdown,
-                      shutil=fake_shutil, error=messages.error), \
+        with _StandIn(cnfg=fake_cnfg, env_ctx=fake_env_ctx, input=fake_input,
+                      safe_shutdown=fake_shutdown, shutil=fake_shutil, error=messages.error), \
                 contextlib.redirect_stdout(messages.printed):
             try:
                 installer.check_polo_window_info()
@@ -835,7 +837,8 @@ class _InstallRun:
         self.cnfg = types.SimpleNamespace(
             toshy_dir_path=REPO_DIR, venv_path=self.venv_path, priv_elev_cmd='env',
             separator='-' * 20, polo_window_info_wanted=True, polo_helper_ready=None,
-            barebones_config=True, fancy_pants=None, tweak_applied=None, DESKTOP_ENV='mate')
+            barebones_config=True, fancy_pants=None, tweak_applied=None)
+        self.env_ctx = types.SimpleNamespace(DESKTOP_ENV='mate')
 
     def autostart_path(self):
         return os.path.join(self.autostart_dir, installer.polo_autostart_file_name)
@@ -849,6 +852,7 @@ class _InstallRun:
         prefix = self.prefix
         replacements = dict(
             cnfg=self.cnfg,
+            env_ctx=self.env_ctx,
             polo_install_prefix=prefix,
             polo_install_paths=lambda prefix=prefix: real_paths_fn(prefix),
             polo_existing_paths_problem=lambda paths, prefix=prefix: None,
@@ -988,6 +992,28 @@ def test_unreadable_installed_file_skips():
     return True
 
 
+def test_environment_override_distro():
+    """The installer keeps the detected environment, with the window manager name case-folded,
+    and '--override-distro' replaces only the distro ID, case-folded as well."""
+    detected = installer.EnvironmentContext(
+        DISTRO_NAME='opensuse tumbleweed', DISTRO_ID='opensuse-tumbleweed', DISTRO_VER='20261103',
+        VARIANT_ID='none_detected', SESSION_TYPE='wayland', DESKTOP_ENV='hyprland',
+        DE_MAJ_VER='no_logic_for_DE', WINDOW_MGR='Hyprland', distro_mjr_ver='20261103',
+        distro_mnr_ver='no_mnr_ver')
+    for override_distro, expected_id in [(None, 'opensuse-tumbleweed'), ('Fedora', 'fedora')]:
+        fake_cnfg = types.SimpleNamespace(separator='-' * 20, init_system=None, prep_only=None,
+                                          override_distro=override_distro)
+        with _StandIn(cnfg=fake_cnfg, env_ctx=installer.env_ctx,
+                      detect_environment=lambda: detected), \
+                contextlib.redirect_stdout(io.StringIO()):
+            installer.get_environment_info()
+            env_ctx = installer.env_ctx
+        expected = dict(detected.as_dict(), DISTRO_ID=expected_id, WINDOW_MGR='hyprland')
+        assert env_ctx.as_dict() == expected, (override_distro, env_ctx)
+    print('PASS test_environment_override_distro')
+    return True
+
+
 def main() -> int:
     test_fns = [
         test_trusted_list_add_to_empty_forms,
@@ -1016,6 +1042,7 @@ def main() -> int:
         test_check_polo_window_info,
         test_failed_verification_withdraws_helper,
         test_unreadable_installed_file_skips,
+        test_environment_override_distro,
     ]
     results_lst = []
     for test_fn in test_fns:

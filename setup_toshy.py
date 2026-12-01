@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261130'                        # CLI option "--version" will print this out.
+__version__ = '20261201'                        # CLI option "--version" will print this out.
 
 import os
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'     # prevent this script from creating cache files
@@ -35,7 +35,7 @@ from subprocess import DEVNULL, PIPE
 
 # local imports
 from toshy_common import logger
-from toshy_common.env_context import EnvironmentInfo
+from toshy_common.env_context import EnvironmentContext, detect_environment
 from toshy_common.logger import debug, error, warn, info
 
 logger.FLUSH = True
@@ -220,17 +220,6 @@ class InstallerSettings:
         self.sep_char               = '='
         self.separator              = self.sep_char * sep_reps
 
-        self.DISTRO_ID              = None
-        self.DISTRO_VER: str        = ""
-        self.VARIANT_ID             = None
-        self.SESSION_TYPE           = None
-        self.DESKTOP_ENV            = None
-        self.DE_MAJ_VER: str        = ""
-        self.WINDOW_MGR             = None
-
-        self.distro_mjr_ver: str    = ""
-        self.distro_mnr_ver: str    = ""
-
         self.valid_KDE_vers         = ['6', '5', '4', '3']
 
         self.systemctl_present      = shutil.which('systemctl') is not None
@@ -321,7 +310,7 @@ class InstallerSettings:
         # self.venv_cmd_lst           = [self.py_interp_path, '-m', 'venv', self.venv_path]
         # Needs to re-evaluate itself when accessed, in case Python interpreter path changed:
 
-        is_AerynOS_based     = cnfg.DISTRO_ID in distro_groups_map['aerynos-based']
+        is_AerynOS_based     = env_ctx.DISTRO_ID in distro_groups_map['aerynos-based']
 
         # Add '--copies' flag to avoid using symlinks to system Python interpreter, and
         # hopefully prevent Toshy from breaking when user does a dist-upgrade.
@@ -410,6 +399,11 @@ def show_reboot_prompt():
     print(cnfg.separator)
 
 
+# The detected environment, set by get_environment_info(). Until then every field is None,
+# as the settings attributes it replaces were.
+env_ctx = EnvironmentContext()
+
+
 def get_environment_info():
     """Get the necessary info from the environment evaluation module"""
     print(f'\n§  Getting environment information...\n{cnfg.separator}')
@@ -450,35 +444,26 @@ def get_environment_info():
         # we don't care what it is, just that it is set to avoid errors in get_env_info()
         os.environ['XDG_SESSION_TYPE'] = 'x11'
 
-    # env_info_dct   = env.get_env_info()
-    env_ctxt_getter = EnvironmentInfo()
-    env_info_dct   = env_ctxt_getter.get_env_info()
+    # Every field comes back as a non-empty string, with the distro version already split
+    # into major and minor parts, and mapped names lower-cased.
+    global env_ctx
+    env_ctx = detect_environment()
 
-    # Avoid casefold() errors by converting all to strings
+    # A window manager name can keep capitals ('Hyprland', or a name from the LXQt session
+    # file found with 'pgrep -i'), so fold it once here for the comparisons with 'polo'.
+    env_ctx = env_ctx.replace(WINDOW_MGR=env_ctx.WINDOW_MGR.casefold())
+
     if cnfg.override_distro:
-        cnfg.DISTRO_ID    = str(cnfg.override_distro).casefold()
-    else:
-        cnfg.DISTRO_ID    = str(env_info_dct.get('DISTRO_ID',     'keymissing')).casefold()
-    cnfg.DISTRO_VER     = str(env_info_dct.get('DISTRO_VER',    'keymissing')).casefold()
-    cnfg.VARIANT_ID     = str(env_info_dct.get('VARIANT_ID',    'keymissing')).casefold()
-    cnfg.SESSION_TYPE   = str(env_info_dct.get('SESSION_TYPE',  'keymissing')).casefold()
-    cnfg.DESKTOP_ENV    = str(env_info_dct.get('DESKTOP_ENV',   'keymissing')).casefold()
-    cnfg.DE_MAJ_VER     = str(env_info_dct.get('DE_MAJ_VER',    'keymissing')).casefold()
-    cnfg.WINDOW_MGR     = str(env_info_dct.get('WINDOW_MGR',    'keymissing')).casefold()
-
-    # split out the major version from the minor version, if there is one
-    distro_ver_parts            = cnfg.DISTRO_VER.split('.') if cnfg.DISTRO_VER else []
-    cnfg.distro_mjr_ver         = distro_ver_parts[0] if distro_ver_parts else 'NO_VER'
-    cnfg.distro_mnr_ver         = distro_ver_parts[1] if len(distro_ver_parts) > 1 else 'no_mnr_ver'
+        env_ctx = env_ctx.replace(DISTRO_ID=str(cnfg.override_distro).casefold())
 
     debug('Toshy installer sees this environment:'
-        f"\n\t DISTRO_ID        = '{cnfg.DISTRO_ID}'"
-        f"\n\t DISTRO_VER       = '{cnfg.DISTRO_VER}'"
-        f"\n\t VARIANT_ID       = '{cnfg.VARIANT_ID}'"
-        f"\n\t SESSION_TYPE     = '{cnfg.SESSION_TYPE}'"
-        f"\n\t DESKTOP_ENV      = '{cnfg.DESKTOP_ENV}'"
-        f"\n\t DE_MAJ_VER       = '{cnfg.DE_MAJ_VER}'"
-        f"\n\t WINDOW_MGR       = '{cnfg.WINDOW_MGR}'"
+        f"\n\t DISTRO_ID        = '{env_ctx.DISTRO_ID}'"
+        f"\n\t DISTRO_VER       = '{env_ctx.DISTRO_VER}'"
+        f"\n\t VARIANT_ID       = '{env_ctx.VARIANT_ID}'"
+        f"\n\t SESSION_TYPE     = '{env_ctx.SESSION_TYPE}'"
+        f"\n\t DESKTOP_ENV      = '{env_ctx.DESKTOP_ENV}'"
+        f"\n\t DE_MAJ_VER       = '{env_ctx.DE_MAJ_VER}'"
+        f"\n\t WINDOW_MGR       = '{env_ctx.WINDOW_MGR}'"
         '', ctx='EV')
 
 
@@ -839,7 +824,7 @@ def check_gnome_wayland_exts():
     Check for installed/enabled shell extensions compatible with the keymapper,
     for supporting app-specific remapping in Wayland+GNOME sessions.
     """
-    if cnfg.DESKTOP_ENV != 'gnome':
+    if env_ctx.DESKTOP_ENV != 'gnome':
         return
 
     wayland_ctx_extensions = [
@@ -893,7 +878,7 @@ def check_gnome_indicator_ext():
     Check for an installed and enabled GNOME shell extension for supporting
     the display of app indicators in the top bar.
     """
-    if cnfg.DESKTOP_ENV != 'gnome':
+    if env_ctx.DESKTOP_ENV != 'gnome':
         return
 
     known_appindicator_exts = [
@@ -948,7 +933,7 @@ def check_kde_app_switcher():
     Utility function to check for the Application Switcher KWin script that enables
     grouped-application-windows task switching in KDE/KWin environments.
     """
-    if not cnfg.DESKTOP_ENV == 'kde':
+    if not env_ctx.DESKTOP_ENV == 'kde':
         return
 
     script_path = os.path.expanduser('~/.local/share/kwin/scripts/applicationswitcher')
@@ -976,9 +961,9 @@ def check_polo_window_info():
     desktop is MATE and either the session runs on Polo or a 'polo' program is on the PATH
     (a MATE session that is not Polo). Stores the answer in 'cnfg.polo_window_info_wanted'.
     """
-    polo_session    = cnfg.WINDOW_MGR == 'polo'
+    polo_session    = env_ctx.WINDOW_MGR == 'polo'
     polo_installed  = shutil.which('polo') is not None
-    if cnfg.DESKTOP_ENV != 'mate' or (not polo_session and not polo_installed):
+    if env_ctx.DESKTOP_ENV != 'mate' or (not polo_session and not polo_installed):
         # Not relevant here: a "yes" pre-answered on the command line must not install anything
         cnfg.polo_window_info_wanted = None
         return
@@ -1978,7 +1963,7 @@ def get_supported_pkg_managers_cnt() -> int:
 def exit_with_invalid_distro_error(pkg_mgr_err=None):
     """Utility function to show error message and exit when distro is not valid"""
     print()
-    error(f'ERROR: Installer does not know how to handle distro: "{cnfg.DISTRO_ID}"')
+    error(f'ERROR: Installer does not know how to handle distro: "{env_ctx.DISTRO_ID}"')
     if pkg_mgr_err:
         error('ERROR: No valid package manager logic was encountered for this distro.')
     # print()
@@ -2076,7 +2061,7 @@ class DistroQuirksHandler:
             distro_groups_map.get('ubuntu-based', [])
         )
 
-        if cnfg.DISTRO_ID not in deb_distros:
+        if env_ctx.DISTRO_ID not in deb_distros:
             return True  # Not a Debian/Ubuntu system, assume package handling is fine
 
         try:
@@ -2175,7 +2160,7 @@ class DistroQuirksHandler:
         print('Doing prep/checks for Alpine-based distros...')
 
         # Make sure we only handle these quirks in the correct distros
-        if cnfg.DISTRO_ID not in distro_groups_map['alpine-based']:
+        if env_ctx.DISTRO_ID not in distro_groups_map['alpine-based']:
             error('Alpine quirks handler called, but this is not Alpine-based?')
             safe_shutdown(1)
 
@@ -2223,7 +2208,7 @@ class DistroQuirksHandler:
         print('Doing prep/checks for Arch-based distros...')
 
         # Make sure we only handle these quirks in the correct distros
-        if cnfg.DISTRO_ID not in distro_groups_map['arch-based']:
+        if env_ctx.DISTRO_ID not in distro_groups_map['arch-based']:
             error('Arch quirks handler called, but this is not Arch-based?')
             safe_shutdown(1)
 
@@ -2387,7 +2372,7 @@ class DistroQuirksHandler:
         print('Doing prep/checks for Chimera-based distros...')
 
         # Make sure we only handle these quirks in the correct distros
-        if cnfg.DISTRO_ID not in distro_groups_map['chimera-based']:
+        if env_ctx.DISTRO_ID not in distro_groups_map['chimera-based']:
             error('Chimera quirks handler called, but this is not Chimera-based?')
             safe_shutdown(1)
 
@@ -2577,7 +2562,7 @@ class DistroQuirksHandler:
         print('Doing prep/checks for Debian-based distros...')
 
         # Make sure we only handle these quirks in the correct distros
-        if cnfg.DISTRO_ID not in distro_groups_map['debian-based']:
+        if env_ctx.DISTRO_ID not in distro_groups_map['debian-based']:
             error('Debian quirks handler called, but this is not Debian-based?')
             safe_shutdown(1)
 
@@ -2592,7 +2577,7 @@ class DistroQuirksHandler:
 
         # This quirk is just for stock Debian with KDE, so it only checks for 'debian' as
         # distro ID, instead of DISTRO_ID in "debian-based".
-        if cnfg.DISTRO_ID == 'debian' and cnfg.DESKTOP_ENV == 'kde':
+        if env_ctx.DISTRO_ID == 'debian' and env_ctx.DESKTOP_ENV == 'kde':
             # Need to add 'kwin-addons' package to get "Large Icons" task switcher UI in KDE
             cnfg.pkgs_for_distro += ['kwin-addons']
 
@@ -2647,12 +2632,12 @@ class DistroQuirksHandler:
             pkgs_to_remove = ["python3-devel", "python3-pip", "python3-tkinter"]
             cnfg.pkgs_for_distro = [pkg for pkg in cnfg.pkgs_for_distro if pkg not in pkgs_to_remove]
 
-        is_CentOS               = cnfg.DISTRO_ID == 'centos'
+        is_CentOS               = env_ctx.DISTRO_ID == 'centos'
 
-        is_RHEL_8               = (cnfg.DISTRO_ID in distro_groups_map['rhel-based']
-                                    and cnfg.distro_mjr_ver in ['8'])
-        is_RHEL_9               = (cnfg.DISTRO_ID in distro_groups_map['rhel-based']
-                                    and cnfg.distro_mjr_ver in ['9'])
+        is_RHEL_8               = (env_ctx.DISTRO_ID in distro_groups_map['rhel-based']
+                                    and env_ctx.distro_mjr_ver in ['8'])
+        is_RHEL_9               = (env_ctx.DISTRO_ID in distro_groups_map['rhel-based']
+                                    and env_ctx.distro_mjr_ver in ['9'])
 
         if is_RHEL_8 and not is_CentOS:
 
@@ -2753,7 +2738,7 @@ class DistroQuirksHandler:
         # # DOES NOT WORK! The package is not found (yet)
         # # Normal 'epel-release' install command should work now on AlmaLinux 10, so
         # # we will substitute the standard package name for the URL. (Since June 2025)
-        # if cnfg.DISTRO_ID in ['almalinux']:
+        # if env_ctx.DISTRO_ID in ['almalinux']:
         #     epel_10_rpm = 'epel-release'
         #     print("Using standard 'epel-release' package install command...")
         # else:
@@ -2817,7 +2802,7 @@ class DistroQuirksHandler:
         print('Doing prep/checks for Ubuntu-based distros...')
 
         # Make sure we only handle these quirks in the correct distros
-        if cnfg.DISTRO_ID not in distro_groups_map['ubuntu-based']:
+        if env_ctx.DISTRO_ID not in distro_groups_map['ubuntu-based']:
             error('Ubuntu distro quirks handler called, but this is not Ubuntu-based?')
             safe_shutdown(1)
 
@@ -2909,7 +2894,7 @@ class PackageInstallDispatcher:
             print('#########  After REBOOTING, run the Toshy setup script a second time. #########')
             print('###############################################################################')
 
-        if cnfg.DISTRO_ID in distro_groups_map['microos-based']:
+        if env_ctx.DISTRO_ID in distro_groups_map['microos-based']:
             print('Distro is openSUSE MicroOS/Aeon/Kalpa immutable. Using "transactional-update".')
 
             call_attn_to_pwd_prompt_if_needed()
@@ -2942,7 +2927,7 @@ class PackageInstallDispatcher:
     @staticmethod
     def install_on_rpmostree_distro():
         """utility function that gets dispatched for distros that use RPM-OSTree"""
-        if cnfg.DISTRO_ID in distro_groups_map['fedora-immutables']:
+        if env_ctx.DISTRO_ID in distro_groups_map['fedora-immutables']:
             print('Distro is Fedora-type immutable. Using "rpm-ostree" instead of DNF.')
 
             call_attn_to_pwd_prompt_if_needed()
@@ -2985,13 +2970,13 @@ class PackageInstallDispatcher:
 
         def install_on_rhel_based():
 
-            is_CentOS_7         = cnfg.DISTRO_ID == 'centos' and cnfg.distro_mjr_ver == '7'
-            is_CentOS_Stream_8  = cnfg.DISTRO_ID == 'centos' and cnfg.distro_mjr_ver == '8'
+            is_CentOS_7         = env_ctx.DISTRO_ID == 'centos' and env_ctx.distro_mjr_ver == '7'
+            is_CentOS_Stream_8  = env_ctx.DISTRO_ID == 'centos' and env_ctx.distro_mjr_ver == '8'
 
-            is_RHEL_8_or_9      = (cnfg.DISTRO_ID in distro_groups_map['rhel-based']
-                                    and cnfg.distro_mjr_ver in ['8', '9'])
-            is_RHEL_10          = (cnfg.DISTRO_ID in distro_groups_map['rhel-based']
-                                    and cnfg.distro_mjr_ver in ['10'])
+            is_RHEL_8_or_9      = (env_ctx.DISTRO_ID in distro_groups_map['rhel-based']
+                                    and env_ctx.distro_mjr_ver in ['8', '9'])
+            is_RHEL_10          = (env_ctx.DISTRO_ID in distro_groups_map['rhel-based']
+                                    and env_ctx.distro_mjr_ver in ['10'])
 
             # Native package install command can immediately proceed after prepping CentOS 7, so
             # this block that was all "if" layers has been changed to if/elif/elif logic. The
@@ -3014,7 +2999,7 @@ class PackageInstallDispatcher:
                 DistroQuirksHandler.handle_quirks_RHEL_10()
 
             # Package version repo conflict issues on CentOS 10 made installing difficult
-            if cnfg.DISTRO_ID == 'centos' and cnfg.distro_mjr_ver == '10':
+            if env_ctx.DISTRO_ID == 'centos' and env_ctx.distro_mjr_ver == '10':
                 cmd_lst = [cnfg.priv_elev_cmd, 'dnf', 'install', '-y', '--nobest']
             else:
                 cmd_lst = [cnfg.priv_elev_cmd, 'dnf', 'install', '-y']
@@ -3025,25 +3010,25 @@ class PackageInstallDispatcher:
         if True is False:
             pass
 
-        elif cnfg.DISTRO_ID in distro_groups_map['fedora-based']:
+        elif env_ctx.DISTRO_ID in distro_groups_map['fedora-based']:
             print("Calling installer dispatcher sub-method:"
                     f"\n  {install_on_fedora_based.__name__}")
             install_on_fedora_based()
-        elif cnfg.DISTRO_ID in distro_groups_map['mageia-based']:
+        elif env_ctx.DISTRO_ID in distro_groups_map['mageia-based']:
             print("Calling installer dispatcher sub-method:"
                     f"\n  {install_on_mageia_based.__name__}")
             install_on_mageia_based()
-        elif cnfg.DISTRO_ID in distro_groups_map['mandriva-based']:
+        elif env_ctx.DISTRO_ID in distro_groups_map['mandriva-based']:
             print("Calling installer dispatcher sub-method:"
                     f"\n  {install_on_mandriva_based.__name__}")
             install_on_mandriva_based()
-        elif cnfg.DISTRO_ID in distro_groups_map['rhel-based']:
+        elif env_ctx.DISTRO_ID in distro_groups_map['rhel-based']:
             print("Calling installer dispatcher sub-method:"
                     f"\n  {install_on_rhel_based.__name__}")
             install_on_rhel_based()
 
         else:
-            error(f"Distro {cnfg.DISTRO_ID} is not supported by this installation script.")
+            error(f"Distro {env_ctx.DISTRO_ID} is not supported by this installation script.")
             safe_shutdown(1)
 
     ###########################################################################
@@ -3073,10 +3058,10 @@ class PackageInstallDispatcher:
         native_pkg_installer.check_for_pkg_mgr_cmd(pkg_mgr_cmd)
         call_attn_to_pwd_prompt_if_needed()
 
-        if cnfg.DISTRO_ID in distro_groups_map['ubuntu-based']:
+        if env_ctx.DISTRO_ID in distro_groups_map['ubuntu-based']:
             DistroQuirksHandler.handle_quirks_Ubuntu()
 
-        elif cnfg.DISTRO_ID in distro_groups_map['debian-based']:
+        elif env_ctx.DISTRO_ID in distro_groups_map['debian-based']:
             DistroQuirksHandler.handle_quirks_Debian()
 
         cmd_lst = [cnfg.priv_elev_cmd, pkg_mgr_cmd, 'install', '-y']
@@ -3188,7 +3173,7 @@ class PackageInstallDispatcher:
         # Package name shifted on Solus 4.8, to 'python3-dbus-devel',
         # in migration from "Shannon" to "Polaris" repos.
         # Quirks handler checks for both new and old package names.
-        if cnfg.DISTRO_ID in distro_groups_map['solus-based']:
+        if env_ctx.DISTRO_ID in distro_groups_map['solus-based']:
             DistroQuirksHandler.handle_quirks_Solus()
 
         native_pkg_installer.check_for_pkg_mgr_cmd('eopkg')
@@ -3251,12 +3236,12 @@ class PackageInstallDispatcher:
 
         # Quirks handler guards against busybox mdev being the active device
         # manager (udev rules would be silently ignored), before anything installs.
-        if cnfg.DISTRO_ID in distro_groups_map['alpine-based']:
+        if env_ctx.DISTRO_ID in distro_groups_map['alpine-based']:
             DistroQuirksHandler.handle_quirks_Alpine()
 
         # Quirks handler resolves AppIndicator package name and enables user
         # repo if needed, before main install logic runs.
-        if cnfg.DISTRO_ID in distro_groups_map['chimera-based']:
+        if env_ctx.DISTRO_ID in distro_groups_map['chimera-based']:
             DistroQuirksHandler.handle_quirks_Chimera()
 
         def get_installed_packages_apk():
@@ -3389,13 +3374,13 @@ def install_distro_pkgs():
 
     pkg_group = None
     for group, distros in distro_groups_map.items():
-        if cnfg.DISTRO_ID in distros:
+        if env_ctx.DISTRO_ID in distros:
             pkg_group = group
             break
 
     if pkg_group is None:
         print()
-        print(f"ERROR: No list of packages found for this distro: '{cnfg.DISTRO_ID}'")
+        print(f"ERROR: No list of packages found for this distro: '{env_ctx.DISTRO_ID}'")
         print(f'Installation cannot proceed without a list of packages. Sorry.')
         print(f'Try some options in "./{this_file_name} --help"')
         safe_shutdown(1)
@@ -3409,7 +3394,7 @@ def install_distro_pkgs():
         safe_shutdown(1)
 
     # Add extra packages for the distro group and version
-    for version in [cnfg.distro_mjr_ver, None]:
+    for version in [env_ctx.distro_mjr_ver, None]:
         group_key = (pkg_group, version)
         if group_key in extra_pkgs_for_distro_group_map:
             print(f"Group key {group_key} matched in 'extra_pkgs_for_distro_group_map'.")
@@ -3420,7 +3405,7 @@ def install_distro_pkgs():
             print("All necessary extra group packages added to queue. Continuing...")
 
     # Remove packages for the distro group and version
-    for version in [cnfg.distro_mjr_ver, None]:
+    for version in [env_ctx.distro_mjr_ver, None]:
         group_key = (pkg_group, version)
         if group_key in remove_pkgs_for_distro_group_map:
             print(f"Group key {group_key} matched in 'remove_pkgs_for_distro_group_map'.")
@@ -3431,8 +3416,8 @@ def install_distro_pkgs():
             print("All incompatible group packages removed from package list. Continuing...")
 
     # Add extra packages for specific distros and versions
-    for version in [cnfg.distro_mjr_ver, None]:
-        distro_key = (cnfg.DISTRO_ID, version)
+    for version in [env_ctx.distro_mjr_ver, None]:
+        distro_key = (env_ctx.DISTRO_ID, version)
         if distro_key in extra_pkgs_for_distro_id_map:
             print(f"Distro key {distro_key} matched in 'extra_pkgs_for_distro_id_map'.")
             local_pkgs_for_distro.extend(extra_pkgs_for_distro_id_map[distro_key])
@@ -3442,8 +3427,8 @@ def install_distro_pkgs():
             print("All necessary extra distro packages added to queue. Continuing...")
 
     # Remove packages for specific distros and versions
-    for version in [cnfg.distro_mjr_ver, None]:
-        distro_key = (cnfg.DISTRO_ID, version)
+    for version in [env_ctx.distro_mjr_ver, None]:
+        distro_key = (env_ctx.DISTRO_ID, version)
         if distro_key in remove_pkgs_for_distro_id_map:
             print(f"Distro key {distro_key} matched in 'remove_pkgs_for_distro_id_map'.")
             for pkg in remove_pkgs_for_distro_id_map[distro_key]:
@@ -3477,7 +3462,7 @@ def install_distro_pkgs():
 
     # Determine the correct installation class method
     for distro_list, installer_method in pkg_mgr_groups.dispatch_map.items():
-        if cnfg.DISTRO_ID in distro_list:
+        if env_ctx.DISTRO_ID in distro_list:
             call_installer_method(installer_method)
             return
     # exit message in case there is no package manager distro list with distro name inside
@@ -3519,7 +3504,7 @@ def setup_uinput_module():
 
     # Known dual-init distros that support both systemd and SysVinit
     dual_init_distros = ['mxlinux', 'antix']
-    is_dual_init = cnfg.DISTRO_ID in dual_init_distros
+    is_dual_init = env_ctx.DISTRO_ID in dual_init_distros
 
     # SysVinit is relevant if /etc/modules exists OR this is a known dual-init distro
     sysvinit_relevant = os.path.isfile('/etc/modules') or is_dual_init
@@ -3815,7 +3800,7 @@ def create_group(group_name):
     else:
         print(f'Creating "{group_name}" group...')
         call_attn_to_pwd_prompt_if_needed()
-        if cnfg.DISTRO_ID in distro_groups_map['fedora-immutables']:
+        if env_ctx.DISTRO_ID in distro_groups_map['fedora-immutables']:
             # Special handling for Fedora immutable distributions
             with open('/etc/group') as f:
                 if not re.search(rf'^{group_name}:', f.read(), re.MULTILINE):
@@ -3909,7 +3894,7 @@ def verify_user_groups():
         *distro_groups_map['tumbleweed-based'],
     ]
 
-    if cnfg.DISTRO_ID in systemd_journal_grp_distros:
+    if env_ctx.DISTRO_ID in systemd_journal_grp_distros:
         sysd_jrnl_group = 'systemd-journal'
         create_group(sysd_jrnl_group)
         group_info = grp.getgrnam(sysd_jrnl_group)
@@ -4585,7 +4570,7 @@ class PythonVenvQuirksHandler():
 
         # Pin 'pygobject' to <=3.44.1 for RHEL 8.x compatibility
         # Only needed for RHEL 8, not 9+
-        if cnfg.distro_mjr_ver == '8':
+        if env_ctx.distro_mjr_ver == '8':
             global pip_pkgs
             pip_pkgs = [pkg if pkg != "pygobject" else "pygobject<=3.44.1" for pkg in pip_pkgs]
             print('  PyGObject pinned to <=3.44.1 for compatibility with distro')
@@ -4619,7 +4604,7 @@ class PythonVenvQuirksHandler():
 
 #         # Handle OpenMandriva's odd need for double venv creation to overcome a bug where
 #         # the venv is only partially populated with the necessary components.
-#         if cnfg.DISTRO_ID == 'openmandriva':
+#         if env_ctx.DISTRO_ID == 'openmandriva':
 #             print("Handling OpenMandriva venv creation quirk...")
 #             subprocess.run(bootstrap_venv_cmd, check=True)  # Second run, same command!
 
@@ -4671,12 +4656,12 @@ def setup_python_vir_env():
         print(f"Using Python version: '{cnfg.py_interp_ver_str}'")
 
         # Define clear condition variables with short names
-        is_CentOS_7             = cnfg.DISTRO_ID == 'centos' and cnfg.distro_mjr_ver == '7'
-        is_CentOS_8             = cnfg.DISTRO_ID == 'centos' and cnfg.distro_mjr_ver == '8'
-        is_CentOS_7_or_8        = cnfg.DISTRO_ID == 'centos' and cnfg.distro_mjr_ver in ['7', '8']
-        is_Leap_based           = cnfg.DISTRO_ID in distro_groups_map['leap-based']
-        is_RHEL_based           = cnfg.DISTRO_ID in distro_groups_map['rhel-based']
-        is_Tumbleweed_based     = cnfg.DISTRO_ID in distro_groups_map['tumbleweed-based']
+        is_CentOS_7             = env_ctx.DISTRO_ID == 'centos' and env_ctx.distro_mjr_ver == '7'
+        is_CentOS_8             = env_ctx.DISTRO_ID == 'centos' and env_ctx.distro_mjr_ver == '8'
+        is_CentOS_7_or_8        = env_ctx.DISTRO_ID == 'centos' and env_ctx.distro_mjr_ver in ['7', '8']
+        is_Leap_based           = env_ctx.DISTRO_ID in distro_groups_map['leap-based']
+        is_RHEL_based           = env_ctx.DISTRO_ID in distro_groups_map['rhel-based']
+        is_Tumbleweed_based     = env_ctx.DISTRO_ID in distro_groups_map['tumbleweed-based']
 
         # Order of elifs is very delicate unless conditions are 100% mutually exclusive,
         # but the venv quirks handlers are set up to be independent (unlike distro quirks).
@@ -4715,7 +4700,7 @@ def setup_python_vir_env():
             print(f'Full venv command: {" ".join(cnfg.venv_cmd_lst)}')
             subprocess.run(cnfg.venv_cmd_lst, check=True)
 
-            if cnfg.DISTRO_ID in ['openmandriva']:
+            if env_ctx.DISTRO_ID in ['openmandriva']:
                 venv_quirks_handler.handle_venv_quirks_OpenMandriva()
 
         except subprocess.CalledProcessError as proc_err:
@@ -5513,7 +5498,7 @@ def polo_helper_needs_relogin():
     """True when the session runs on Polo, the helper was installed (or found up to date) in this
     run and is trusted, but no live helper runs yet: Polo starts it only when a session starts.
     Derived from the current state, so it holds until a login starts the helper."""
-    if cnfg.WINDOW_MGR != 'polo' or not cnfg.polo_helper_ready:
+    if env_ctx.WINDOW_MGR != 'polo' or not cnfg.polo_helper_ready:
         return False
     return polo_helper_trusted() and not polo_helper_live()
 
@@ -5962,8 +5947,8 @@ def setup_kwin_dbus_script():
     """Install the KWin script to notify D-Bus service about window focus changes"""
     print(f'\n\n§  Setting up the Toshy KWin script...\n{cnfg.separator}')
 
-    if cnfg.DESKTOP_ENV == 'kde':
-        KDE_ver = cnfg.DE_MAJ_VER
+    if env_ctx.DESKTOP_ENV == 'kde':
+        KDE_ver = env_ctx.DE_MAJ_VER
     else:
         error("ERROR: Asked to install Toshy KWin script, but DE is not KDE.")
         return
@@ -6512,7 +6497,7 @@ def apply_tweaks_GNOME():
     # So we need to set a new shortcut for 'toggle-overview' on GNOME 45 and later.
     pre_GNOME_45_vers = ['44', '43', '42', '41', '40', '3']
 
-    if cnfg.DE_MAJ_VER not in pre_GNOME_45_vers:
+    if env_ctx.DE_MAJ_VER not in pre_GNOME_45_vers:
         # It's unset, so we define the shortcut we want to set: Shift+Ctrl+Space
         overview_binding = "['<Shift><Control>space']"
         cmd_lst = ['gsettings', 'set', 'org.gnome.shell.keybindings',
@@ -6633,8 +6618,8 @@ def install_app_switcher_kwin_script():
 def apply_tweaks_KDE():
     """Utility function to add desktop tweaks to KDE"""
 
-    if cnfg.DESKTOP_ENV == 'kde':
-        KDE_ver = cnfg.DE_MAJ_VER
+    if env_ctx.DESKTOP_ENV == 'kde':
+        KDE_ver = env_ctx.DE_MAJ_VER
     else:
         error("ERROR: Asked to apply KDE tweaks, but DE is not KDE.")
         return
@@ -6708,8 +6693,8 @@ def apply_tweaks_KDE():
 def remove_tweaks_KDE():
     """Utility function to remove the tweaks applied to KDE"""
 
-    if cnfg.DESKTOP_ENV == 'kde':
-        KDE_ver = cnfg.DE_MAJ_VER
+    if env_ctx.DESKTOP_ENV == 'kde':
+        KDE_ver = env_ctx.DE_MAJ_VER
     else:
         error("ERROR: Asked to remove KDE tweaks, but DE is not KDE.")
         return
@@ -6991,17 +6976,17 @@ def apply_desktop_tweaks():
     if cnfg.fancy_pants:
         print(f'Fancy-Pants install invoked. Additional steps will be taken.')
 
-    if cnfg.DESKTOP_ENV == 'cinnamon':
+    if env_ctx.DESKTOP_ENV == 'cinnamon':
         print(f'Applying Cinnamon desktop tweaks...')
         apply_tweaks_Cinnamon()
         cnfg.tweak_applied = True
 
-    if cnfg.DESKTOP_ENV == 'gnome':
+    if env_ctx.DESKTOP_ENV == 'gnome':
         print(f'Applying GNOME desktop tweaks...')
         apply_tweaks_GNOME()
         cnfg.tweak_applied = True
 
-    if cnfg.DESKTOP_ENV == 'kde':
+    if env_ctx.DESKTOP_ENV == 'kde':
         print(f'Applying KDE Plasma desktop tweaks...')
         apply_tweaks_KDE()
         cnfg.tweak_applied = True
@@ -7017,7 +7002,7 @@ def apply_desktop_tweaks():
             error(f'Some problem occurred attempting to install the font: \n\t{e}')
 
     if not cnfg.tweak_applied:
-        print(f'If nothing printed, no tweaks available for "{cnfg.DESKTOP_ENV}" yet.')
+        print(f'If nothing printed, no tweaks available for "{env_ctx.DESKTOP_ENV}" yet.')
 
     show_task_completed_msg()
 
@@ -7039,15 +7024,15 @@ def remove_desktop_tweaks():
 
     # if GNOME, re-enable `overlay-key`
     # gsettings reset org.gnome.mutter overlay-key
-    if cnfg.DESKTOP_ENV == 'gnome':
+    if env_ctx.DESKTOP_ENV == 'gnome':
         print(f'Removing GNOME desktop tweaks...')
         remove_tweaks_GNOME()
 
-    if cnfg.DESKTOP_ENV == 'kde':
+    if env_ctx.DESKTOP_ENV == 'kde':
         print(f'Removing KDE Plasma desktop tweaks...')
         remove_tweaks_KDE()
 
-    if cnfg.DESKTOP_ENV == 'cinnamon':
+    if env_ctx.DESKTOP_ENV == 'cinnamon':
         print(f'Removing Cinnamon desktop tweaks...')
         remove_tweaks_Cinnamon()
 
@@ -7086,10 +7071,10 @@ def uninstall_toshy():
     else:
         print(f'System does not seem to be using "systemd". Skipping removal of services.')
 
-    if cnfg.DESKTOP_ENV in ['kde', 'plasma']:
+    if env_ctx.DESKTOP_ENV in ['kde', 'plasma']:
         # unload/uninstall/remove KWin script(s)
         kwin_script_name = 'toshy-dbus-notifyactivewindow'
-        KDE_ver = cnfg.DE_MAJ_VER
+        KDE_ver = env_ctx.DE_MAJ_VER
         try:
             cmd_lst = [f'kpackagetool{KDE_ver}', '-t', 'KWin/Script', '-r', kwin_script_name]
             subprocess.run(cmd_lst, check=True)
@@ -7216,21 +7201,21 @@ def run_install_sequence(cnfg: InstallerSettings):
 
     get_environment_info()
 
-    if cnfg.DISTRO_ID == 'nixos':
+    if env_ctx.DISTRO_ID == 'nixos':
         exit_with_nixos_guidance()
 
-    if cnfg.DISTRO_ID not in get_supported_distro_ids_lst():
+    if env_ctx.DISTRO_ID not in get_supported_distro_ids_lst():
         exit_with_invalid_distro_error()
 
     if not cnfg.prep_only:
 
-        if cnfg.DESKTOP_ENV == 'gnome' and cnfg.SESSION_TYPE == 'wayland':
+        if env_ctx.DESKTOP_ENV == 'gnome' and env_ctx.SESSION_TYPE == 'wayland':
             check_gnome_wayland_exts()
 
-        if cnfg.DESKTOP_ENV == 'gnome':
+        if env_ctx.DESKTOP_ENV == 'gnome':
             check_gnome_indicator_ext()
 
-        app_switcher_kwin_compat = cnfg.DESKTOP_ENV == 'kde' and cnfg.DE_MAJ_VER in ['5', '6']
+        app_switcher_kwin_compat = env_ctx.DESKTOP_ENV == 'kde' and env_ctx.DE_MAJ_VER in ['5', '6']
         if app_switcher_kwin_compat and not cnfg.fancy_pants:
             # Need to limit this check to the versions of KDE Plasma
             # that are actually compatible with the KWin script (5/6).
@@ -7284,7 +7269,7 @@ def run_install_sequence(cnfg: InstallerSettings):
         install_desktop_apps()
 
         # Python D-Bus service script also does this, but this will refresh if script changes
-        if cnfg.DESKTOP_ENV in ['kde', 'plasma']:
+        if env_ctx.DESKTOP_ENV in ['kde', 'plasma']:
             setup_kwin_dbus_script()
 
         # Some users might still have an older KWin D-Bus service desktop autostart file
@@ -7364,7 +7349,7 @@ def run_install_sequence(cnfg: InstallerSettings):
             print(cnfg.separator)
             print(cnfg.separator)
             print()
-            if cnfg.SESSION_TYPE == 'wayland' and cnfg.DESKTOP_ENV == 'kde':
+            if env_ctx.SESSION_TYPE == 'wayland' and env_ctx.DESKTOP_ENV == 'kde':
                 print(f'Switch to a different window ONCE to get KWin script to start working!')
 
         def print_gnome_extensions_alert():
@@ -7372,7 +7357,7 @@ def run_install_sequence(cnfg: InstallerSettings):
 
         if cnfg.remind_extensions:
             print_gnome_extensions_alert()
-        elif cnfg.DESKTOP_ENV == 'gnome' and cnfg.SESSION_TYPE == 'wayland':
+        elif env_ctx.DESKTOP_ENV == 'gnome' and env_ctx.SESSION_TYPE == 'wayland':
             print_gnome_extensions_alert()
 
     safe_shutdown(0)
@@ -7468,13 +7453,13 @@ def run_user_files_sequence(cnfg: InstallerSettings):
     # Deliberately no supported-distro gate here: nothing below involves a
     # native package manager, so unknown distro IDs (e.g. 'nixos') are fine.
 
-    if cnfg.DESKTOP_ENV == 'gnome' and cnfg.SESSION_TYPE == 'wayland':
+    if env_ctx.DESKTOP_ENV == 'gnome' and env_ctx.SESSION_TYPE == 'wayland':
         check_gnome_wayland_exts()
 
-    if cnfg.DESKTOP_ENV == 'gnome':
+    if env_ctx.DESKTOP_ENV == 'gnome':
         check_gnome_indicator_ext()
 
-    app_switcher_kwin_compat = cnfg.DESKTOP_ENV == 'kde' and cnfg.DE_MAJ_VER in ['5', '6']
+    app_switcher_kwin_compat = env_ctx.DESKTOP_ENV == 'kde' and env_ctx.DE_MAJ_VER in ['5', '6']
     if app_switcher_kwin_compat and not cnfg.fancy_pants:
         # Need to limit this check to the versions of KDE Plasma
         # that are actually compatible with the KWin script (5/6).
@@ -7487,7 +7472,7 @@ def run_user_files_sequence(cnfg: InstallerSettings):
     install_desktop_apps()
 
     # Python D-Bus service script also does this, but this will refresh if script changes
-    if cnfg.DESKTOP_ENV in ['kde', 'plasma']:
+    if env_ctx.DESKTOP_ENV in ['kde', 'plasma']:
         setup_kwin_dbus_script()
 
     # Some users might still have an older KWin D-Bus service desktop autostart file
@@ -7536,10 +7521,10 @@ def run_user_files_sequence(cnfg: InstallerSettings):
     print(cnfg.separator)
     print()
 
-    if cnfg.SESSION_TYPE == 'wayland' and cnfg.DESKTOP_ENV == 'kde':
+    if env_ctx.SESSION_TYPE == 'wayland' and env_ctx.DESKTOP_ENV == 'kde':
         print(f'Switch to a different window ONCE to get KWin script to start working!')
 
-    if cnfg.remind_extensions or (cnfg.DESKTOP_ENV == 'gnome' and cnfg.SESSION_TYPE == 'wayland'):
+    if cnfg.remind_extensions or (env_ctx.DESKTOP_ENV == 'gnome' and env_ctx.SESSION_TYPE == 'wayland'):
         print(f'You MUST install GNOME EXTENSIONS if using Wayland+GNOME! See Toshy README.')
 
     safe_shutdown(0)
