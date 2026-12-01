@@ -1,4 +1,4 @@
-# toshy_common/kblayout_detect/base.py
+# toshy_common/kblayout_detect/kbld_backend_base.py
 """Shared base for keyboard-layout detection backends.
 
 Every concrete backend subclasses LayoutBackend and lives in its own module
