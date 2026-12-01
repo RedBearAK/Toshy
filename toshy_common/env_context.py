@@ -528,8 +528,10 @@ class EnvironmentInfo:
             error("ERR: DE not found in XDG_SESSION_DESKTOP, XDG_CURRENT_DESKTOP or DESKTOP_SESSION.")
             error("ERR: Config file may not be able to adapt automatically to Desktop Environment.")
 
-        # Unity wins over any other name in the same string, matched by the same
-        # whole-name rule as the table below ('Unity7' and 'unity-2d', not 'Community')
+        # This check is what handles Unity; the table below has no row for it. It comes
+        # before the table so Unity wins over another key in the same string ('gnome-unity',
+        # or 'ubuntu-unity', which would otherwise match 'Ubuntu'). It uses the same
+        # whole-name rule as the table ('Unity7' and 'unity-2d' match, 'Community' does not).
         if _desktop_env and _matches_whole_name('Unity', _desktop_env):
             self.DESKTOP_ENV = 'unity'
 
@@ -554,7 +556,6 @@ class EnvironmentInfo:
             'LXQt':                     'lxqt',
             'MATE':                     'mate',
             'Miracle-WM':               'miracle-wm',
-            'miracle-wm:mir':           'miracle-wm',
             'Miriway':                  'miriway',
             'NebiDE':                   'nebide',   # NebiOS Wayfire-based DE
             'Niri':                     'niri',
@@ -563,7 +564,6 @@ class EnvironmentInfo:
             'plasmawayland':            'kde',      # DESKTOP_SESSION for Plasma 5 Wayland
             'plasmax11':                'kde',      # DESKTOP_SESSION for Plasma 6 X11
             'pop':                      'pop',      # System76 changed DE name on 22.04 LTS to 'pop'?
-            'qtile:wlroots':            'qtile',
             'Qtile':                    'qtile',
             'qtilewaylan':              'qtile',    # actual value in real life (typo in Qtile code?)
             'qtilewayland':             'qtile',    # might appear if they fix the typo
@@ -572,7 +572,6 @@ class EnvironmentInfo:
             'SwayWM':                   'sway',
             'Trinity':                  'trinity',
             'UKUI':                     'ukui',     # Ubuntu Kylin desktop shell
-            'Unity':                    'unity',    # keep above "Ubuntu" to always catch 'unity' first
             'Ubuntu':                   'gnome',    # "Ubuntu" in XDG_CURRENT_DESKTOP, but DE is GNOME
             'Wayfire':                  'wayfire',
             'WindowMaker':              'wmaker',
