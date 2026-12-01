@@ -13,7 +13,9 @@ every one of the ten values is a non-empty string; those cases patch os.environ 
 the desktop variables, restored after), the process checks and the release files. The session
 type is kept lower-cased when found (even when it is neither 'x11' nor 'wayland', with an error
 logged) and is 'none_detected' instead of an exception when nothing is found; those cases also
-patch the module's 'subprocess', 'time' and 'error' names, so nothing runs or waits.
+patch the module's 'subprocess', 'time' and 'error' names, so nothing runs or waits. A table of
+desktop strings checks that a name key matches a whole name or a part of one between separators,
+not a fragment inside a longer word, and that a name matching no key is stored lower-cased.
 
 Runnable standalone (accumulates a score in main) and collectable by pytest (each test asserts and
 returns a bool).
@@ -505,6 +507,73 @@ def test_session_type_nothing_found() -> bool:
     return _finish('test_session_type_nothing_found', results_lst)
 
 
+# Desktop strings as the environment gives them, and the name the detector should store.
+# The real-world values first, then made-up names that hold a short key as a fragment of a
+# longer word, which must not match that key and are stored as found, lower-cased.
+DESKTOP_NAME_CASES = (
+    ('ubuntu:GNOME',                    'gnome'),
+    ('Budgie:GNOME',                    'budgie'),
+    ('pop:GNOME',                       'pop'),
+    ('X-Cinnamon',                      'cinnamon'),
+    ('cinnamon2d',                      'cinnamon'),
+    ('KDE',                             'kde'),
+    ('plasmawayland',                   'kde'),
+    ('plasmax11',                       'kde'),
+    ('/usr/share/xsessions/plasma',     'kde'),
+    ('GNOME-Classic:GNOME',             'gnome'),
+    ('gnome-xorg',                      'gnome'),
+    ('LXQt',                            'lxqt'),
+    ('i3',                              'i3'),
+    ('i3wm',                            'i3'),
+    ('default',                         'trinity'),
+    ('Unity:Unity7:ubuntu',             'unity'),
+    ('COSMIC',                          'cosmic'),
+    ('niri',                            'niri'),
+    ('Hyprland',                        'hyprland'),
+    ('sway',                            'sway'),
+    ('MATE',                            'mate'),
+    ('XFCE',                            'xfce'),
+    ('miracle-wm:mir',                  'miracle-wm'),
+    ('qtilewaylan',                     'qtile'),
+    ('popular-desk',                    'popular-desk'),
+    ('automate',                        'automate'),
+    ('xi3',                             'xi3'),
+    ('NoDefaults',                      'nodefaults'),
+    ('Akdeniz',                         'akdeniz'),
+    ('hiddendesk',                      'hiddendesk'),
+)
+
+
+def _desktop_from(xdg_current_desktop):
+    """Run only _get_desktop_environment() with XDG_CURRENT_DESKTOP set and nothing running."""
+    with _PatchedEnviron(XDG_CURRENT_DESKTOP=xdg_current_desktop), _PatchedModuleSubprocess(), \
+            _PatchedDetector(read_release_files=_no_release_files, is_qtile_running=_not_running):
+        env_getter = EnvironmentInfo()
+        env_getter._get_desktop_environment()
+    return env_getter.DESKTOP_ENV
+
+
+def test_desktop_names_match_whole_names() -> bool:
+    print('test_desktop_names_match_whole_names')
+    results_lst = []
+    for desktop_str, expected in DESKTOP_NAME_CASES:
+        desktop_env = _desktop_from(desktop_str)
+        results_lst.append(_report(f'{desktop_str!r} gives {expected!r} (got {desktop_env!r})',
+                                   desktop_env == expected))
+    return _finish('test_desktop_names_match_whole_names', results_lst)
+
+
+def test_unmatched_desktop_kept_lower_case() -> bool:
+    print('test_unmatched_desktop_kept_lower_case')
+    results_lst = []
+    for desktop_str, expected in (('Openbox', 'openbox'), ('FLUXBOX', 'fluxbox'),
+                                  (' Regolith ', 'regolith')):
+        desktop_env = _desktop_from(desktop_str)
+        results_lst.append(_report(f'{desktop_str!r} matches no row and is stored as {expected!r} '
+                                   f'(got {desktop_env!r})', desktop_env == expected))
+    return _finish('test_unmatched_desktop_kept_lower_case', results_lst)
+
+
 def main():
     results_lst = []
     for test_func in (test_object_carries_detector_values, test_fields_are_read_only,
@@ -513,7 +582,9 @@ def main():
                       test_undetected_desktop_gets_word, test_no_distro_id_gets_word,
                       test_session_type_found_and_valid,
                       test_session_type_found_but_not_x11_or_wayland,
-                      test_session_type_nothing_found):
+                      test_session_type_nothing_found,
+                      test_desktop_names_match_whole_names,
+                      test_unmatched_desktop_kept_lower_case):
         try:
             results_lst.append(test_func())
         except AssertionError as assert_err:

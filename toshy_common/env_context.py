@@ -548,6 +548,8 @@ class EnvironmentInfo:
             'Niri':                     'niri',
             'Pantheon':                 'pantheon',
             'Plasma':                   'kde',
+            'plasmawayland':            'kde',      # DESKTOP_SESSION for Plasma 5 Wayland
+            'plasmax11':                'kde',      # DESKTOP_SESSION for Plasma 6 X11
             'pop':                      'pop',      # System76 changed DE name on 22.04 LTS to 'pop'?
             'qtile:wlroots':            'qtile',
             'Qtile':                    'qtile',
@@ -566,11 +568,15 @@ class EnvironmentInfo:
             'Zorin':                    'gnome',    # Hopefully Zorin OS will only call GNOME "zorin"
         }
 
+        # A key must match a whole name, or a whole part of one between separators like
+        # '-', '/' or '_' ('X-Cinnamon', 'gnome-xorg', '/usr/share/xsessions/plasma'),
+        # so a short key like 'pop', 'i3' or 'MATE' cannot match inside a longer word.
+        # Digits may follow a key ('cinnamon2d', 'xfce4'), letters may not.
         if not self.DESKTOP_ENV:
             for k, v in desktop_env_names.items():
                 # debug(f'{k = :<10} {v = :<10}')
                 if _desktop_env is None: break  # watch out for NoneType here
-                if re.search(k, _desktop_env, re.I):
+                if re.search(r'(?<![a-z0-9])(?:' + k + r')(?![a-z])', _desktop_env, re.I):
                     self.DESKTOP_ENV = v
                 if self.DESKTOP_ENV:
                     break
@@ -595,8 +601,9 @@ class EnvironmentInfo:
         # say DE should be added to list only if it isn't None
         if not self.DESKTOP_ENV and _desktop_env is not None:
             error(f'DE or window manager not in desktop_env_names list! Should fix this.'
-                    f'\n\t{_desktop_env}')
-            self.DESKTOP_ENV = _desktop_env
+                    f"\n\t'{_desktop_env}'")
+            # Store the name as found, lower-cased like every mapped name
+            self.DESKTOP_ENV = _desktop_env.strip().casefold()
 
         # do this only if DESKTOP_ENV is still None after the above step
         if not self.DESKTOP_ENV:
