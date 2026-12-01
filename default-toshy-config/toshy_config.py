@@ -337,13 +337,20 @@ wlroots_compositors = locals().get('wlroots_compositors', [])
 
 all_wlroots_compositors = known_wlroots_compositors + wlroots_compositors
 
+# The user's list is matched without regard to case: detection delivers lower-cased
+# names, but an entry may have been copied with capitals. Entries that are not
+# strings are ignored.
+wlroots_compositors_lowered = [
+    name.lower() for name in wlroots_compositors if isinstance(name, str)
+]
+
 # Direct the keymapper to try to use `wlroots` window context for
 # all DEs/WMs in user list, if list is not empty.
-if wlroots_compositors and WINDOW_MGR in wlroots_compositors:
+if wlroots_compositors_lowered and WINDOW_MGR.lower() in wlroots_compositors_lowered:
     debug(f"Will use 'wlroots' context provider for '{WINDOW_MGR}' WM", ctx="CG")
     debug("File an issue on GitHub repo if this works for your WM.", ctx="CG")
     _wl_compositor = 'wlroots'
-elif wlroots_compositors and DESKTOP_ENV in wlroots_compositors:
+elif wlroots_compositors_lowered and DESKTOP_ENV.lower() in wlroots_compositors_lowered:
     debug(f"Will use 'wlroots' context provider for '{DESKTOP_ENV}' DE", ctx="CG")
     debug("File an issue on GitHub repo if this works for your DE.", ctx="CG")
     _wl_compositor = 'wlroots'
