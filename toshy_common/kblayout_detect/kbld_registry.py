@@ -7,9 +7,9 @@ backend means writing its module and appending the class here - nothing else
 in the package changes.
 """
 
-__version__ = '20260608'
+__version__ = '20261201'
 
-from toshy_common.env_context import EnvironmentInfo
+from toshy_common.env_context import detect_environment
 from toshy_common.kblayout_detect.kbld_backend_base import (
     detected_compositor,
     _warn,
@@ -75,11 +75,11 @@ class KeyboardLayoutDetector:
         # them) are preferred. Otherwise defer to Toshy's canonical detector
         # rather than re-deriving the environment here.
         if desktop_env is None or session_type is None:
-            env_info_dct = EnvironmentInfo().get_env_info()
+            env_ctx = detect_environment()
             if session_type is None:
-                session_type = env_info_dct.get('SESSION_TYPE')
+                session_type = env_ctx.SESSION_TYPE
             if desktop_env is None:
-                desktop_env = env_info_dct.get('DESKTOP_ENV')
+                desktop_env = env_ctx.DESKTOP_ENV
         self.session_type = session_type
         self.desktop_env = desktop_env
         self._backend = select_backend(self.desktop_env, self.session_type)
