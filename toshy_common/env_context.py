@@ -16,6 +16,12 @@ logger.VERBOSE = True
 logger.FLUSH = True
 
 
+def _matches_whole_name(name_rgx, text):
+    """True when the regex 'name_rgx' matches a whole name in 'text', or a whole part
+    of one between separators, ignoring case. Digits may follow the name, letters may not."""
+    return re.search(r'(?<![a-z0-9])(?:' + name_rgx + r')(?![a-z])', text, re.I) is not None
+
+
 
 #############################  ENVIRONMENT  ##############################
 ###                                                                    ###
@@ -339,10 +345,6 @@ class EnvironmentInfo:
                     f"contains 'nebios'. Overriding DISTRO_ID to 'nebios'.")
             self.DISTRO_ID = 'nebios'
 
-        # If no release file gave an ID, set a default value
-        if not self.DISTRO_ID:
-            self.DISTRO_ID = 'none_detected'
-
 ####################################################################################################
 ##                                                                                                ##
 ##           ██████  ██ ███████ ████████ ██████   ██████      ██    ██ ███████ ██████             ##
@@ -414,9 +416,6 @@ class EnvironmentInfo:
                 if line.startswith('DISTRIB_DESCRIPTION='):
                     self.VARIANT_ID = line.split('=')[1].strip().strip('"')
                     break
-
-        if not self.VARIANT_ID:
-            self.VARIANT_ID = 'none_detected'
 
 ####################################################################################################
 ##                                                                                                ##
@@ -529,8 +528,9 @@ class EnvironmentInfo:
             error("ERR: DE not found in XDG_SESSION_DESKTOP, XDG_CURRENT_DESKTOP or DESKTOP_SESSION.")
             error("ERR: Config file may not be able to adapt automatically to Desktop Environment.")
 
-        # Protect '.lower()' method from NoneType error
-        if _desktop_env and 'unity' in _desktop_env.lower():
+        # Unity wins over any other name in the same string, matched by the same
+        # whole-name rule as the table below ('Unity7' and 'unity-2d', not 'Community')
+        if _desktop_env and _matches_whole_name('Unity', _desktop_env):
             self.DESKTOP_ENV = 'unity'
 
         # Produce a simplified desktop environment name
@@ -588,7 +588,7 @@ class EnvironmentInfo:
             for k, v in desktop_env_names.items():
                 # debug(f'{k = :<10} {v = :<10}')
                 if _desktop_env is None: break  # watch out for NoneType here
-                if re.search(r'(?<![a-z0-9])(?:' + k + r')(?![a-z])', _desktop_env, re.I):
+                if _matches_whole_name(k, _desktop_env):
                     self.DESKTOP_ENV = v
                 if self.DESKTOP_ENV:
                     break

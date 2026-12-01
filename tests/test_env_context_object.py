@@ -608,6 +608,9 @@ DESKTOP_NAME_CASES = (
     ('i3wm',                            'i3'),
     ('default',                         'trinity'),
     ('Unity:Unity7:ubuntu',             'unity'),
+    ('Unity7',                          'unity'),
+    ('unity-2d',                        'unity'),
+    ('gnome-unity',                     'unity'),
     ('COSMIC',                          'cosmic'),
     ('niri',                            'niri'),
     ('Hyprland',                        'hyprland'),
@@ -622,6 +625,8 @@ DESKTOP_NAME_CASES = (
     ('NoDefaults',                      'nodefaults'),
     ('Akdeniz',                         'akdeniz'),
     ('hiddendesk',                      'hiddendesk'),
+    ('Community',                       'community'),
+    ('opportunity-desk',                'opportunity-desk'),
 )
 
 
