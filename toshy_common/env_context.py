@@ -922,11 +922,17 @@ class EnvironmentContext:
     Read-only result of environment detection, so consumers can write
     'env_ctx.DESKTOP_ENV' instead of unpacking the dict from get_env_info().
 
-    A plain class with __slots__ rather than a frozen dataclass, because
-    the setup script imports this module and still runs on Python 3.6.
+    Keep this a plain class with __slots__. Do not convert it to a dataclass,
+    a NamedTuple with newer features, or anything else that needs Python 3.7
+    or later: setup_toshy.py imports this module and must still run on 3.6.
     Assigning or deleting a field raises AttributeError, and so does
     reading a name that is not a field. Two contexts with the same field
     values compare equal and hash the same.
+
+    copy.copy(), copy.deepcopy() and pickle do not work on it, on purpose:
+    they rebuild an object by setting its attributes, which the read-only
+    design refuses. They are not needed: the object never changes, so it
+    can be shared as it is, and replace() gives a changed duplicate.
     """
 
     __slots__ = (
