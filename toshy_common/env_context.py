@@ -945,7 +945,7 @@ class EnvironmentContext:
         fields_str = ', '.join(f'{name}={getattr(self, name)!r}' for name in self.__slots__)
         return f'EnvironmentContext({fields_str})'
 
-    def as_dict(self) -> "dict[str, str]":
+    def as_dict(self) -> "dict[str, str | None]":
         """Return the fields as a new dict with the same keys as get_env_info()"""
         return {name: getattr(self, name) for name in self.__slots__}
 

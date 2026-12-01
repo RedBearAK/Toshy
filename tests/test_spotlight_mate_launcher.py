@@ -13,7 +13,7 @@ resolver from the config globals.
 The gsettings subprocess is replaced by a fake; the host's settings are
 never read.
 """
-__version__ = '20261130'
+__version__ = '20261201'
 
 import os
 import sys
@@ -140,8 +140,8 @@ def test_polo_schema_missing() -> bool:
 
 # Plain MATE: any window manager but Polo, with distros that have no
 # exception (absent, unknown, or one without a MATE menu rule).
-_PLAIN_WINDOW_MGRS = (None, 'marco', 'keymissing')
-_PLAIN_DISTROS = (None, '', 'keymissing', 'fedora', 'debian')
+_PLAIN_WINDOW_MGRS = (None, 'marco', 'WM_unidentified_by_logic')
+_PLAIN_DISTROS = (None, '', 'none_detected', 'fedora', 'debian')
 
 
 def test_plain_mate_bound() -> bool:

@@ -399,8 +399,8 @@ def show_reboot_prompt():
     print(cnfg.separator)
 
 
-# The detected environment, set by get_environment_info(). Until then every field is None,
-# as the settings attributes it replaces were.
+# The detected environment, set by get_environment_info(). Every field is None until
+# then, and nothing reads them before that.
 env_ctx = EnvironmentContext()
 
 
