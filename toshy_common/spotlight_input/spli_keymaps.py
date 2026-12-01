@@ -31,6 +31,7 @@ macOS), else input_switch_next; secondary = next-after-last, or prev.
 """
 __version__ = '20261201'
 
+from toshy_common.env_context import EnvironmentContext
 from toshy_common.logger import debug
 from toshy_common.spotlight_input.spli_defaults import (
     SLOT_INPUT_SWITCH_LAST,
@@ -68,9 +69,6 @@ def setup_spotlight_input_keymaps(config_globals_dct: dict, when=None,
     bind    = _require('bind', config_globals_dct)
     cnfg    = _require('cnfg', config_globals_dct)
 
-    # Imported here, not at module level, so the Spotlight check command can
-    # still print its own message when environment detection fails to import.
-    from toshy_common.env_context import EnvironmentContext
     # The config's bare names hold the values in effect after its OVERRIDE_ handling.
     env_ctx = EnvironmentContext.from_mapping(config_globals_dct)
     if env_ctx.DESKTOP_ENV is None:
