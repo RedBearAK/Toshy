@@ -140,7 +140,7 @@ def test_polo_schema_missing() -> bool:
 
 # Plain MATE: any window manager but Polo, with distros that have no
 # exception (absent, unknown, or one without a MATE menu rule).
-_PLAIN_WINDOW_MGRS = (None, 'marco', 'WM_unidentified_by_logic')
+_PLAIN_WINDOW_MGRS = (None, 'marco', 'wm_unidentified_by_logic')
 _PLAIN_DISTROS = (None, '', 'none_detected', 'fedora', 'debian')
 
 

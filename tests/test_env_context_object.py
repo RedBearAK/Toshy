@@ -19,7 +19,7 @@ desktop strings checks that a name key matches a whole name or a part of one bet
 not a fragment inside a longer word, and that a name matching no key is stored lower-cased. A
 window manager found through the desktop's row of the window manager table, through the scan of
 the whole table or through the LXQt session file is stored lower-cased, while the process check
-still gets the spelling it was given, and nothing found still gives 'WM_unidentified_by_logic';
+still gets the spelling it was given, and nothing found gives 'wm_unidentified_by_logic';
 those cases patch the process check and HOME (a temporary folder for the LXQt session file).
 
 Runnable standalone (accumulates a score in main) and collectable by pytest (each test asserts and
@@ -421,8 +421,8 @@ def test_undetected_desktop_gets_word() -> bool:
                 env_info_dct['DESKTOP_ENV'] == 'none_detected'),
         _report("DE_MAJ_VER is 'none_detected', as there is no desktop to version",
                 env_info_dct['DE_MAJ_VER'] == 'none_detected'),
-        _report("WINDOW_MGR is still 'WM_unidentified_by_logic'",
-                env_info_dct['WINDOW_MGR'] == 'WM_unidentified_by_logic'),
+        _report("WINDOW_MGR is 'wm_unidentified_by_logic'",
+                env_info_dct['WINDOW_MGR'] == 'wm_unidentified_by_logic'),
         _report('the distro values come from the patched release file',
                 (env_info_dct['DISTRO_ID'], env_info_dct['DISTRO_VER'], env_info_dct['VARIANT_ID'])
                 == ('examplelinux', '42.1', 'workstation')),
@@ -677,8 +677,8 @@ def test_window_manager_stored_lower_case() -> bool:
     ]
     window_mgr, asked_names = _window_manager_from('hyprland', [])
     results_lst.append(
-        _report(f"nothing running gives exactly 'WM_unidentified_by_logic' (got {window_mgr!r})",
-                window_mgr == 'WM_unidentified_by_logic'))
+        _report(f"nothing running gives exactly 'wm_unidentified_by_logic' (got {window_mgr!r})",
+                window_mgr == 'wm_unidentified_by_logic'))
     return _finish('test_window_manager_stored_lower_case', results_lst)
 
 

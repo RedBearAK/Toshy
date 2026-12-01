@@ -746,7 +746,8 @@ class EnvironmentInfo:
         """
         logic to set self.WINDOW_MGR
         Useful in environments like LXQt that can have various window managers.
-        A found name is stored lower-cased, like the desktop name.
+        The value is always lower-case: a found name is stored lower-cased, like the desktop
+        name, and nothing found gives 'wm_unidentified_by_logic'.
         """
 
         # Common "desktop environments" mapped to likely actual "window manager" process names
@@ -861,7 +862,7 @@ class EnvironmentInfo:
 
         # If nothing found, set a default value
         if not self.WINDOW_MGR:
-            self.WINDOW_MGR = 'WM_unidentified_by_logic'
+            self.WINDOW_MGR = 'wm_unidentified_by_logic'
 
     def get_lxqt_window_manager(self):
         """Further steps to identify possible LXQt window manager"""
