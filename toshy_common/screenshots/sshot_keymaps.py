@@ -32,7 +32,7 @@ Typical config usage (the entire config-side footprint):
 
     setup_screenshot_keymaps(globals(), when = lambda ctx: ...)
 """
-__version__ = '20260831'
+__version__ = '20261201'
 
 
 from toshy_common.logger import debug
@@ -157,14 +157,17 @@ def setup_screenshot_keymaps(config_globals_dct: dict, *, when=None,
     _require_callable('keymap', keymap)
     _require_callable('C', C)
 
-    desktop_env = config_globals_dct.get('DESKTOP_ENV')
-    de_maj_ver  = config_globals_dct.get('DE_MAJ_VER')
-    if desktop_env is None:
+    # Imported here, not at module level, so the screenshots check command can
+    # still print its own message when environment detection fails to import.
+    from toshy_common.env_context import EnvironmentContext
+    # The config's bare names hold the values in effect after its OVERRIDE_ handling.
+    env_ctx = EnvironmentContext.from_mapping(config_globals_dct)
+    if env_ctx.DESKTOP_ENV is None:
         raise ValueError(
             'setup_screenshot_keymaps() needs DESKTOP_ENV in the provided '
             'namespace. Pass the config globals() as the first argument.')
 
-    desktop_env_norm = (desktop_env or '').strip().lower()
+    desktop_env_norm = (env_ctx.DESKTOP_ENV or '').strip().lower()
 
     if window_shift_esc_first is None:
         window_shift_esc_first = desktop_env_norm in _ESC_FIRST_DESKTOP_ENVS
@@ -175,7 +178,7 @@ def setup_screenshot_keymaps(config_globals_dct: dict, *, when=None,
         input_combos_dct = DEFAULT_INPUT_COMBOS_DCT
 
     if results_dct is None:
-        results_dct = resolve_outputs(desktop_env, de_maj_ver, combo_fn=C)
+        results_dct = resolve_outputs(env_ctx, combo_fn=C)
     else:
         # Pre-resolved results (diagnostics path) have not met C() yet.
         validate_combos(results_dct, C, 'SSHOT')

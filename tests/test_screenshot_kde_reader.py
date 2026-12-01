@@ -12,7 +12,7 @@ like real kglobalshortcutsrc data.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20260803'
+__version__ = '20261201'
 
 
 import os
@@ -35,6 +35,7 @@ _fake_logger.error = lambda *args, **kwargs: None
 _fake_logger.VERBOSE = False
 sys.modules['toshy_common.logger'] = _fake_logger
 
+from toshy_common.env_context import EnvironmentContext
 from toshy_common.screenshots import sshot_resolver as screenshot_shortcuts
 from toshy_common.screenshots.sshot_defaults import (
     KDE_DEFAULTS_DCT,
@@ -136,7 +137,7 @@ def test_reader_without_section() -> bool:
 def test_resolution_tiers() -> bool:
 
     def inner_no_file() -> bool:
-        results_dct = screenshot_shortcuts.resolve_outputs('kde')
+        results_dct = screenshot_shortcuts.resolve_outputs(EnvironmentContext(DESKTOP_ENV='kde'))
         all_ok = True
         all_ok &= _check('defaults table fills area_to_file when no live settings',
             results_dct[SLOT_AREA_TO_FILE].status == STATUS_RESOLVED
@@ -144,7 +145,7 @@ def test_resolution_tiers() -> bool:
         return all_ok
 
     def inner_disabled_respected() -> bool:
-        results_dct = screenshot_shortcuts.resolve_outputs('kde')
+        results_dct = screenshot_shortcuts.resolve_outputs(EnvironmentContext(DESKTOP_ENV='kde'))
         all_ok = True
         all_ok &= _check('disabled native shortcut does NOT fall through to defaults',
             results_dct[SLOT_FULLSCREEN_TO_FILE].status == STATUS_DISABLED
@@ -154,7 +155,7 @@ def test_resolution_tiers() -> bool:
     def inner_override_wins() -> bool:
         screenshot_shortcuts.set_custom_output(SLOT_AREA_TO_FILE, 'C-Shift-F12')
         try:
-            results_dct = screenshot_shortcuts.resolve_outputs('kde')
+            results_dct = screenshot_shortcuts.resolve_outputs(EnvironmentContext(DESKTOP_ENV='kde'))
             entries_dct = screenshot_shortcuts.build_keymap_entries(
                 {SLOT_AREA_TO_FILE: 'RC-Shift-Key_4'}, 'kde')
             all_ok = True

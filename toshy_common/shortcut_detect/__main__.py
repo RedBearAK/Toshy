@@ -10,7 +10,7 @@ menu, pass a scheme name to run one directly, or --all for every scheme
 Adding a future detection scheme means one entry in _SCHEMES_LST here
 plus a run_report() function in the feature package's __main__.
 """
-__version__ = '20261130'
+__version__ = '20261201'
 
 import os
 import sys
@@ -28,7 +28,7 @@ _SCHEMES_LST = [
 def _run_scheme(scheme_key: str, env_ctx, detect_note: str) -> int:
     if scheme_key == 'screenshots':
         from toshy_common.screenshots.__main__ import run_report
-        return run_report(env_ctx.DESKTOP_ENV, env_ctx.DE_MAJ_VER, detect_note)
+        return run_report(env_ctx, detect_note)
     elif scheme_key == 'spotlight-input':
         from toshy_common.spotlight_input.__main__ import run_report
         return run_report(env_ctx, detect_note)
