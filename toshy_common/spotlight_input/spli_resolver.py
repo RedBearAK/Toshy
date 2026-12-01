@@ -27,12 +27,12 @@ from toshy_common.spotlight_input.spli_readers import READERS_DCT, read_mate_dis
 MATE_WAYLAND_WINDOW_MGRS = ('polo', 'wayfire')
 
 
-def _defaults_for(desktop_env_str: str, de_maj_ver) -> dict:
-    table_dct = dict(INPUT_DEFAULTS_DCT.get(desktop_env_str, {}))
-    launcher_combo = LAUNCHER_DEFAULTS_DCT.get(desktop_env_str)
-    if desktop_env_str == 'gnome':
+def _defaults_for(env_ctx) -> dict:
+    table_dct = dict(INPUT_DEFAULTS_DCT.get(env_ctx.DESKTOP_ENV, {}))
+    launcher_combo = LAUNCHER_DEFAULTS_DCT.get(env_ctx.DESKTOP_ENV)
+    if env_ctx.DESKTOP_ENV == 'gnome':
         try:
-            if de_maj_ver is not None and int(de_maj_ver) < 45:
+            if env_ctx.DE_MAJ_VER is not None and int(env_ctx.DE_MAJ_VER) < 45:
                 launcher_combo = LAUNCHER_GNOME_PRE45
         except (TypeError, ValueError):
             pass
@@ -41,24 +41,26 @@ def _defaults_for(desktop_env_str: str, de_maj_ver) -> dict:
     return table_dct
 
 
-def resolve_outputs(desktop_env_str: str, de_maj_ver=None, combo_fn=None,
-                    window_mgr=None, distro_id=None) -> dict:
-    """combo_fn: the keymapper's combo parser (C), when the caller has it;
+def resolve_outputs(env_ctx, combo_fn=None) -> dict:
+    """env_ctx: the EnvironmentContext in effect (DESKTOP_ENV, DE_MAJ_VER,
+    WINDOW_MGR and DISTRO_ID are read; WINDOW_MGR and DISTRO_ID may be
+    None when not known). On MATE off Polo and Wayfire (Marco, or a window
+    manager not known), Mint and Ubuntu prefer the live menu hotkey over
+    the Run dialog key.
+    combo_fn: the keymapper's combo parser (C), when the caller has it;
     resolved combos it rejects are downgraded to unresolved (loudly)
-    before the resolution log is written.
-    window_mgr, distro_id: WINDOW_MGR and DISTRO_ID from the environment,
-    when known; on MATE off Polo and Wayfire (Marco, or a window manager
-    not known), Mint and Ubuntu prefer the live menu hotkey over the Run
-    dialog key."""
-    desktop_env_str = (desktop_env_str or '').strip().lower()
-    window_mgr_str = (window_mgr or '').strip().lower()
-    distro_id_str = (distro_id or '').strip().lower()
+    before the resolution log is written."""
+    # Compare in lower case with surrounding spaces removed; None becomes ''.
+    env_ctx = env_ctx.replace(
+        DESKTOP_ENV=(env_ctx.DESKTOP_ENV or '').strip().lower(),
+        WINDOW_MGR=(env_ctx.WINDOW_MGR or '').strip().lower(),
+        DISTRO_ID=(env_ctx.DISTRO_ID or '').strip().lower())
 
-    reader_fn = READERS_DCT.get(desktop_env_str)
-    live_dct = reader_fn(de_maj_ver) if reader_fn else {}
-    if desktop_env_str == 'mate' and window_mgr_str not in MATE_WAYLAND_WINDOW_MGRS:
-        live_dct.update(read_mate_distro_menu(distro_id_str))
-    table_dct = _defaults_for(desktop_env_str, de_maj_ver)
+    reader_fn = READERS_DCT.get(env_ctx.DESKTOP_ENV)
+    live_dct = reader_fn(env_ctx.DE_MAJ_VER) if reader_fn else {}
+    if env_ctx.DESKTOP_ENV == 'mate' and env_ctx.WINDOW_MGR not in MATE_WAYLAND_WINDOW_MGRS:
+        live_dct.update(read_mate_distro_menu(env_ctx.DISTRO_ID))
+    table_dct = _defaults_for(env_ctx)
 
     results_dct = resolve_slot_tiers(SLOT_NAMES, live_dct, table_dct, SOURCE_DEFAULTS_TABLE)
 
@@ -66,7 +68,7 @@ def resolve_outputs(desktop_env_str: str, de_maj_ver=None, combo_fn=None,
         validate_combos(results_dct, combo_fn, 'SPOTL')
 
     log_resolution('SPOTL',
-                    f"Spotlight/input shortcuts for '{desktop_env_str or 'unknown DE'}'",
+                    f"Spotlight/input shortcuts for '{env_ctx.DESKTOP_ENV or 'unknown DE'}'",
                     results_dct, live_dct, SOURCE_DEFAULTS_TABLE)
     return results_dct
 

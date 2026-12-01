@@ -29,7 +29,7 @@ in one keymap per arrangement: the modmaps make them context-disjoint.
 Input primary = input_switch_last where the DE offers it (KDE, matching
 macOS), else input_switch_next; secondary = next-after-last, or prev.
 """
-__version__ = '20261129'
+__version__ = '20261130'
 
 from toshy_common.logger import debug
 from toshy_common.spotlight_input.spli_defaults import (
@@ -68,18 +68,18 @@ def setup_spotlight_input_keymaps(config_globals_dct: dict, when=None,
     bind    = _require('bind', config_globals_dct)
     cnfg    = _require('cnfg', config_globals_dct)
 
-    desktop_env = config_globals_dct.get('DESKTOP_ENV')
-    de_maj_ver  = config_globals_dct.get('DE_MAJ_VER')
-    window_mgr  = config_globals_dct.get('WINDOW_MGR')
-    distro_id   = config_globals_dct.get('DISTRO_ID')
-    if desktop_env is None:
+    # Imported here, not at module level, so the Spotlight check command can
+    # still print its own message when environment detection fails to import.
+    from toshy_common.env_context import EnvironmentContext
+    # The config's bare names hold the values in effect after its OVERRIDE_ handling.
+    env_ctx = EnvironmentContext.from_mapping(config_globals_dct)
+    if env_ctx.DESKTOP_ENV is None:
         raise ValueError(
             'setup_spotlight_input_keymaps() needs DESKTOP_ENV in the '
             'provided namespace. Pass the config globals() as the first argument.')
 
     if results_dct is None:
-        results_dct = resolve_outputs(desktop_env, de_maj_ver, combo_fn=C,
-                                        window_mgr=window_mgr, distro_id=distro_id)
+        results_dct = resolve_outputs(env_ctx, combo_fn=C)
     else:
         # Pre-resolved results (diagnostics path) have not met C() yet.
         validate_combos(results_dct, C, 'SPOTL')
@@ -112,7 +112,7 @@ def setup_spotlight_input_keymaps(config_globals_dct: dict, when=None,
 
     if launcher_combo is None and primary_combo is None:
         debug(f"SPOTL: No launcher or input shortcuts resolved for "
-                f"'{desktop_env}'; no keymaps registered.", ctx='DT')
+                f"'{env_ctx.DESKTOP_ENV}'; no keymaps registered.", ctx='DT')
         return registered_lst
 
     launcher_action = None

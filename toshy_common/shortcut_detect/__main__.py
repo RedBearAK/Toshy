@@ -10,7 +10,7 @@ menu, pass a scheme name to run one directly, or --all for every scheme
 Adding a future detection scheme means one entry in _SCHEMES_LST here
 plus a run_report() function in the feature package's __main__.
 """
-__version__ = '20261129'
+__version__ = '20261130'
 
 import os
 import sys
@@ -25,28 +25,25 @@ _SCHEMES_LST = [
 ]
 
 
-def _run_scheme(scheme_key: str, desktop_env, de_maj_ver, detect_note: str,
-                window_mgr=None, distro_id=None) -> int:
+def _run_scheme(scheme_key: str, env_ctx, detect_note: str) -> int:
     if scheme_key == 'screenshots':
         from toshy_common.screenshots.__main__ import run_report
-        return run_report(desktop_env, de_maj_ver, detect_note)
+        return run_report(env_ctx.DESKTOP_ENV, env_ctx.DE_MAJ_VER, detect_note)
     elif scheme_key == 'spotlight-input':
         from toshy_common.spotlight_input.__main__ import run_report
-        return run_report(desktop_env, de_maj_ver, detect_note, window_mgr, distro_id)
+        return run_report(env_ctx, detect_note)
     print(f'Unknown detection scheme: {scheme_key}')
     return 1
 
 
-def _detect_environment() -> 'tuple[str, str | None, str | None, str | None]':
+def _detect_environment() -> 'EnvironmentContext':
     try:
-        from toshy_common.env_context import EnvironmentInfo
+        from toshy_common.env_context import detect_environment
     except ImportError as import_err:
         print(f'Could not import Toshy environment detection: {import_err}')
         print("Pass the desktop environment explicitly, e.g.: --de kde --de-ver 6")
         sys.exit(1)
-    env_info_dct = EnvironmentInfo().get_env_info()
-    return (env_info_dct.get('DESKTOP_ENV'), env_info_dct.get('DE_MAJ_VER'),
-            env_info_dct.get('WINDOW_MGR'), env_info_dct.get('DISTRO_ID'))
+    return detect_environment()
 
 
 def _menu_choice() -> 'list[str]':
@@ -93,12 +90,16 @@ def main() -> int:
     parser.add_argument('--distro', metavar='DISTRO_ID', default=None)
     args = parser.parse_args()
 
+    # With --de, nothing is detected: the four options are the whole
+    # environment (any not given is None). Without --de, detection runs
+    # and the other options are not used.
     if args.de is not None:
-        desktop_env, de_maj_ver, window_mgr, distro_id = (
-            args.de, args.de_ver, args.wm, args.distro)
+        from toshy_common.env_context import EnvironmentContext
+        env_ctx = EnvironmentContext(DESKTOP_ENV=args.de, DE_MAJ_VER=args.de_ver,
+                                        WINDOW_MGR=args.wm, DISTRO_ID=args.distro)
         detect_note = 'command line override'
     else:
-        desktop_env, de_maj_ver, window_mgr, distro_id = _detect_environment()
+        env_ctx = _detect_environment()
         detect_note = 'EnvironmentInfo detection'
 
     if args.run_all:
@@ -116,8 +117,7 @@ def main() -> int:
         if idx:
             print()
             print('=' * 78)
-        rc |= _run_scheme(scheme_key, desktop_env, de_maj_ver, detect_note,
-                            window_mgr, distro_id)
+        rc |= _run_scheme(scheme_key, env_ctx, detect_note)
     return rc
 
 

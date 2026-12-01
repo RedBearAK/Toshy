@@ -6,7 +6,7 @@ CLI diagnostic for Spotlight/input-switching shortcut discovery:
     toshy-spotlight-check [--de DE] [--de-ver VER] [--wm WM] [--distro DISTRO]
 Shows slot resolution and the literal keymaps for BOTH arrangements.
 """
-__version__ = '20261129'
+__version__ = '20261130'
 
 import os
 import sys
@@ -18,16 +18,14 @@ from toshy_common.spotlight_input.spli_keymaps import setup_spotlight_input_keym
 from toshy_common.spotlight_input.spli_resolver import resolve_outputs
 
 
-def _detect_environment() -> 'tuple[str, str | None, str | None, str | None]':
+def _detect_environment() -> 'EnvironmentContext':
     try:
-        from toshy_common.env_context import EnvironmentInfo
+        from toshy_common.env_context import detect_environment
     except ImportError as import_err:
         print(f'Could not import Toshy environment detection: {import_err}')
         print("Pass the desktop environment explicitly, e.g.: --de kde --de-ver 6")
         sys.exit(1)
-    env_info_dct = EnvironmentInfo().get_env_info()
-    return (env_info_dct.get('DESKTOP_ENV'), env_info_dct.get('DE_MAJ_VER'),
-            env_info_dct.get('WINDOW_MGR'), env_info_dct.get('DISTRO_ID'))
+    return detect_environment()
 
 
 class _FakeCnfg:
@@ -51,19 +49,17 @@ class _FakeKey:
         return _ReprKeyAttr(name_str)
 
 
-def run_report(desktop_env, de_maj_ver, detect_note='', window_mgr=None,
-                distro_id=None) -> int:
-    """Print the full detection report for one environment. Called by
-    main() here and by the generic toshy-detector-check dispatcher
-    (python3 -m toshy_common.shortcut_detect)."""
+def run_report(env_ctx, detect_note='') -> int:
+    """Print the full detection report for one environment (env_ctx, an
+    EnvironmentContext). Called by main() here and by the generic
+    toshy-detector-check dispatcher (python3 -m toshy_common.shortcut_detect)."""
     print()
     print('Toshy Spotlight/input shortcut discovery')
-    print(f"  Environment: DESKTOP_ENV={desktop_env!r}  DE_MAJ_VER={de_maj_ver!r}  "
-            f"WINDOW_MGR={window_mgr!r}  DISTRO_ID={distro_id!r}  ({detect_note})")
+    print(f"  Environment: DESKTOP_ENV={env_ctx.DESKTOP_ENV!r}  DE_MAJ_VER={env_ctx.DE_MAJ_VER!r}  "
+            f"WINDOW_MGR={env_ctx.WINDOW_MGR!r}  DISTRO_ID={env_ctx.DISTRO_ID!r}  ({detect_note})")
     print()
 
-    results_dct = resolve_outputs(desktop_env, de_maj_ver, window_mgr=window_mgr,
-                                    distro_id=distro_id)
+    results_dct = resolve_outputs(env_ctx)
     print('Slot resolution:')
     print(f'  {"slot".ljust(22)} {"status".ljust(11)} {"source".ljust(18)} '
             f'{"combo".ljust(20)} raw')
@@ -79,8 +75,8 @@ def run_report(desktop_env, de_maj_ver, detect_note='', window_mgr=None,
     print('each arrangement additionally gated on cnfg.swap_spotlight_and_input):')
     api = RecordingAPI()
     ns_dct = api.namespace(
-        DESKTOP_ENV=desktop_env, DE_MAJ_VER=de_maj_ver, WINDOW_MGR=window_mgr,
-        DISTRO_ID=distro_id,
+        DESKTOP_ENV=env_ctx.DESKTOP_ENV, DE_MAJ_VER=env_ctx.DE_MAJ_VER,
+        WINDOW_MGR=env_ctx.WINDOW_MGR, DISTRO_ID=env_ctx.DISTRO_ID,
         iEF2NT=lambda: 'iEF2NT()', bind='bind', cnfg=_FakeCnfg(),
         Key=_FakeKey())
     setup_spotlight_input_keymaps(ns_dct, results_dct=results_dct)
@@ -101,15 +97,19 @@ def main() -> int:
     parser.add_argument('--distro', metavar='DISTRO_ID', default=None)
     args = parser.parse_args()
 
+    # With --de, nothing is detected: the four options are the whole
+    # environment (any not given is None). Without --de, detection runs
+    # and the other options are not used.
     if args.de is not None:
-        desktop_env, de_maj_ver, window_mgr, distro_id = (
-            args.de, args.de_ver, args.wm, args.distro)
+        from toshy_common.env_context import EnvironmentContext
+        env_ctx = EnvironmentContext(DESKTOP_ENV=args.de, DE_MAJ_VER=args.de_ver,
+                                        WINDOW_MGR=args.wm, DISTRO_ID=args.distro)
         detect_note = 'command line override'
     else:
-        desktop_env, de_maj_ver, window_mgr, distro_id = _detect_environment()
+        env_ctx = _detect_environment()
         detect_note = 'EnvironmentInfo detection'
 
-    return run_report(desktop_env, de_maj_ver, detect_note, window_mgr, distro_id)
+    return run_report(env_ctx, detect_note)
 
 
 if __name__ == '__main__':
