@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""
+tests/test_env_context_object.py
+
+Checks the EnvironmentContext result object and detect_environment(): the object carries the
+detector's values (including None), assigning to or deleting a field raises, reading a misspelled
+field raises AttributeError, replace() returns a changed copy and leaves the original alone,
+from_mapping() takes only the field names from any mapping, and EnvironmentInfo.get_env_info()
+still returns the same dict keys as before. The detector's methods are patched, so no real detection runs and the host's release
+files are never read.
+
+Runnable standalone (accumulates a score in main) and collectable by pytest (each test asserts and
+returns a bool).
+"""
+__version__ = '20261130'
+
+import os
+import sys
+
+sys.dont_write_bytecode = True
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+
+from toshy_common import env_context
+from toshy_common.env_context import EnvironmentContext, EnvironmentInfo, detect_environment
+
+
+EXPECTED_KEYS = (
+    'DISTRO_NAME',
+    'DISTRO_ID',
+    'DISTRO_VER',
+    'VARIANT_ID',
+    'SESSION_TYPE',
+    'DESKTOP_ENV',
+    'DE_MAJ_VER',
+    'WINDOW_MGR',
+    'distro_mjr_ver',
+    'distro_mnr_ver',
+)
+
+SAMPLE_VALUES = {
+    'DISTRO_NAME':      'Example Linux',
+    'DISTRO_ID':        'examplelinux',
+    'DISTRO_VER':       '42.1',
+    'VARIANT_ID':       None,
+    'SESSION_TYPE':     'wayland',
+    'DESKTOP_ENV':      'mate',
+    'DE_MAJ_VER':       '1',
+    'WINDOW_MGR':       'polo',
+    'distro_mjr_ver':   '42',
+    'distro_mnr_ver':   '1',
+}
+
+
+def _report(label_str: str, ok: bool) -> bool:
+    print(f"  [{'ok  ' if ok else 'FAIL'}] {label_str}")
+    return ok
+
+
+def _finish(name_str: str, results_lst: 'list[bool]') -> bool:
+    all_ok = all(results_lst)
+    assert all_ok, f'{name_str}: {results_lst.count(False)} check(s) failed'
+    return all_ok
+
+
+class _PatchedDetector:
+    """Replace EnvironmentInfo methods for the duration of a 'with' block."""
+
+    def __init__(self, **replacements):
+        self.replacements = replacements
+        self.saved = {}
+
+    def __enter__(self):
+        for name, replacement in self.replacements.items():
+            self.saved[name] = EnvironmentInfo.__dict__[name]
+            setattr(EnvironmentInfo, name, replacement)
+        return self
+
+    def __exit__(self, *exc_info):
+        for name, original in self.saved.items():
+            setattr(EnvironmentInfo, name, original)
+        return False
+
+
+def _no_release_files(self):
+    return {}
+
+
+def _fixed_env_info(self):
+    return dict(SAMPLE_VALUES)
+
+
+def _detect_with_sample_values():
+    with _PatchedDetector(read_release_files=_no_release_files, get_env_info=_fixed_env_info):
+        return detect_environment()
+
+
+def test_object_carries_detector_values() -> bool:
+    print('test_object_carries_detector_values')
+    env_ctx = _detect_with_sample_values()
+    results_lst = [
+        _report('detect_environment() returns an EnvironmentContext',
+                isinstance(env_ctx, EnvironmentContext)),
+        _report('every field equals the detector value, None included',
+                all(getattr(env_ctx, name) == value for name, value in SAMPLE_VALUES.items())),
+        _report('VARIANT_ID stays None, no fallback string', env_ctx.VARIANT_ID is None),
+        _report('as_dict() gives back the detector dict', env_ctx.as_dict() == SAMPLE_VALUES),
+    ]
+    return _finish('test_object_carries_detector_values', results_lst)
+
+
+def _raises_attribute_error(action) -> bool:
+    try:
+        action()
+    except AttributeError:
+        return True
+    return False
+
+
+def test_fields_are_read_only() -> bool:
+    print('test_fields_are_read_only')
+    env_ctx = _detect_with_sample_values()
+    results_lst = [
+        _report('assigning to a field raises AttributeError',
+                _raises_attribute_error(lambda: setattr(env_ctx, 'DESKTOP_ENV', 'kde'))),
+        _report('the field keeps its value after the failed assignment',
+                getattr(env_ctx, 'DESKTOP_ENV', None) == 'mate'),
+        _report('assigning a new attribute raises AttributeError',
+                _raises_attribute_error(lambda: setattr(env_ctx, 'extra_field', 'value'))),
+        _report('deleting a field raises AttributeError',
+                _raises_attribute_error(lambda: delattr(env_ctx, 'WINDOW_MGR'))),
+        _report('the field is still there after the failed delete', getattr(env_ctx, 'WINDOW_MGR', None) == 'polo'),
+    ]
+    return _finish('test_fields_are_read_only', results_lst)
+
+
+def test_misspelled_field_raises() -> bool:
+    print('test_misspelled_field_raises')
+    env_ctx = _detect_with_sample_values()
+    results_lst = [
+        _report("reading 'DESKTOP_EVN' raises AttributeError",
+                _raises_attribute_error(lambda: env_ctx.DESKTOP_EVN)),
+        _report("reading lower-case 'desktop_env' raises AttributeError",
+                _raises_attribute_error(lambda: env_ctx.desktop_env)),
+    ]
+    try:
+        EnvironmentContext(DESKTOP_EVN='mate')
+        unknown_rejected = False
+    except TypeError:
+        unknown_rejected = True
+    results_lst.append(_report('constructing with a misspelled field raises TypeError', unknown_rejected))
+    return _finish('test_misspelled_field_raises', results_lst)
+
+
+def test_replace_returns_changed_copy() -> bool:
+    print('test_replace_returns_changed_copy')
+    env_ctx = _detect_with_sample_values()
+    changed_ctx = env_ctx.replace(DESKTOP_ENV='kde', DE_MAJ_VER='6')
+    expected_dct = dict(SAMPLE_VALUES, DESKTOP_ENV='kde', DE_MAJ_VER='6')
+    results_lst = [
+        _report('replace() returns an EnvironmentContext', isinstance(changed_ctx, EnvironmentContext)),
+        _report('replace() returns a new object', changed_ctx is not env_ctx),
+        _report('the changed fields carry the new values, the rest are copied',
+                changed_ctx.as_dict() == expected_dct),
+        _report('the original object is unchanged', env_ctx.as_dict() == SAMPLE_VALUES),
+        _report('replace() can set a field to None', env_ctx.replace(WINDOW_MGR=None).WINDOW_MGR is None),
+        _report('replace() with no changes gives an equal copy',
+                env_ctx.replace().as_dict() == SAMPLE_VALUES),
+    ]
+    try:
+        env_ctx.replace(DESKTOP_EVN='kde')
+        unknown_rejected = False
+    except TypeError:
+        unknown_rejected = True
+    results_lst.append(_report('replace() with a misspelled field raises TypeError', unknown_rejected))
+    results_lst.append(_report('the original is unchanged after the rejected replace()',
+                               env_ctx.as_dict() == SAMPLE_VALUES))
+    return _finish('test_replace_returns_changed_copy', results_lst)
+
+
+def test_from_mapping_takes_field_names() -> bool:
+    print('test_from_mapping_takes_field_names')
+    config_globals_dct = {
+        'DESKTOP_ENV':  'gnome',
+        'DE_MAJ_VER':   '48',
+        'WINDOW_MGR':   'mutter',
+        'keymap':       object(),
+        'desktop_env':  'lower-case name that is not a field',
+    }
+    env_ctx = EnvironmentContext.from_mapping(config_globals_dct)
+    missing_names = [name for name in EXPECTED_KEYS if name not in config_globals_dct]
+    results_lst = [
+        _report('from_mapping() returns an EnvironmentContext', isinstance(env_ctx, EnvironmentContext)),
+        _report('the given fields carry their values',
+                (env_ctx.DESKTOP_ENV, env_ctx.DE_MAJ_VER, env_ctx.WINDOW_MGR) == ('gnome', '48', 'mutter')),
+        _report('every missing field is None',
+                all(getattr(env_ctx, name) is None for name in missing_names)),
+        _report('keys that are not fields are ignored, not added',
+                sorted(env_ctx.as_dict()) == sorted(EXPECTED_KEYS)),
+        _report('from_mapping() of the full detector dict gives every value back',
+                EnvironmentContext.from_mapping(SAMPLE_VALUES).as_dict() == SAMPLE_VALUES),
+        _report('from_mapping() of an empty mapping gives all None',
+                all(value is None for value in EnvironmentContext.from_mapping({}).as_dict().values())),
+    ]
+    return _finish('test_from_mapping_takes_field_names', results_lst)
+
+
+def _no_detection(self):
+    return None
+
+
+def test_get_env_info_keys_unchanged() -> bool:
+    print('test_get_env_info_keys_unchanged')
+    getter_names = [name for name in EnvironmentInfo.__dict__ if name.startswith('_get_')]
+    replacements = {name: _no_detection for name in getter_names}
+    replacements['read_release_files'] = _no_release_files
+    with _PatchedDetector(**replacements):
+        env_info_dct = EnvironmentInfo().get_env_info()
+    results_lst = [
+        _report('the detector methods were found and patched', len(getter_names) >= 8),
+        _report('get_env_info() still returns a dict', type(env_info_dct) is dict),
+        _report('the dict keys are the same ten keys as before',
+                sorted(env_info_dct) == sorted(EXPECTED_KEYS)),
+        _report('the object fields match the dict keys',
+                sorted(EnvironmentContext.__slots__) == sorted(EXPECTED_KEYS)),
+        _report('the module exports detect_environment', callable(env_context.detect_environment)),
+    ]
+    return _finish('test_get_env_info_keys_unchanged', results_lst)
+
+
+def main():
+    results_lst = []
+    for test_func in (test_object_carries_detector_values, test_fields_are_read_only,
+                      test_misspelled_field_raises, test_replace_returns_changed_copy,
+                      test_from_mapping_takes_field_names, test_get_env_info_keys_unchanged):
+        try:
+            results_lst.append(test_func())
+        except AssertionError as assert_err:
+            print(f'  {assert_err}')
+            results_lst.append(False)
+    passed_cnt = sum(1 for result in results_lst if result)
+    print(f'\nScore: {passed_cnt}/{len(results_lst)} test groups passed')
+    return 0 if passed_cnt == len(results_lst) else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
+
+# End of File #

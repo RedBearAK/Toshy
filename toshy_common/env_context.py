@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261129'
+__version__ = '20261130'
 
 import os
 import re
@@ -878,6 +878,77 @@ class EnvironmentInfo:
         """Login to set self.WDW_MGR_VER, if ever necessary"""
         if not self.WDW_MGR_VER:
             self.WDW_MGR_VER = 'no_logic_for_wdw_mgr'
+
+
+class EnvironmentContext:
+    """
+    Read-only result of environment detection, so consumers can write
+    'env_ctx.DESKTOP_ENV' instead of unpacking the dict from get_env_info().
+
+    A plain class with __slots__ rather than a frozen dataclass, because
+    the setup script imports this module and still runs on Python 3.6.
+    Assigning or deleting a field raises AttributeError, and so does
+    reading a name that is not a field.
+    """
+
+    __slots__ = (
+        'DISTRO_NAME',
+        'DISTRO_ID',
+        'DISTRO_VER',
+        'VARIANT_ID',
+        'SESSION_TYPE',
+        'DESKTOP_ENV',
+        'DE_MAJ_VER',
+        'WINDOW_MGR',
+        'distro_mjr_ver',
+        'distro_mnr_ver',
+    )
+
+    def __init__(self, **field_values):
+        unknown_names = set(field_values) - set(self.__slots__)
+        if unknown_names:
+            raise TypeError(f"Unknown EnvironmentContext field(s): {sorted(unknown_names)}")
+        for field_name in self.__slots__:
+            object.__setattr__(self, field_name, field_values.get(field_name))
+
+    def __setattr__(self, name, value):
+        raise AttributeError(f"EnvironmentContext is read-only, cannot set '{name}'")
+
+    def __delattr__(self, name):
+        raise AttributeError(f"EnvironmentContext is read-only, cannot delete '{name}'")
+
+    def __repr__(self):
+        fields_str = ', '.join(f'{name}={getattr(self, name)!r}' for name in self.__slots__)
+        return f'EnvironmentContext({fields_str})'
+
+    def as_dict(self) -> "dict[str, str]":
+        """Return the fields as a new dict with the same keys as get_env_info()"""
+        return {name: getattr(self, name) for name in self.__slots__}
+
+    def replace(self, **changes) -> "EnvironmentContext":
+        """
+        Return a new EnvironmentContext with the given fields changed and the
+        rest copied, for places where the value in effect differs from the
+        detected one. Unknown field names raise TypeError, as the constructor does.
+        """
+        field_values = self.as_dict()
+        field_values.update(changes)
+        return EnvironmentContext(**field_values)
+
+    @classmethod
+    def from_mapping(cls, mapping) -> "EnvironmentContext":
+        """
+        Build an EnvironmentContext from any mapping (a get_env_info() dict, a
+        config's globals()), taking only the field names and ignoring other
+        keys. A missing key gives None.
+        """
+        return cls(**{name: mapping.get(name) for name in cls.__slots__})
+
+
+def detect_environment() -> "EnvironmentContext":
+    """Run EnvironmentInfo detection and return the result as an EnvironmentContext"""
+    env_info_dct: "dict[str, str]"   = EnvironmentInfo().get_env_info()
+    return EnvironmentContext.from_mapping(env_info_dct)
 
 
 if __name__ == "__main__":
