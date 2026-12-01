@@ -546,6 +546,18 @@ def test_session_type_found_and_valid() -> bool:
             ("upper-case 'Wayland'", {'XDG_SESSION_TYPE': 'Wayland'}, 'wayland')):
         session_type, error_lines, sleep_calls = _session_type_patched(**extra_vars)
         results_lst.append(_report(f'{label_str} gives {expected!r}', session_type == expected))
+    # A valid value in another case is taken as it is: not overruled by DISPLAY, no error, no wait
+    for label_str, extra_vars, expected in (
+            ("upper-case 'Wayland' with DISPLAY ':0'",
+             {'XDG_SESSION_TYPE': 'Wayland', 'DISPLAY': ':0'}, 'wayland'),
+            ("padded ' X11 ' with WAYLAND_DISPLAY 'wayland-0'",
+             {'XDG_SESSION_TYPE': ' X11 ', 'WAYLAND_DISPLAY': 'wayland-0'}, 'x11')):
+        session_type, error_lines, sleep_calls = _session_type_patched(**extra_vars)
+        results_lst += [
+            _report(f'{label_str} gives {expected!r} (got {session_type!r})', session_type == expected),
+            _report(f'{label_str}: no error logged and no fallback wait',
+                    error_lines == [] and sleep_calls == []),
+        ]
     return _finish('test_session_type_found_and_valid', results_lst)
 
 

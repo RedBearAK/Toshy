@@ -430,7 +430,8 @@ class EnvironmentInfo:
     def _get_session_type(self):
         """logic to set self.SESSION_TYPE"""
         valid_session_types = ['x11', 'wayland']
-        self.SESSION_TYPE   = os.environ.get("XDG_SESSION_TYPE") or None
+        # Strip and lower-case first, so a value like 'Wayland' is accepted as it is
+        self.SESSION_TYPE   = (os.environ.get("XDG_SESSION_TYPE") or '').strip().casefold() or None
 
         if not self.SESSION_TYPE:  # Why isn't XDG_SESSION_TYPE set? This shouldn't happen.
             error(f'ENV: XDG_SESSION_TYPE should really be set. Not a graphical environment?')
