@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261129'
+__version__ = '20261201'
 
 print("(--) Starting Toshy D-Bus service to read the Polo window information state file...", flush=True)
 
@@ -40,7 +40,7 @@ existing_path = os.environ.get('PYTHONPATH', '')
 os.environ['PYTHONPATH'] = f'{parent_folder_path}:{current_folder_path}:{existing_path}'
 
 # local imports now that path is prepped
-from toshy_common.env_context import EnvironmentInfo
+from toshy_common.env_context import detect_environment
 from toshy_polo_state import (PoloStateReader, state_file_path,
                                 ERR_NO_POLO_APP_CLASS, ERR_NO_POLO_WDW_TITLE)
 
@@ -75,34 +75,10 @@ separator       = sep_char * sep_reps
 
 LOG_PFX = 'TOSHY_POLO_DBUS_SVC'
 
-DISTRO_ID       = None
-DISTRO_VER      = None
-VARIANT_ID      = None
-SESSION_TYPE    = None
-DESKTOP_ENV     = None
-DE_MAJ_VER      = None
-WINDOW_MGR      = None
-
-def check_environment():
-    """Retrieve the current environment from env module"""
-    global DISTRO_ID, DISTRO_VER, VARIANT_ID, SESSION_TYPE, DESKTOP_ENV, DE_MAJ_VER, WINDOW_MGR
-
-    env_ctxt_getter     = EnvironmentInfo()
-    env_info_dct        = env_ctxt_getter.get_env_info()
-
-    DISTRO_ID           = env_info_dct.get('DISTRO_ID',     'keymissing')
-    DISTRO_VER          = env_info_dct.get('DISTRO_VER',    'keymissing')
-    VARIANT_ID          = env_info_dct.get('VARIANT_ID',    'keymissing')
-    SESSION_TYPE        = env_info_dct.get('SESSION_TYPE',  'keymissing')
-    DESKTOP_ENV         = env_info_dct.get('DESKTOP_ENV',   'keymissing')
-    DE_MAJ_VER          = env_info_dct.get('DE_MAJ_VER',    'keymissing')
-    WINDOW_MGR          = env_info_dct.get('WINDOW_MGR',    'keymissing')
+env_ctx         = detect_environment()
 
 
-check_environment()
-
-
-if SESSION_TYPE == 'wayland' and WINDOW_MGR == 'polo':
+if env_ctx.SESSION_TYPE == 'wayland' and env_ctx.WINDOW_MGR == 'polo':
     pass
 else:
     debug(f'{LOG_PFX}: Not a Polo environment. Exiting.')
