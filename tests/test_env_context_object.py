@@ -15,15 +15,21 @@ type is kept lower-cased when found (even when it is neither 'x11' nor 'wayland'
 logged) and is 'none_detected' instead of an exception when nothing is found; those cases also
 patch the module's 'subprocess', 'time' and 'error' names, so nothing runs or waits. A table of
 desktop strings checks that a name key matches a whole name or a part of one between separators,
-not a fragment inside a longer word, and that a name matching no key is stored lower-cased.
+not a fragment inside a longer word, and that a name matching no key is stored lower-cased. A
+window manager found through the desktop's row of the window manager table, through the scan of
+the whole table or through the LXQt session file is stored lower-cased, while the process check
+still gets the spelling it was given, and nothing found still gives 'WM_unidentified_by_logic';
+those cases patch the process check and HOME (a temporary folder for the LXQt session file).
 
 Runnable standalone (accumulates a score in main) and collectable by pytest (each test asserts and
 returns a bool).
 """
-__version__ = '20261130'
+__version__ = '20261201'
 
 import os
+import shutil
 import sys
+import tempfile
 
 sys.dont_write_bytecode = True
 
@@ -590,6 +596,62 @@ def test_window_manager_version_reserve() -> bool:
     return _finish('test_window_manager_version_reserve', results_lst)
 
 
+def _window_manager_from(desktop_env, running_names, home_dir=None):
+    """Run only _get_window_manager() with DESKTOP_ENV set and only the given process names
+    running (matched with the exact spelling asked for). Returns the stored WINDOW_MGR and the
+    names the process check was asked about, in order."""
+    asked_names = []
+
+    def _running_from_list(self, process_name):
+        asked_names.append(process_name)
+        return process_name in running_names
+
+    extra_vars = {'HOME': home_dir} if home_dir else {}
+    with _PatchedEnviron(**extra_vars), _PatchedModuleSubprocess(), _PatchedDetector(
+            read_release_files=_no_release_files, is_process_running=_running_from_list):
+        env_getter = EnvironmentInfo()
+        env_getter.DESKTOP_ENV = desktop_env
+        env_getter._get_window_manager()
+    return env_getter.WINDOW_MGR, asked_names
+
+
+def test_window_manager_stored_lower_case() -> bool:
+    print('test_window_manager_stored_lower_case')
+    window_mgr, asked_names = _window_manager_from('hyprland', ['Hyprland'])
+    results_lst = [
+        _report(f"desktop 'hyprland', process 'Hyprland' from the desktop's table row is stored "
+                f"as 'hyprland' (got {window_mgr!r})", window_mgr == 'hyprland'),
+        _report("the process check was asked for 'Hyprland', the table's spelling",
+                asked_names == ['Hyprland']),
+    ]
+    window_mgr, asked_names = _window_manager_from('none_detected', ['Hyprland'])
+    results_lst += [
+        _report(f"no desktop row, process 'Hyprland' found by the whole-table scan is stored "
+                f"as 'hyprland' (got {window_mgr!r})", window_mgr == 'hyprland'),
+        _report("the whole-table scan found it by asking for 'Hyprland', the table's spelling",
+                asked_names[-1:] == ['Hyprland']),
+    ]
+    home_dir = tempfile.mkdtemp(prefix='toshy_test_env_context_')
+    try:
+        os.makedirs(os.path.join(home_dir, '.config', 'lxqt'))
+        with open(os.path.join(home_dir, '.config', 'lxqt', 'session.conf'), 'w') as conf_file:
+            conf_file.write('[General]\nwindow_manager=/usr/local/bin/CustomCompositor\n')
+        window_mgr, asked_names = _window_manager_from('lxqt', ['CustomCompositor'], home_dir)
+    finally:
+        shutil.rmtree(home_dir)
+    results_lst += [
+        _report(f"desktop 'lxqt', 'CustomCompositor' named in the LXQt session file is stored "
+                f"as 'customcompositor' (got {window_mgr!r})", window_mgr == 'customcompositor'),
+        _report("the process check was asked for 'CustomCompositor', the file's spelling",
+                asked_names[-1:] == ['CustomCompositor']),
+    ]
+    window_mgr, asked_names = _window_manager_from('hyprland', [])
+    results_lst.append(
+        _report(f"nothing running gives exactly 'WM_unidentified_by_logic' (got {window_mgr!r})",
+                window_mgr == 'WM_unidentified_by_logic'))
+    return _finish('test_window_manager_stored_lower_case', results_lst)
+
+
 def main():
     results_lst = []
     for test_func in (test_object_carries_detector_values, test_fields_are_read_only,
@@ -601,6 +663,7 @@ def main():
                       test_session_type_nothing_found,
                       test_desktop_names_match_whole_names,
                       test_unmatched_desktop_kept_lower_case,
+                      test_window_manager_stored_lower_case,
                       test_window_manager_version_reserve):
         try:
             results_lst.append(test_func())

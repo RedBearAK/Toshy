@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261130'
+__version__ = '20261201'
 
 import os
 import re
@@ -746,6 +746,7 @@ class EnvironmentInfo:
         """
         logic to set self.WINDOW_MGR
         Useful in environments like LXQt that can have various window managers.
+        A found name is stored lower-cased, like the desktop name.
         """
 
         # Common "desktop environments" mapped to likely actual "window manager" process names
@@ -841,7 +842,7 @@ class EnvironmentInfo:
             possible_wms = de_wm_map[self.DESKTOP_ENV]
             for wm in possible_wms:
                 if self.is_process_running(wm):
-                    self.WINDOW_MGR = wm
+                    self.WINDOW_MGR = wm.strip().casefold()
                     return
 
         if self.DESKTOP_ENV and self.DESKTOP_ENV == 'lxqt' and not self.WINDOW_MGR:
@@ -855,7 +856,7 @@ class EnvironmentInfo:
                 process_names = [process_names]  # Ensure we can iterate
             for process_name in process_names:
                 if self.is_process_running(process_name):
-                    self.WINDOW_MGR = process_name
+                    self.WINDOW_MGR = process_name.strip().casefold()
                     return
 
         # If nothing found, set a default value
@@ -877,7 +878,7 @@ class EnvironmentInfo:
                             self.WINDOW_MGR = 'miriway-shell'
                             return
                         elif self.is_process_running(wm_name):
-                            self.WINDOW_MGR = wm_name
+                            self.WINDOW_MGR = wm_name.strip().casefold()
                             return
                         else:
                             # Fallback to checking other known WMs in case config is outdated

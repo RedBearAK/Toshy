@@ -445,13 +445,9 @@ def get_environment_info():
         os.environ['XDG_SESSION_TYPE'] = 'x11'
 
     # Every field comes back as a non-empty string, with the distro version already split
-    # into major and minor parts, and mapped names lower-cased.
+    # into major and minor parts, and mapped names and the window manager name lower-cased.
     global env_ctx
     env_ctx = detect_environment()
-
-    # A window manager name can keep capitals ('Hyprland', or a name from the LXQt session
-    # file found with 'pgrep -i'), so fold it once here for the comparisons with 'polo'.
-    env_ctx = env_ctx.replace(WINDOW_MGR=env_ctx.WINDOW_MGR.casefold())
 
     if cnfg.override_distro:
         env_ctx = env_ctx.replace(DISTRO_ID=str(cnfg.override_distro).casefold())

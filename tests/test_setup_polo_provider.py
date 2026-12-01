@@ -993,12 +993,12 @@ def test_unreadable_installed_file_skips():
 
 
 def test_environment_override_distro():
-    """The installer keeps the detected environment, with the window manager name case-folded,
-    and '--override-distro' replaces only the distro ID, case-folded as well."""
+    """The installer keeps the detected environment as it is, and '--override-distro'
+    replaces only the distro ID, case-folded."""
     detected = installer.EnvironmentContext(
         DISTRO_NAME='opensuse tumbleweed', DISTRO_ID='opensuse-tumbleweed', DISTRO_VER='20261103',
         VARIANT_ID='none_detected', SESSION_TYPE='wayland', DESKTOP_ENV='hyprland',
-        DE_MAJ_VER='no_logic_for_DE', WINDOW_MGR='Hyprland', distro_mjr_ver='20261103',
+        DE_MAJ_VER='no_logic_for_DE', WINDOW_MGR='hyprland', distro_mjr_ver='20261103',
         distro_mnr_ver='no_mnr_ver')
     for override_distro, expected_id in [(None, 'opensuse-tumbleweed'), ('Fedora', 'fedora')]:
         fake_cnfg = types.SimpleNamespace(separator='-' * 20, init_system=None, prep_only=None,
@@ -1008,7 +1008,7 @@ def test_environment_override_distro():
                 contextlib.redirect_stdout(io.StringIO()):
             installer.get_environment_info()
             env_ctx = installer.env_ctx
-        expected = dict(detected.as_dict(), DISTRO_ID=expected_id, WINDOW_MGR='hyprland')
+        expected = dict(detected.as_dict(), DISTRO_ID=expected_id)
         assert env_ctx.as_dict() == expected, (override_distro, env_ctx)
     print('PASS test_environment_override_distro')
     return True
