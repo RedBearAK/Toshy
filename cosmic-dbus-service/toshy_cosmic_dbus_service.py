@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261129'
+__version__ = '20261130'
 
 # Reference for generating the protocol modules with pywayland scanner:
 # https://github.com/flacjacket/pywayland/issues/8#issuecomment-987040284
@@ -55,7 +55,7 @@ existing_path = os.environ.get('PYTHONPATH', '')
 os.environ['PYTHONPATH'] = f'{parent_folder_path}:{current_folder_path}:{existing_path}'
 
 # local imports now that path is prepped
-from toshy_common.env_context import EnvironmentInfo
+from toshy_common.env_context import detect_environment
 from toshy_common.wayland_string_decoding import check_and_fix_string_decoding, text_or_placeholder
 
 # At start-up, before the Wayland display is connected: pywayland may drop a whole event whose
@@ -120,32 +120,10 @@ separator       = sep_char * sep_reps
 
 LOG_PFX = 'TOSHY_COSMIC_DBUS_SVC'
 
-DISTRO_ID       = None
-DISTRO_VER      = None
-VARIANT_ID      = None
-SESSION_TYPE    = None
-DESKTOP_ENV     = None
-DE_MAJ_VER      = None
+env_ctx         = detect_environment()
 
 
-def check_environment():
-    """Retrieve the current environment from env module"""
-    # env_info_dct   = env.get_env_info()
-    env_ctxt_getter = EnvironmentInfo()
-    env_info_dct   = env_ctxt_getter.get_env_info()
-    global DISTRO_ID, DISTRO_VER, VARIANT_ID, SESSION_TYPE, DESKTOP_ENV, DE_MAJ_VER
-    DISTRO_ID       = env_info_dct.get('DISTRO_ID', 'keymissing')
-    DISTRO_VER      = env_info_dct.get('DISTRO_VER', 'keymissing')
-    VARIANT_ID      = env_info_dct.get('VARIANT_ID', 'keymissing')
-    SESSION_TYPE    = env_info_dct.get('SESSION_TYPE', 'keymissing')
-    DESKTOP_ENV     = env_info_dct.get('DESKTOP_ENV', 'keymissing')
-    DE_MAJ_VER      = env_info_dct.get('DE_MAJ_VER', 'keymissing')
-
-
-check_environment()
-
-
-if SESSION_TYPE == 'wayland' and DESKTOP_ENV in ['cosmic']:
+if env_ctx.SESSION_TYPE == 'wayland' and env_ctx.DESKTOP_ENV in ['cosmic']:
     pass
 else:
     debug(f'{LOG_PFX}: Probably not COSMIC desktop environment. Exiting.')
@@ -155,12 +133,12 @@ else:
 
 # debug("")
 # debug(  f'Toshy COSMIC D-Bus service script sees this environment:'
-#         f'\n\t{DISTRO_ID        = }'
-#         f'\n\t{DISTRO_VER       = }'
-#         f'\n\t{VARIANT_ID       = }'
-#         f'\n\t{SESSION_TYPE     = }'
-#         f'\n\t{DESKTOP_ENV      = }'
-#         f'\n\t{DE_MAJ_VER       = }\n', ctx="CG")
+#         f'\n\t{env_ctx.DISTRO_ID        = }'
+#         f'\n\t{env_ctx.DISTRO_VER       = }'
+#         f'\n\t{env_ctx.VARIANT_ID       = }'
+#         f'\n\t{env_ctx.SESSION_TYPE     = }'
+#         f'\n\t{env_ctx.DESKTOP_ENV      = }'
+#         f'\n\t{env_ctx.DE_MAJ_VER       = }\n', ctx="CG")
 
 
 TOSHY_COSMIC_DBUS_SVC_PATH      = '/org/toshy/Cosmic'

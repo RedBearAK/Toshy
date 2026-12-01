@@ -111,7 +111,7 @@ def _stub_modules():
         'xwaykeyz.lib': _module('xwaykeyz.lib'),
         'xwaykeyz.lib.logger': _module('xwaykeyz.lib.logger', VERBOSE=False,
                                        debug=lambda *a, **k: None, error=lambda *a, **k: None),
-        'toshy_common.env_context': _module('toshy_common.env_context', EnvironmentInfo=_StubEnvironmentInfo,
+        'toshy_common.env_context': _module('toshy_common.env_context',
                                             detect_environment=_stub_detect_environment),
     }
     for full_name, attributes in protocol_names.items():
