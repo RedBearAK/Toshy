@@ -16,13 +16,13 @@ Can be used as a library from the config file:
 Or run standalone via the 'toshy-xkb-check' command for a detailed report.
 """
 
-__version__ = '20260401'
+__version__ = '20261201'
 
 import os
 import shutil
 import subprocess
 
-from toshy_common.env_context import EnvironmentInfo
+from toshy_common.env_context import detect_environment
 
 from toshy_common.xkb_check_patterns import (
     cosmic_xkb_options_rgx,
@@ -60,12 +60,7 @@ class XKBOptionsCheck:
     """Check the active XKB configuration for options that conflict with Toshy."""
 
     def __init__(self):
-        env_getter              = EnvironmentInfo()
-        env_info                = env_getter.get_env_info()
-
-        self.session_type       = env_info.get('SESSION_TYPE', '')
-        self.desktop_env        = env_info.get('DESKTOP_ENV', '')
-        self.window_mgr         = env_info.get('WINDOW_MGR', '')
+        self.env_ctx            = detect_environment()
 
         self.findings: 'list[dict]' = []
         self.notes: 'list[str]' = []
@@ -77,18 +72,18 @@ class XKBOptionsCheck:
 
         self._check_etc_default_keyboard()
 
-        if self.desktop_env in ['cosmic']:
+        if self.env_ctx.DESKTOP_ENV in ['cosmic']:
             self._check_cosmic_xkb_config()
-        elif self.desktop_env in ['gnome']:
+        elif self.env_ctx.DESKTOP_ENV in ['gnome']:
             self._check_gnome_gsettings()
-        elif self.desktop_env in ['kde']:
+        elif self.env_ctx.DESKTOP_ENV in ['kde']:
             self._check_kde_kxkbrc()
         elif shutil.which('setxkbmap'):
             self._check_setxkbmap_query()
         else:
             self.notes.append(
                 f"No XKB check available for this environment "
-                f"(DE: '{self.desktop_env}', session: '{self.session_type}'). "
+                f"(DE: '{self.env_ctx.DESKTOP_ENV}', session: '{self.env_ctx.SESSION_TYPE}'). "
                 f"Could not find 'setxkbmap' command as fallback."
             )
 
@@ -259,9 +254,9 @@ class XKBOptionsCheck:
         print('  Toshy XKB Options Check')
         print(sep)
         print()
-        print(f'  Session type:     {self.session_type}')
-        print(f'  Desktop env:      {self.desktop_env}')
-        print(f'  Window manager:   {self.window_mgr}')
+        print(f'  Session type:     {self.env_ctx.SESSION_TYPE}')
+        print(f'  Desktop env:      {self.env_ctx.DESKTOP_ENV}')
+        print(f'  Window manager:   {self.env_ctx.WINDOW_MGR}')
         print()
 
         if not self.findings:

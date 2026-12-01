@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '20261106'
+__version__ = '20261201'
 ###############################################################################
 ############################   Welcome to Toshy!   ############################
 ###
@@ -212,7 +212,7 @@ current_folder_path = os.path.dirname(os.path.abspath(config_globals["__config__
 sys.path.insert(0, current_folder_path)
 
 # Local imports after path has been set
-from toshy_common.env_context           import EnvironmentInfo
+from toshy_common.env_context           import detect_environment
 from toshy_common.kblayout_setup        import current_layout_name, start_kblayout_correction
 from toshy_common.machine_context       import get_machine_id_hash
 from toshy_common.modifier_modes        import CAPSLOCK_MODES, CAPSLOCK_MODE_DEFAULT
@@ -295,16 +295,15 @@ DESKTOP_ENV                     = None
 DE_MAJ_VER                      = None
 WINDOW_MGR                      = None
 
-env_ctxt_getter = EnvironmentInfo()
-env_ctxt: 'dict[str, str]' = env_ctxt_getter.get_env_info()
+env_ctx         = detect_environment()
 
-DISTRO_ID       = locals().get('OVERRIDE_DISTRO_ID')    or env_ctxt.get('DISTRO_ID',    'keymissing')
-DISTRO_VER      = locals().get('OVERRIDE_DISTRO_VER')   or env_ctxt.get('DISTRO_VER',   'keymissing')
-VARIANT_ID      = locals().get('OVERRIDE_VARIANT_ID')   or env_ctxt.get('VARIANT_ID',   'keymissing')
-SESSION_TYPE    = locals().get('OVERRIDE_SESSION_TYPE') or env_ctxt.get('SESSION_TYPE', 'keymissing')
-DESKTOP_ENV     = locals().get('OVERRIDE_DESKTOP_ENV')  or env_ctxt.get('DESKTOP_ENV',  'keymissing')
-DE_MAJ_VER      = locals().get('OVERRIDE_DE_MAJ_VER')   or env_ctxt.get('DE_MAJ_VER',   'keymissing')
-WINDOW_MGR      = locals().get('OVERRIDE_WINDOW_MGR')   or env_ctxt.get('WINDOW_MGR',   'keymissing')
+DISTRO_ID       = locals().get('OVERRIDE_DISTRO_ID')    or env_ctx.DISTRO_ID
+DISTRO_VER      = locals().get('OVERRIDE_DISTRO_VER')   or env_ctx.DISTRO_VER
+VARIANT_ID      = locals().get('OVERRIDE_VARIANT_ID')   or env_ctx.VARIANT_ID
+SESSION_TYPE    = locals().get('OVERRIDE_SESSION_TYPE') or env_ctx.SESSION_TYPE
+DESKTOP_ENV     = locals().get('OVERRIDE_DESKTOP_ENV')  or env_ctx.DESKTOP_ENV
+DE_MAJ_VER      = locals().get('OVERRIDE_DE_MAJ_VER')   or env_ctx.DE_MAJ_VER
+WINDOW_MGR      = locals().get('OVERRIDE_WINDOW_MGR')   or env_ctx.WINDOW_MGR
 
 # debug("")
 debug(  f'Toshy config sees this environment:'
@@ -338,13 +337,20 @@ wlroots_compositors = locals().get('wlroots_compositors', [])
 
 all_wlroots_compositors = known_wlroots_compositors + wlroots_compositors
 
+# The user's list is matched without regard to case: detection delivers lower-cased
+# names, but an entry may have been copied with capitals. Entries that are not
+# strings are ignored.
+wlroots_compositors_lowered = [
+    name.lower() for name in wlroots_compositors if isinstance(name, str)
+]
+
 # Direct the keymapper to try to use `wlroots` window context for
 # all DEs/WMs in user list, if list is not empty.
-if wlroots_compositors and WINDOW_MGR in wlroots_compositors:
+if wlroots_compositors_lowered and str(WINDOW_MGR).lower() in wlroots_compositors_lowered:
     debug(f"Will use 'wlroots' context provider for '{WINDOW_MGR}' WM", ctx="CG")
     debug("File an issue on GitHub repo if this works for your WM.", ctx="CG")
     _wl_compositor = 'wlroots'
-elif wlroots_compositors and DESKTOP_ENV in wlroots_compositors:
+elif wlroots_compositors_lowered and str(DESKTOP_ENV).lower() in wlroots_compositors_lowered:
     debug(f"Will use 'wlroots' context provider for '{DESKTOP_ENV}' DE", ctx="CG")
     debug("File an issue on GitHub repo if this works for your DE.", ctx="CG")
     _wl_compositor = 'wlroots'

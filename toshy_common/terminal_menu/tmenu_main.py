@@ -58,7 +58,7 @@ runtime = initialize_toshy_runtime()
 
 import toshy_common.terminal_utils as term_utils
 
-from toshy_common.env_context import EnvironmentInfo
+from toshy_common.env_context import detect_environment
 from toshy_common.monitoring import ServiceMonitor, SettingsMonitor
 from toshy_common.proc_launcher import launch_detached
 from toshy_common.settings_class import Settings
@@ -77,7 +77,7 @@ from toshy_common.terminal_menu.tmenu_model import (
 from toshy_common.terminal_menu.tmenu_render import MIN_ROWS, render_frame
 
 
-__version__ = '20260804'
+__version__ = '20261201'
 
 # Icon base names, matching the tray app (files live in local-share-icons).
 _ICON_ACTIVE        = 'toshy_app_icon_rainbow'
@@ -109,8 +109,7 @@ class TerminalMenuApp:
             barebones_config=runtime.barebones_config,
             has_gui_display=detect_gui_display())
 
-        self.desktop_env        = 'keymissing'
-        self.de_major_version   = 'keymissing'
+        self.env_ctx            = None      # set by self.load_environment() in run()
 
         self.items_lst          = []
         self.selected_id        = None
@@ -130,10 +129,8 @@ class TerminalMenuApp:
 
     # ---- wiring -------------------------------------------------------------
 
-    def detect_environment(self):
-        env_info_dct = EnvironmentInfo().get_env_info()
-        self.desktop_env        = str(env_info_dct.get('DESKTOP_ENV', 'keymissing')).casefold()
-        self.de_major_version   = str(env_info_dct.get('DE_MAJ_VER', 'keymissing')).casefold()
+    def load_environment(self):
+        self.env_ctx            = detect_environment()
 
     def wake_main_loop(self):
         try:
@@ -353,7 +350,7 @@ class TerminalMenuApp:
 
     def _do_open_config_folder(self, item):
         opener_cmd = 'xdg-open'
-        if (self.desktop_env == 'kde' and self.de_major_version == '6'
+        if (self.env_ctx.DESKTOP_ENV == 'kde' and self.env_ctx.DE_MAJ_VER == '6'
                 and shutil.which('kde-open')):
             # Sometimes xdg-open is unpatched for Plasma 6 (e.g. Leap 16).
             opener_cmd = 'kde-open'
@@ -368,7 +365,7 @@ class TerminalMenuApp:
     def _do_show_services_log(self, item):
         try:
             term_utils.run_cmd_lst_in_terminal(
-                ['toshy-services-log'], desktop_env=self.desktop_env)
+                ['toshy-services-log'], desktop_env=self.env_ctx.DESKTOP_ENV)
             self.set_message('Opened the services log in a new terminal.')
         except term_utils.TerminalNotFoundError as term_err:
             self.set_message(str(term_err), alert=True)
@@ -467,7 +464,7 @@ class TerminalMenuApp:
             *self.footer_content())
 
     def run(self):
-        self.detect_environment()
+        self.load_environment()
         self.install_signal_handlers()
 
         settings_monitor = SettingsMonitor(self.cnfg, self.on_settings_changed)

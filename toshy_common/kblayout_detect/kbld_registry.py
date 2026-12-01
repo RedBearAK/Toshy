@@ -7,11 +7,10 @@ backend means writing its module and appending the class here - nothing else
 in the package changes.
 """
 
-__version__ = '20260608'
+__version__ = '20261201'
 
-from toshy_common.env_context import EnvironmentInfo
+from toshy_common.env_context import detect_environment
 from toshy_common.kblayout_detect.kbld_backend_base import (
-    detected_compositor,
     _warn,
 )
 from toshy_common.kblayout_detect.kbld_backend_kde import KdeBackend
@@ -46,15 +45,14 @@ def select_backend(desktop_env, session_type):
     """
     de = (desktop_env or '').casefold()
     st = (session_type or '').casefold()
-    compositor = detected_compositor(desktop_env)
 
-    candidates = [cls for cls in REGISTRY if cls.claims(de, st, compositor)]
+    candidates = [cls for cls in REGISTRY if cls.claims(de, st)]
     candidates.sort(key=lambda cls: cls.priority, reverse=True)
 
     for cls in candidates:
         backend = cls()
         # Hand the environment to the instance; only the generic Wayland reader
-        # consumes it (for its compositor label), the rest ignore it.
+        # consumes it (for its placeholder layout label), the rest ignore it.
         backend.desktop_env = desktop_env
         backend.session_type = session_type
         if backend.available():
@@ -67,7 +65,8 @@ class KeyboardLayoutDetector:
 
     The caller should inject the desktop environment and session type (the
     keymapper already computes them); when omitted they come from Toshy's
-    EnvironmentInfo. The change callback fires on the backend's watcher thread.
+    detect_environment(). The change callback fires on the backend's watcher
+    thread.
     """
 
     def __init__(self, desktop_env=None, session_type=None):
@@ -75,11 +74,11 @@ class KeyboardLayoutDetector:
         # them) are preferred. Otherwise defer to Toshy's canonical detector
         # rather than re-deriving the environment here.
         if desktop_env is None or session_type is None:
-            env_info_dct = EnvironmentInfo().get_env_info()
+            env_ctx = detect_environment()
             if session_type is None:
-                session_type = env_info_dct.get('SESSION_TYPE')
+                session_type = env_ctx.SESSION_TYPE
             if desktop_env is None:
-                desktop_env = env_info_dct.get('DESKTOP_ENV')
+                desktop_env = env_ctx.DESKTOP_ENV
         self.session_type = session_type
         self.desktop_env = desktop_env
         self._backend = select_backend(self.desktop_env, self.session_type)

@@ -9,12 +9,11 @@ from the default input combos.
 
 Run as:
     python3 -m toshy_common.screenshots
-    python3 -m toshy_common.screenshots --de kde --de-ver 6
 
-Without --de, the desktop environment comes from Toshy's canonical
-EnvironmentInfo detector (same as the kblayout_detect package does).
+The desktop environment comes from Toshy's canonical detector,
+detect_environment() (same as the kblayout_detect package does).
 """
-__version__ = '20260803'
+__version__ = '20261201'
 
 import os
 import sys
@@ -39,25 +38,18 @@ from toshy_common.screenshots.sshot_keymaps import setup_screenshot_keymaps
 from toshy_common.screenshots.sshot_resolver import resolve_outputs
 
 
-def _detect_environment() -> 'tuple[str, str | None]':
-    """Get DESKTOP_ENV and DE_MAJ_VER from Toshy's canonical detector."""
-    try:
-        from toshy_common.env_context import EnvironmentInfo
-    except ImportError as import_err:
-        print(f'Could not import Toshy environment detection: {import_err}')
-        print("Pass the desktop environment explicitly, e.g.: --de kde --de-ver 6")
-        sys.exit(1)
-
-    env_info_dct = EnvironmentInfo().get_env_info()
-    return (env_info_dct.get('DESKTOP_ENV'), env_info_dct.get('DE_MAJ_VER'))
+def _detect_environment() -> 'EnvironmentContext':
+    """Get the environment from Toshy's canonical detector."""
+    from toshy_common.env_context import detect_environment
+    return detect_environment()
 
 
-def _print_literal_keymaps(desktop_env, de_maj_ver, results_dct):
+def _print_literal_keymaps(env_ctx, results_dct):
     print()
     print('Generated keymaps (literal; when= conditions supplied by the config):')
     api = RecordingAPI()
     setup_screenshot_keymaps(api.namespace(
-        DESKTOP_ENV=desktop_env, DE_MAJ_VER=de_maj_ver),
+        DESKTOP_ENV=env_ctx.DESKTOP_ENV, DE_MAJ_VER=env_ctx.DE_MAJ_VER),
         results_dct=results_dct)
     print_keymap_records(api.registered_lst)
 
@@ -141,24 +133,24 @@ def _print_keymap_preview(results_dct: dict, desktop_env: str):
         print('    (no entries)')
 
 
-def run_report(desktop_env, de_maj_ver, detect_note='') -> int:
-    """Print the full detection report for one environment. Called by
+def run_report(env_ctx) -> int:
+    """Print the full detection report for one environment (env_ctx, an
+    EnvironmentContext; DESKTOP_ENV and DE_MAJ_VER are read). Called by
     main() here and by the generic toshy-detector-check dispatcher
     (python3 -m toshy_common.shortcut_detect)."""
     print()
     print('Toshy screenshot shortcut discovery')
-    print(f"  Environment: DESKTOP_ENV='{desktop_env}'  DE_MAJ_VER='{de_maj_ver}'"
-            f'  ({detect_note})')
+    print(f"  Environment: DESKTOP_ENV='{env_ctx.DESKTOP_ENV}'  DE_MAJ_VER='{env_ctx.DE_MAJ_VER}'")
     print()
 
-    results_dct = resolve_outputs(desktop_env, de_maj_ver)
+    results_dct = resolve_outputs(env_ctx)
     print()
     print('Slot resolution:')
     _print_slot_table(results_dct)
     print()
     print('Keymap preview (default input combos):')
-    _print_keymap_preview(results_dct, desktop_env)
-    _print_literal_keymaps(desktop_env, de_maj_ver, results_dct)
+    _print_keymap_preview(results_dct, env_ctx.DESKTOP_ENV)
+    _print_literal_keymaps(env_ctx, results_dct)
     print()
     return 0
 
@@ -171,22 +163,12 @@ def main() -> int:
         prog=prog_str,
         description='Show detected screenshot shortcuts and the keymaps '
                     'Toshy would build from them.')
-    parser.add_argument('--de', metavar='DESKTOP_ENV',
-        help="desktop environment override (e.g. 'kde', 'gnome', 'xfce')")
-    parser.add_argument('--de-ver', metavar='DE_MAJ_VER',
-        help='desktop environment major version override (e.g. 6, 42)')
-    args = parser.parse_args()
+    parser.parse_args()
 
-    if args.de:
-        desktop_env, de_maj_ver = (args.de, args.de_ver)
-        detect_note = 'command-line override'
-    else:
-        desktop_env, de_maj_ver = _detect_environment()
-        if args.de_ver:
-            de_maj_ver = args.de_ver
-        detect_note = 'EnvironmentInfo detection'
+    # The report always shows the environment detected on this machine.
+    env_ctx = _detect_environment()
 
-    return run_report(desktop_env, de_maj_ver, detect_note)
+    return run_report(env_ctx)
 
 
 if __name__ == '__main__':

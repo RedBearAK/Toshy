@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-__version__ = '20261107'
+__version__ = '20261201'
 
 # Preferences app for Toshy, using GTK-4 and Adwaita
 TOSHY_PART      = 'gui-gtk4'  # Different from tkinter version to avoid lockfile conflicts
@@ -75,7 +75,7 @@ runtime = initialize_toshy_runtime()
 # Business logic imports (unchanged from tkinter version)
 from toshy_common import logger
 from toshy_common.logger import *
-from toshy_common.env_context import EnvironmentInfo
+from toshy_common.env_context import detect_environment
 from toshy_common.settings_class import Settings
 from toshy_common.notification_manager import NotificationManager
 from toshy_common.process_manager import ProcessManager
@@ -155,7 +155,7 @@ class ToshyPreferencesWindow(Gtk.ApplicationWindow):
         self.settings_panel = SettingsPanel(self.cnfg, runtime, self)
 
         # After creating settings panel, create tools panel
-        self.tools_panel = ToolsPanel(self.cnfg, self.ntfy, DESKTOP_ENV, runtime, self.service_manager, self)
+        self.tools_panel = ToolsPanel(self.cnfg, self.ntfy, env_ctx.DESKTOP_ENV, runtime, self.service_manager, self)
 
         # After creating settings panel, create bottom panel
         self.bottom_panel = BottomPanel(self.cnfg, self)
@@ -283,11 +283,9 @@ class ToshyPreferencesApp(Adw.Application):
 def main():
     """Main entry point for GTK-4 version"""
     global process_mgr
-    global DESKTOP_ENV
+    global env_ctx
 
-    env_ctxt_getter             = EnvironmentInfo()
-    env_info_dct                = env_ctxt_getter.get_env_info()
-    DESKTOP_ENV                 = str(env_info_dct.get('DESKTOP_ENV', None)).casefold()
+    env_ctx                     = detect_environment()
 
     debug("Starting Toshy Preferences (GTK-4 version)")
 

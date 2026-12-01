@@ -13,7 +13,7 @@ resolver from the config globals.
 The gsettings subprocess is replaced by a fake; the host's settings are
 never read.
 """
-__version__ = '20261130'
+__version__ = '20261201'
 
 import os
 import sys
@@ -32,6 +32,7 @@ _fake_logger.error = lambda *args, **kwargs: None
 _fake_logger.VERBOSE = False
 sys.modules['toshy_common.logger'] = _fake_logger
 
+from toshy_common.env_context import EnvironmentContext
 from toshy_common.shortcut_detect import sc_det_gsettings
 from toshy_common.shortcut_detect.sc_det_result import (
     SOURCE_DEFAULTS_TABLE,
@@ -94,7 +95,8 @@ def _fields(result):
 def test_polo_bound_values() -> bool:
     all_ok = True
     with _FakeGsettings({(_MARCO_SCHEMA, 'panel-run-dialog'): "'<Alt>F2'"}) as fake:
-        result = _launcher(resolve_outputs('mate', None, window_mgr='polo'))
+        result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='mate',
+                                                              WINDOW_MGR='polo')))
     all_ok &= _check("'<Alt>F2' resolves live to Alt-F2",
         result.status == STATUS_RESOLVED and result.combo == 'Alt-F2'
         and result.source == SOURCE_LIVE_SETTINGS)
@@ -104,7 +106,8 @@ def test_polo_bound_values() -> bool:
         (_MARCO_SCHEMA, 'panel-run-dialog') in fake.queries_lst)
 
     with _FakeGsettings({(_MARCO_SCHEMA, 'panel-run-dialog'): "'<Super>space'"}):
-        result = _launcher(resolve_outputs('MATE', None, window_mgr='Polo'))
+        result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='MATE',
+                                                              WINDOW_MGR='Polo')))
     all_ok &= _check("'<Super>space' resolves live to Super-Space (case-insensitive DE/WM)",
         result.status == STATUS_RESOLVED and result.combo == 'Super-Space'
         and result.source == SOURCE_LIVE_SETTINGS)
@@ -115,7 +118,8 @@ def test_polo_bound_values() -> bool:
 
 def test_polo_disabled() -> bool:
     with _FakeGsettings({(_MARCO_SCHEMA, 'panel-run-dialog'): "'disabled'"}):
-        result = _launcher(resolve_outputs('mate', None, window_mgr='polo'))
+        result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='mate',
+                                                              WINDOW_MGR='polo')))
     all_ok = _check("'disabled' resolves DISABLED (no table fallback, no combo)",
         result.status == STATUS_DISABLED and result.combo is None
         and result.source == SOURCE_LIVE_SETTINGS)
@@ -125,7 +129,8 @@ def test_polo_disabled() -> bool:
 
 def test_polo_schema_missing() -> bool:
     with _FakeGsettings({}):
-        result = _launcher(resolve_outputs('mate', None, window_mgr='polo'))
+        result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='mate',
+                                                              WINDOW_MGR='polo')))
     all_ok = _check("schema missing falls to the Run dialog default Alt-F2",
         result.status == STATUS_RESOLVED and result.combo == 'Alt-F2'
         and result.source == SOURCE_DEFAULTS_TABLE)
@@ -135,8 +140,8 @@ def test_polo_schema_missing() -> bool:
 
 # Plain MATE: any window manager but Polo, with distros that have no
 # exception (absent, unknown, or one without a MATE menu rule).
-_PLAIN_WINDOW_MGRS = (None, 'marco', 'keymissing')
-_PLAIN_DISTROS = (None, '', 'keymissing', 'fedora', 'debian')
+_PLAIN_WINDOW_MGRS = (None, 'marco', 'wm_unidentified_by_logic')
+_PLAIN_DISTROS = (None, '', 'none_detected', 'fedora', 'debian')
 
 
 def test_plain_mate_bound() -> bool:
@@ -145,15 +150,16 @@ def test_plain_mate_bound() -> bool:
     for window_mgr in _PLAIN_WINDOW_MGRS:
         for distro_id in _PLAIN_DISTROS:
             with _FakeGsettings(bound_values_dct) as fake:
-                result = _launcher(resolve_outputs('mate', None, window_mgr=window_mgr,
-                                                    distro_id=distro_id))
+                result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='mate',
+                                                                      WINDOW_MGR=window_mgr,
+                                                                      DISTRO_ID=distro_id)))
             all_ok &= _check(f"MATE wm {window_mgr!r} distro {distro_id!r}: live Super-Space",
                 result.status == STATUS_RESOLVED and result.combo == 'Super-Space'
                 and result.source == SOURCE_LIVE_SETTINGS
                 and result.note == 'Marco panel-run-dialog (Run dialog)'
                 and (_MARCO_SCHEMA, 'panel-run-dialog') in fake.queries_lst)
     with _FakeGsettings(bound_values_dct):
-        result = _launcher(resolve_outputs('mate'))
+        result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='mate')))
     all_ok &= _check('MATE with no window_mgr or distro_id arguments: live Super-Space',
         result.combo == 'Super-Space' and result.source == SOURCE_LIVE_SETTINGS)
     print('\n--- plain MATE: bound panel-run-dialog ---')
@@ -164,8 +170,9 @@ def test_plain_mate_schema_missing() -> bool:
     all_ok = True
     for window_mgr in _PLAIN_WINDOW_MGRS:
         with _FakeGsettings({}):
-            result = _launcher(resolve_outputs('mate', None, window_mgr=window_mgr,
-                                                distro_id='fedora'))
+            result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='mate',
+                                                                  WINDOW_MGR=window_mgr,
+                                                                  DISTRO_ID='fedora')))
         all_ok &= _check(f"MATE wm {window_mgr!r}, schema missing: table Alt-F2",
             result.status == STATUS_RESOLVED and result.combo == 'Alt-F2'
             and result.source == SOURCE_DEFAULTS_TABLE)
@@ -175,7 +182,8 @@ def test_plain_mate_schema_missing() -> bool:
 
 def test_plain_mate_disabled() -> bool:
     with _FakeGsettings({(_MARCO_SCHEMA, 'panel-run-dialog'): "'disabled'"}):
-        result = _launcher(resolve_outputs('mate', None, window_mgr='marco', distro_id=None))
+        result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='mate',
+                                                              WINDOW_MGR='marco', DISTRO_ID=None)))
     all_ok = _check("plain MATE 'disabled' resolves DISABLED (no table fallback)",
         result.status == STATUS_DISABLED and result.combo is None
         and result.source == SOURCE_LIVE_SETTINGS)
@@ -195,8 +203,9 @@ def test_distro_menu_bound_off_polo() -> bool:
                     (menu_schema, 'hot-key'): raw_value,
                 }
                 with _FakeGsettings(values_dct) as fake:
-                    result = _launcher(resolve_outputs('mate', None, window_mgr=window_mgr,
-                                                        distro_id=distro_id))
+                    result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='mate',
+                                                                          WINDOW_MGR=window_mgr,
+                                                                          DISTRO_ID=distro_id)))
                 all_ok &= _check(f"MATE wm {window_mgr!r} distro {distro_id!r} "
                                     f"hot-key {raw_value}: live {expected_combo}",
                     result.status == STATUS_RESOLVED and result.combo == expected_combo
@@ -230,16 +239,18 @@ def test_distro_menu_unresolved_off_polo() -> bool:
         ]
         for label_str, values_dct, expected_combo, expected_source in cases_lst:
             with _FakeGsettings(values_dct) as fake:
-                result = _launcher(resolve_outputs('mate', None, window_mgr='marco',
-                                                    distro_id=distro_id))
+                result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='mate',
+                                                                      WINDOW_MGR='marco',
+                                                                      DISTRO_ID=distro_id)))
             all_ok &= _check(f"{distro_id!r}, {label_str}: {expected_combo}",
                 result.status == STATUS_RESOLVED and result.combo == expected_combo
                 and result.source == expected_source
                 and (menu_schema, 'hot-key') in fake.queries_lst)
         with _FakeGsettings({(_MARCO_SCHEMA, 'panel-run-dialog'): "'disabled'",
                                 (menu_schema, 'hot-key'): "''"}):
-            result = _launcher(resolve_outputs('mate', None, window_mgr='marco',
-                                                distro_id=distro_id))
+            result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='mate',
+                                                                  WINDOW_MGR='marco',
+                                                                  DISTRO_ID=distro_id)))
         all_ok &= _check(f"{distro_id!r}, menu hot-key empty and Run dialog 'disabled': DISABLED",
             result.status == STATUS_DISABLED and result.combo is None)
     print('\n--- MATE off Polo: menu hotkey unresolved, Run dialog key applies ---')
@@ -250,20 +261,23 @@ def test_distro_exceptions_ignored_on_polo() -> bool:
     all_ok = True
     for distro_id in ('mint', 'ubuntu'):
         with _FakeGsettings({(_MARCO_SCHEMA, 'panel-run-dialog'): "'<Super>space'"}):
-            result = _launcher(resolve_outputs('mate', None, window_mgr='polo',
-                                                distro_id=distro_id))
+            result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='mate',
+                                                                  WINDOW_MGR='polo',
+                                                                  DISTRO_ID=distro_id)))
         all_ok &= _check(f"Polo on {distro_id!r}: live Run dialog key Super-Space",
             result.combo == 'Super-Space' and result.source == SOURCE_LIVE_SETTINGS)
         with _FakeGsettings({}):
-            result = _launcher(resolve_outputs('mate', None, window_mgr='polo',
-                                                distro_id=distro_id))
+            result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='mate',
+                                                                  WINDOW_MGR='polo',
+                                                                  DISTRO_ID=distro_id)))
         all_ok &= _check(f"Polo on {distro_id!r}, schema missing: table Alt-F2",
             result.combo == 'Alt-F2' and result.source == SOURCE_DEFAULTS_TABLE)
         menu_schema, _menu_note = _MENU_SCHEMA_DCT[distro_id]
         with _FakeGsettings({(_MARCO_SCHEMA, 'panel-run-dialog'): "'<Super>space'",
                                 (menu_schema, 'hot-key'): "'<Alt>space'"}) as fake:
-            result = _launcher(resolve_outputs('mate', None, window_mgr='polo',
-                                                distro_id=distro_id))
+            result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='mate',
+                                                                  WINDOW_MGR='polo',
+                                                                  DISTRO_ID=distro_id)))
         all_ok &= _check(f"Polo on {distro_id!r}, menu hot-key bound: Run dialog key, "
                             f"menu schema not queried",
             result.combo == 'Super-Space' and result.source == SOURCE_LIVE_SETTINGS
@@ -282,8 +296,9 @@ def test_distro_exceptions_ignored_on_wayfire() -> bool:
             menu_schema, _menu_note = _MENU_SCHEMA_DCT[distro_id]
             with _FakeGsettings({**run_dialog_dct,
                                     (menu_schema, 'hot-key'): "'<Alt>space'"}) as fake:
-                result = _launcher(resolve_outputs('mate', None, window_mgr=window_mgr,
-                                                    distro_id=distro_id))
+                result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='mate',
+                                                                      WINDOW_MGR=window_mgr,
+                                                                      DISTRO_ID=distro_id)))
             all_ok &= _check(f"{window_mgr!r} on {distro_id!r}, menu hot-key bound: live Run "
                                 f"dialog key, menu schema not queried",
                 result.status == STATUS_RESOLVED and result.combo == 'Super-Space'
@@ -291,13 +306,15 @@ def test_distro_exceptions_ignored_on_wayfire() -> bool:
                 and result.note == 'Marco panel-run-dialog (Run dialog)'
                 and all(query[0] != menu_schema for query in fake.queries_lst))
             with _FakeGsettings({(menu_schema, 'hot-key'): "'<Alt>space'"}):
-                result = _launcher(resolve_outputs('mate', None, window_mgr=window_mgr,
-                                                    distro_id=distro_id))
+                result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='mate',
+                                                                      WINDOW_MGR=window_mgr,
+                                                                      DISTRO_ID=distro_id)))
             all_ok &= _check(f"{window_mgr!r} on {distro_id!r}, Marco schema missing: table Alt-F2",
                 result.combo == 'Alt-F2' and result.source == SOURCE_DEFAULTS_TABLE)
         with _FakeGsettings(run_dialog_dct):
-            result = _launcher(resolve_outputs('mate', None, window_mgr=window_mgr,
-                                                distro_id='fedora'))
+            result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='mate',
+                                                                  WINDOW_MGR=window_mgr,
+                                                                  DISTRO_ID='fedora')))
         all_ok &= _check(f"{window_mgr!r} on 'fedora': live Run dialog key Super-Space",
             result.combo == 'Super-Space' and result.source == SOURCE_LIVE_SETTINGS)
 
@@ -314,11 +331,14 @@ def test_distro_exceptions_ignored_on_wayfire() -> bool:
 def test_other_desktops_ignore_window_mgr_and_distro() -> bool:
     all_ok = True
     with _FakeGsettings({}):
-        plain_result = _launcher(resolve_outputs('sway', None))
-        polo_result = _launcher(resolve_outputs('sway', None, window_mgr='polo'))
-        mint_result = _launcher(resolve_outputs('sway', None, window_mgr='marco',
-                                                distro_id='mint'))
-        ubuntu_result = _launcher(resolve_outputs('sway', None, distro_id='ubuntu'))
+        plain_result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='sway')))
+        polo_result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='sway',
+                                                                   WINDOW_MGR='polo')))
+        mint_result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='sway',
+                                                                   WINDOW_MGR='marco',
+                                                                   DISTRO_ID='mint')))
+        ubuntu_result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='sway',
+                                                                     DISTRO_ID='ubuntu')))
     all_ok &= _check('sway launcher unchanged by window_mgr and distro_id (Super-d)',
         _fields(plain_result) == _fields(polo_result) == _fields(mint_result)
         == _fields(ubuntu_result) and polo_result.combo == 'Super-d')
@@ -328,11 +348,18 @@ def test_other_desktops_ignore_window_mgr_and_distro() -> bool:
         (_MARCO_SCHEMA, 'panel-run-dialog'): "'<Alt>F2'",
     }
     with _FakeGsettings(gnome_values_dct) as fake:
-        plain_result = _launcher(resolve_outputs('gnome', '47'))
-        polo_result = _launcher(resolve_outputs('gnome', '47', window_mgr='polo'))
-        mint_result = _launcher(resolve_outputs('gnome', '47', distro_id='mint'))
-        ubuntu_result = _launcher(resolve_outputs('gnome', '47', window_mgr='marco',
-                                                    distro_id='ubuntu'))
+        plain_result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='gnome',
+                                                                    DE_MAJ_VER='47')))
+        polo_result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='gnome',
+                                                                   DE_MAJ_VER='47',
+                                                                   WINDOW_MGR='polo')))
+        mint_result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='gnome',
+                                                                   DE_MAJ_VER='47',
+                                                                   DISTRO_ID='mint')))
+        ubuntu_result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='gnome',
+                                                                     DE_MAJ_VER='47',
+                                                                     WINDOW_MGR='marco',
+                                                                     DISTRO_ID='ubuntu')))
     all_ok &= _check('gnome launcher unchanged by window_mgr and distro_id',
         _fields(plain_result) == _fields(polo_result) == _fields(mint_result)
         == _fields(ubuntu_result) and polo_result.combo == 'Shift-C-Space'

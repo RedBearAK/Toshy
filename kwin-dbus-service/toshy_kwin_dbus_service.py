@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20251220'
+__version__ = '20261201'
 
 print("(--) Starting Toshy D-Bus service to receive updates from KWin script...", flush=True)
 
@@ -41,7 +41,7 @@ existing_path = os.environ.get('PYTHONPATH', '')
 os.environ['PYTHONPATH'] = f'{parent_folder_path}:{current_folder_path}:{existing_path}'
 
 # local imports now that path is prepped
-from toshy_common.env_context import EnvironmentInfo
+from toshy_common.env_context import detect_environment
 
 if os.name == 'posix' and os.geteuid() == 0:
     error("This app should not be run as root/superuser.")
@@ -74,40 +74,16 @@ separator       = sep_char * sep_reps
 
 LOG_PFX = 'TOSHY_KWIN_DBUS_SVC'
 
-DISTRO_ID       = None
-DISTRO_VER      = None
-VARIANT_ID      = None
-SESSION_TYPE    = None
-DESKTOP_ENV     = None
-DE_MAJ_VER      = None
-WINDOW_MGR      = None
-
-def check_environment():
-    """Retrieve the current environment from env module"""
-    global DISTRO_ID, DISTRO_VER, VARIANT_ID, SESSION_TYPE, DESKTOP_ENV, DE_MAJ_VER, WINDOW_MGR
-
-    env_ctxt_getter     = EnvironmentInfo()
-    env_info_dct        = env_ctxt_getter.get_env_info()
-
-    DISTRO_ID           = env_info_dct.get('DISTRO_ID',     'keymissing')
-    DISTRO_VER          = env_info_dct.get('DISTRO_VER',    'keymissing')
-    VARIANT_ID          = env_info_dct.get('VARIANT_ID',    'keymissing')
-    SESSION_TYPE        = env_info_dct.get('SESSION_TYPE',  'keymissing')
-    DESKTOP_ENV         = env_info_dct.get('DESKTOP_ENV',   'keymissing')
-    DE_MAJ_VER          = env_info_dct.get('DE_MAJ_VER',    'keymissing')
-    WINDOW_MGR          = env_info_dct.get('WINDOW_MGR',    'keymissing')
-
-
-check_environment()
+env_ctx         = detect_environment()
 
 
 # Adding 'lxqt' as a possible desktop environment where 'kwin_wayland' might be used.
 # TODO: Add a way to auto-install the KWin script in LXQt? Or will it already auto-install?
-# if SESSION_TYPE == 'wayland' and DESKTOP_ENV in ['kde', 'plasma', 'lxqt']:
+# if env_ctx.SESSION_TYPE == 'wayland' and env_ctx.DESKTOP_ENV in ['kde', 'plasma', 'lxqt']:
 
 # Switching to looking for 'kwin_wayland' as window manager, instead of desktop environment.
 # This way we shouldn't have to care what the DE is, only if they are using 'kwin_wayland'.
-if SESSION_TYPE == 'wayland' and WINDOW_MGR == 'kwin_wayland':
+if env_ctx.SESSION_TYPE == 'wayland' and env_ctx.WINDOW_MGR == 'kwin_wayland':
     pass
 else:
     debug(f'{LOG_PFX}: Not a kwin_wayland environment. Exiting.')
@@ -117,13 +93,13 @@ else:
 
 # debug("")
 # debug(  f'Toshy KWin D-Bus service script sees this environment:'
-#         f'\n\t{DISTRO_ID        = }'
-#         f'\n\t{DISTRO_VER       = }'
-#         f'\n\t{VARIANT_ID       = }'
-#         f'\n\t{SESSION_TYPE     = }'
-#         f'\n\t{DESKTOP_ENV      = }'
-#         f'\n\t{DE_MAJ_VER       = }'
-#         f'\n\t{WINDOW_MGR       = }\n', ctx="CG")
+#         f'\n\t{env_ctx.DISTRO_ID        = }'
+#         f'\n\t{env_ctx.DISTRO_VER       = }'
+#         f'\n\t{env_ctx.VARIANT_ID       = }'
+#         f'\n\t{env_ctx.SESSION_TYPE     = }'
+#         f'\n\t{env_ctx.DESKTOP_ENV      = }'
+#         f'\n\t{env_ctx.DE_MAJ_VER       = }'
+#         f'\n\t{env_ctx.WINDOW_MGR       = }\n', ctx="CG")
 
 
 # Rename the D-Bus object/path more specifically for Plasma (there are others, like Wlroots)

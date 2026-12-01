@@ -3,13 +3,13 @@
 
 Last-resort reader: a surfaceless client that watches wl_keyboard.keymap and
 hands the compiled keymap text to the analyzer. Split from the former single
-module; the only changes are the hoisted detected_compositor (now imported
-from kbld_backend_base) and its single call site.
+module; the placeholder layout name it emits is now the desktop name the
+registry hands it.
 
 Backends never import each other - only kbld_backend_base and the shared
 kblayout_common types."""
 
-__version__ = '20260608'
+__version__ = '20261201'
 
 import os
 import mmap
@@ -33,7 +33,6 @@ from toshy_common.kblayout_common import make_layout_spec
 from toshy_common.kblayout_detect.kbld_backend_base import (
     LayoutBackend,
     _warn,
-    detected_compositor,
 )
 
 
@@ -67,7 +66,7 @@ class WaylandGenericBackend(LayoutBackend):
     priority = 40
 
     @classmethod
-    def claims(cls, desktop_env, session_type, compositor):
+    def claims(cls, desktop_env, session_type):
         return session_type == 'wayland'
 
     def __init__(self, desktop_env=None, session_type=None):
@@ -171,10 +170,11 @@ class WaylandGenericBackend(LayoutBackend):
             os.close(fd)
         if not keymap_text:
             return
-        # Placeholder spec for display only; the coordinator fills in the
-        # description from the compiled keymap's group-0 name.
+        # Placeholder spec for display only, named after the desktop; the
+        # coordinator fills in the description from the compiled keymap's
+        # group-0 name.
         spec = make_layout_spec(
-            layout=detected_compositor(self.desktop_env),
+            layout=self.desktop_env or 'unknown',
             raw_variant=None,
             description=None,
         )

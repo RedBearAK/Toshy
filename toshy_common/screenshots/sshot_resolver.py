@@ -26,10 +26,17 @@ Typical config-side usage (see screenshot_shortcuts_config_example.py):
     entries_dct = build_keymap_entries(input_combos_dct, DESKTOP_ENV, DE_MAJ_VER)
     # then inside the GenGUI overrides keymap:
     # **{C(in_combo): C(out_combo) for in_combo, out_combo in entries_dct.items()},
+
+"Public" here means the functions meant to be called from the config:
+build_keymap_entries(), set_custom_output() and clear_custom_outputs().
+resolve_outputs() is the resolution step behind them; it takes one
+EnvironmentContext (toshy_common.env_context), not loose values, and is
+used by the keymap builder and the diagnostic commands.
 """
-__version__ = '20260831'
+__version__ = '20261201'
 
 
+from toshy_common.env_context import EnvironmentContext
 from toshy_common.logger import debug
 from toshy_common.shortcut_detect import (
     SOURCE_DEFAULTS_TABLE,
@@ -154,9 +161,11 @@ def _coerce_maj_ver(de_maj_ver) -> 'int | None':
     return None
 
 
-def resolve_outputs(desktop_env: str, de_maj_ver=None, combo_fn=None) -> dict:
+def resolve_outputs(env_ctx, combo_fn=None) -> dict:
     """Resolve all slots for the given desktop environment.
 
+    env_ctx: the EnvironmentContext in effect (DESKTOP_ENV and DE_MAJ_VER
+    are read; DE_MAJ_VER may be None when not known).
     combo_fn: the keymapper's combo parser (C), when the caller has it.
     Every resolved combo is run through it and downgraded to unresolved
     (loudly) if the keymapper rejects the string, so the resolution log
@@ -164,11 +173,12 @@ def resolve_outputs(desktop_env: str, de_maj_ver=None, combo_fn=None) -> dict:
 
     Returns a dict mapping every slot name to a SlotResult. Callers should
     only emit combos for slots with status STATUS_RESOLVED."""
-    desktop_env_str = (desktop_env or '').strip().lower()
-    maj_ver = _coerce_maj_ver(de_maj_ver)
+    # Compare in lower case with surrounding spaces removed; None becomes ''.
+    env_ctx = env_ctx.replace(DESKTOP_ENV=(env_ctx.DESKTOP_ENV or '').strip().lower())
+    maj_ver = _coerce_maj_ver(env_ctx.DE_MAJ_VER)
 
-    live_dct = _run_reader(desktop_env_str, maj_ver)
-    table_dct, table_source = _defaults_for(desktop_env_str, maj_ver)
+    live_dct = _run_reader(env_ctx.DESKTOP_ENV, maj_ver)
+    table_dct, table_source = _defaults_for(env_ctx.DESKTOP_ENV, maj_ver)
 
     results_dct = resolve_slot_tiers(SLOT_NAMES, live_dct, table_dct, table_source)
 
@@ -186,7 +196,7 @@ def resolve_outputs(desktop_env: str, de_maj_ver=None, combo_fn=None) -> dict:
         validate_combos(results_dct, combo_fn, 'SSHOT')
 
     log_resolution('SSHOT',
-                    f"Screenshot shortcuts for '{desktop_env_str or 'unknown DE'}'",
+                    f"Screenshot shortcuts for '{env_ctx.DESKTOP_ENV or 'unknown DE'}'",
                     results_dct, live_dct, table_source)
     return results_dct
 
@@ -205,7 +215,8 @@ def build_keymap_entries(input_combos_dct: dict, desktop_env: str, de_maj_ver=No
             f'Unknown screenshot slot name in input combos: {slot_name!r}. '
             f'Valid slot names: {valid_names_str}')
 
-    results_dct = resolve_outputs(desktop_env, de_maj_ver)
+    # Keeps its loose arguments for config-side callers (see the module docstring).
+    results_dct = resolve_outputs(EnvironmentContext(DESKTOP_ENV=desktop_env, DE_MAJ_VER=de_maj_ver))
 
     entries_dct = {}
     for slot_name, input_combo in input_combos_dct.items():

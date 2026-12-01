@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261129'
+__version__ = '20261201'
 
 import os
 import re
@@ -14,6 +14,12 @@ from toshy_common.logger import *
 
 logger.VERBOSE = True
 logger.FLUSH = True
+
+
+def _matches_whole_name(name_rgx, text):
+    """True when the regex 'name_rgx' matches a whole name in 'text', or a whole part
+    of one between separators, ignoring case. Digits may follow the name, letters may not."""
+    return re.search(r'(?<![a-z0-9])(?:' + name_rgx + r')(?![a-z])', text, re.I) is not None
 
 
 
@@ -66,6 +72,18 @@ class EnvironmentInfo:
         self._get_desktop_env_version()
         self._get_window_manager()
         # self.get_window_manager_version()                 # Just in case we need it later
+
+        # Every value leaves detection as a non-empty, stripped, lower-case string, so
+        # consumers can compare it with lower-case words. This runs after all the steps
+        # above, so each of them still sees the values as they were first stored.
+        for attr_name in (  'DISTRO_NAME', 'DISTRO_ID', 'DISTRO_VER', 'VARIANT_ID',
+                            'SESSION_TYPE', 'DESKTOP_ENV', 'DE_MAJ_VER', 'WINDOW_MGR',
+                            'distro_mjr_ver', 'distro_mnr_ver'):
+            attr_value = getattr(self, attr_name)
+            attr_value = attr_value.strip().casefold() if isinstance(attr_value, str) else ''
+            if not attr_value:
+                attr_value = 'no_mnr_ver' if attr_name == 'distro_mnr_ver' else 'none_detected'
+            setattr(self, attr_name, attr_value)
 
         # Collect all info into a dictionary
         self.env_info_dct = {
@@ -243,7 +261,7 @@ class EnvironmentInfo:
                     break
 
         if not self.DISTRO_NAME:
-            self.DISTRO_NAME = 'notfound'
+            self.DISTRO_NAME = 'none_detected'
 
         if isinstance(self.DISTRO_NAME, str):
             self.DISTRO_NAME = self.DISTRO_NAME.casefold()
@@ -365,11 +383,11 @@ class EnvironmentInfo:
             if self.DISTRO_ID in arch_distros:
                 self.DISTRO_VER = 'arch_btw'
             else:
-                self.DISTRO_VER = 'notfound'
+                self.DISTRO_VER = 'none_detected'
 
-        # Parse out major and minor distro version
-        distro_ver_parts        = self.DISTRO_VER.split('.') if self.DISTRO_VER else []
-        self.distro_mjr_ver     = distro_ver_parts[0] if distro_ver_parts else 'NO_VER'
+        # Parse out major and minor distro version (DISTRO_VER is never empty here)
+        distro_ver_parts        = self.DISTRO_VER.split('.')
+        self.distro_mjr_ver     = distro_ver_parts[0]
         self.distro_mnr_ver     = distro_ver_parts[1] if len(distro_ver_parts) > 1 else 'no_mnr_ver'
 
 
@@ -399,9 +417,6 @@ class EnvironmentInfo:
                     self.VARIANT_ID = line.split('=')[1].strip().strip('"')
                     break
 
-        if not self.VARIANT_ID:
-            self.VARIANT_ID = 'notfound'
-
 ####################################################################################################
 ##                                                                                                ##
 ##  ███████ ███████ ███████ ███████ ██  ██████  ███    ██     ████████ ██    ██ ██████  ███████   ##
@@ -415,7 +430,8 @@ class EnvironmentInfo:
     def _get_session_type(self):
         """logic to set self.SESSION_TYPE"""
         valid_session_types = ['x11', 'wayland']
-        self.SESSION_TYPE   = os.environ.get("XDG_SESSION_TYPE") or None
+        # Strip and lower-case first, so a value like 'Wayland' is accepted as it is
+        self.SESSION_TYPE   = (os.environ.get("XDG_SESSION_TYPE") or '').strip().casefold() or None
 
         if not self.SESSION_TYPE:  # Why isn't XDG_SESSION_TYPE set? This shouldn't happen.
             error(f'ENV: XDG_SESSION_TYPE should really be set. Not a graphical environment?')
@@ -424,7 +440,8 @@ class EnvironmentInfo:
             # This is seen sometimes in situations like starting a window manager
             # or desktop environment session from a TTY, without using a login
             # manager like GDM or SDDM. This is not good. Treat as error. 
-            error(f"ENV: XDG_SESSION_TYPE is 'tty' for some reason. Why?")
+            if self.SESSION_TYPE:
+                error(f"ENV: XDG_SESSION_TYPE is '{self.SESSION_TYPE}', not 'x11' or 'wayland'. Why?")
 
             # We need to check in some other way whether we are in Wayland or X11
             # Usually for Wayland there will be: WAYLAND_DISPLAY=wayland-[number]
@@ -465,15 +482,18 @@ class EnvironmentInfo:
             if wayland_count:
                 self.SESSION_TYPE = 'wayland'
 
-        if self.SESSION_TYPE is None:
-            raise EnvironmentError(
-                f'\n\nENV: Detecting session type failed.\n')
-
         if isinstance(self.SESSION_TYPE, str):
-            self.SESSION_TYPE = self.SESSION_TYPE.casefold()
+            self.SESSION_TYPE = self.SESSION_TYPE.strip().casefold()
 
-        if self.SESSION_TYPE not in valid_session_types:
-            error(f'\n\nENV: Unknown session type: {self.SESSION_TYPE}.\n')
+        # Report what was found, or 'none_detected', instead of stopping here.
+        # Toshy can only work in X11 or Wayland sessions, so say so loudly.
+        if not self.SESSION_TYPE:
+            error(f'\n\nENV: Detecting session type failed, nothing found. '
+                    f'Toshy needs an X11 or Wayland session.\n')
+            self.SESSION_TYPE = 'none_detected'
+        elif self.SESSION_TYPE not in valid_session_types:
+            error(f"\n\nENV: Unknown session type: '{self.SESSION_TYPE}'. "
+                    f"Toshy needs an X11 or Wayland session.\n")
 
 ####################################################################################################
 ##                                                                                                ##
@@ -509,8 +529,11 @@ class EnvironmentInfo:
             error("ERR: DE not found in XDG_SESSION_DESKTOP, XDG_CURRENT_DESKTOP or DESKTOP_SESSION.")
             error("ERR: Config file may not be able to adapt automatically to Desktop Environment.")
 
-        # Protect '.lower()' method from NoneType error
-        if _desktop_env and 'unity' in _desktop_env.lower():
+        # This check is what handles Unity; the table below has no row for it. It comes
+        # before the table so Unity wins over another key in the same string ('gnome-unity',
+        # or 'ubuntu-unity', which would otherwise match 'Ubuntu'). It uses the same
+        # whole-name rule as the table ('Unity7' and 'unity-2d' match, 'Community' does not).
+        if _desktop_env and _matches_whole_name('Unity', _desktop_env):
             self.DESKTOP_ENV = 'unity'
 
         # Produce a simplified desktop environment name
@@ -534,14 +557,14 @@ class EnvironmentInfo:
             'LXQt':                     'lxqt',
             'MATE':                     'mate',
             'Miracle-WM':               'miracle-wm',
-            'miracle-wm:mir':           'miracle-wm',
             'Miriway':                  'miriway',
             'NebiDE':                   'nebide',   # NebiOS Wayfire-based DE
             'Niri':                     'niri',
             'Pantheon':                 'pantheon',
             'Plasma':                   'kde',
+            'plasmawayland':            'kde',      # DESKTOP_SESSION for Plasma 5 Wayland
+            'plasmax11':                'kde',      # DESKTOP_SESSION for Plasma 6 X11
             'pop':                      'pop',      # System76 changed DE name on 22.04 LTS to 'pop'?
-            'qtile:wlroots':            'qtile',
             'Qtile':                    'qtile',
             'qtilewaylan':              'qtile',    # actual value in real life (typo in Qtile code?)
             'qtilewayland':             'qtile',    # might appear if they fix the typo
@@ -550,7 +573,6 @@ class EnvironmentInfo:
             'SwayWM':                   'sway',
             'Trinity':                  'trinity',
             'UKUI':                     'ukui',     # Ubuntu Kylin desktop shell
-            'Unity':                    'unity',    # keep above "Ubuntu" to always catch 'unity' first
             'Ubuntu':                   'gnome',    # "Ubuntu" in XDG_CURRENT_DESKTOP, but DE is GNOME
             'Wayfire':                  'wayfire',
             'WindowMaker':              'wmaker',
@@ -558,11 +580,15 @@ class EnvironmentInfo:
             'Zorin':                    'gnome',    # Hopefully Zorin OS will only call GNOME "zorin"
         }
 
+        # A key must match a whole name, or a whole part of one between separators like
+        # '-', '/' or '_' ('X-Cinnamon', 'gnome-xorg', '/usr/share/xsessions/plasma'),
+        # so a short key like 'pop', 'i3' or 'MATE' cannot match inside a longer word.
+        # Digits may follow a key ('cinnamon2d', 'xfce4'), letters may not.
         if not self.DESKTOP_ENV:
             for k, v in desktop_env_names.items():
                 # debug(f'{k = :<10} {v = :<10}')
                 if _desktop_env is None: break  # watch out for NoneType here
-                if re.search(k, _desktop_env, re.I):
+                if _matches_whole_name(k, _desktop_env):
                     self.DESKTOP_ENV = v
                 if self.DESKTOP_ENV:
                     break
@@ -587,8 +613,9 @@ class EnvironmentInfo:
         # say DE should be added to list only if it isn't None
         if not self.DESKTOP_ENV and _desktop_env is not None:
             error(f'DE or window manager not in desktop_env_names list! Should fix this.'
-                    f'\n\t{_desktop_env}')
-            self.DESKTOP_ENV = _desktop_env
+                    f"\n\t'{_desktop_env}'")
+            # Store the name as found, lower-cased like every mapped name
+            self.DESKTOP_ENV = _desktop_env.strip().casefold()
 
         # do this only if DESKTOP_ENV is still None after the above step
         if not self.DESKTOP_ENV:
@@ -618,6 +645,10 @@ class EnvironmentInfo:
             for desktop_env, process_names in processes.items():
                 if check_process(process_names, desktop_env):
                     break   # Stop this loop when some process is found by exact match
+
+        # If nothing found, set a default value
+        if not self.DESKTOP_ENV:
+            self.DESKTOP_ENV = 'none_detected'
 
     def is_qtile_running(self):
         """Utility function to detect Qtile if the usual environment vars are not set/empty"""
@@ -666,9 +697,12 @@ class EnvironmentInfo:
             self.DE_MAJ_VER = self.get_kde_version()
         elif self.DESKTOP_ENV == 'lxqt':
             self.DE_MAJ_VER = self.get_lxqt_version()
+        elif self.DESKTOP_ENV == 'none_detected':
+            # No desktop was found, so there is no desktop to lack version logic for
+            self.DE_MAJ_VER = 'none_detected'
 
         if not self.DE_MAJ_VER:
-            self.DE_MAJ_VER = 'no_logic_for_DE'
+            self.DE_MAJ_VER = 'no_logic_for_de'
 
     def get_gnome_version(self):
         cmd_lst = ["gnome-shell", "--version"]
@@ -724,6 +758,8 @@ class EnvironmentInfo:
         """
         logic to set self.WINDOW_MGR
         Useful in environments like LXQt that can have various window managers.
+        The value is always lower-case: a found name is stored lower-cased, like the desktop
+        name, and nothing found gives 'wm_unidentified_by_logic'.
         """
 
         # Common "desktop environments" mapped to likely actual "window manager" process names
@@ -819,7 +855,7 @@ class EnvironmentInfo:
             possible_wms = de_wm_map[self.DESKTOP_ENV]
             for wm in possible_wms:
                 if self.is_process_running(wm):
-                    self.WINDOW_MGR = wm
+                    self.WINDOW_MGR = wm.strip().casefold()
                     return
 
         if self.DESKTOP_ENV and self.DESKTOP_ENV == 'lxqt' and not self.WINDOW_MGR:
@@ -833,12 +869,12 @@ class EnvironmentInfo:
                 process_names = [process_names]  # Ensure we can iterate
             for process_name in process_names:
                 if self.is_process_running(process_name):
-                    self.WINDOW_MGR = process_name
+                    self.WINDOW_MGR = process_name.strip().casefold()
                     return
 
         # If nothing found, set a default value
         if not self.WINDOW_MGR:
-            self.WINDOW_MGR = 'WM_unidentified_by_logic'
+            self.WINDOW_MGR = 'wm_unidentified_by_logic'
 
     def get_lxqt_window_manager(self):
         """Further steps to identify possible LXQt window manager"""
@@ -855,7 +891,7 @@ class EnvironmentInfo:
                             self.WINDOW_MGR = 'miriway-shell'
                             return
                         elif self.is_process_running(wm_name):
-                            self.WINDOW_MGR = wm_name
+                            self.WINDOW_MGR = wm_name.strip().casefold()
                             return
                         else:
                             # Fallback to checking other known WMs in case config is outdated
@@ -876,22 +912,115 @@ class EnvironmentInfo:
 
     def get_window_manager_version(self):
         """Login to set self.WDW_MGR_VER, if ever necessary"""
-        if not self.WDW_MGR_VER:
+        # getattr() because __init__ keeps WDW_MGR_VER commented out until it is needed
+        if not getattr(self, 'WDW_MGR_VER', None):
             self.WDW_MGR_VER = 'no_logic_for_wdw_mgr'
 
 
+class EnvironmentContext:
+    """
+    Read-only result of environment detection, so consumers can write
+    'env_ctx.DESKTOP_ENV' instead of unpacking the dict from get_env_info().
+
+    Keep this a plain class with __slots__. Do not convert it to a dataclass,
+    a NamedTuple with newer features, or anything else that needs Python 3.7
+    or later: setup_toshy.py imports this module and must still run on 3.6.
+    Assigning or deleting a field raises AttributeError, and so does
+    reading a name that is not a field. Two contexts with the same field
+    values compare equal and hash the same.
+
+    copy.copy(), copy.deepcopy() and pickle do not work on it, on purpose:
+    they rebuild an object by setting its attributes, which the read-only
+    design refuses. They are not needed: the object never changes, so it
+    can be shared as it is, and replace() gives a changed duplicate.
+    """
+
+    __slots__ = (
+        'DISTRO_NAME',
+        'DISTRO_ID',
+        'DISTRO_VER',
+        'VARIANT_ID',
+        'SESSION_TYPE',
+        'DESKTOP_ENV',
+        'DE_MAJ_VER',
+        'WINDOW_MGR',
+        'distro_mjr_ver',
+        'distro_mnr_ver',
+    )
+
+    def __init__(self, **field_values):
+        unknown_names = set(field_values) - set(self.__slots__)
+        if unknown_names:
+            raise TypeError(f"Unknown EnvironmentContext field(s): {sorted(unknown_names)}")
+        for field_name in self.__slots__:
+            object.__setattr__(self, field_name, field_values.get(field_name))
+
+    def __setattr__(self, name, value):
+        raise AttributeError(f"EnvironmentContext is read-only, cannot set '{name}'")
+
+    def __delattr__(self, name):
+        raise AttributeError(f"EnvironmentContext is read-only, cannot delete '{name}'")
+
+    def __repr__(self):
+        fields_str = ', '.join(f'{name}={getattr(self, name)!r}' for name in self.__slots__)
+        return f'EnvironmentContext({fields_str})'
+
+    def _field_values(self):
+        return tuple(getattr(self, name) for name in self.__slots__)
+
+    def __eq__(self, other):
+        """Two contexts are equal when all their fields are equal"""
+        if not isinstance(other, EnvironmentContext):
+            return NotImplemented
+        return self._field_values() == other._field_values()
+
+    def __hash__(self):
+        # Defining __eq__ alone would make the class unhashable. The fields
+        # cannot change, so a hash over the same fields keeps it usable in
+        # sets and as a dict key.
+        return hash(self._field_values())
+
+    def as_dict(self) -> "dict[str, str | None]":
+        """Return the fields as a new dict with the same keys as get_env_info()"""
+        return {name: getattr(self, name) for name in self.__slots__}
+
+    def replace(self, **changes) -> "EnvironmentContext":
+        """
+        Return a new EnvironmentContext with the given fields changed and the
+        rest copied, for places where the value in effect differs from the
+        detected one. Unknown field names raise TypeError, as the constructor does.
+        """
+        field_values = self.as_dict()
+        field_values.update(changes)
+        return EnvironmentContext(**field_values)
+
+    @classmethod
+    def from_mapping(cls, mapping) -> "EnvironmentContext":
+        """
+        Build an EnvironmentContext from any mapping (a get_env_info() dict, a
+        config's globals()), taking only the field names and ignoring other
+        keys. A missing key gives None.
+        """
+        return cls(**{name: mapping.get(name) for name in cls.__slots__})
+
+
+def detect_environment() -> "EnvironmentContext":
+    """Run EnvironmentInfo detection and return the result as an EnvironmentContext"""
+    env_info_dct: "dict[str, str]"   = EnvironmentInfo().get_env_info()
+    return EnvironmentContext.from_mapping(env_info_dct)
+
+
 if __name__ == "__main__":
-    env_info_getter = EnvironmentInfo()
-    _env_info = env_info_getter.get_env_info()
+    env_ctx = detect_environment()
     print('')
     debug(  f'Toshy env_context module sees this environment:'
-            f'\n\t\t DISTRO_NAME     = \'{_env_info["DISTRO_NAME"]}\''
-            f'\n\t\t DISTRO_ID       = \'{_env_info["DISTRO_ID"]}\''
-            f'\n\t\t DISTRO_VER      = \'{_env_info["DISTRO_VER"]}\''
-            f'\n\t\t VARIANT_ID      = \'{_env_info["VARIANT_ID"]}\''
-            f'\n\t\t SESSION_TYPE    = \'{_env_info["SESSION_TYPE"]}\''
-            f'\n\t\t DESKTOP_ENV     = \'{_env_info["DESKTOP_ENV"]}\''
-            f'\n\t\t DE_MAJ_VER      = \'{_env_info["DE_MAJ_VER"]}\''
-            f'\n\t\t WINDOW_MGR      = \'{_env_info["WINDOW_MGR"]}\''
-            # f'\n\t\t WDW_MGR_VER     = \'{_env_info["WDW_MGR_VER"]}\''
+            f'\n\t\t DISTRO_NAME     = \'{env_ctx.DISTRO_NAME}\''
+            f'\n\t\t DISTRO_ID       = \'{env_ctx.DISTRO_ID}\''
+            f'\n\t\t DISTRO_VER      = \'{env_ctx.DISTRO_VER}\''
+            f'\n\t\t VARIANT_ID      = \'{env_ctx.VARIANT_ID}\''
+            f'\n\t\t SESSION_TYPE    = \'{env_ctx.SESSION_TYPE}\''
+            f'\n\t\t DESKTOP_ENV     = \'{env_ctx.DESKTOP_ENV}\''
+            f'\n\t\t DE_MAJ_VER      = \'{env_ctx.DE_MAJ_VER}\''
+            f'\n\t\t WINDOW_MGR      = \'{env_ctx.WINDOW_MGR}\''
+            # f'\n\t\t WDW_MGR_VER     = \'{env_ctx.WDW_MGR_VER}\''
             f'\n', ctx="EV")

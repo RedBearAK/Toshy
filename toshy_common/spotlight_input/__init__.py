@@ -12,13 +12,13 @@ switch; Tiger upgraders with the Input Menu enabled kept it, with
 Spotlight remapped to Ctrl+Space.
 
 Internal module layout:
-    __main__.py          CLI diagnostic (toshy-spotlight-check)
+    __main__.py          CLI diagnostic (python3 -m toshy_common.spotlight_input)
     spli_defaults.py     slot model, per-DE static default tables
     spli_readers.py      per-DE reader wrappers (KDE rc, gsettings, Spices)
     spli_resolver.py     tiering + resolution logging
     spli_keymaps.py      dual-arrangement keymap builder
 """
-__version__ = '20260804'
+__version__ = '20261201'
 
 from toshy_common.spotlight_input.spli_defaults import (
     SLOT_INPUT_SWITCH_LAST,

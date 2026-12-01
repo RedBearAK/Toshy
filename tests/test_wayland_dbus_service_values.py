@@ -13,7 +13,7 @@ signal handlers are suppressed while a service loads.
 Runnable standalone (accumulates a score in main) and collectable by pytest (each test asserts and
 returns a bool).
 """
-__version__ = '20261129'
+__version__ = '20261201'
 
 import os
 import sys
@@ -28,6 +28,8 @@ sys.dont_write_bytecode = True
 
 REPO_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 sys.path.insert(0, REPO_DIR)
+
+from toshy_common.env_context import EnvironmentContext
 
 WLROOTS_PATH = os.path.join(REPO_DIR, 'wlroots-dbus-service', 'toshy_wlroots_dbus_service.py')
 COSMIC_PATH = os.path.join(REPO_DIR, 'cosmic-dbus-service', 'toshy_cosmic_dbus_service.py')
@@ -61,6 +63,10 @@ class _StubDBusObject:
 class _StubEnvironmentInfo:
     def get_env_info(self):
         return {'SESSION_TYPE': 'wayland', 'DESKTOP_ENV': 'cosmic'}
+
+
+def _stub_detect_environment():
+    return EnvironmentContext(**_StubEnvironmentInfo().get_env_info())
 
 
 class _StubHandle:
@@ -105,7 +111,8 @@ def _stub_modules():
         'xwaykeyz.lib': _module('xwaykeyz.lib'),
         'xwaykeyz.lib.logger': _module('xwaykeyz.lib.logger', VERBOSE=False,
                                        debug=lambda *a, **k: None, error=lambda *a, **k: None),
-        'toshy_common.env_context': _module('toshy_common.env_context', EnvironmentInfo=_StubEnvironmentInfo),
+        'toshy_common.env_context': _module('toshy_common.env_context',
+                                            detect_environment=_stub_detect_environment),
     }
     for full_name, attributes in protocol_names.items():
         parts = full_name.split('.')
