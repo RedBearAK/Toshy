@@ -3,7 +3,8 @@
 toshy_common/spotlight_input/__main__.py
 
 CLI diagnostic for Spotlight/input-switching shortcut discovery:
-    toshy-spotlight-check
+    python3 -m toshy_common.spotlight_input
+(the same report is part of 'toshy-detector-check').
 Shows slot resolution and the literal keymaps for BOTH arrangements.
 """
 __version__ = '20261201'
