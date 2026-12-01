@@ -37,12 +37,7 @@ def _run_scheme(scheme_key: str, env_ctx, detect_note: str) -> int:
 
 
 def _detect_environment() -> 'EnvironmentContext':
-    try:
-        from toshy_common.env_context import detect_environment
-    except ImportError as import_err:
-        print(f'Could not import Toshy environment detection: {import_err}')
-        print("Pass the desktop environment explicitly, e.g.: --de kde --de-ver 6")
-        sys.exit(1)
+    from toshy_common.env_context import detect_environment
     return detect_environment()
 
 
@@ -84,23 +79,11 @@ def main() -> int:
                         help='detection scheme to check (omit for a menu)')
     parser.add_argument('--all', action='store_true', dest='run_all',
                         help='run every detection scheme')
-    parser.add_argument('--de', metavar='DESKTOP_ENV', default=None)
-    parser.add_argument('--de-ver', metavar='DE_MAJ_VER', default=None)
-    parser.add_argument('--wm', metavar='WINDOW_MGR', default=None)
-    parser.add_argument('--distro', metavar='DISTRO_ID', default=None)
     args = parser.parse_args()
 
-    # With --de, nothing is detected: the four options are the whole
-    # environment (any not given is None). Without --de, detection runs
-    # and the other options are not used.
-    if args.de is not None:
-        from toshy_common.env_context import EnvironmentContext
-        env_ctx = EnvironmentContext(DESKTOP_ENV=args.de, DE_MAJ_VER=args.de_ver,
-                                        WINDOW_MGR=args.wm, DISTRO_ID=args.distro)
-        detect_note = 'command line override'
-    else:
-        env_ctx = _detect_environment()
-        detect_note = 'EnvironmentInfo detection'
+    # The report always shows the environment detected on this machine.
+    env_ctx = _detect_environment()
+    detect_note = 'EnvironmentInfo detection'
 
     if args.run_all:
         # Identify the tool version in the full dump, since --all output

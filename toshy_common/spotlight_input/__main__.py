@@ -3,7 +3,7 @@
 toshy_common/spotlight_input/__main__.py
 
 CLI diagnostic for Spotlight/input-switching shortcut discovery:
-    toshy-spotlight-check [--de DE] [--de-ver VER] [--wm WM] [--distro DISTRO]
+    toshy-spotlight-check
 Shows slot resolution and the literal keymaps for BOTH arrangements.
 """
 __version__ = '20261201'
@@ -19,12 +19,7 @@ from toshy_common.spotlight_input.spli_resolver import resolve_outputs
 
 
 def _detect_environment() -> 'EnvironmentContext':
-    try:
-        from toshy_common.env_context import detect_environment
-    except ImportError as import_err:
-        print(f'Could not import Toshy environment detection: {import_err}')
-        print("Pass the desktop environment explicitly, e.g.: --de kde --de-ver 6")
-        sys.exit(1)
+    from toshy_common.env_context import detect_environment
     return detect_environment()
 
 
@@ -91,23 +86,11 @@ def main() -> int:
         prog=prog_str,
         description='Show detected launcher and input-switching shortcuts '
                     'and the keymaps Toshy would build from them.')
-    parser.add_argument('--de', metavar='DESKTOP_ENV', default=None)
-    parser.add_argument('--de-ver', metavar='DE_MAJ_VER', default=None)
-    parser.add_argument('--wm', metavar='WINDOW_MGR', default=None)
-    parser.add_argument('--distro', metavar='DISTRO_ID', default=None)
-    args = parser.parse_args()
+    parser.parse_args()
 
-    # With --de, nothing is detected: the four options are the whole
-    # environment (any not given is None). Without --de, detection runs
-    # and the other options are not used.
-    if args.de is not None:
-        from toshy_common.env_context import EnvironmentContext
-        env_ctx = EnvironmentContext(DESKTOP_ENV=args.de, DE_MAJ_VER=args.de_ver,
-                                        WINDOW_MGR=args.wm, DISTRO_ID=args.distro)
-        detect_note = 'command line override'
-    else:
-        env_ctx = _detect_environment()
-        detect_note = 'EnvironmentInfo detection'
+    # The report always shows the environment detected on this machine.
+    env_ctx = _detect_environment()
+    detect_note = 'EnvironmentInfo detection'
 
     return run_report(env_ctx, detect_note)
 
