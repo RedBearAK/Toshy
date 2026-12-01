@@ -109,7 +109,7 @@ class TerminalMenuApp:
             barebones_config=runtime.barebones_config,
             has_gui_display=detect_gui_display())
 
-        self.env_ctx            = None      # set by self.detect_environment() in run()
+        self.env_ctx            = None      # set by self.load_environment() in run()
 
         self.items_lst          = []
         self.selected_id        = None
@@ -129,8 +129,7 @@ class TerminalMenuApp:
 
     # ---- wiring -------------------------------------------------------------
 
-    def detect_environment(self):
-        # The module-level detect_environment(), not this method
+    def load_environment(self):
         self.env_ctx            = detect_environment()
 
     def wake_main_loop(self):
@@ -465,7 +464,7 @@ class TerminalMenuApp:
             *self.footer_content())
 
     def run(self):
-        self.detect_environment()
+        self.load_environment()
         self.install_signal_handlers()
 
         settings_monitor = SettingsMonitor(self.cnfg, self.on_settings_changed)
