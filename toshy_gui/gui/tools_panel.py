@@ -6,7 +6,7 @@ import subprocess
 
 import toshy_common.terminal_utils as term_utils
 
-from toshy_common.env_context import EnvironmentInfo
+from toshy_common.env_context import detect_environment
 from toshy_common.logger import debug, error
 from toshy_common.notification_manager import NotificationManager
 from toshy_common.proc_launcher import launch_detached
@@ -462,9 +462,7 @@ class ToolsPanel(Gtk.Box):
         # Sometimes xdg-open is unpatched for Plasma 6 (e.g., Leap 16); use kde-open instead
         opener = 'xdg-open'
         if self.desktop_env == 'kde' and shutil.which('kde-open'):
-            env_info   = EnvironmentInfo().get_env_info()
-            de_maj_ver = str(env_info.get('DE_MAJ_VER', '')).casefold()
-            if de_maj_ver == '6':
+            if detect_environment().DE_MAJ_VER == '6':
                 opener = 'kde-open'
 
         launch_detached([opener, config_path])
