@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20250710'
+__version__ = '20261201'
 
 import os
 import sys
@@ -30,7 +30,7 @@ existing_path = os.environ.get('PYTHONPATH', '')
 os.environ['PYTHONPATH'] = f'{parent_folder_path}:{current_folder_path}:{existing_path}'
 
 # local imports now that path is prepped
-from toshy_common.env_context import EnvironmentInfo
+from toshy_common.env_context import detect_environment
 
 if os.name == 'posix' and os.geteuid() == 0:
     error("This app should not be run as root/superuser.")
@@ -59,32 +59,10 @@ separator       = sep_char * sep_reps
 LOG_PFX = 'TOSHY_KWIN_SETUP'
 
 
-DISTRO_ID       = None
-DISTRO_VER      = None
-VARIANT_ID      = None
-SESSION_TYPE    = None
-DESKTOP_ENV     = None
-DE_MAJ_VER      = None
+env_ctx         = detect_environment()
 
-
-def check_environment():
-    """Retrieve the current environment from env module"""
-    # env_info_dct   = env.get_env_info()
-    env_ctxt_getter = EnvironmentInfo()
-    env_info_dct   = env_ctxt_getter.get_env_info()
-    global DISTRO_ID, DISTRO_VER, VARIANT_ID, SESSION_TYPE, DESKTOP_ENV, DE_MAJ_VER
-    DISTRO_ID       = env_info_dct.get('DISTRO_ID',     'keymissing')
-    DISTRO_VER      = env_info_dct.get('DISTRO_VER',    'keymissing')
-    VARIANT_ID      = env_info_dct.get('VARIANT_ID',    'keymissing')
-    SESSION_TYPE    = env_info_dct.get('SESSION_TYPE',  'keymissing')
-    DESKTOP_ENV     = env_info_dct.get('DESKTOP_ENV',   'keymissing')
-    DE_MAJ_VER      = env_info_dct.get('DE_MAJ_VER',    'keymissing')
-
-
-check_environment()
-
-if DESKTOP_ENV in ['kde', 'plasma'] and SESSION_TYPE == 'wayland':
-    KDE_ver = DE_MAJ_VER
+if env_ctx.DESKTOP_ENV in ['kde', 'plasma'] and env_ctx.SESSION_TYPE == 'wayland':
+    KDE_ver = env_ctx.DE_MAJ_VER
 else:
     debug(f'{LOG_PFX}: Not a Wayland+KDE environment. Exiting.')
     time.sleep(2)
