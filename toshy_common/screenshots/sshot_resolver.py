@@ -26,6 +26,12 @@ Typical config-side usage (see screenshot_shortcuts_config_example.py):
     entries_dct = build_keymap_entries(input_combos_dct, DESKTOP_ENV, DE_MAJ_VER)
     # then inside the GenGUI overrides keymap:
     # **{C(in_combo): C(out_combo) for in_combo, out_combo in entries_dct.items()},
+
+"Public" here means the functions meant to be called from the config:
+build_keymap_entries(), set_custom_output() and clear_custom_outputs().
+resolve_outputs() is the resolution step behind them; it takes one
+EnvironmentContext (toshy_common.env_context), not loose values, and is
+used by the keymap builder and the diagnostic commands.
 """
 __version__ = '20261201'
 
