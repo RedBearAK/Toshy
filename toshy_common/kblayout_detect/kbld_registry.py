@@ -11,7 +11,6 @@ __version__ = '20261201'
 
 from toshy_common.env_context import detect_environment
 from toshy_common.kblayout_detect.kbld_backend_base import (
-    detected_compositor,
     _warn,
 )
 from toshy_common.kblayout_detect.kbld_backend_kde import KdeBackend
@@ -46,15 +45,14 @@ def select_backend(desktop_env, session_type):
     """
     de = (desktop_env or '').casefold()
     st = (session_type or '').casefold()
-    compositor = detected_compositor(desktop_env)
 
-    candidates = [cls for cls in REGISTRY if cls.claims(de, st, compositor)]
+    candidates = [cls for cls in REGISTRY if cls.claims(de, st)]
     candidates.sort(key=lambda cls: cls.priority, reverse=True)
 
     for cls in candidates:
         backend = cls()
         # Hand the environment to the instance; only the generic Wayland reader
-        # consumes it (for its compositor label), the rest ignore it.
+        # consumes it (for its placeholder layout label), the rest ignore it.
         backend.desktop_env = desktop_env
         backend.session_type = session_type
         if backend.available():

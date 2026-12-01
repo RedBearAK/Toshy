@@ -10,9 +10,8 @@ This module is the leaf of the package import graph: backends import from here,
 and nothing here imports a backend.
 """
 
-__version__ = '20260608'
+__version__ = '20261201'
 
-import os
 import sys
 
 
@@ -23,20 +22,6 @@ def _warn(message):
     for Toshy's existing debug/error logger.
     """
     print(f'(kblayout_detect) WARNING: {message}', file=sys.stderr)
-
-
-def detected_compositor(desktop_env=None):
-    """Best-effort name of the running Wayland compositor.
-
-    Used by the registry to route to compositor-specific backends, and by the
-    generic Wayland backend for its own identity. Falls back to the desktop
-    environment string (or 'unknown') when no known compositor is detected.
-    """
-    if os.environ.get('SWAYSOCK'):
-        return 'sway'
-    if os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
-        return 'hyprland'
-    return desktop_env or 'unknown'
 
 
 class LayoutBackend:
@@ -53,7 +38,7 @@ class LayoutBackend:
     priority = 0
 
     @classmethod
-    def claims(cls, desktop_env, session_type, compositor):
+    def claims(cls, desktop_env, session_type):
         """True if this backend is a candidate for the given environment.
 
         Cheap string checks only (no D-Bus calls, no X/Wayland connections);

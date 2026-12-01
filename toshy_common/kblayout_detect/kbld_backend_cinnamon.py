@@ -8,7 +8,7 @@ kblayout_detect; behavior is unchanged.
 Backends never import each other - only kbld_backend_base and the shared
 kblayout_common types."""
 
-__version__ = '20260608'
+__version__ = '20261201'
 
 import threading
 
@@ -65,7 +65,7 @@ class CinnamonBackend(LayoutBackend):
     priority = 100
 
     @classmethod
-    def claims(cls, desktop_env, session_type, compositor):
+    def claims(cls, desktop_env, session_type):
         return 'cinnamon' in desktop_env
 
     # GetInputSources() returns a(ssisssssssib); per-source field layout:

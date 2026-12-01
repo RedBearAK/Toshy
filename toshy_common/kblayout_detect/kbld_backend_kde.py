@@ -8,7 +8,7 @@ unchanged. Backends never import each other - only kbld_backend_base and the
 shared kblayout_common types.
 """
 
-__version__ = '20260613'
+__version__ = '20261201'
 
 import os
 import threading
@@ -100,7 +100,7 @@ class KdeBackend(LayoutBackend):
     priority = 100
 
     @classmethod
-    def claims(cls, desktop_env, session_type, compositor):
+    def claims(cls, desktop_env, session_type):
         return 'kde' in desktop_env or 'plasma' in desktop_env
 
     def __init__(self):
