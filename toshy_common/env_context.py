@@ -243,7 +243,7 @@ class EnvironmentInfo:
                     break
 
         if not self.DISTRO_NAME:
-            self.DISTRO_NAME = 'notfound'
+            self.DISTRO_NAME = 'none_detected'
 
         if isinstance(self.DISTRO_NAME, str):
             self.DISTRO_NAME = self.DISTRO_NAME.casefold()
@@ -327,6 +327,10 @@ class EnvironmentInfo:
                     f"contains 'nebios'. Overriding DISTRO_ID to 'nebios'.")
             self.DISTRO_ID = 'nebios'
 
+        # If no release file gave an ID, set a default value
+        if not self.DISTRO_ID:
+            self.DISTRO_ID = 'none_detected'
+
 ####################################################################################################
 ##                                                                                                ##
 ##           ██████  ██ ███████ ████████ ██████   ██████      ██    ██ ███████ ██████             ##
@@ -365,7 +369,7 @@ class EnvironmentInfo:
             if self.DISTRO_ID in arch_distros:
                 self.DISTRO_VER = 'arch_btw'
             else:
-                self.DISTRO_VER = 'notfound'
+                self.DISTRO_VER = 'none_detected'
 
         # Parse out major and minor distro version
         distro_ver_parts        = self.DISTRO_VER.split('.') if self.DISTRO_VER else []
@@ -400,7 +404,7 @@ class EnvironmentInfo:
                     break
 
         if not self.VARIANT_ID:
-            self.VARIANT_ID = 'notfound'
+            self.VARIANT_ID = 'none_detected'
 
 ####################################################################################################
 ##                                                                                                ##
@@ -619,6 +623,10 @@ class EnvironmentInfo:
                 if check_process(process_names, desktop_env):
                     break   # Stop this loop when some process is found by exact match
 
+        # If nothing found, set a default value
+        if not self.DESKTOP_ENV:
+            self.DESKTOP_ENV = 'none_detected'
+
     def is_qtile_running(self):
         """Utility function to detect Qtile if the usual environment vars are not set/empty"""
         xdg_cache_home      = os.environ.get('XDG_CACHE_HOME', os.path.expanduser('~/.cache'))
@@ -666,6 +674,9 @@ class EnvironmentInfo:
             self.DE_MAJ_VER = self.get_kde_version()
         elif self.DESKTOP_ENV == 'lxqt':
             self.DE_MAJ_VER = self.get_lxqt_version()
+        elif self.DESKTOP_ENV == 'none_detected':
+            # No desktop was found, so there is no desktop to lack version logic for
+            self.DE_MAJ_VER = 'none_detected'
 
         if not self.DE_MAJ_VER:
             self.DE_MAJ_VER = 'no_logic_for_DE'

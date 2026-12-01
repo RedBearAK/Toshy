@@ -7,7 +7,10 @@ detector's values (including None), assigning to or deleting a field raises, rea
 field raises AttributeError, replace() returns a changed copy and leaves the original alone,
 from_mapping() takes only the field names from any mapping, and EnvironmentInfo.get_env_info()
 still returns the same dict keys as before. The detector's methods are patched, so no real detection runs and the host's release
-files are never read.
+files are never read. With no desktop detected and with no release file giving an ID, the detector
+returns the word 'none_detected' for the desktop (and its version) and for the distro values, and
+every one of the ten values is a non-empty string; those cases patch os.environ (a copy without
+the desktop variables, restored after), the process checks and the release files.
 
 Runnable standalone (accumulates a score in main) and collectable by pytest (each test asserts and
 returns a bool).
@@ -228,11 +231,158 @@ def test_get_env_info_keys_unchanged() -> bool:
     return _finish('test_get_env_info_keys_unchanged', results_lst)
 
 
+# Environment variables the desktop detection reads. The test environment drops all of
+# them and sets only what a case names, so the host's own desktop is never seen.
+DESKTOP_ENV_VARS = (
+    'XDG_CURRENT_DESKTOP',
+    'XDG_SESSION_DESKTOP',
+    'DESKTOP_SESSION',
+    'WAYFIRE_SOCKET',
+    'WAYFIRE_CONFIG_FILE',
+    'KDE_SESSION_VERSION',
+    'SWAYSOCK',
+    'HYPRLAND_INSTANCE_SIGNATURE',
+)
+
+
+class _PatchedEnviron:
+    """Swap os.environ contents for a copy without the desktop variables, plus the
+    given values, for the duration of a 'with' block; restore the original after."""
+
+    def __init__(self, **extra_vars):
+        self.extra_vars = extra_vars
+        self.saved_environ = None
+
+    def __enter__(self):
+        self.saved_environ = dict(os.environ)
+        test_environ = {name: value for name, value in self.saved_environ.items()
+                        if name not in DESKTOP_ENV_VARS}
+        test_environ.update(self.extra_vars)
+        os.environ.clear()
+        os.environ.update(test_environ)
+        return self
+
+    def __exit__(self, *exc_info):
+        os.environ.clear()
+        os.environ.update(self.saved_environ)
+        return False
+
+
+class _NothingRunningSubprocess:
+    """Stand-in for the env_context module's 'subprocess' name: every command fails as
+    'pgrep' does when it finds no process, so the desktop process check finds nothing."""
+
+    CalledProcessError = env_context.subprocess.CalledProcessError
+
+    @staticmethod
+    def check_output(*args, **kwargs):
+        raise env_context.subprocess.CalledProcessError(1, args[0] if args else 'command')
+
+
+class _PatchedModuleSubprocess:
+    """Replace the env_context module's 'subprocess' name for a 'with' block."""
+
+    def __enter__(self):
+        self.saved_subprocess = env_context.subprocess
+        env_context.subprocess = _NothingRunningSubprocess
+        return self
+
+    def __exit__(self, *exc_info):
+        env_context.subprocess = self.saved_subprocess
+        return False
+
+
+def _not_running(self, *args):
+    return False
+
+
+def _example_release_files(self):
+    return {'/etc/os-release': [
+        'NAME="Example Linux"',
+        'ID=examplelinux',
+        'VERSION_ID="42.1"',
+        'VARIANT_ID=workstation',
+    ]}
+
+
+def _release_files_without_id(self):
+    return {'/etc/os-release': [
+        'HOME_URL="https://example.invalid/"',
+        'ANSI_COLOR="0;32"',
+    ]}
+
+
+def _detect_patched(release_files_fn, **extra_vars):
+    """Run get_env_info() and detect_environment() with the given release files and
+    environment variables, no running processes and no Qtile socket."""
+    with _PatchedEnviron(**extra_vars), _PatchedModuleSubprocess(), _PatchedDetector(
+            read_release_files=release_files_fn,
+            is_process_running=_not_running,
+            is_qtile_running=_not_running):
+        env_info_dct = EnvironmentInfo().get_env_info()
+        env_ctx = detect_environment()
+    return env_info_dct, env_ctx
+
+
+def _all_non_empty_strings(env_info_dct) -> bool:
+    return (sorted(env_info_dct) == sorted(EXPECTED_KEYS)
+            and all(isinstance(value, str) and value != '' for value in env_info_dct.values()))
+
+
+def test_undetected_desktop_gets_word() -> bool:
+    print('test_undetected_desktop_gets_word')
+    env_info_dct, env_ctx = _detect_patched(_example_release_files, XDG_SESSION_TYPE='wayland')
+    results_lst = [
+        _report("DESKTOP_ENV is 'none_detected'",
+                env_info_dct['DESKTOP_ENV'] == 'none_detected'),
+        _report("DE_MAJ_VER is 'none_detected', as there is no desktop to version",
+                env_info_dct['DE_MAJ_VER'] == 'none_detected'),
+        _report("WINDOW_MGR is still 'WM_unidentified_by_logic'",
+                env_info_dct['WINDOW_MGR'] == 'WM_unidentified_by_logic'),
+        _report('the distro values come from the patched release file',
+                (env_info_dct['DISTRO_ID'], env_info_dct['DISTRO_VER'], env_info_dct['VARIANT_ID'])
+                == ('examplelinux', '42.1', 'workstation')),
+        _report('detect_environment() carries the same values', env_ctx.as_dict() == env_info_dct),
+        _report('every one of the ten values is a non-empty str', _all_non_empty_strings(env_info_dct)),
+    ]
+    return _finish('test_undetected_desktop_gets_word', results_lst)
+
+
+def test_no_distro_id_gets_word() -> bool:
+    print('test_no_distro_id_gets_word')
+    results_lst = []
+    for label_str, release_files_fn in (('no release files', _no_release_files),
+                                        ('an os-release without ID, NAME or PRETTY_NAME',
+                                         _release_files_without_id)):
+        env_info_dct, env_ctx = _detect_patched(
+            release_files_fn, XDG_SESSION_TYPE='x11', XDG_CURRENT_DESKTOP='MATE')
+        results_lst += [
+            _report(f"{label_str}: DISTRO_ID is 'none_detected'",
+                    env_info_dct['DISTRO_ID'] == 'none_detected'),
+            _report(f"{label_str}: DISTRO_NAME, DISTRO_VER and VARIANT_ID are 'none_detected'",
+                    (env_info_dct['DISTRO_NAME'], env_info_dct['DISTRO_VER'], env_info_dct['VARIANT_ID'])
+                    == ('none_detected', 'none_detected', 'none_detected')),
+            _report(f"{label_str}: the version splits to 'none_detected' and 'no_mnr_ver'",
+                    (env_info_dct['distro_mjr_ver'], env_info_dct['distro_mnr_ver'])
+                    == ('none_detected', 'no_mnr_ver')),
+            _report(f"{label_str}: the desktop still comes from the environment",
+                    env_info_dct['DESKTOP_ENV'] == 'mate'),
+            _report(f"{label_str}: a found desktop with no version logic keeps 'no_logic_for_DE'",
+                    env_info_dct['DE_MAJ_VER'] == 'no_logic_for_DE'),
+            _report(f'{label_str}: detect_environment() carries the same values',
+                    env_ctx.as_dict() == env_info_dct),
+            _report(f'{label_str}: every one of the ten values is a non-empty str',
+                    _all_non_empty_strings(env_info_dct)),
+        ]
+    return _finish('test_no_distro_id_gets_word', results_lst)
+
+
 def main():
     results_lst = []
     for test_func in (test_object_carries_detector_values, test_fields_are_read_only,
                       test_misspelled_field_raises, test_replace_returns_changed_copy,
-                      test_from_mapping_takes_field_names, test_get_env_info_keys_unchanged):
+                      test_from_mapping_takes_field_names, test_get_env_info_keys_unchanged,
+                      test_undetected_desktop_gets_word, test_no_distro_id_gets_word):
         try:
             results_lst.append(test_func())
         except AssertionError as assert_err:
