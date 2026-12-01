@@ -428,7 +428,8 @@ class EnvironmentInfo:
             # This is seen sometimes in situations like starting a window manager
             # or desktop environment session from a TTY, without using a login
             # manager like GDM or SDDM. This is not good. Treat as error. 
-            error(f"ENV: XDG_SESSION_TYPE is 'tty' for some reason. Why?")
+            if self.SESSION_TYPE:
+                error(f"ENV: XDG_SESSION_TYPE is '{self.SESSION_TYPE}', not 'x11' or 'wayland'. Why?")
 
             # We need to check in some other way whether we are in Wayland or X11
             # Usually for Wayland there will be: WAYLAND_DISPLAY=wayland-[number]
@@ -469,15 +470,18 @@ class EnvironmentInfo:
             if wayland_count:
                 self.SESSION_TYPE = 'wayland'
 
-        if self.SESSION_TYPE is None:
-            raise EnvironmentError(
-                f'\n\nENV: Detecting session type failed.\n')
-
         if isinstance(self.SESSION_TYPE, str):
-            self.SESSION_TYPE = self.SESSION_TYPE.casefold()
+            self.SESSION_TYPE = self.SESSION_TYPE.strip().casefold()
 
-        if self.SESSION_TYPE not in valid_session_types:
-            error(f'\n\nENV: Unknown session type: {self.SESSION_TYPE}.\n')
+        # Report what was found, or 'none_detected', instead of stopping here.
+        # Toshy can only work in X11 or Wayland sessions, so say so loudly.
+        if not self.SESSION_TYPE:
+            error(f'\n\nENV: Detecting session type failed, nothing found. '
+                    f'Toshy needs an X11 or Wayland session.\n')
+            self.SESSION_TYPE = 'none_detected'
+        elif self.SESSION_TYPE not in valid_session_types:
+            error(f"\n\nENV: Unknown session type: '{self.SESSION_TYPE}'. "
+                    f"Toshy needs an X11 or Wayland session.\n")
 
 ####################################################################################################
 ##                                                                                                ##

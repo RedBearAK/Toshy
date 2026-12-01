@@ -10,7 +10,10 @@ still returns the same dict keys as before. The detector's methods are patched, 
 files are never read. With no desktop detected and with no release file giving an ID, the detector
 returns the word 'none_detected' for the desktop (and its version) and for the distro values, and
 every one of the ten values is a non-empty string; those cases patch os.environ (a copy without
-the desktop variables, restored after), the process checks and the release files.
+the desktop variables, restored after), the process checks and the release files. The session
+type is kept lower-cased when found (even when it is neither 'x11' nor 'wayland', with an error
+logged) and is 'none_detected' instead of an exception when nothing is found; those cases also
+patch the module's 'subprocess', 'time' and 'error' names, so nothing runs or waits.
 
 Runnable standalone (accumulates a score in main) and collectable by pytest (each test asserts and
 returns a bool).
@@ -244,10 +247,17 @@ DESKTOP_ENV_VARS = (
     'HYPRLAND_INSTANCE_SIGNATURE',
 )
 
+# Environment variables the session type detection reads, dropped in the same way.
+SESSION_ENV_VARS = (
+    'XDG_SESSION_TYPE',
+    'WAYLAND_DISPLAY',
+    'DISPLAY',
+)
+
 
 class _PatchedEnviron:
-    """Swap os.environ contents for a copy without the desktop variables, plus the
-    given values, for the duration of a 'with' block; restore the original after."""
+    """Swap os.environ contents for a copy without the desktop and session variables,
+    plus the given values, for the duration of a 'with' block; restore the original after."""
 
     def __init__(self, **extra_vars):
         self.extra_vars = extra_vars
@@ -256,7 +266,7 @@ class _PatchedEnviron:
     def __enter__(self):
         self.saved_environ = dict(os.environ)
         test_environ = {name: value for name, value in self.saved_environ.items()
-                        if name not in DESKTOP_ENV_VARS}
+                        if name not in DESKTOP_ENV_VARS + SESSION_ENV_VARS}
         test_environ.update(self.extra_vars)
         os.environ.clear()
         os.environ.update(test_environ)
@@ -268,27 +278,63 @@ class _PatchedEnviron:
         return False
 
 
+class _CountOnlyGrepPopen:
+    """Stand-in for subprocess.Popen in the session type fallback ('ps ax | grep -i -c'):
+    the count is 1, which is the grep itself, so no Xorg or Wayland process is found."""
+
+    def __init__(self, *args, **kwargs):
+        self.stdout = self
+
+    def close(self):
+        pass
+
+    def communicate(self):
+        return (b'1\n', None)
+
+
 class _NothingRunningSubprocess:
     """Stand-in for the env_context module's 'subprocess' name: every command fails as
-    'pgrep' does when it finds no process, so the desktop process check finds nothing."""
+    'pgrep' does when it finds no process, so the desktop process check finds nothing,
+    and the session type fallback's process count finds no Xorg or Wayland process."""
 
     CalledProcessError = env_context.subprocess.CalledProcessError
+    PIPE = env_context.subprocess.PIPE
+    Popen = _CountOnlyGrepPopen
 
     @staticmethod
     def check_output(*args, **kwargs):
         raise env_context.subprocess.CalledProcessError(1, args[0] if args else 'command')
 
 
+class _RecordingTime:
+    """Stand-in for the env_context module's 'time' name: sleep() only records."""
+
+    def __init__(self):
+        self.sleep_calls = []
+
+    def sleep(self, seconds):
+        self.sleep_calls.append(seconds)
+
+
 class _PatchedModuleSubprocess:
-    """Replace the env_context module's 'subprocess' name for a 'with' block."""
+    """Replace the env_context module's 'subprocess', 'time' and 'error' names for a
+    'with' block, so nothing runs, nothing waits, and error log lines are recorded."""
 
     def __enter__(self):
         self.saved_subprocess = env_context.subprocess
+        self.saved_time = env_context.time
+        self.saved_error = env_context.error
+        self.recording_time = _RecordingTime()
+        self.error_lines = []
         env_context.subprocess = _NothingRunningSubprocess
+        env_context.time = self.recording_time
+        env_context.error = lambda message, *args, **kwargs: self.error_lines.append(message)
         return self
 
     def __exit__(self, *exc_info):
         env_context.subprocess = self.saved_subprocess
+        env_context.time = self.saved_time
+        env_context.error = self.saved_error
         return False
 
 
@@ -377,12 +423,97 @@ def test_no_distro_id_gets_word() -> bool:
     return _finish('test_no_distro_id_gets_word', results_lst)
 
 
+def _session_type_patched(**extra_vars):
+    """Run only _get_session_type() with the given environment variables and nothing
+    running. Returns the session type (or the exception it raised), the error log
+    lines and the recorded sleep calls."""
+    with _PatchedEnviron(**extra_vars), _PatchedModuleSubprocess() as module_patch, \
+            _PatchedDetector(read_release_files=_no_release_files):
+        env_getter = EnvironmentInfo()
+        try:
+            env_getter._get_session_type()
+            session_type = env_getter.SESSION_TYPE
+        except Exception as session_err:
+            session_type = session_err
+    return session_type, module_patch.error_lines, module_patch.recording_time.sleep_calls
+
+
+def _needs_x11_or_wayland_logged(error_lines, quoted_value=None) -> bool:
+    for line in error_lines:
+        if 'Toshy needs an X11 or Wayland session' in line:
+            if quoted_value is None or f"'{quoted_value}'" in line:
+                return True
+    return False
+
+
+def test_session_type_found_and_valid() -> bool:
+    print('test_session_type_found_and_valid')
+    results_lst = []
+    for env_value, expected in (('x11', 'x11'), ('wayland', 'wayland')):
+        session_type, error_lines, sleep_calls = _session_type_patched(XDG_SESSION_TYPE=env_value)
+        results_lst += [
+            _report(f"XDG_SESSION_TYPE '{env_value}' gives '{expected}'", session_type == expected),
+            _report(f"'{env_value}': no error logged and no fallback wait",
+                    error_lines == [] and sleep_calls == []),
+        ]
+    for label_str, extra_vars, expected in (
+            ("'tty' with WAYLAND_DISPLAY 'wayland-0'",
+             {'XDG_SESSION_TYPE': 'tty', 'WAYLAND_DISPLAY': 'wayland-0'}, 'wayland'),
+            ("'tty' with DISPLAY ':0'", {'XDG_SESSION_TYPE': 'tty', 'DISPLAY': ':0'}, 'x11'),
+            ("upper-case 'Wayland'", {'XDG_SESSION_TYPE': 'Wayland'}, 'wayland')):
+        session_type, error_lines, sleep_calls = _session_type_patched(**extra_vars)
+        results_lst.append(_report(f'{label_str} gives {expected!r}', session_type == expected))
+    return _finish('test_session_type_found_and_valid', results_lst)
+
+
+def test_session_type_found_but_not_x11_or_wayland() -> bool:
+    print('test_session_type_found_but_not_x11_or_wayland')
+    results_lst = []
+    for env_value, expected in (('tty', 'tty'), ('TTY', 'tty'), (' Mir ', 'mir')):
+        session_type, error_lines, sleep_calls = _session_type_patched(XDG_SESSION_TYPE=env_value)
+        results_lst += [
+            _report(f"XDG_SESSION_TYPE {env_value!r} is kept as {expected!r}, no exception",
+                    session_type == expected),
+            _report(f"{env_value!r}: an error line names {expected!r} and says Toshy needs X11 or Wayland",
+                    _needs_x11_or_wayland_logged(error_lines, expected)),
+            _report(f'{env_value!r}: the fallback wait was patched, not slept', sleep_calls == [3]),
+        ]
+    return _finish('test_session_type_found_but_not_x11_or_wayland', results_lst)
+
+
+def test_session_type_nothing_found() -> bool:
+    print('test_session_type_nothing_found')
+    session_type, error_lines, sleep_calls = _session_type_patched()
+    results_lst = [
+        _report("no session variables and no Xorg or Wayland process gives 'none_detected'",
+                session_type == 'none_detected'),
+        _report('an error line says Toshy needs an X11 or Wayland session',
+                _needs_x11_or_wayland_logged(error_lines)),
+        _report('the fallback wait was patched, not slept', sleep_calls == [3]),
+    ]
+    env_info_dct, env_ctx = _detect_patched(_no_release_files)
+    results_lst += [
+        _report("whole detection with nothing found: SESSION_TYPE, DESKTOP_ENV and DISTRO_ID "
+                "are 'none_detected'",
+                (env_info_dct['SESSION_TYPE'], env_info_dct['DESKTOP_ENV'], env_info_dct['DISTRO_ID'])
+                == ('none_detected', 'none_detected', 'none_detected')),
+        _report('whole detection with nothing found: detect_environment() carries the same values',
+                env_ctx.as_dict() == env_info_dct),
+        _report('whole detection with nothing found: every one of the ten values is a non-empty str',
+                _all_non_empty_strings(env_info_dct)),
+    ]
+    return _finish('test_session_type_nothing_found', results_lst)
+
+
 def main():
     results_lst = []
     for test_func in (test_object_carries_detector_values, test_fields_are_read_only,
                       test_misspelled_field_raises, test_replace_returns_changed_copy,
                       test_from_mapping_takes_field_names, test_get_env_info_keys_unchanged,
-                      test_undetected_desktop_gets_word, test_no_distro_id_gets_word):
+                      test_undetected_desktop_gets_word, test_no_distro_id_gets_word,
+                      test_session_type_found_and_valid,
+                      test_session_type_found_but_not_x11_or_wayland,
+                      test_session_type_nothing_found):
         try:
             results_lst.append(test_func())
         except AssertionError as assert_err:
