@@ -271,11 +271,11 @@ wlroots_compositors_lowered = [
 
 # Direct the keymapper to try to use `wlroots` window context for
 # all DEs/WMs in user list, if list is not empty.
-if wlroots_compositors_lowered and WINDOW_MGR.lower() in wlroots_compositors_lowered:
+if wlroots_compositors_lowered and str(WINDOW_MGR).lower() in wlroots_compositors_lowered:
     debug(f"Will use 'wlroots' context provider for '{WINDOW_MGR}' WM", ctx="CG")
     debug("File an issue on GitHub repo if this works for your WM.", ctx="CG")
     _wl_compositor = 'wlroots'
-elif wlroots_compositors_lowered and DESKTOP_ENV.lower() in wlroots_compositors_lowered:
+elif wlroots_compositors_lowered and str(DESKTOP_ENV).lower() in wlroots_compositors_lowered:
     debug(f"Will use 'wlroots' context provider for '{DESKTOP_ENV}' DE", ctx="CG")
     debug("File an issue on GitHub repo if this works for your DE.", ctx="CG")
     _wl_compositor = 'wlroots'
