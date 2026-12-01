@@ -133,15 +133,14 @@ def _print_keymap_preview(results_dct: dict, desktop_env: str):
         print('    (no entries)')
 
 
-def run_report(env_ctx, detect_note='') -> int:
+def run_report(env_ctx) -> int:
     """Print the full detection report for one environment (env_ctx, an
     EnvironmentContext; DESKTOP_ENV and DE_MAJ_VER are read). Called by
     main() here and by the generic toshy-detector-check dispatcher
     (python3 -m toshy_common.shortcut_detect)."""
     print()
     print('Toshy screenshot shortcut discovery')
-    print(f"  Environment: DESKTOP_ENV='{env_ctx.DESKTOP_ENV}'  DE_MAJ_VER='{env_ctx.DE_MAJ_VER}'"
-            f'  ({detect_note})')
+    print(f"  Environment: DESKTOP_ENV='{env_ctx.DESKTOP_ENV}'  DE_MAJ_VER='{env_ctx.DE_MAJ_VER}'")
     print()
 
     results_dct = resolve_outputs(env_ctx)
@@ -168,9 +167,8 @@ def main() -> int:
 
     # The report always shows the environment detected on this machine.
     env_ctx = _detect_environment()
-    detect_note = 'EnvironmentInfo detection'
 
-    return run_report(env_ctx, detect_note)
+    return run_report(env_ctx)
 
 
 if __name__ == '__main__':

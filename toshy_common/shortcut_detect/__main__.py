@@ -25,13 +25,13 @@ _SCHEMES_LST = [
 ]
 
 
-def _run_scheme(scheme_key: str, env_ctx, detect_note: str) -> int:
+def _run_scheme(scheme_key: str, env_ctx) -> int:
     if scheme_key == 'screenshots':
         from toshy_common.screenshots.__main__ import run_report
-        return run_report(env_ctx, detect_note)
+        return run_report(env_ctx)
     elif scheme_key == 'spotlight-input':
         from toshy_common.spotlight_input.__main__ import run_report
-        return run_report(env_ctx, detect_note)
+        return run_report(env_ctx)
     print(f'Unknown detection scheme: {scheme_key}')
     return 1
 
@@ -83,7 +83,6 @@ def main() -> int:
 
     # The report always shows the environment detected on this machine.
     env_ctx = _detect_environment()
-    detect_note = 'EnvironmentInfo detection'
 
     if args.run_all:
         # Identify the tool version in the full dump, since --all output
@@ -100,7 +99,7 @@ def main() -> int:
         if idx:
             print()
             print('=' * 78)
-        rc |= _run_scheme(scheme_key, env_ctx, detect_note)
+        rc |= _run_scheme(scheme_key, env_ctx)
     return rc
 
 

@@ -45,14 +45,14 @@ class _FakeKey:
         return _ReprKeyAttr(name_str)
 
 
-def run_report(env_ctx, detect_note='') -> int:
+def run_report(env_ctx) -> int:
     """Print the full detection report for one environment (env_ctx, an
     EnvironmentContext). Called by main() here and by the generic
     toshy-detector-check dispatcher (python3 -m toshy_common.shortcut_detect)."""
     print()
     print('Toshy Spotlight/input shortcut discovery')
     print(f"  Environment: DESKTOP_ENV={env_ctx.DESKTOP_ENV!r}  DE_MAJ_VER={env_ctx.DE_MAJ_VER!r}  "
-            f"WINDOW_MGR={env_ctx.WINDOW_MGR!r}  DISTRO_ID={env_ctx.DISTRO_ID!r}  ({detect_note})")
+            f"WINDOW_MGR={env_ctx.WINDOW_MGR!r}  DISTRO_ID={env_ctx.DISTRO_ID!r}")
     print()
 
     results_dct = resolve_outputs(env_ctx)
@@ -91,9 +91,8 @@ def main() -> int:
 
     # The report always shows the environment detected on this machine.
     env_ctx = _detect_environment()
-    detect_note = 'EnvironmentInfo detection'
 
-    return run_report(env_ctx, detect_note)
+    return run_report(env_ctx)
 
 
 if __name__ == '__main__':
