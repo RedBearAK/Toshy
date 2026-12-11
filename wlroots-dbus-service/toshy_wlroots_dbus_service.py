@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261201'
+__version__ = '20261211'
 
 # Reference for generating the protocol modules with pywayland scanner:
 # https://github.com/flacjacket/pywayland/issues/8#issuecomment-987040284
@@ -269,6 +269,11 @@ class WaylandClient:
             # print(f"Active app class: '{self.active_app_class}'")
             # print(f"Active window title: '{self.active_wdw_title}'")
             # self.print_running_applications()
+        elif handle == self.active_handle:
+            # No toplevel has the keyboard (a layer-shell surface or an empty workspace has it)
+            self.active_handle      = None
+            self.active_app_class   = ERR_NO_WLR_APP_CLASS
+            self.active_wdw_title   = ERR_NO_WLR_WDW_TITLE
 
     def check_connection(self):
         try:

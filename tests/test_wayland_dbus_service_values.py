@@ -13,7 +13,7 @@ signal handlers are suppressed while a service loads.
 Runnable standalone (accumulates a score in main) and collectable by pytest (each test asserts and
 returns a bool).
 """
-__version__ = '20261201'
+__version__ = '20261211'
 
 import os
 import sys
@@ -36,6 +36,7 @@ COSMIC_PATH = os.path.join(REPO_DIR, 'cosmic-dbus-service', 'toshy_cosmic_dbus_s
 
 ACTIVATED_STATE = struct.pack('I', 2)       # 'activated' is 2 in both protocols
 MAXIMIZED_STATE = struct.pack('I', 0)
+MINIMIZED_STATE = struct.pack('I', 1)
 
 
 def _report(label_str: str, ok: bool) -> bool:
@@ -193,6 +194,37 @@ def test_wlroots_values() -> bool:
     late_title_for_closed = client.handle_title_change(bravo, 'Late title') or _answer(service, client)
     client.active_app_class, client.active_wdw_title = None, b'raw\xfe'
     raw_state = _answer(service, client)
+    # Losing activation: three windows, a fresh client
+    placeholders = {'app_id': no_class, 'title': no_title}
+    switch_client = service.WaylandClient()
+    charlie, delta, echo = _StubHandle('charlie'), _StubHandle('delta'), _StubHandle('echo')
+    for handle, app_id, title in ((charlie, 'charlieterm', 'Charlie window'),
+                                  (delta, 'deltaedit', 'Delta notes'), (echo, 'echoview', 'Echo image')):
+        switch_client.handle_toplevel_event(None, handle)
+        switch_client.handle_app_id_change(handle, app_id)
+        switch_client.handle_title_change(handle, title)
+    switch_client.handle_state_change(charlie, MAXIMIZED_STATE + ACTIVATED_STATE)
+    charlie_active = _answer(service, switch_client)
+    switch_client.handle_state_change(charlie, b'')
+    empty_for_active = _answer(service, switch_client)
+    empty_cleared_handle = switch_client.active_handle is None
+    switch_client.handle_state_change(delta, ACTIVATED_STATE)
+    delta_active = _answer(service, switch_client)
+    switch_client.handle_state_change(echo, b'')
+    empty_for_other = _answer(service, switch_client)
+    switch_client.handle_state_change(delta, MINIMIZED_STATE)
+    minimized_active = _answer(service, switch_client)
+    minimized_cleared_handle = switch_client.active_handle is None
+    switch_client.handle_state_change(echo, ACTIVATED_STATE)
+    switch_client.handle_state_change(charlie, ACTIVATED_STATE)
+    switch_client.handle_state_change(echo, MAXIMIZED_STATE)
+    late_deactivation = _answer(service, switch_client)
+    late_kept_handle = switch_client.active_handle is charlie
+    switch_client.handle_state_change(charlie, MAXIMIZED_STATE)
+    maximized_active = _answer(service, switch_client)
+    maximized_cleared_handle = switch_client.active_handle is None
+    switch_client.handle_state_change(charlie, ACTIVATED_STATE + MAXIMIZED_STATE)
+    reactivated = _answer(service, switch_client)
     results_lst = [
         _report('a good window is reported', first == {'app_id': 'alphaterm', 'title': 'Alpha window'}),
         _report('bytes with invalid UTF-8 and None become text and the placeholder',
@@ -208,6 +240,20 @@ def test_wlroots_values() -> bool:
                 raw_state == {'app_id': no_class, 'title': 'raw\ufffd'}),
         _report('every answer is all str', all(_all_text(answer) for answer in
                 (first, odd, number, after_other_closed, after_active_closed, raw_state))),
+        _report('a window activated with maximized is reported',
+                charlie_active == {'app_id': 'charlieterm', 'title': 'Charlie window'}),
+        _report('an empty state array for the active window gives the placeholders',
+                empty_for_active == placeholders and empty_cleared_handle),
+        _report('an empty state array for another window keeps the answer',
+                delta_active == {'app_id': 'deltaedit', 'title': 'Delta notes'} and empty_for_other == delta_active),
+        _report('minimized without activated for the active window gives the placeholders',
+                minimized_active == placeholders and minimized_cleared_handle),
+        _report('a late deactivation of the old window keeps the newly activated one',
+                late_deactivation == charlie_active and late_kept_handle),
+        _report('maximized without activated for the active window gives the placeholders',
+                maximized_active == placeholders and maximized_cleared_handle),
+        _report('a window activated again after losing activation is reported',
+                reactivated == charlie_active and switch_client.active_handle is charlie),
     ]
     return _finish('test_wlroots_values', results_lst)
 
