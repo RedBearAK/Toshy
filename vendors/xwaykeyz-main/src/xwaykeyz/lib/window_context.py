@@ -593,8 +593,10 @@ class Wl_sway_WindowContext(WindowContextProviderInterface):
             return NO_CONTEXT_WAS_ERROR
         focused_wdw             = tree.find_focused()
         if not focused_wdw:
-            debug("No window is currently focused.")
-            return NO_CONTEXT_WAS_ERROR
+            debug("CTX_SWAY: No window has focus (a layer-shell surface, a lock screen "
+                    "or a disabled output), general remaps apply.")
+            return {"wm_class": "sway-no-focused-window", "wm_name": "sway-no-focused-window",
+                    "wndw_ctxt_error": False}
 
         # self.wm_class           = focused_wdw.app_id or 'sway-ctx-error' # doesn't get app class for XWayland app
         self.wm_class           = focused_wdw.app_id or focused_wdw.window_class or 'sway-ctx-error'
