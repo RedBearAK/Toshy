@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261201'
+__version__ = '20261211'
 
 # Reference for generating the protocol modules with pywayland scanner:
 # https://github.com/flacjacket/pywayland/issues/8#issuecomment-987040284
@@ -308,15 +308,12 @@ class WaylandClient:
     def handle_state_change(self, handle, states_bytes):
         """Track active window app class and title based on state changes."""
 
-        # Filter out empty state updates (why do these even happen?)
-        # Filter out the all-zeroes state (reset event?) before converting
-        if not states_bytes or states_bytes == b'\x00\x00\x00\x00':
-            # print()
-            # print("Received empty bytes value or all-zeroes 4-byte state event, ignoring.")
-            return
+        # An empty array, or the all-zeroes one ('maximized' alone), is not filtered out: for the
+        # active window it means the window lost activation, handled below
 
         # Process states_bytes as an array of 4-byte (32-bit) integers
         # Interpret 4 bytes as an integer (little-endian arrays?)
+        state_values = []
         if isinstance(states_bytes, bytes):
             state_values = list(struct.unpack(f'{len(states_bytes)//4}I', states_bytes))
 
@@ -357,6 +354,11 @@ class WaylandClient:
             # print(f"{'Active app class:':<30}", f"'{self.active_app_class}'")
             # print(f"{'Active window title:':<30}", f"'{self.active_wdw_title}'")
             # print("#" * 80)
+        elif foreign_handle is not None and foreign_handle == self.active_foreign_handle:
+            # No toplevel has the keyboard (a layer-shell surface or an empty workspace has it)
+            self.active_foreign_handle  = None
+            self.active_app_class       = ERR_NO_COSMIC_APP_CLASS
+            self.active_wdw_title       = ERR_NO_COSMIC_WDW_TITLE
 
 
 class DBUS_Object(dbus.service.Object):
