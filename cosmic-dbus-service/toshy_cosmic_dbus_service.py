@@ -315,6 +315,9 @@ class WaylandClient:
         # Interpret 4 bytes as an integer (little-endian arrays?)
         state_values = []
         if isinstance(states_bytes, bytes):
+            if len(states_bytes) % 4:
+                debug(f'{LOG_PFX}: Ignoring a state array of invalid length {len(states_bytes)}.')
+                return
             state_values = list(struct.unpack(f'{len(states_bytes)//4}I', states_bytes))
 
         # Convert state values to their corresponding names

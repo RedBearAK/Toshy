@@ -344,6 +344,14 @@ def test_cosmic_values() -> bool:
     switch_client.handle_state_change(charlie_cosmic, ACTIVATED_STATE + MAXIMIZED_STATE)
     reactivated = _answer(service, switch_client)
     reactivated_handle = switch_client.active_foreign_handle
+    odd_length_errors = []
+    for odd_bytes in (ACTIVATED_STATE[:3], MINIMIZED_STATE + b'\x02'):
+        try:
+            switch_client.handle_state_change(charlie_cosmic, odd_bytes)
+        except Exception as error:
+            odd_length_errors.append(f'{type(error).__name__}: {error}')
+    odd_length = _answer(service, switch_client)
+    odd_length_handle = switch_client.active_foreign_handle
     # Protocol version 1: one handle per window, the key of 'wdw_handles_dct'
     version_one_client = service.WaylandClient()
     version_one_client.cosmic_protocol_ver = 1
@@ -405,6 +413,9 @@ def test_cosmic_values() -> bool:
                 maximized_active == placeholders and maximized_cleared_handle),
         _report('a window activated again after losing activation is reported',
                 reactivated == charlie_active and reactivated_handle is charlie),
+        _report('state arrays of three and five bytes raise nothing', odd_length_errors == []),
+        _report('state arrays of three and five bytes leave the answer unchanged',
+                odd_length == charlie_active and odd_length_handle is charlie),
         _report('version 1: the state event is hooked to the handler', hooked_state),
         _report('version 1: an activated window is reported',
                 one_foxtrot == {'app_id': 'foxtrotmail', 'title': 'Foxtrot inbox'}
@@ -420,6 +431,8 @@ def test_cosmic_values() -> bool:
     ]
     if unknown_error:
         print(f'    unknown handle raised: {unknown_error}')
+    for odd_length_error in odd_length_errors:
+        print(f'    a state array of invalid length raised: {odd_length_error}')
     return _finish('test_cosmic_values', results_lst)
 
 
