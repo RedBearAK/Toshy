@@ -325,28 +325,25 @@ class WaylandClient:
         # print(f"{'State change event (values):':<30}",  f"{state_values}")
         # print(f"{'State change event (names):':<30}",   f"{state_names}")
 
-        foreign_handle: ExtForeignToplevelHandleV1 = None
+        # The window's key in 'wdw_handles_dct' (and in 'active_foreign_handle'): the foreign handle
+        # the COSMIC handle maps to on version 2 and up (None if unknown), the handle itself on version 1
+        window_handle = None
 
         if self.cosmic_protocol_ver >= 2:
-            if handle in self.cosmic_to_foreign_map:
-                foreign_handle = self.cosmic_to_foreign_map[handle]
+            window_handle = self.cosmic_to_foreign_map.get(handle)
+        elif self.cosmic_protocol_ver == 1:
+            window_handle = handle
         else:
-            # print("Error: Foreign handle not found for the cosmic toplevel.")
             return
 
         if ZcosmicToplevelHandleV1.state.activated.value in state_values:
 
-            if self.cosmic_protocol_ver >= 2:
-                # An unknown or closed window, or one whose app_id or title has not arrived yet,
-                # gets the placeholders, never the previous window's values or only half of them
-                window_info = self.wdw_handles_dct.get(foreign_handle) or {}
-                self.active_foreign_handle = foreign_handle
-                self.active_app_class = text_or_placeholder(window_info.get('app_id'), ERR_NO_COSMIC_APP_CLASS)
-                self.active_wdw_title = text_or_placeholder(window_info.get('title'), ERR_NO_COSMIC_WDW_TITLE)
-
-            elif self.cosmic_protocol_ver == 1:
-                self.active_app_class = self.wdw_handles_dct[handle]['app_id']
-                self.active_wdw_title = self.wdw_handles_dct[handle]['title']
+            # An unknown or closed window, or one whose app_id or title has not arrived yet,
+            # gets the placeholders, never the previous window's values or only half of them
+            window_info = self.wdw_handles_dct.get(window_handle) or {}
+            self.active_foreign_handle = window_handle
+            self.active_app_class = text_or_placeholder(window_info.get('app_id'), ERR_NO_COSMIC_APP_CLASS)
+            self.active_wdw_title = text_or_placeholder(window_info.get('title'), ERR_NO_COSMIC_WDW_TITLE)
 
             # self.print_running_applications()  # Print the list of running applications
             # print()
@@ -354,7 +351,7 @@ class WaylandClient:
             # print(f"{'Active app class:':<30}", f"'{self.active_app_class}'")
             # print(f"{'Active window title:':<30}", f"'{self.active_wdw_title}'")
             # print("#" * 80)
-        elif foreign_handle is not None and foreign_handle == self.active_foreign_handle:
+        elif window_handle is not None and window_handle == self.active_foreign_handle:
             # No toplevel has the keyboard (a layer-shell surface or an empty workspace has it)
             self.active_foreign_handle  = None
             self.active_app_class       = ERR_NO_COSMIC_APP_CLASS

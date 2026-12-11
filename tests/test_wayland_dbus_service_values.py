@@ -344,6 +344,30 @@ def test_cosmic_values() -> bool:
     switch_client.handle_state_change(charlie_cosmic, ACTIVATED_STATE + MAXIMIZED_STATE)
     reactivated = _answer(service, switch_client)
     reactivated_handle = switch_client.active_foreign_handle
+    # Protocol version 1: one handle per window, the key of 'wdw_handles_dct'
+    version_one_client = service.WaylandClient()
+    version_one_client.cosmic_protocol_ver = 1
+    foxtrot, golf, hotel = _StubHandle('foxtrot'), _StubHandle('golf'), _StubHandle('hotel')
+    for handle, app_id, title in ((foxtrot, 'foxtrotmail', 'Foxtrot inbox'),
+                                  (golf, 'golfcalc', b'Golf \xffsheet'), (hotel, 'hotelplay', 'Hotel video')):
+        version_one_client.handle_toplevel_event_v1(None, handle)
+        version_one_client.handle_app_id_change(handle, app_id)
+        version_one_client.handle_title_change(handle, title)
+    hooked_state = golf.dispatcher.get('state') == version_one_client.handle_state_change
+    version_one_client.handle_state_change(foxtrot, ACTIVATED_STATE)
+    one_foxtrot = _answer(service, version_one_client)
+    one_foxtrot_handle = version_one_client.active_foreign_handle
+    version_one_client.handle_state_change(golf, MAXIMIZED_STATE + ACTIVATED_STATE)
+    one_golf = _answer(service, version_one_client)
+    version_one_client.handle_state_change(golf, MINIMIZED_STATE)
+    one_deactivated = _answer(service, version_one_client)
+    one_deactivated_handle = version_one_client.active_foreign_handle
+    version_one_client.handle_state_change(hotel, ACTIVATED_STATE)
+    version_one_client.handle_window_closed(golf)
+    one_other_closed = _answer(service, version_one_client)
+    version_one_client.handle_window_closed(hotel)
+    one_active_closed = _answer(service, version_one_client)
+    one_closed_handle = version_one_client.active_foreign_handle
     results_lst = [
         _report('activated before app_id and title arrive: the placeholders, not None',
                 before_names == {'app_id': no_class, 'title': no_title}),
@@ -381,6 +405,18 @@ def test_cosmic_values() -> bool:
                 maximized_active == placeholders and maximized_cleared_handle),
         _report('a window activated again after losing activation is reported',
                 reactivated == charlie_active and reactivated_handle is charlie),
+        _report('version 1: the state event is hooked to the handler', hooked_state),
+        _report('version 1: an activated window is reported',
+                one_foxtrot == {'app_id': 'foxtrotmail', 'title': 'Foxtrot inbox'}
+                and one_foxtrot_handle is foxtrot),
+        _report('version 1: another window activated with maximized is reported',
+                one_golf == {'app_id': 'golfcalc', 'title': 'Golf \ufffdsheet'}),
+        _report('version 1: minimized without activated for the active window gives the placeholders',
+                one_deactivated == placeholders and one_deactivated_handle is None),
+        _report('version 1: closing another window keeps the answer',
+                one_other_closed == {'app_id': 'hotelplay', 'title': 'Hotel video'}),
+        _report('version 1: closing the active window gives the placeholders',
+                one_active_closed == placeholders and one_closed_handle is None),
     ]
     if unknown_error:
         print(f'    unknown handle raised: {unknown_error}')
