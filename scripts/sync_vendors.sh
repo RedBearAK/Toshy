@@ -19,7 +19,7 @@
 set -euo pipefail
 
 # shellcheck disable=SC2034
-VERSION='20260712'
+VERSION='20261211'
 
 SCRIPT_NAME="$(basename "$0")"
 
@@ -41,7 +41,7 @@ REPO_ROOT_SENTINEL='setup_toshy.py'
 #
 # NOTE: verify the xwaykeyz URL below before first run.
 VENDOR_RECORDS='
-kwin-application-switcher|https://github.com/RedBearAK/kwin-application-switcher|kde6_kde5_merged|kwin-application-switcher|.img
+kwin-application-switcher|https://github.com/RedBearAK/kwin-application-switcher|main|kwin-application-switcher|.img
 xwaykeyz-dev_beta|https://github.com/RedBearAK/xwaykeyz|dev_beta|xwaykeyz-dev_beta|tests,bin,examples,contrib,tools
 xwaykeyz-main|https://github.com/RedBearAK/xwaykeyz|main|xwaykeyz-main|tests,bin,examples,contrib,tools
 '
