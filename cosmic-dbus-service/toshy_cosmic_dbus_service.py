@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261201'
+__version__ = '20261211'
 
 # Reference for generating the protocol modules with pywayland scanner:
 # https://github.com/flacjacket/pywayland/issues/8#issuecomment-987040284
@@ -308,16 +308,16 @@ class WaylandClient:
     def handle_state_change(self, handle, states_bytes):
         """Track active window app class and title based on state changes."""
 
-        # Filter out empty state updates (why do these even happen?)
-        # Filter out the all-zeroes state (reset event?) before converting
-        if not states_bytes or states_bytes == b'\x00\x00\x00\x00':
-            # print()
-            # print("Received empty bytes value or all-zeroes 4-byte state event, ignoring.")
-            return
+        # An empty array, or the all-zeroes one ('maximized' alone), is not filtered out: for the
+        # active window it means the window lost activation, handled below
 
         # Process states_bytes as an array of 4-byte (32-bit) integers
         # Interpret 4 bytes as an integer (little-endian arrays?)
+        state_values = []
         if isinstance(states_bytes, bytes):
+            if len(states_bytes) % 4:
+                debug(f'{LOG_PFX}: Ignoring a state array of invalid length {len(states_bytes)}.')
+                return
             state_values = list(struct.unpack(f'{len(states_bytes)//4}I', states_bytes))
 
         # Convert state values to their corresponding names
@@ -328,28 +328,25 @@ class WaylandClient:
         # print(f"{'State change event (values):':<30}",  f"{state_values}")
         # print(f"{'State change event (names):':<30}",   f"{state_names}")
 
-        foreign_handle: ExtForeignToplevelHandleV1 = None
+        # The window's key in 'wdw_handles_dct' (and in 'active_foreign_handle'): the foreign handle
+        # the COSMIC handle maps to on version 2 and up (None if unknown), the handle itself on version 1
+        window_handle = None
 
         if self.cosmic_protocol_ver >= 2:
-            if handle in self.cosmic_to_foreign_map:
-                foreign_handle = self.cosmic_to_foreign_map[handle]
+            window_handle = self.cosmic_to_foreign_map.get(handle)
+        elif self.cosmic_protocol_ver == 1:
+            window_handle = handle
         else:
-            # print("Error: Foreign handle not found for the cosmic toplevel.")
             return
 
         if ZcosmicToplevelHandleV1.state.activated.value in state_values:
 
-            if self.cosmic_protocol_ver >= 2:
-                # An unknown or closed window, or one whose app_id or title has not arrived yet,
-                # gets the placeholders, never the previous window's values or only half of them
-                window_info = self.wdw_handles_dct.get(foreign_handle) or {}
-                self.active_foreign_handle = foreign_handle
-                self.active_app_class = text_or_placeholder(window_info.get('app_id'), ERR_NO_COSMIC_APP_CLASS)
-                self.active_wdw_title = text_or_placeholder(window_info.get('title'), ERR_NO_COSMIC_WDW_TITLE)
-
-            elif self.cosmic_protocol_ver == 1:
-                self.active_app_class = self.wdw_handles_dct[handle]['app_id']
-                self.active_wdw_title = self.wdw_handles_dct[handle]['title']
+            # An unknown or closed window, or one whose app_id or title has not arrived yet,
+            # gets the placeholders, never the previous window's values or only half of them
+            window_info = self.wdw_handles_dct.get(window_handle) or {}
+            self.active_foreign_handle = window_handle
+            self.active_app_class = text_or_placeholder(window_info.get('app_id'), ERR_NO_COSMIC_APP_CLASS)
+            self.active_wdw_title = text_or_placeholder(window_info.get('title'), ERR_NO_COSMIC_WDW_TITLE)
 
             # self.print_running_applications()  # Print the list of running applications
             # print()
@@ -357,6 +354,11 @@ class WaylandClient:
             # print(f"{'Active app class:':<30}", f"'{self.active_app_class}'")
             # print(f"{'Active window title:':<30}", f"'{self.active_wdw_title}'")
             # print("#" * 80)
+        elif window_handle is not None and window_handle == self.active_foreign_handle:
+            # No toplevel has the keyboard (a layer-shell surface or an empty workspace has it)
+            self.active_foreign_handle  = None
+            self.active_app_class       = ERR_NO_COSMIC_APP_CLASS
+            self.active_wdw_title       = ERR_NO_COSMIC_WDW_TITLE
 
 
 class DBUS_Object(dbus.service.Object):

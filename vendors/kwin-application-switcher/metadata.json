@@ -5,6 +5,10 @@
             {
                 "Email": "natalie_clarius@yahoo.de",
                 "Name": "Natalie Clarius"
+            },
+            {
+                "Email": "64876997+RedBearAK@users.noreply.github.com",
+                "Name": "RedBearAK"
             }
         ],
         "Description": "Collectively raises all windows of the same application when switching tasks",
@@ -16,8 +20,8 @@
             "KWin/Script",
             "KCModule"
         ],
-        "Version": "1.7",
-        "Website": ""
+        "Version": "1.8",
+        "Website": "https://github.com/RedBearAK/kwin-application-switcher"
     },
     "X-Plasma-API": "javascript",
     "X-Plasma-MainScript": "code/main.js"
