@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 
 # Checks that the packaged KWin script (.kwinscript) in the repo root matches
-# the tree: one package, named for the version in metadata.json, byte-identical
+# the tree: one package, named for the version in package/metadata.json, byte-identical
 # to a fresh build, with only the expected files inside, and named in README.md.
 # It also builds throwaway copies in its temp folder, one a git repo with an
-# untracked file under contents/ and one without git, and checks both give the
+# untracked file under package/contents/ and one without git, and checks both give the
 # committed package. Needs Python 3 (python3) and git besides bash.
 #
 # Usage: package_test.sh <repo path>
@@ -53,7 +53,7 @@ report() {
 }
 
 version=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["KPlugin"]["Version"])' \
-    "${repo_path}/metadata.json") || version=""
+    "${repo_path}/package/metadata.json") || version=""
 expected_name="application-switcher_v${version}.kwinscript"
 committed_package="${repo_path}/${expected_name}"
 
@@ -63,7 +63,7 @@ shopt -s nullglob
 packages=("${repo_path}"/application-switcher_v*.kwinscript)
 shopt -u nullglob
 if [ -z "${version}" ]; then
-    report onePackage "no version found in metadata.json"
+    report onePackage "no version found in package/metadata.json"
 elif [ "${#packages[@]}" -ne 1 ]; then
     report onePackage "found ${#packages[@]} package files, expected only '${expected_name}'"
 elif [ "${packages[0]}" != "${committed_package}" ]; then
@@ -96,24 +96,27 @@ else
 fi
 
 
-# packageContents: only the expected entries, and main.js equals the tree's copy
+# packageContents: only the expected entries, at the archive root, and main.js equals the tree's copy
 contents_problem=$(python3 - "${repo_path}" "${committed_package}" <<'PYEOF'
 import sys
 import zipfile
 from pathlib import Path
 
 repo, package = Path(sys.argv[1]), Path(sys.argv[2])
+source = repo / "package"
 if not package.is_file():
     print(f"'{package.name}' is missing")
     sys.exit(0)
-contents = sorted(p.relative_to(repo).as_posix() for p in (repo / "contents").rglob("*") if p.is_file())
+contents = sorted(p.relative_to(source).as_posix() for p in (source / "contents").rglob("*") if p.is_file())
 expected = ["metadata.json"] + contents + ["LICENSE"]
 with zipfile.ZipFile(package) as archive:
     names = archive.namelist()
     if names != expected:
         print(f"entries {names}, expected {expected}")
-    elif archive.read("contents/code/main.js") != (repo / "contents/code/main.js").read_bytes():
-        print("contents/code/main.js in the package differs from the tree")
+    elif archive.read("metadata.json") != (source / "metadata.json").read_bytes():
+        print("metadata.json in the package differs from package/metadata.json")
+    elif archive.read("contents/code/main.js") != (source / "contents/code/main.js").read_bytes():
+        print("contents/code/main.js in the package differs from package/contents/code/main.js")
 PYEOF
 )
 if [ -n "${contents_problem}" ]; then
@@ -127,20 +130,20 @@ fi
 make_copy() {
     local copy_path="$1"
     mkdir -p "${copy_path}" &&
-        cp "${repo_path}/metadata.json" "${repo_path}/LICENSE" "${copy_path}/" &&
-        cp -R "${repo_path}/contents" "${repo_path}/tools" "${copy_path}/"
+        cp "${repo_path}/LICENSE" "${copy_path}/" &&
+        cp -R "${repo_path}/package" "${repo_path}/tools" "${copy_path}/"
 }
 
 
-# untrackedLeftOut: in a git checkout, an untracked file under contents/ is named and left out
+# untrackedLeftOut: in a git checkout, an untracked file under package/contents/ is named and left out
 git_copy="${temp_real}/git_copy"
 git_package="${temp_root}/git_copy.kwinscript"
 git_output="${temp_root}/git_copy.log"
-untracked_file="${git_copy}/contents/code/main.js.orig"
+untracked_file="${git_copy}/package/contents/code/main.js.orig"
 if ! make_copy "${git_copy}"; then
     report untrackedLeftOut "could not copy the repo files into '${git_copy}'"
 elif ! { git -C "${git_copy}" init -q &&
-        git -C "${git_copy}" add -- metadata.json LICENSE contents tools &&
+        git -C "${git_copy}" add -- LICENSE package tools &&
         git -C "${git_copy}" -c user.name=tester -c user.email=tester@example.invalid \
             -c commit.gpgsign=false commit -q -m "Test copy"; } > /dev/null 2>&1; then
     report untrackedLeftOut "could not make a git repo in '${git_copy}'"
@@ -160,7 +163,7 @@ else
 fi
 
 
-# exportStillBuilds: a copy without git is packaged from every file under contents/
+# exportStillBuilds: a copy without git is packaged from every file under package/contents/
 export_copy="${temp_real}/export_copy"
 export_package="${temp_root}/export_copy.kwinscript"
 export_output="${temp_root}/export_copy.log"
@@ -170,7 +173,7 @@ elif ! python3 "${export_copy}/tools/build_kwinscript.py" --output "${export_pac
     report exportStillBuilds "the build tool failed: $(cat "${export_output}")"
 elif ! cmp -s "${export_package}" "${committed_package}"; then
     report exportStillBuilds "the package built from the exported copy differs from '${expected_name}'"
-elif ! grep -q -F -- "Not a git checkout, packaging every file under '${export_copy}/contents'" "${export_output}"; then
+elif ! grep -q -F -- "Not a git checkout, packaging every file under '${export_copy}/package/contents'" "${export_output}"; then
     report exportStillBuilds "the build tool did not say it packaged a copy without git"
 else
     report exportStillBuilds

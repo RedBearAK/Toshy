@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 
 
-# This is a script to remove an installed KWin script matching a script found in the current folder
+# This is a script to remove an installed KWin script matching the one in the 'package' folder.
+# Run it from the repo root.
 
 exit_w_error() {
     local msg="$1"
@@ -90,18 +91,19 @@ remove_w_kpackagetool5() {
 
 KDE_ver=${KDE_SESSION_VERSION:-0}   # Default to zero value if environment variable not set
 script_type="KWin/Script"
+script_path="./package"     # The folder holding the KWin script's metadata file
 script_name=""
 
 
-if [ -f "./metadata.json" ]; then
+if [ -f "${script_path}/metadata.json" ]; then
     # The "P" option for grep causes a problem on Chimera Linux, which uses BSD utils
-    # script_name=$(grep -oP '"Id":\s*"[^"]*' ./metadata.json | grep -oP '[^"]*$')
-    script_name=$(grep '"Id":' ./metadata.json | sed 's/.*"Id":[[:space:]]*"\([^"]*\).*/\1/')
-elif [ -f "./metadata.desktop" ]; then
-    script_name=$(grep '^X-KDE-PluginInfo-Name=' ./metadata.desktop | cut -d '=' -f2)
+    # script_name=$(grep -oP '"Id":\s*"[^"]*' "${script_path}/metadata.json" | grep -oP '[^"]*$')
+    script_name=$(grep '"Id":' "${script_path}/metadata.json" | sed 's/.*"Id":[[:space:]]*"\([^"]*\).*/\1/')
+elif [ -f "${script_path}/metadata.desktop" ]; then
+    script_name=$(grep '^X-KDE-PluginInfo-Name=' "${script_path}/metadata.desktop" | cut -d '=' -f2)
     echo "FYI: 'metadata.desktop' files are deprecated. Use 'metadata.json' format."
 else
-    exit_w_error "No suitable metadata file found. Unable to get script name."
+    exit_w_error "No suitable metadata file found in '${script_path}' ('metadata.json' or 'metadata.desktop'). Unable to get script name."
 fi
 
 if [ "$script_name" == "" ]; then

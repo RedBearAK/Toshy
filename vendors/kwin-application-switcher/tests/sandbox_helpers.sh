@@ -6,10 +6,13 @@
 # only a stub folder: symlinks to the few real tools the scripts need, plus
 # stub KDE and D-Bus commands that log their arguments to a call log and print
 # canned output. HOME is a temp folder and there is no D-Bus session address,
-# so nothing is installed and the desktop session is not touched.
+# so nothing is installed and the desktop session is not touched. The stub
+# kpackagetool copies the folder it is given into the sandbox's 'installed'
+# folder, as the real tool copies the whole folder it is given.
 
-# Real tools that install.sh and uninstall.sh call (everything else is a bash builtin)
-real_tools=("bash" "grep" "sed" "sleep" "cut")
+# Real tools that install.sh and uninstall.sh call (everything else is a bash
+# builtin), plus 'cp' and 'rm' for the stub kpackagetool
+real_tools=("bash" "grep" "sed" "sleep" "cut" "cp" "rm")
 
 failures=0
 
@@ -34,19 +37,22 @@ sandbox_cleanup() {
     esac
 }
 
-# Builds a fresh sandbox for one scenario: stub bin, home, and a copy of the package
+# Builds a fresh sandbox for one scenario: stub bin, home, and a repo copy that
+# holds the script under test, LICENSE and the package/ folder with the KWin script
 make_sandbox() {
     local scenario="$1"
     sandbox="${sandbox_root}/${scenario}"
     bin="${sandbox}/bin"
     home="${sandbox}/home"
-    package="${sandbox}/package"
+    repo_copy="${sandbox}/repo"
+    installed="${sandbox}/installed"
     call_log="${sandbox}/calls.log"
     output_file="${sandbox}/output.txt"
-    mkdir -p "${bin}" "${home}" "${package}"
+    mkdir -p "${bin}" "${home}" "${repo_copy}"
     : > "${call_log}"
     : > "${output_file}"
-    cp "${repo_path}/${script_file}" "${repo_path}/metadata.json" "${package}/"
+    cp "${repo_path}/${script_file}" "${repo_path}/LICENSE" "${repo_copy}/"
+    cp -R "${repo_path}/package" "${repo_copy}/"
     local tool real_path
     for tool in "${real_tools[@]}"; do
         real_path=$(type -P "${tool}") || { echo "ABORT: real tool '${tool}' not found" >&2; exit 2; }
@@ -69,11 +75,18 @@ add_stub() {
 printf '%s\n' "${name} \$*" >> '${call_log}'
 case "\$*" in
     *unloadScript*) printf '%s\n' '${unload_output}'; exit ${unload_status} ;;
-    *--install*) exit ${install_status} ;;
-    *--upgrade*) exit ${upgrade_status} ;;
+    *--install*) result=${install_status} ;;
+    *--upgrade*) result=${upgrade_status} ;;
     *--remove*) exit ${remove_status} ;;
+    *) exit 0 ;;
 esac
-exit 0
+# A successful install or upgrade replaces the installed folder with a copy of
+# the folder given as the last argument
+if [ "\${result}" -eq 0 ]; then
+    rm -rf '${installed}'
+    cp -R "\${@: -1}" '${installed}' || exit 1
+fi
+exit "\${result}"
 EOF
     chmod +x "${bin}/${name}"
 }
@@ -82,7 +95,7 @@ EOF
 # stops any wait (exit status 124 then means the script waited)
 run_script() {
     local kde_version="$1"
-    ( cd "${package}" && timeout 10 env -i PATH="${bin}" HOME="${home}" KDE_SESSION_VERSION="${kde_version}" \
+    ( cd "${repo_copy}" && timeout 10 env -i PATH="${bin}" HOME="${home}" KDE_SESSION_VERSION="${kde_version}" \
         "${bin}/bash" "./${script_file}" < /dev/null > "${output_file}" 2>&1 )
     status=$?
 }
