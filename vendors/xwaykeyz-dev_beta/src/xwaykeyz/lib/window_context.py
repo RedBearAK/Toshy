@@ -902,6 +902,12 @@ class Wl_GNOME_WindowContext(WindowContextProviderInterface):
         proxy_xremap                = session_bus.get_object("org.gnome.Shell", path_xremap)
         self.iface_xremap           = dbus.Interface(proxy_xremap, obj_xremap)
 
+        # The shell's own 'OverviewActive' property: the overview takes the keyboard
+        # without changing the focused window, so the extensions keep naming that window.
+        proxy_shell                 = session_bus.get_object("org.gnome.Shell", "/org/gnome/Shell")
+        self.iface_shell_props      = dbus.Interface(proxy_shell, "org.freedesktop.DBus.Properties")
+        self.overview_err_logged    = False
+
         self.last_good_ext_uuid     = None
         self.cycle_count            = 0
         self.dbus_err_cnt           = 0
@@ -938,7 +944,15 @@ class Wl_GNOME_WindowContext(WindowContextProviderInterface):
         was successfully used last time.
         
         If it fails, it tries the others. If all fail, it returns an error.
+
+        While the Activities overview is open, the extensions still name the
+        window that had focus before it, so the overview gets its own context.
         """
+
+        if self.is_overview_active():
+            debug("SHELL_OVERVIEW: Activities overview is open, not querying extensions", ctx='CX')
+            return {"wm_class": "gnome-shell-overview", "wm_name": "gnome-shell-overview",
+                    "wndw_ctxt_error": False}
 
         # Order of the extensions
         extension_uuids = list(self.GNOME_SHELL_EXTENSIONS.keys())
@@ -984,6 +998,20 @@ class Wl_GNOME_WindowContext(WindowContextProviderInterface):
             # Do not print error to avoid spamming the journal.
 
         return NO_CONTEXT_WAS_ERROR
+
+    def is_overview_active(self):
+        """Read the shell's 'OverviewActive' property; a failed read counts as not active."""
+        try:
+            overview_active = bool(self.iface_shell_props.Get("org.gnome.Shell", "OverviewActive"))
+        except self.DBusException as dbus_err:
+            # Shells without the property, or a shell restarting: one line until a read works again
+            if not self.overview_err_logged:
+                self.overview_err_logged = True
+                debug(f"SHELL_OVERVIEW: Could not read 'OverviewActive', "
+                        f"using the extensions alone:\n\t{dbus_err}", ctx='CX')
+            return False
+        self.overview_err_logged = False
+        return overview_active
 
     def show_error_all_exts_failed(self):
         """Print out informative error about all shell extensions failing to respond."""
