@@ -24,6 +24,7 @@ import sys
 sys.dont_write_bytecode = True   # the install folders are root-owned; write nothing but the state file
 
 import importlib
+import importlib.util
 import json
 import selectors
 import signal
@@ -55,8 +56,8 @@ UNAVAILABLE_HINTS = {
     'protocol_modules': (
         "no protocol module set could be loaded from the install folder; reinstall Toshy to restore them"),
     'pywayland_missing': (
-        "pywayland cannot be imported from the site folder or the interpreter's own path; reinstall Toshy, "
-        "which copies pywayland into the site folder"),
+        "pywayland cannot be imported from the site folder next to this program, the only place it is loaded "
+        "from; reinstall Toshy, which copies pywayland and cffi into the site folder"),
 }
 
 
@@ -222,6 +223,30 @@ def load_protocol_set(base_dir, order):
     return None, None, failures
 
 
+# The modules this program loads beyond the standard library. They are loaded only from the site folder,
+# which the installer copied and checked: a trusted program must not run code from a place nobody checked.
+SITE_MODULES = ('pywayland', 'cffi', '_cffi_backend')
+
+
+def site_module_problem(site):
+    """Before anything is imported: why the site folder cannot supply SITE_MODULES, or ''. Expects 'site'
+    at the front of sys.path, so a module found elsewhere is one the site folder lacks."""
+    if not os.path.isdir(site):
+        return f"the site folder '{site}' is missing"
+    site_real = os.path.realpath(site)
+    for name in SITE_MODULES:
+        try:
+            spec = importlib.util.find_spec(name)
+        except Exception as error:
+            return f"module '{name}' cannot be looked up: {type(error).__name__}: {error}"
+        origin = getattr(spec, 'origin', None) if spec is not None else None
+        if not origin:
+            return f"module '{name}' is not in the site folder '{site}'"
+        if not os.path.realpath(origin).startswith(site_real + os.sep):
+            return f"module '{name}' would load from '{origin}', outside the site folder '{site}'"
+    return ''
+
+
 def null_probe():
     pass
 
@@ -321,6 +346,9 @@ class Runtime:
     def load(self, apply_workaround=True):
         if os.path.isdir(self.site):
             sys.path.insert(0, self.site)
+        self.pywayland_error = site_module_problem(self.site)
+        if self.pywayland_error:
+            return
         try:
             import pywayland
             from pywayland.protocol_core import message as message_module
@@ -359,8 +387,7 @@ class Runtime:
 
     def pywayland_origin(self):
         folder = os.path.dirname(os.path.dirname(os.path.realpath(self.pywayland.__file__)))
-        where = 'the site folder' if folder == os.path.realpath(self.site) else "the interpreter's own path"
-        return f"pywayland {self.pywayland.__version__} from '{folder}' ({where})"
+        return f"pywayland {self.pywayland.__version__} from '{folder}' (the site folder)"
 
     def report(self):
         if self.pywayland is None:
@@ -525,7 +552,10 @@ class Provider:
         next_status = time.monotonic() + STATUS_INTERVAL
         while True:
             self.check_stop()
-            # -1 also comes with EAGAIN (socket full); out of reach, as this loop sends at most a small bind request
+            # flush() returns -1 after a protocol error or with the connection closed (real losses), and also with
+            # EAGAIN when the socket's send buffer is full. That needs unread data the size of that buffer (about
+            # 200 KiB by default), while this loop sends only a bind request of a few dozen bytes when the manager
+            # is announced; were it ever to happen, exit 3 lets Polo start a fresh instance.
             if self.display is not None and self.display.flush() < 0:
                 raise ConnectionLost('sending to the compositor failed')
             ready = selector.select(max(0.0, next_status - time.monotonic()))

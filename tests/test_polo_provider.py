@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-__version__ = '20261130'
+__version__ = '20261213'
 """
 tests/test_polo_provider.py
 
 Unit checks for the Polo provider 'polo-provider/toshy-window-info' that need no compositor and no
 pywayland: the conversion of compositor values, the state-file writer (all keys, atomic replace, folder
 mode), the choice of protocol module set with fake modules, the string
-decoding workaround (NULL strings and invalid UTF-8) with a fake cffi, and the '--version' option. The provider has no '.py' suffix, so it is
+decoding workaround (NULL strings and invalid UTF-8) with a fake cffi, the rule that pywayland and cffi
+load only from the site folder (with fake modules, in a separate isolated interpreter), and the
+'--version' and '--check' options. The provider has no '.py' suffix, so it is
 loaded with importlib machinery; bytecode writing is turned off so nothing lands in the repo.
 
 Runnable standalone (accumulates a score in main) and collectable by pytest (each test asserts and
@@ -405,6 +407,118 @@ def test_invalid_utf8_workaround() -> bool:
     return _finish('test_invalid_utf8_workaround', results_lst)
 
 
+_SITE_CHECK_CODE = '''
+import sys, importlib.machinery, importlib.util
+provider_path, site, *extra_dirs = sys.argv[1:]
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("provider_under_test", provider_path)
+module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(module)
+sys.path[:0] = [site] + extra_dirs
+print(module.site_module_problem(site))
+'''
+
+
+_LOAD_CHECK_CODE = '''
+import sys, importlib.machinery, importlib.util
+provider_path, here, site, *extra_dirs = sys.argv[1:]
+sys.dont_write_bytecode = True
+loader = importlib.machinery.SourceFileLoader("provider_under_test", provider_path)
+module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+loader.exec_module(module)
+sys.path[:0] = extra_dirs
+runtime = module.Runtime(here, site)
+runtime.load()
+print(repr(runtime.pywayland_error))
+print('pywayland imported' if 'pywayland' in sys.modules else 'pywayland not imported')
+'''
+
+
+def _write(path, text=''):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w', encoding='utf-8') as file:
+        file.write(text)
+
+
+def _site_problem(site, *extra_dirs):
+    """site_module_problem() in a fresh isolated interpreter, so modules this test process already
+    imported cannot answer instead of the folders."""
+    run = subprocess.run([sys.executable, '-I', '-c', _SITE_CHECK_CODE, PROVIDER_PATH, site] + list(extra_dirs),
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
+    assert run.returncode == 0, run.stderr
+    return run.stdout.strip()
+
+
+def test_site_folder_only() -> bool:
+    """pywayland, cffi and _cffi_backend load only from the site folder: a missing site folder, a module the
+    site folder lacks (even when another folder on the path has it), and a module that resolves outside
+    the folder through a symbolic link are refused before anything is imported."""
+    with tempfile.TemporaryDirectory() as tmp:
+        complete = os.path.join(tmp, 'complete', 'site')
+        for rel_path in ['pywayland/__init__.py', 'cffi/__init__.py', '_cffi_backend.py']:
+            _write(os.path.join(complete, rel_path), '# fake\n')
+        other_dir = os.path.join(tmp, 'elsewhere')
+        _write(os.path.join(other_dir, 'cffi', '__init__.py'), '# outside\n')
+        _write(os.path.join(other_dir, 'pywayland', '__init__.py'), '# outside\n')
+        no_cffi = os.path.join(tmp, 'no-cffi', 'site')
+        _write(os.path.join(no_cffi, 'pywayland', '__init__.py'), '# fake\n')
+        _write(os.path.join(no_cffi, '_cffi_backend.py'), '# fake\n')
+        no_backend = os.path.join(tmp, 'no-backend', 'site')
+        _write(os.path.join(no_backend, 'pywayland', '__init__.py'), '# fake\n')
+        _write(os.path.join(no_backend, 'cffi', '__init__.py'), '# fake\n')
+        linked = os.path.join(tmp, 'linked', 'site')
+        _write(os.path.join(linked, 'cffi', '__init__.py'), '# fake\n')
+        _write(os.path.join(linked, '_cffi_backend.py'), '# fake\n')
+        os.symlink(os.path.join(other_dir, 'pywayland'), os.path.join(linked, 'pywayland'))
+        missing = os.path.join(tmp, 'missing', 'site')
+
+        missing_problem = _site_problem(missing, other_dir)
+        no_cffi_problem = _site_problem(no_cffi, other_dir)
+        no_backend_problem = _site_problem(no_backend)
+        linked_problem = _site_problem(linked)
+        results_lst = [
+            _report('a complete site folder passes', _site_problem(complete, other_dir) == ''),
+            _report('a missing site folder is named, even with the modules elsewhere on the path',
+                    missing_problem == f"the site folder '{missing}' is missing"),
+            _report('cffi found only outside the site folder is refused, with both paths',
+                    f"module 'cffi' would load from '{os.path.join(other_dir, 'cffi', '__init__.py')}'"
+                    in no_cffi_problem and f"outside the site folder '{no_cffi}'" in no_cffi_problem),
+            # The test interpreter may have its own cffi: then the message names that path instead
+            _report('a module the site folder lacks is named',
+                    no_backend_problem.startswith("module '_cffi_backend' ")
+                    and f"the site folder '{no_backend}'" in no_backend_problem),
+            _report('a module linked in from outside the site folder is refused',
+                    linked_problem.startswith("module 'pywayland' would load from")),
+        ]
+    return _finish('test_site_folder_only', results_lst)
+
+
+def test_load_applies_site_rule() -> bool:
+    """Runtime.load() refuses a pywayland that is not in the site folder before importing it, even
+    when another folder on the path has one, and says why."""
+    with tempfile.TemporaryDirectory() as tmp:
+        other_dir = os.path.join(tmp, 'elsewhere')
+        for rel_path in ['pywayland/__init__.py', 'pywayland/protocol_core/__init__.py',
+                         'cffi/__init__.py', '_cffi_backend.py']:
+            _write(os.path.join(other_dir, rel_path), '# outside the site folder\n')
+        site = os.path.join(tmp, 'install', 'site')
+        _write(os.path.join(site, 'cffi', '__init__.py'), '# fake\n')
+        _write(os.path.join(site, '_cffi_backend.py'), '# fake\n')
+        run = subprocess.run([sys.executable, '-I', '-c', _LOAD_CHECK_CODE, PROVIDER_PATH,
+                              os.path.dirname(PROVIDER_PATH), site, other_dir],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+                             timeout=60)
+        error_text, imported = (run.stdout.strip().splitlines() + ['', ''])[:2]
+        results_lst = [
+            _report('the check run finished', run.returncode == 0),
+            _report(f"the error names the module and the site folder (got {error_text})",
+                    error_text.startswith("\"module 'pywayland' ") and site in error_text),
+            _report('pywayland from outside the site folder was not imported',
+                    imported == 'pywayland not imported'),
+        ]
+    return _finish('test_load_applies_site_rule', results_lst)
+
+
 def test_command_line() -> bool:
     version_run = subprocess.run([sys.executable, '-I', PROVIDER_PATH, '--version'],
                                  capture_output=True, text=True, timeout=30)
@@ -434,6 +548,8 @@ def main() -> int:
         test_protocol_set_choice,
         test_null_string_workaround,
         test_invalid_utf8_workaround,
+        test_site_folder_only,
+        test_load_applies_site_rule,
         test_command_line,
     ]
     results_lst = []
