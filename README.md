@@ -416,6 +416,12 @@ This will only perform the necessary steps to "prep" the system to make Toshy's 
 
 Invoking this command instead of doing the "install" command may require some extra manual steps to get a user's Toshy install fully working, if the user that wants to use Toshy is a non-admin (unprivileged) user with no access to `sudo`. Mainly this might be adding the unprivileged user to the correct `input` group and restarting the system. See the [dedicated Wiki page](https://github.com/RedBearAK/toshy/wiki/Prep-Only-and-Unprivileged-installs) for more information about the use of the `prep-only` command.  
 
+```sh
+./setup_toshy.py nix-install
+```
+
+For Nix on a distro other than NixOS. It needs the runtime link that the Toshy Home Manager module creates. In one run it sets up the system pieces (udev rules, `uinput` module, libinput quirk, `input` group, and on some distros the `systemd-journal` group) and the user files, without installing any native packages or a Python venv. While a runtime link exists at `${XDG_STATE_HOME:-~/.local/state}/toshy/runtime`, the `install` command refuses. See [`nix/README.md`](nix/README.md). (On NixOS itself, use the NixOS module and `install-user-files` instead.)  
+
 ◊  
 
 ## How to Uninstall

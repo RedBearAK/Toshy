@@ -12,6 +12,7 @@ import glob
 import json
 import random
 import stat
+import shlex
 import shutil
 import signal
 import string
@@ -150,6 +151,9 @@ trash_dir               = os.path.join(home_dir, '.local', 'share', 'Trash')
 this_file_path          = os.path.realpath(__file__)
 this_file_dir           = os.path.dirname(this_file_path)
 this_file_name          = os.path.basename(__file__)
+# The running script as a shell-quoted absolute path, for command lines meant to be copied
+# (the user's shell may be in another folder, for example after bootstrap).
+this_file_cmd           = shlex.quote(this_file_path)
 if trash_dir in this_file_path or '/trash/' in this_file_path.lower():
     print()
     error(f"Path to this file:\n\t{this_file_path}")
@@ -267,10 +271,12 @@ class InstallerSettings:
         self.admin_capable_answer   = None      # 'y'/'n' from CLI latch or early question
 
         self.prep_only              = None
+        self.nix_install            = None      # "nix-install" command (Nix on a non-NixOS distro)
 
         # option flags for the "install" command:
         self.override_distro        = None      # will be a string if not None
         self.barebones_config       = None
+        self.barebones_replace_ok   = None      # "YES" to replacing a non-barebones config, given early
 
         self.skip_native            = None
         self.skip_update_check      = None
@@ -1000,8 +1006,8 @@ def check_polo_window_info():
 
 
 def ask_admin_capability():
-    """Ask the admin-capability question as the first interaction of the install
-    or prep-only sequence (hoisted out of elevate_privileges), unless the answer
+    """Ask the admin-capability question early in the install, prep-only or nix-install
+    sequence (hoisted out of elevate_privileges), unless the answer
     was latched by bootstrap via the hidden '--admin-capable' argument. Handles
     the unprivileged-install acknowledgment gate on a "no" answer."""
 
@@ -1030,9 +1036,10 @@ def ask_admin_capability():
         return
 
     # The answer was "no" from here on down.
-    if cnfg.prep_only:
+    if cnfg.prep_only or cnfg.nix_install:
+        prep_cmd_name = 'nix-install' if cnfg.nix_install else 'prep-only'
         print()
-        error('The "prep-only" command performs privileged system setup, so it')
+        error(f'The "{prep_cmd_name}" command performs privileged system setup, so it')
         error('can only be used by a user with "sudo/doas/run0" access.')
         safe_shutdown(1)
 
@@ -1113,12 +1120,16 @@ def elevate_privileges():
         cnfg.first_priv_elev_done = True
     except subprocess.CalledProcessError as proc_err:
         print()
-        if cnfg.prep_only:
+        prep_cmd_name = None
+        if cnfg.prep_only or cnfg.nix_install:
+            prep_cmd_name = 'nix-install' if cnfg.nix_install else 'prep-only'
             print()
             error(f'ERROR: Problem invoking "{cnfg.priv_elev_cmd}" command. Not an admin user?')
-            error(f'Only a user with "{cnfg.priv_elev_cmd}" access can use "prep-only" command.')
+            error(f'Only a user with "{cnfg.priv_elev_cmd}" access can use "{prep_cmd_name}" command.')
         error(f'Problem invoking the "{cnfg.priv_elev_cmd}" command.')
-        print('Try answering "n" to admin question next time.')
+        if prep_cmd_name is None:
+            # Answering "n" leads to the unprivileged install, which these commands do not have.
+            print('Try answering "n" to admin question next time.')
         safe_shutdown(1)
 
 
@@ -3783,11 +3794,22 @@ def install_libinput_dwt_quirk():
 def group_exists_in_etc_group(group_name):
     """Utility function to check if the group exists in /etc/group file."""
     try:
-        with open('/etc/group') as f:
+        with open('/etc/group', encoding='utf-8', errors='replace') as f:
             return re.search(rf'^{group_name}:', f.read(), re.MULTILINE) is not None
     except FileNotFoundError:
         error(f'Warning: /etc/group file not found. Cannot add "{group_name}" group.')
         safe_shutdown(1)
+
+
+def group_exists_in_usr_lib_group(group_name):
+    """Utility function to check if the group exists in the image-provided '/usr/lib/group'
+    file (Fedora atomic and bootc systems, read through 'nss-altfiles')."""
+    try:
+        # Bytes that are not UTF-8 on other lines must not hide the group or raise.
+        with open('/usr/lib/group', encoding='utf-8', errors='replace') as f:
+            return re.search(rf'^{group_name}:', f.read(), re.MULTILINE) is not None
+    except OSError:
+        return False
 
 
 def create_group(group_name):
@@ -3797,21 +3819,30 @@ def create_group(group_name):
     else:
         print(f'Creating "{group_name}" group...')
         call_attn_to_pwd_prompt_if_needed()
-        if env_ctx.DISTRO_ID in distro_groups_map['fedora-immutables']:
+        # Image-based Fedora variants that keep the 'fedora' distro ID (Silverblue, Kinoite,
+        # bootc images) are not in the immutables list, but have the same split group files:
+        # the group exists only in '/usr/lib/group', so 'groupadd' fails ("already exists").
+        if (env_ctx.DISTRO_ID in distro_groups_map['fedora-immutables']
+                or group_exists_in_usr_lib_group(group_name)):
             # Special handling for Fedora immutable distributions
-            with open('/etc/group') as f:
-                if not re.search(rf'^{group_name}:', f.read(), re.MULTILINE):
-                    # https://docs.fedoraproject.org/en-US/fedora-silverblue/troubleshooting/
-                    # Special command to make Fedora Silverblue/uBlue work, or usermod will fail:
-                    # grep -E '^input:' /usr/lib/group | sudo tee -a /etc/group
-                    command = (f"grep -E '^{group_name}:' /usr/lib/group | "
-                                f"{cnfg.priv_elev_cmd} tee -a /etc/group >/dev/null")
-                    try:
-                        subprocess.run(command, shell=True, check=True)
-                        print(f"Added '{group_name}' group to system.")
-                    except subprocess.CalledProcessError as proc_err:
-                        error(f"Problem adding '{group_name}' group to system.\n\t{proc_err}")
-                        safe_shutdown(1)
+            # Bytes that are not UTF-8 must not raise here (this runs after elevation).
+            with open('/etc/group', encoding='utf-8', errors='replace') as f:
+                etc_group_text = f.read()
+            if not re.search(rf'^{group_name}:', etc_group_text, re.MULTILINE):
+                # https://docs.fedoraproject.org/en-US/fedora-silverblue/troubleshooting/
+                # Special command to make Fedora Silverblue/uBlue work, or usermod will fail:
+                # grep -E '^input:' /usr/lib/group | sudo tee -a /etc/group
+                # Start on a fresh line when '/etc/group' does not end with a newline, or the
+                # copied line would be glued to the last entry.
+                newline_cmd = 'echo; ' if etc_group_text and not etc_group_text.endswith('\n') else ''
+                command = (f"{{ {newline_cmd}grep -E '^{group_name}:' /usr/lib/group; }} | "
+                            f"{cnfg.priv_elev_cmd} tee -a /etc/group >/dev/null")
+                try:
+                    subprocess.run(command, shell=True, check=True)
+                    print(f"Added '{group_name}' group to system.")
+                except subprocess.CalledProcessError as proc_err:
+                    error(f"Problem adding '{group_name}' group to system.\n\t{proc_err}")
+                    safe_shutdown(1)
         else:
             try:
                 cmd_lst = [cnfg.priv_elev_cmd, 'groupadd', group_name]
@@ -3855,12 +3886,18 @@ def warn_if_missing_input_group():
     except KeyError:
         error("Group 'input' does not exist on this system.")
         error("System-level setup (udev rules, groups) must be handled externally.")
+        if env_ctx.DISTRO_ID != 'nixos':
+            error("With Nix on a distro other than NixOS, this command sets them up:")
+            print(f"    {this_file_cmd} nix-install")
         return True
     if cnfg.user_name not in input_grp.gr_mem:
         error(f"User '{cnfg.user_name}' does not appear to be in the 'input' group")
         error("(or the membership is not active yet in this session).")
         error("Toshy will not function until group membership and udev rules are")
         error("in place, managed externally (e.g. in the NixOS system config).")
+        if env_ctx.DISTRO_ID != 'nixos':
+            error("With Nix on a distro other than NixOS, this command sets them up:")
+            print(f"    {this_file_cmd} nix-install")
         return True
     return False
 
@@ -4209,6 +4246,9 @@ def extract_slices(data: str):
     # Confirm replacement of regular config file with barebones config if CLI option is used
     # and there is a non-barebones existing config file.
     elif cnfg.barebones_config:
+        if cnfg.barebones_replace_ok:
+            # Already confirmed before the system steps ("nix-install"): do not ask again.
+            return {}
         for attempt in range(3):
             response = input(
                 f'\n'
@@ -4223,6 +4263,7 @@ def extract_slices(data: str):
             if response.lower() == 'yes':
                 # User confirmed to replace the existing config with a barebones config.
                 # So, return an empty slices dictionary.
+                cnfg.barebones_replace_ok = True
                 return {}
             elif response.lower() == 'n':
                 print(f'User chose to exit installer...')
@@ -4232,6 +4273,31 @@ def extract_slices(data: str):
         safe_shutdown(1)
     #
     return slices_dct
+
+
+def ask_barebones_question_early():
+    """For "nix-install": ask the question that extract_slices() asks when '--barebones-config'
+    meets an existing config that is not a barebones config, before the admin question instead of
+    after the system steps. A "YES" is latched, so backup_toshy_config() does not ask again; "N"
+    exits here, before anything is changed. Asks nothing in the cases where extract_slices()
+    would not ask (no flag, no readable config, a barebones config, mismatched slice markers)."""
+    if not cnfg.barebones_config:
+        return
+    cfg_file_path = os.path.join(cnfg.toshy_dir_path, 'toshy_config.py')
+    if not os.path.isfile(cfg_file_path):
+        return
+    try:
+        with open(cfg_file_path, 'r', encoding='UTF-8') as file:
+            cfg_data = file.read()
+    except (OSError, ValueError):
+        return      # backup_toshy_config() reports an unreadable config as before
+    slice_names = re.findall(r'###  SLICE_MARK_START: (\w+)  ###.*', cfg_data)
+    if any('barebones' in slice_name for slice_name in slice_names):
+        return      # a barebones config: extract_slices() keeps its type without asking
+    try:
+        extract_slices(cfg_data)
+    except ValueError:
+        return      # mismatched markers: backup_toshy_config() reports them as before
 
 
 def merge_slices(data: str, slices) -> str:
@@ -7176,8 +7242,117 @@ def uninstall_toshy():
     print()
 
 
+def finish_install_with_reboot_check():
+    """Final part of an install that sets up both the system and the user files: decide
+    whether the permission changes need a reboot, then show the closing message (and start
+    the tray icon when no reboot is needed). Shared by "install" and "nix-install"."""
+
+    if os.path.exists(cnfg.reboot_tmp_file):
+        cnfg.should_reboot = True
+
+    # Check if we can skip the reboot notice on some systems where 'uaccess' works well
+    if cnfg.should_reboot:
+        if can_skip_reboot():
+            print()     # Blank line to separate from apply_desktop_tweaks() output.
+            print("Device permissions verified in current session.")
+            if os.path.exists(cnfg.reboot_tmp_file):
+                try:
+                    os.remove(cnfg.reboot_tmp_file)
+                except OSError:
+                    pass
+            cnfg.should_reboot = False
+
+    # Decided after the check above, so that working device permissions cannot cancel it.
+    # Derived from the session's state, so it comes back on every run until a login starts
+    # the helper.
+    permissions_reboot          = cnfg.should_reboot
+    cnfg.polo_relogin_needed    = polo_helper_needs_relogin()
+    if cnfg.polo_relogin_needed:
+        cnfg.should_reboot      = True
+
+    if cnfg.should_reboot:
+        # create reboot reminder temp file, in case installer is run again before a reboot
+        # (not for the Polo helper alone: that condition is derived again on the next run)
+        if permissions_reboot and not os.path.exists(cnfg.reboot_tmp_file):
+            os.mknod(cnfg.reboot_tmp_file)
+        lb = cnfg.sep_char * 2      # shorter variable name for left border chars
+        show_reboot_prompt()
+        print(f'{lb}  Toshy install complete. Report issues on the GitHub repo.')
+        print(f'{lb}  https://github.com/RedBearAK/toshy/issues/')
+        if permissions_reboot:
+            print(f'{lb}  >>  ALERT: Permissions changed. You MUST reboot for Toshy to work.')
+        if cnfg.polo_relogin_needed:
+            print(f'{lb}  >>  ALERT: Polo starts the window information helper at login. Log out')
+            print(f'{lb}  >>  and back in (or reboot) for app-specific shortcuts to work.')
+        print(cnfg.separator)
+        print(cnfg.separator)
+        print()
+    else:
+
+        # Do not (re)start the tray icon here unless user preference allows it
+        if cnfg.autostart_tray_icon:
+            # Try to start the tray icon immediately, if reboot is not indicated
+            tray_icon_cmd = [os.path.join(home_dir, '.local', 'bin', 'toshy-tray')]
+            # Try to launch the tray icon in a separate process not linked to current shell
+            # Also, suppress output that might confuse the user
+            subprocess.Popen(tray_icon_cmd, close_fds=True, stdout=DEVNULL, stderr=DEVNULL)
+
+        lb = cnfg.sep_char * 2      # shorter variable name for left border chars
+
+        print()
+        print()
+        print()
+        print(cnfg.separator)
+        print(cnfg.separator)
+        print(f'{lb}  Toshy install complete. Rebooting should not be necessary.')
+        print(f'{lb}  Report issues on the GitHub repo.')
+        print(f'{lb}  https://github.com/RedBearAK/toshy/issues/')
+        print(cnfg.separator)
+        print(cnfg.separator)
+        print()
+        if env_ctx.SESSION_TYPE == 'wayland' and env_ctx.DESKTOP_ENV == 'kde':
+            print(f'Switch to a different window ONCE to get KWin script to start working!')
+
+    def print_gnome_extensions_alert():
+        print(f'You MUST install GNOME EXTENSIONS if using Wayland+GNOME! See Toshy README.')
+
+    if cnfg.remind_extensions:
+        print_gnome_extensions_alert()
+    elif env_ctx.DESKTOP_ENV == 'gnome' and env_ctx.SESSION_TYPE == 'wayland':
+        print_gnome_extensions_alert()
+
+
 def run_install_sequence(cnfg: InstallerSettings):
     """Main installer function to call specific functions in proper sequence"""
+
+    if not cnfg.prep_only:
+        # Before any question: this command builds a venv, and the launchers use the runtime
+        # link instead whenever one exists (even a dangling one). Deliberately does not read
+        # TOSHY_RUNTIME_DIR, which 'source toshy-venv' exports with the venv's path.
+        link_path, link_state = runtime_link_state()
+        if link_state != 'absent':
+            get_environment_info()
+            if env_ctx.DISTRO_ID == 'nixos':
+                exit_with_nixos_guidance()
+            print()
+            error(f"ERROR: Found a Toshy runtime link at '{link_path}'.")
+            error("The 'install' command sets Toshy up with a Python venv, which is not used")
+            error('while that link exists. Nothing was changed.')
+            print()
+            print(
+                'To stay on the Nix runtime, run (needs sudo/doas/run0 rights):\n'
+                f'\n    {this_file_cmd} nix-install\n'
+                '\n'
+                'Without those rights, this installs only the user files for that runtime;\n'
+                'the udev rules and the "input" group membership need an admin:\n'
+                f'\n    {this_file_cmd} install-user-files\n'
+                '\n'
+                'To use the normal install instead, disable "services.toshy" in Home Manager\n'
+                "and run 'home-manager switch' so the link is removed (or remove the link),\n"
+                'then run:\n'
+                f'\n    {this_file_cmd} install\n'
+            )
+            safe_shutdown(1)
 
     ask_admin_capability()
 
@@ -7283,81 +7458,58 @@ def run_install_sequence(cnfg: InstallerSettings):
 
         # Removed the GNOME extensions checks, which happen earlier/elsewhere now.
 
-        if os.path.exists(cnfg.reboot_tmp_file):
-            cnfg.should_reboot = True
-
-        # Check if we can skip the reboot notice on some systems where 'uaccess' works well
-        if cnfg.should_reboot:
-            if can_skip_reboot():
-                print()     # Blank line to separate from apply_desktop_tweaks() output.
-                print("Device permissions verified in current session.")
-                if os.path.exists(cnfg.reboot_tmp_file):
-                    try:
-                        os.remove(cnfg.reboot_tmp_file)
-                    except OSError:
-                        pass
-                cnfg.should_reboot = False
-
-        # Decided after the check above, so that working device permissions cannot cancel it.
-        # Derived from the session's state, so it comes back on every run until a login starts
-        # the helper.
-        permissions_reboot          = cnfg.should_reboot
-        cnfg.polo_relogin_needed    = polo_helper_needs_relogin()
-        if cnfg.polo_relogin_needed:
-            cnfg.should_reboot      = True
-
-        if cnfg.should_reboot:
-            # create reboot reminder temp file, in case installer is run again before a reboot
-            # (not for the Polo helper alone: that condition is derived again on the next run)
-            if permissions_reboot and not os.path.exists(cnfg.reboot_tmp_file):
-                os.mknod(cnfg.reboot_tmp_file)
-            lb = cnfg.sep_char * 2      # shorter variable name for left border chars
-            show_reboot_prompt()
-            print(f'{lb}  Toshy install complete. Report issues on the GitHub repo.')
-            print(f'{lb}  https://github.com/RedBearAK/toshy/issues/')
-            if permissions_reboot:
-                print(f'{lb}  >>  ALERT: Permissions changed. You MUST reboot for Toshy to work.')
-            if cnfg.polo_relogin_needed:
-                print(f'{lb}  >>  ALERT: Polo starts the window information helper at login. Log out')
-                print(f'{lb}  >>  and back in (or reboot) for app-specific shortcuts to work.')
-            print(cnfg.separator)
-            print(cnfg.separator)
-            print()
-        else:
-
-            # Do not (re)start the tray icon here unless user preference allows it
-            if cnfg.autostart_tray_icon:
-                # Try to start the tray icon immediately, if reboot is not indicated
-                tray_icon_cmd = [os.path.join(home_dir, '.local', 'bin', 'toshy-tray')]
-                # Try to launch the tray icon in a separate process not linked to current shell
-                # Also, suppress output that might confuse the user
-                subprocess.Popen(tray_icon_cmd, close_fds=True, stdout=DEVNULL, stderr=DEVNULL)
-
-            lb = cnfg.sep_char * 2      # shorter variable name for left border chars
-
-            print()
-            print()
-            print()
-            print(cnfg.separator)
-            print(cnfg.separator)
-            print(f'{lb}  Toshy install complete. Rebooting should not be necessary.')
-            print(f'{lb}  Report issues on the GitHub repo.')
-            print(f'{lb}  https://github.com/RedBearAK/toshy/issues/')
-            print(cnfg.separator)
-            print(cnfg.separator)
-            print()
-            if env_ctx.SESSION_TYPE == 'wayland' and env_ctx.DESKTOP_ENV == 'kde':
-                print(f'Switch to a different window ONCE to get KWin script to start working!')
-
-        def print_gnome_extensions_alert():
-            print(f'You MUST install GNOME EXTENSIONS if using Wayland+GNOME! See Toshy README.')
-
-        if cnfg.remind_extensions:
-            print_gnome_extensions_alert()
-        elif env_ctx.DESKTOP_ENV == 'gnome' and env_ctx.SESSION_TYPE == 'wayland':
-            print_gnome_extensions_alert()
+        finish_install_with_reboot_check()
 
     safe_shutdown(0)
+
+
+def ask_user_files_questions():
+    """The desktop checks and questions that come before the user-level install steps, shared
+    by "install-user-files" and "nix-install" (which asks them before elevating). Needs
+    get_environment_info() to have run first."""
+
+    if env_ctx.DESKTOP_ENV == 'gnome' and env_ctx.SESSION_TYPE == 'wayland':
+        check_gnome_wayland_exts()
+
+    if env_ctx.DESKTOP_ENV == 'gnome':
+        check_gnome_indicator_ext()
+
+    app_switcher_kwin_compat = env_ctx.DESKTOP_ENV == 'kde' and env_ctx.DE_MAJ_VER in ['5', '6']
+    if app_switcher_kwin_compat and not cnfg.fancy_pants:
+        # Need to limit this check to the versions of KDE Plasma
+        # that are actually compatible with the KWin script (5/6).
+        check_kde_app_switcher()
+
+
+def install_user_files_steps():
+    """The user-level install steps shared by "install-user-files" and "nix-install": config
+    folder, terminal commands, desktop entries, services, autostart and desktop tweaks. All of
+    them run as the invoking user. Needs ask_user_files_questions() to have run first."""
+
+    backup_toshy_config()
+    install_toshy_files()
+
+    install_bin_commands()
+    install_desktop_apps()
+
+    # Python D-Bus service script also does this, but this will refresh if script changes
+    if env_ctx.DESKTOP_ENV in ['kde', 'plasma']:
+        setup_kwin_dbus_script()
+
+    # Some users might still have an older KWin D-Bus service desktop autostart file
+    cleanup_legacy_kwin_dbus_autostart()
+
+    setup_systemd_services()
+
+    autostart_systemd_kickstarter()
+
+    autostart_config_nonsystemd()
+
+    # The Polo window information helper (install_polo_window_info) is not set up here: it needs
+    # root-owned files under '/usr/local', which an external (Nix) setup would have to provide.
+
+    autostart_tray_icon()
+    apply_desktop_tweaks()
 
 
 def run_user_files_sequence(cnfg: InstallerSettings):
@@ -7450,42 +7602,8 @@ def run_user_files_sequence(cnfg: InstallerSettings):
     # Deliberately no supported-distro gate here: nothing below involves a
     # native package manager, so unknown distro IDs (e.g. 'nixos') are fine.
 
-    if env_ctx.DESKTOP_ENV == 'gnome' and env_ctx.SESSION_TYPE == 'wayland':
-        check_gnome_wayland_exts()
-
-    if env_ctx.DESKTOP_ENV == 'gnome':
-        check_gnome_indicator_ext()
-
-    app_switcher_kwin_compat = env_ctx.DESKTOP_ENV == 'kde' and env_ctx.DE_MAJ_VER in ['5', '6']
-    if app_switcher_kwin_compat and not cnfg.fancy_pants:
-        # Need to limit this check to the versions of KDE Plasma
-        # that are actually compatible with the KWin script (5/6).
-        check_kde_app_switcher()
-
-    backup_toshy_config()
-    install_toshy_files()
-
-    install_bin_commands()
-    install_desktop_apps()
-
-    # Python D-Bus service script also does this, but this will refresh if script changes
-    if env_ctx.DESKTOP_ENV in ['kde', 'plasma']:
-        setup_kwin_dbus_script()
-
-    # Some users might still have an older KWin D-Bus service desktop autostart file
-    cleanup_legacy_kwin_dbus_autostart()
-
-    setup_systemd_services()
-
-    autostart_systemd_kickstarter()
-
-    autostart_config_nonsystemd()
-
-    # The Polo window information helper (install_polo_window_info) is not set up here: it needs
-    # root-owned files under '/usr/local', which an external (Nix) setup would have to provide.
-
-    autostart_tray_icon()
-    apply_desktop_tweaks()
+    ask_user_files_questions()
+    install_user_files_steps()
 
     input_group_warned = warn_if_missing_input_group()
 
@@ -7523,6 +7641,145 @@ def run_user_files_sequence(cnfg: InstallerSettings):
 
     if cnfg.remind_extensions or (env_ctx.DESKTOP_ENV == 'gnome' and env_ctx.SESSION_TYPE == 'wayland'):
         print(f'You MUST install GNOME EXTENSIONS if using Wayland+GNOME! See Toshy README.')
+
+    safe_shutdown(0)
+
+
+def runtime_link_state():
+    """The Home Manager runtime link, tested as the launcher seam tests it
+    ('scripts/toshy-runtime-env.sh'): present when anything exists at the path, even a
+    dangling link, and valid when '<link>/bin/python' is executable.
+    Returns (link_path, state) with state 'absent', 'broken' or 'valid'."""
+    state_dir_path  = os.environ.get('XDG_STATE_HOME') or os.path.join(home_dir, '.local', 'state')
+    link_path       = os.path.join(state_dir_path, 'toshy', 'runtime')
+    if not os.path.lexists(link_path):
+        return link_path, 'absent'
+    if not os.access(os.path.join(link_path, 'bin', 'python'), os.X_OK):
+        return link_path, 'broken'
+    return link_path, 'valid'
+
+
+def free_sibling_path(path):
+    """Return 'path' if nothing exists there yet, otherwise the first of 'path-2',
+    'path-3' and so on that does not exist."""
+    candidate = path
+    counter = 2
+    while os.path.lexists(candidate):
+        candidate = f'{path}-{counter}'
+        counter += 1
+    return candidate
+
+
+def run_nix_install_sequence(cnfg: InstallerSettings):
+    """Install Toshy with Nix on a distro other than NixOS, in one run: the system steps of
+    "install" (uinput module, libinput quirk, udev rules, "input" group membership), then the
+    user files as "install-user-files" installs them, then the closing of "install". Uses
+    only the runtime link from the Home Manager module. Installs no native packages and
+    creates no venv.
+
+    The gates below run in a fixed order before the admin question and elevation. Each one
+    prints only its own message, and a run that stops at one has changed nothing."""
+
+    get_environment_info()
+
+    # Deliberately no supported-distro gate: nothing here uses a native package manager.
+
+    if env_ctx.DISTRO_ID == 'nixos':
+        print()
+        error('ERROR: "nix-install" is for Nix on a distro other than NixOS. Nothing was changed.')
+        print()
+        print(
+            'On NixOS, the system layer (udev rules, groups, uinput module) comes\n'
+            'from the NixOS module in this repo ("nix/nixos-module.nix"), and the\n'
+            'runtime from the Home Manager module. Once both are applied, set up\n'
+            'the user-level files with:\n'
+            f"\n    bash {shlex.quote(os.path.join(this_file_dir, 'nix', 'install-user-files.sh'))}\n"
+            '\nSee "nix/README.md" for the full setup.\n'
+        )
+        safe_shutdown(1)
+
+    link_path, link_state = runtime_link_state()
+
+    env_runtime_dir = os.environ.get('TOSHY_RUNTIME_DIR')
+    if env_runtime_dir and os.path.realpath(env_runtime_dir) != os.path.realpath(link_path):
+        print()
+        error(f"ERROR: TOSHY_RUNTIME_DIR is set in this shell to '{env_runtime_dir}'.")
+        error(f"This command uses only the runtime link '{link_path}'. Nothing was changed.")
+        print()
+        print(
+            "(Toshy's launchers and 'source toshy-venv' export this variable.)\n"
+            'Run this command without it:\n'
+            f'\n    env -u TOSHY_RUNTIME_DIR {this_file_cmd} nix-install\n'
+        )
+        safe_shutdown(1)
+
+    if link_state == 'absent':
+        default_state_dir_path = os.path.join(home_dir, '.local', 'state')
+        xdg_state_home = os.environ.get('XDG_STATE_HOME')
+        print()
+        error(f"ERROR: No Toshy runtime link at '{link_path}'. Nothing was changed.")
+        print()
+        if xdg_state_home and os.path.realpath(xdg_state_home) != os.path.realpath(
+                                                                    default_state_dir_path):
+            print(
+                f"This path follows XDG_STATE_HOME ('{xdg_state_home}'). The Home Manager\n"
+                f"module writes the link under '{default_state_dir_path}'. Run nix-install\n"
+                'from a session where XDG_STATE_HOME is unset or set to that folder, since\n'
+                "Toshy's launchers follow the same variable.\n"
+            )
+            safe_shutdown(1)
+        print(
+            'Enable "services.toshy" in your Home Manager configuration (see\n'
+            '"nix/README.md"), then run:\n'
+            '\n    home-manager switch'
+            f'\n    {this_file_cmd} nix-install\n'
+        )
+        safe_shutdown(1)
+
+    if link_state == 'broken':
+        print()
+        error(f"ERROR: The runtime link '{link_path}' has no usable")
+        error(f"'{os.path.join(link_path, 'bin', 'python')}'. Nothing was changed.")
+        print()
+        print(
+            'Apply your Home Manager configuration again, then run this command again:\n'
+            '\n    home-manager switch'
+            f'\n    {this_file_cmd} nix-install\n'
+        )
+        safe_shutdown(1)
+
+    venv_dir_path = os.path.join(cnfg.toshy_dir_path, '.venv')
+    if os.path.isdir(venv_dir_path):
+        venv_moved_path = free_sibling_path(
+                            os.path.join(os.path.dirname(cnfg.toshy_dir_path), 'toshy-venv-old'))
+        print()
+        error(f"ERROR: Found a Python venv in the Toshy config folder: '{venv_dir_path}'")
+        print()
+        print(
+            'Installing the user files replaces this folder and does not carry the venv\n'
+            'over. Nothing was changed. Move the venv out of the config folder, then run\n'
+            'this command again:\n'
+            f'\n    mv {shlex.quote(venv_dir_path)} {shlex.quote(venv_moved_path)}'
+            f'\n    {this_file_cmd} nix-install\n'
+        )
+        safe_shutdown(1)
+
+    dot_Xmodmap_warning()
+
+    ask_user_files_questions()
+    ask_barebones_question_early()
+
+    ask_admin_capability()
+    elevate_privileges()
+
+    setup_uinput_module()
+    install_libinput_dwt_quirk()
+    install_udev_rules()
+    verify_user_groups()
+
+    install_user_files_steps()
+
+    finish_install_with_reboot_check()
 
     safe_shutdown(0)
 
@@ -7613,6 +7870,30 @@ def main():
         help='Install with mostly empty/blank keymapper config file.'
     )
     subparser_user_files.add_argument(
+        '--fancy-pants',
+        action='store_true',
+        help='See README for more info on this option.'
+    )
+
+    nix_install_desc            = (
+        'For Nix on a distro other than NixOS: needs the runtime link from the Toshy '
+        'Home Manager module. Sets up the system layer (udev rules, uinput, libinput quirk, '
+        'input group) '
+        'and the user files in one run. No native packages, no venv. '
+        '(NixOS: use the NixOS module and install-user-files.)'
+    )
+    subparser_nix_install       = subparsers.add_parser(
+        'nix-install',
+        help=nix_install_desc,
+        description=nix_install_desc
+    )
+
+    subparser_nix_install.add_argument(
+        '--barebones-config',
+        action='store_true',
+        help='Install with mostly empty/blank keymapper config file.'
+    )
+    subparser_nix_install.add_argument(
         '--fancy-pants',
         action='store_true',
         help='See README for more info on this option.'
@@ -7724,6 +8005,18 @@ def main():
             cnfg.fancy_pants = True
 
         run_user_files_sequence(cnfg)
+        safe_shutdown(0)    # redundant, but that's OK
+
+    elif args.command == 'nix-install':
+        cnfg.nix_install = True
+
+        if args.barebones_config:
+            cnfg.barebones_config = True
+
+        if args.fancy_pants:
+            cnfg.fancy_pants = True
+
+        run_nix_install_sequence(cnfg)
         safe_shutdown(0)    # redundant, but that's OK
 
     elif args.command == 'list-distros':
