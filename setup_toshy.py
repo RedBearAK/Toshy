@@ -1692,6 +1692,8 @@ pkg_groups_map = {
     ],
 
     # TODO: update Leap Python package versions as it makes newer Python available
+    # NOTE: These 'python311' names are for Leap 15.x. On Leap 16 and later the Leap quirks
+    # handler swaps them for the system 'python3' names (see is_Leap_16_or_later()).
     'leap-based': [
         'cairo-devel',
         'dbus-1-devel',
@@ -2165,6 +2167,19 @@ def is_dnf_repo_enabled(repo_name):
     except subprocess.CalledProcessError as proc_err:
         error(f"There was a problem checking if {repo_name} repo is enabled:\n{proc_err}")
         safe_shutdown(1)
+
+
+def is_Leap_16_or_later():
+    """True on openSUSE Leap 16 and later. Leap 15.x has Python 3.6 as its system 'python3', so
+    Toshy uses the separate 'python311' packages there; Leap 16.0 has Python 3.13 as its system
+    'python3' and no 'python311' packages. The major version is compared as a number; a version
+    that is not a number is treated as Leap 15.x, as before."""
+    if env_ctx.DISTRO_ID not in distro_groups_map['leap-based']:
+        return False
+    try:
+        return int(env_ctx.distro_mjr_ver) >= 16
+    except (TypeError, ValueError):
+        return False
 
 
 class DistroQuirksHandler:
@@ -2741,6 +2756,28 @@ class DistroQuirksHandler:
             cnfg.pkgs_for_distro += ['kwin-addons']
 
     @staticmethod
+    def handle_quirks_Leap():
+        print('Doing prep/checks for Leap-based distros...')
+
+        # Make sure we only handle these quirks in the correct distros
+        if env_ctx.DISTRO_ID not in distro_groups_map['leap-based']:
+            error('Leap quirks handler called, but this is not Leap-based?')
+            safe_shutdown(1)
+
+        if is_Leap_16_or_later():
+            # The Leap package list names the 'python311' packages that Leap 15.x needs.
+            # Leap 16 and later use the system 'python3' packages instead.
+            leap_15_py_prefix = 'python311'
+            print(f"Leap 16 or later: using the system 'python3' packages "
+                    f"instead of the '{leap_15_py_prefix}' ones.")
+            cnfg.pkgs_for_distro = [
+                'python3' + pkg[len(leap_15_py_prefix):]
+                if pkg == leap_15_py_prefix or pkg.startswith(leap_15_py_prefix + '-')
+                else pkg
+                for pkg in cnfg.pkgs_for_distro
+            ]
+
+    @staticmethod
     def handle_quirks_RHEL_8_and_9():
         print('Doing prep/checks for RHEL 8/9 type distro...')
 
@@ -3198,6 +3235,8 @@ class PackageInstallDispatcher:
         """utility function that gets dispatched for distros that use Zypper package manager"""
         native_pkg_installer.check_for_pkg_mgr_cmd('zypper')
         call_attn_to_pwd_prompt_if_needed()
+        if env_ctx.DISTRO_ID in distro_groups_map['leap-based']:
+            DistroQuirksHandler.handle_quirks_Leap()
         cmd_lst = [cnfg.priv_elev_cmd, 'zypper', '--non-interactive', 'install']
         native_pkg_installer.install_pkg_list(cmd_lst, cnfg.pkgs_for_distro)
 
@@ -4753,6 +4792,10 @@ class PythonVenvQuirksHandler():
 
     def handle_venv_quirks_Leap(self):
         print('Handling Python virtual environment quirks in Leap...')
+        if is_Leap_16_or_later():
+            # Leap 16 and later: the system Python is current, use it as on Tumbleweed.
+            self.update_C_INCLUDE_PATH()
+            return
         # Change the Python interpreter path to use current release version from pkg list
         # if distro is openSUSE Leap type (instead of using old 3.6 Python version).
         if shutil.which(f'python{cnfg.curr_py_rel_ver_str}'):
