@@ -16,7 +16,10 @@ os.environ (a copy without
 the desktop variables, restored after), the process checks and the release files. The session
 type is kept lower-cased when found (even when it is neither 'x11' nor 'wayland', with an error
 logged) and is 'none_detected' instead of an exception when nothing is found; those cases also
-patch the module's 'subprocess', 'time' and 'error' names, so nothing runs or waits. A table of
+patch the module's 'subprocess', 'time' and 'error' names, so nothing runs or waits. The
+fallback's 'ps ax' listings hold no grep line, as when 'ps' read the process table before grep
+started: no display server gives 'none_detected', an Xorg process 'x11', and an Xwayland or
+Wayland compositor process 'wayland'. A table of
 desktop strings checks that a name key matches a whole name or a part of one between separators,
 not a fragment inside a longer word, and that a name matching no key is stored lower-cased. A
 window manager found through the desktop's row of the window manager table, through the scan of
@@ -27,7 +30,7 @@ those cases patch the process check and HOME (a temporary folder for the LXQt se
 Runnable standalone (accumulates a score in main) and collectable by pytest (each test asserts and
 returns a bool).
 """
-__version__ = '20261201'
+__version__ = '20261212'
 
 import os
 import shutil
@@ -318,31 +321,72 @@ class _PatchedEnviron:
         return False
 
 
-class _CountOnlyGrepPopen:
-    """Stand-in for subprocess.Popen in the session type fallback ('ps ax | grep -i -c'):
-    the count is 1, which is the grep itself, so no Xorg or Wayland process is found."""
+# 'ps ax' listings for the session type fallback. None of them holds a grep line, as when
+# 'ps' read the process table before a 'grep' in the same pipeline had started.
+_PS_HEADER = '    PID TTY      STAT   TIME COMMAND'
 
-    def __init__(self, *args, **kwargs):
+QUIET_LISTING = '\n'.join((
+    _PS_HEADER,
+    '      1 ?        Ss     0:01 /sbin/init',
+    '    212 ?        Ss     0:00 /usr/sbin/sshd -D',
+    '    305 pts/0    Ss     0:00 -bash',
+    '    498 pts/0    S+     0:02 python3 /opt/example/toshy_config.py',
+    '    305 pts/0    Ss     0:00 -bash',
+)) + '\n'
+
+XORG_LISTING = '\n'.join((
+    _PS_HEADER,
+    '      1 ?        Ss     0:01 /sbin/init',
+    '    840 tty7     Ssl+   0:09 /usr/lib/xorg/Xorg :0 -seat seat0 vt7 -nolisten tcp',
+    '    902 ?        S      0:00 icewm-session',
+)) + '\n'
+
+XWAYLAND_LISTING = '\n'.join((
+    _PS_HEADER,
+    '      1 ?        Ss     0:01 /sbin/init',
+    '   1377 ?        Sl     0:03 /usr/bin/Xwayland :1 -rootless -terminate',
+)) + '\n'
+
+COMPOSITOR_AND_GREETER_LISTING = '\n'.join((
+    _PS_HEADER,
+    '   2211 tty2     Ssl+   0:02 /usr/bin/XORG.bin -nolisten tcp -seat seat0 vt2',
+    '   3020 ?        Ssl    1:14 /usr/bin/kwin_wayland_wrapper --xwayland',
+    '      1 ?        Ss     0:01 /sbin/init',
+)) + '\n'
+
+
+class _ListingGrepPopen:
+    """Stand-in for subprocess.Popen in a 'ps ax | grep -i -c <word>' pipeline: the 'ps'
+    side gives the listing, the 'grep' side counts the listing's lines holding the word."""
+
+    listing = QUIET_LISTING
+
+    def __init__(self, cmd_lst, *args, stdin=None, **kwargs):
+        self.cmd_lst = cmd_lst
         self.stdout = self
 
     def close(self):
         pass
 
     def communicate(self):
-        return (b'1\n', None)
+        word = self.cmd_lst[-1].casefold()
+        count = sum(1 for line in self.listing.splitlines() if word in line.casefold())
+        return (f'{count}\n'.encode(), None)
 
 
 class _NothingRunningSubprocess:
-    """Stand-in for the env_context module's 'subprocess' name: every command fails as
-    'pgrep' does when it finds no process, so the desktop process check finds nothing,
-    and the session type fallback's process count finds no Xorg or Wayland process."""
+    """Stand-in for the env_context module's 'subprocess' name: 'ps ax' gives a listing
+    (no display server unless a test sets another one) and every other command fails as
+    'pgrep' does when it finds no process, so the desktop process check finds nothing."""
 
     CalledProcessError = env_context.subprocess.CalledProcessError
     PIPE = env_context.subprocess.PIPE
-    Popen = _CountOnlyGrepPopen
+    Popen = _ListingGrepPopen
 
     @staticmethod
     def check_output(*args, **kwargs):
+        if args and args[0] == ['ps', 'ax']:
+            return _ListingGrepPopen.listing.encode()
         raise env_context.subprocess.CalledProcessError(1, args[0] if args else 'command')
 
 
@@ -506,18 +550,21 @@ def test_no_distro_id_gets_word() -> bool:
     return _finish('test_no_distro_id_gets_word', results_lst)
 
 
-def _session_type_patched(**extra_vars):
-    """Run only _get_session_type() with the given environment variables and nothing
-    running. Returns the session type (or the exception it raised), the error log
-    lines and the recorded sleep calls."""
+def _session_type_patched(listing=QUIET_LISTING, **extra_vars):
+    """Run only _get_session_type() with the given environment variables and 'ps ax'
+    listing (by default no display server). Returns the session type (or the exception
+    it raised), the error log lines and the recorded sleep calls."""
     with _PatchedEnviron(**extra_vars), _PatchedModuleSubprocess() as module_patch, \
             _PatchedDetector(read_release_files=_no_release_files):
+        _ListingGrepPopen.listing = listing
         env_getter = EnvironmentInfo()
         try:
             env_getter._get_session_type()
             session_type = env_getter.SESSION_TYPE
         except Exception as session_err:
             session_type = session_err
+        finally:
+            _ListingGrepPopen.listing = QUIET_LISTING
     return session_type, module_patch.error_lines, module_patch.recording_time.sleep_calls
 
 
@@ -598,6 +645,22 @@ def test_session_type_nothing_found() -> bool:
                 _all_non_empty_strings(env_info_dct)),
     ]
     return _finish('test_session_type_nothing_found', results_lst)
+
+
+def test_session_type_from_process_list() -> bool:
+    print('test_session_type_from_process_list')
+    results_lst = []
+    for label_str, listing, expected in (
+            ('no display server', QUIET_LISTING, 'none_detected'),
+            ('an Xorg process', XORG_LISTING, 'x11'),
+            ('an Xwayland process alone', XWAYLAND_LISTING, 'wayland'),
+            ('a Wayland compositor next to a greeter Xorg', COMPOSITOR_AND_GREETER_LISTING, 'wayland'),
+            ('no display server, again after the others', QUIET_LISTING, 'none_detected')):
+        session_type, error_lines, sleep_calls = _session_type_patched(listing=listing)
+        results_lst.append(
+            _report(f'{label_str} in the listing, with no grep line in it, gives {expected!r} '
+                    f'(got {session_type!r})', session_type == expected))
+    return _finish('test_session_type_from_process_list', results_lst)
 
 
 # Desktop strings as the environment gives them, and the name the detector should store.
@@ -755,6 +818,7 @@ def main():
                       test_session_type_found_and_valid,
                       test_session_type_found_but_not_x11_or_wayland,
                       test_session_type_nothing_found,
+                      test_session_type_from_process_list,
                       test_desktop_names_match_whole_names,
                       test_unmatched_desktop_kept_lower_case,
                       test_window_manager_stored_lower_case,

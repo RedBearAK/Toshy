@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261201'
+__version__ = '20261212'
 
 import os
 import re
@@ -458,28 +458,20 @@ class EnvironmentInfo:
             # Deal with archaic distros like antiX that fail to set XDG_SESSION_TYPE
             time.sleep(3)
 
-            xorg_check_p1 = subprocess.Popen(['ps', 'ax'], stdout=subprocess.PIPE)
-            xorg_check_p2 = subprocess.Popen(
-                                        ['grep', '-i', '-c', 'xorg'], 
-                                        stdin=xorg_check_p1.stdout, 
-                                        stdout=subprocess.PIPE)
-            xorg_check_p1.stdout.close()  # Allow p1 to receive a SIGPIPE if p2 exits.
-            xorg_check_output = xorg_check_p2.communicate()[0]
-            xorg_count = int(xorg_check_output.decode()) - 1
+            # Match the 'ps ax' lines here, not with 'ps ax | grep -c' minus one for grep:
+            # grep is in the listing only if it started before 'ps' read the process
+            # table, so the count could be 0, and 0 - 1 = -1 counted as found.
+            try:
+                ps_output = subprocess.check_output(['ps', 'ax']).decode(errors='replace')
+            except (FileNotFoundError, subprocess.CalledProcessError) as ps_err:
+                error(f"ENV: Could not list processes with 'ps ax': {ps_err}")
+                ps_output = ''
+            ps_lines_lst = ps_output.casefold().splitlines()
 
-            if xorg_count:
+            if any('xorg' in line for line in ps_lines_lst):
                 self.SESSION_TYPE = 'x11'
 
-            wayland_check_p1 = subprocess.Popen(['ps', 'ax'], stdout=subprocess.PIPE)
-            wayland_check_p2 = subprocess.Popen(
-                                            ['grep', '-i', '-c', 'wayland'], 
-                                            stdin=wayland_check_p1.stdout, 
-                                            stdout=subprocess.PIPE)
-            wayland_check_p1.stdout.close()  # Allow p1 to receive a SIGPIPE if p2 exits.
-            wayland_check_output = wayland_check_p2.communicate()[0]
-            wayland_count = int(wayland_check_output.decode()) - 1
-
-            if wayland_count:
+            if any('wayland' in line for line in ps_lines_lst):
                 self.SESSION_TYPE = 'wayland'
 
         if isinstance(self.SESSION_TYPE, str):
