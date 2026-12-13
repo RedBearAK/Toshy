@@ -166,6 +166,35 @@ needs a `python3` from the distro; the runtime's own Python works too
 While a runtime link exists at `${XDG_STATE_HOME:-~/.local/state}/toshy/runtime`,
 the `install` command refuses before asking anything.
 
+### Updating or switching branch
+
+On this route the runtime and the user files come from the same Toshy
+revision, so an update goes through Home Manager first. If you are switching
+branch, first set the `toshy` input in your Home Manager flake to
+`github:RedBearAK/toshy/main` or `github:RedBearAK/toshy/dev_beta`. Then update
+its lock and apply it, read the revision the lock now records for the `toshy`
+input, and run `nix-install` from a checkout at that revision. The commands
+below assume your Home Manager flake is at `~/.config/home-manager`; if it is
+elsewhere, use your folder:
+
+```
+nix flake update toshy --refresh --flake ~/.config/home-manager
+home-manager switch
+nix flake metadata ~/.config/home-manager
+git clone https://github.com/RedBearAK/toshy.git
+cd toshy
+git checkout <revision>
+./setup_toshy.py nix-install
+```
+
+(Older Nix versions spell the first command
+`nix flake lock --update-input toshy ~/.config/home-manager`.)
+
+While the runtime link exists, `toshy-reinstall` does not run the bootstrap:
+it stops before any download or question and prints these steps, along with
+the way back to the normal install (disable `services.toshy` in Home Manager,
+`home-manager switch` so the link is removed, then `toshy-reinstall` again).
+
 ## Upgrading
 
 The flake pins Toshy in `flake.lock` at the revision it first fetched, and
@@ -182,7 +211,8 @@ toshy-reinstall
 On NixOS this advances the pinned `toshy` input to the current tip of the
 branch it tracks, rebuilds the system (rebuilding the runtime), and
 reinstalls the user files from the exact locked revision, keeping both
-layers coupled.
+layers coupled. With Nix on another distro it stops and prints the steps
+under "Updating or switching branch" above.
 
 **Manually**, the equivalent is:
 
