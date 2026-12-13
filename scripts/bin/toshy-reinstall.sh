@@ -6,6 +6,11 @@
 # Normal distros: launches the bootstrap reinstaller (downloads a fresh
 # tree and runs the full installer).
 #
+# Nix on a distro other than NixOS ('setup_toshy.py nix-install'): when the
+# Home Manager runtime link exists, stops before the bootstrap and prints
+# the update steps for that route ('setup_toshy.py install' refuses there
+# too, so this is the same refusal, before any download or question).
+#
 # NixOS: performs the equivalent "refresh" for a flake-managed install:
 # advances the pinned toshy flake input to the current branch tip, rebuilds
 # the system (which rebuilds the runtime and moves the runtime link), then
@@ -13,13 +18,62 @@
 # revision, preserving the runtime/user-files coupling.
 
 # shellcheck disable=SC2034
-SCRIPT_VERSION='20260729'
+SCRIPT_VERSION='20261212'
 
 echo        # blank line to separate from command
 
 os_release_id=''
 if [[ -r /etc/os-release ]]; then
     os_release_id="$(. /etc/os-release && echo "${ID:-}")"
+fi
+
+runtime_link="${XDG_STATE_HOME:-$HOME/.local/state}/toshy/runtime"
+
+# ---------------------------------------------------------------------------
+# Nix route on a distro other than NixOS: stop before the bootstrap.
+# The selector is the Home Manager runtime link alone, present in any form
+# (even dangling), as in toshy-runtime-env.sh and runtime_link_state() in
+# setup_toshy.py. TOSHY_RUNTIME_DIR is not read: the launchers and
+# 'source toshy-venv' export it, so it says nothing about the route.
+# ---------------------------------------------------------------------------
+if [[ "$os_release_id" != "nixos" ]] && [[ -L "$runtime_link" || -e "$runtime_link" ]]; then
+    echo "ERROR: Found a Toshy runtime link at '${runtime_link}'"
+    if [[ -L "$runtime_link" ]]; then
+        echo "pointing to '$(readlink "$runtime_link")'."
+    fi
+    if [[ ! -x "${runtime_link}/bin/python" ]]; then
+        echo "There is no executable '${runtime_link}/bin/python'."
+    fi
+    echo "With this link present, 'toshy-reinstall' does not run the bootstrap or"
+    echo "the 'install' command. Nothing was changed."
+    echo
+    echo "To stay on the Nix runtime, run these steps in order. The commands assume"
+    echo "your Home Manager flake is at '~/.config/home-manager'; if it is"
+    echo "elsewhere, use your folder."
+    echo
+    echo "1. If you are switching branch, set the 'toshy' input of the flake to"
+    echo "   github:RedBearAK/toshy/main or github:RedBearAK/toshy/dev_beta."
+    echo "   Then update its lock:"
+    echo "       nix flake update toshy --refresh --flake ~/.config/home-manager"
+    echo "   (Older Nix: nix flake lock --update-input toshy ~/.config/home-manager)"
+    echo "2. Apply it:"
+    echo "       home-manager switch"
+    echo "3. Read the revision the lock records for the 'toshy' input:"
+    echo "       nix flake metadata ~/.config/home-manager"
+    echo "4. From a checkout at that revision, run 'nix-install':"
+    echo "       git clone https://github.com/RedBearAK/toshy.git"
+    echo "       cd toshy"
+    echo "       git checkout <revision>"
+    echo "       ./setup_toshy.py nix-install"
+    echo
+    echo "To use the normal install instead, disable 'services.toshy' in Home Manager"
+    echo "and run 'home-manager switch' so the link is removed (or remove the link),"
+    echo "then run:"
+    echo "    toshy-reinstall"
+    echo
+    echo "Details: 'Nix on a non-NixOS distro' in nix/README.md in the Toshy repo."
+    echo
+    exit 1
 fi
 
 # ---------------------------------------------------------------------------
@@ -54,7 +108,6 @@ fi
 # the matching locked revision.
 # ---------------------------------------------------------------------------
 
-runtime_link="${XDG_STATE_HOME:-$HOME/.local/state}/toshy/runtime"
 system_flake='/etc/nixos/flake.nix'
 
 # Passed to every nix invocation so this works even on a system where no
