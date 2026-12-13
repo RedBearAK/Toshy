@@ -9407,6 +9407,76 @@ def installed_or_shipped_script(installed_path, *shipped_parts):
     return os.path.join(this_file_dir, *shipped_parts)
 
 
+# The D-Bus services that 'toshy-config-start' starts in the background on systems without
+# systemd ('toshy-config-stop' does not stop them). The KWin one is stopped in the KDE step.
+nonsystemd_dbus_service_scripts = [
+    os.path.join('cosmic-dbus-service', 'toshy_cosmic_dbus_service.py'),
+    os.path.join('polo-dbus-service', 'toshy_polo_dbus_service.py'),
+    os.path.join('wlroots-dbus-service', 'toshy_wlroots_dbus_service.py'),
+]
+
+
+def regex_literal(text):
+    """Write 'text' as a POSIX extended regular expression that matches it literally, the form
+    'pkill -f' reads in procps-ng and busybox: each ERE special character is escaped with a
+    backslash, which POSIX defines for all of them. ']' and '}' are not special outside a
+    bracket or an interval, which the escaped '[' and '{' never open, so they stay as they are."""
+    return ''.join('\\' + char if char in '.[\\()*+?{|^$' else char for char in text)
+
+
+def nonsystemd_dbus_service_pattern(script_path):
+    """The 'pkill -f' pattern for a service started from 'script_path': the whole command line
+    the launcher ('scripts/bin/toshy-*-dbus-service.sh') runs, '"${TOSHY_PYTHON}" -u <script>',
+    where TOSHY_PYTHON is always '<runtime folder>/bin/python'. Anchored at the end, with the
+    interpreter and '-u' before the path, so that another program with that path on its command
+    line (an editor that has the script open) is not signalled."""
+    return '^.*/bin/python -u ' + regex_literal(script_path) + '$'
+
+
+def nonsystemd_dbus_service_paths(script_rel_path):
+    """The forms in which a service script's path appears on the service's command line: as the
+    launcher ('scripts/bin/toshy-*-dbus-service.sh') writes it, "${HOME}/.config/toshy/...", and
+    as the Toshy folder's normalized path, when that differs (a HOME ending in a slash)."""
+    forms = []
+    home_env = os.environ.get('HOME', '')
+    if home_env:
+        forms.append(home_env + '/.config/toshy/' + script_rel_path.replace(os.sep, '/'))
+    normalized = os.path.join(cnfg.toshy_dir_path, script_rel_path)
+    if normalized not in forms:
+        forms.append(normalized)
+    return forms
+
+
+def stop_nonsystemd_dbus_services():
+    """Stop this user's Toshy D-Bus services started by 'toshy-config-start', each matched by
+    its whole command line (nonsystemd_dbus_service_pattern(), with 'pkill -u <uid> -f', which
+    procps-ng and busybox both take; run on Fedora, Debian and Alpine). Exit status 1 only means
+    none was running. Without 'pkill' (Chimera's base install has none), run_unless_missing()
+    reports the step as skipped, naming the services."""
+    service_names = [os.path.basename(rel_path) for rel_path in nonsystemd_dbus_service_scripts]
+    task = "stopping the Toshy D-Bus services " + ', '.join(f"{name!a}" for name in service_names)
+    for script_rel_path in nonsystemd_dbus_service_scripts:
+        stopped = False
+        for script_path in nonsystemd_dbus_service_paths(script_rel_path):
+            cmd_lst = ['pkill', '-u', str(os.getuid()), '-f', nonsystemd_dbus_service_pattern(script_path)]
+            try:
+                result = run_unless_missing(subprocess.run, cmd_lst, task, stdout=DEVNULL,
+                                            stderr=PIPE, universal_newlines=True, errors='replace')
+            except OSError as run_err:
+                error(f"Could not run 'pkill' to stop the Toshy D-Bus services: {run_err!a}")
+                return
+            if result is None:
+                return
+            if result.returncode == 0:
+                stopped = True
+            elif result.returncode != 1:
+                error(f"Problem stopping the D-Bus service {script_path!a} (exit status "
+                        f"{result.returncode}): {result.stderr.strip()!a}")
+        if stopped:
+            print(f"Stopped the D-Bus service "
+                    f"{os.path.join(cnfg.toshy_dir_path, script_rel_path)!a}.")
+
+
 def uninstall_toshy():
     print(f'\n\n§  Uninstalling Toshy...\n{cnfg.separator}')
 
@@ -9446,6 +9516,8 @@ def uninstall_toshy():
         run_unless_missing(subprocess.run, [sysd_rm_cmd], 'removing the Toshy services')
     else:
         print(f'System does not seem to be using "systemd". Skipping removal of services.')
+        # Without systemd, 'toshy-config-start' starts these with 'nohup' and nothing stops them
+        stop_nonsystemd_dbus_services()
 
     if env_ctx.DESKTOP_ENV in ['kde', 'plasma']:
         # unload/uninstall/remove KWin script(s)
