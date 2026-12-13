@@ -6,7 +6,9 @@ GenericName=Toshy Systemd Services Kickstart
 # Give systemd user services a kickstart on login if session monitor is found to be inactive.
 # Full path to the restart command because the session PATH may not include ~/.local/bin.
 # POSIX redirections only: '/bin/sh' is dash on Debian-family systems, where '&>' breaks the chain.
-Exec=/bin/sh -c 'sleep 5 && (ps -p 1 -o comm= | grep -q systemd) && systemctl --user is-enabled toshy-session-monitor.service >/dev/null 2>&1 && (systemctl --user is-active toshy-session-monitor.service >/dev/null 2>&1 || "$HOME/.local/bin/toshy-services-restart")'
+# Written with '~', not '$HOME': systemd's autostart generator turns '$' into a literal
+# '\$' and the restart branch fails (issue 936). Double quotes only, as the spec requires.
+Exec=/bin/sh -c "sleep 5 && (ps -p 1 -o comm= | grep -q systemd) && systemctl --user is-enabled toshy-session-monitor.service >/dev/null 2>&1 && (systemctl --user is-active toshy-session-monitor.service >/dev/null 2>&1 || ~/.local/bin/toshy-services-restart)"
 Terminal=false
 NoDisplay=false
 # Icon must be copied to ~/.local/share/icons
