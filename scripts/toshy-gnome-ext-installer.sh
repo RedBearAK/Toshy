@@ -140,6 +140,21 @@ get_extension_info() {
 }
 
 
+# Private folder for the current download, made with mktemp so no file another user put at
+# a guessable name in /tmp is installed. Removed after each try and on every exit path.
+ext_tmp_dir=""
+
+remove_ext_tmp_dir() {
+    if [[ -n "${ext_tmp_dir}" ]]; then
+        rm -rf "${ext_tmp_dir}"
+        ext_tmp_dir=""
+    fi
+}
+
+trap remove_ext_tmp_dir EXIT
+trap 'exit 1' INT TERM
+
+
 # Download and install extension
 install_extension() {
 
@@ -154,34 +169,40 @@ install_extension() {
     local download_url="https://extensions.gnome.org/download-extension/${uuid}.shell-extension.zip?version_tag=${version_pk}"
 
     # Download extension
-    local temp_file="/tmp/${uuid}.shell-extension.zip"
+    if ! ext_tmp_dir="$(mktemp -d /tmp/toshy-gnome-ext-XXXXXX)"; then
+        ext_tmp_dir=""
+        echo "Could not create a temporary folder in '/tmp'"
+        return 1
+    fi
+    local temp_file="${ext_tmp_dir}/${uuid}.shell-extension.zip"
     if ! curl -sL "$download_url" -o "$temp_file"; then
         echo "Failed to download extension"
+        remove_ext_tmp_dir
         return 1
     fi
 
     # Verify it's a valid zip file
     if ! file "$temp_file" | grep -q "Zip archive"; then
         echo "Downloaded file is not a valid zip"
-        rm -f "$temp_file"
+        remove_ext_tmp_dir
         return 1
     fi
 
     # Install extension
     if ! gnome-extensions install --force "$temp_file" 2>/dev/null; then
         echo "Failed to install extension"
-        rm -f "$temp_file"
+        remove_ext_tmp_dir
         return 1
     fi
 
     # Enable extension
     if ! gnome-extensions enable "$uuid" 2>/dev/null; then
         echo "Failed to enable extension"
-        rm -f "$temp_file"
+        remove_ext_tmp_dir
         return 1
     fi
 
-    rm -f "$temp_file"
+    remove_ext_tmp_dir
     echo "✓ Successfully installed and enabled $name"
     return 0
 

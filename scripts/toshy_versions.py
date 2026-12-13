@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261129'
+__version__ = '20261213'
 
 
 # Script to get and print out the versions of various Toshy components. 
@@ -27,7 +27,6 @@ this_file_name          = os.path.basename(__file__)
 parent_folder_path      = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 
 home_local_bin          = os.path.join(home_dir, '.local', 'bin')
-run_tmp_dir             = os.environ.get('XDG_RUNTIME_DIR') or '/tmp'
 
 sys.path.insert(0, toshy_dir_path)
 sys.path.insert(0, toshy_common_dir_path)

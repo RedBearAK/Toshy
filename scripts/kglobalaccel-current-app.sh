@@ -58,7 +58,14 @@ else
     run_tmp_dir="$XDG_RUNTIME_DIR"
 fi
 
-temp_file="$run_tmp_dir/plasma_current_app_actions_$(date +%Y%m%d_%H%M%S).txt"
+# A new file with a unique name (mktemp), so nothing at a guessable name in a shared folder
+# such as /tmp (another user's file or symlink) is written to
+if ! temp_file="$(mktemp "${run_tmp_dir}/plasma_current_app_actions_XXXXXX")"; then
+    echo "Could not create a temporary file in '${run_tmp_dir}'."
+    safe_shutdown 1
+fi
+# Remove it on every exit path (fetch failure, an argument other than swap or reset)
+trap 'rm -f "${temp_file}"' EXIT
 
 
 # Getting 'actionId' arrays of strings for shortcuts using custom 'kglobalaccel-dbus.sh' script:

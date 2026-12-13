@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261201'
+__version__ = '20261213'
 
 print("(--) Starting Toshy D-Bus service to receive updates from KWin script...", flush=True)
 
@@ -30,7 +30,6 @@ xwaykeyz.lib.logger.VERBOSE = True
 
 # Add paths to avoid errors like ModuleNotFoundError or ImportError
 home_dir            = os.path.expanduser("~")
-run_tmp_dir         = os.environ.get('XDG_RUNTIME_DIR') or '/tmp'
 parent_folder_path  = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 current_folder_path = os.path.abspath(os.path.dirname(__file__))
 
@@ -158,3 +157,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# End of file #

@@ -34,7 +34,6 @@ else
     OUTPUT_DIR="$HOME"
 fi
 
-TEMP_DIR="${TEMP_BASE_DIR}/${ENV_DUMP_NAME}"
 OUTPUT_FILE="${OUTPUT_DIR}/${ENV_DUMP_NAME}.zip"
 
 # Introduction and explanation
@@ -62,7 +61,14 @@ if [[ ! $REPLY =~ ^[Yy]$ ]]; then
     exit 1
 fi
 
-# Create temporary directory
+# Create temporary directory. The collection folder sits in a new private folder with a
+# unique name (mktemp -d), so a folder or symlink someone else made at a guessable name in
+# /tmp is never used.
+if ! TEMP_PARENT_DIR="$(mktemp -d "${TEMP_BASE_DIR}/toshy_env_dump_XXXXXX")"; then
+    echo -e "${RED}Could not create a temporary folder in '${TEMP_BASE_DIR}'.${RESET}"
+    exit 1
+fi
+TEMP_DIR="${TEMP_PARENT_DIR}/${ENV_DUMP_NAME}"
 mkdir -p "$TEMP_DIR"
 echo -e "${BLUE}Creating temporary directory at $TEMP_DIR...${RESET}"
 
@@ -261,7 +267,7 @@ echo -e "${BLUE}Creating zip archive at $OUTPUT_FILE...${RESET}"
 
 # Simple and reliable zip method
 current_dir=$(pwd)
-cd "$TEMP_BASE_DIR" || exit 1
+cd "$TEMP_PARENT_DIR" || exit 1
 zip -r "$OUTPUT_FILE" "$(basename "$TEMP_DIR")" > /dev/null
 zip_status=$?
 cd "$current_dir" || exit 1
@@ -273,7 +279,7 @@ if [ $zip_status -ne 0 ]; then
 fi
 
 # Clean up temporary directory
-rm -rf "$TEMP_DIR"
+rm -rf "$TEMP_PARENT_DIR"
 
 echo -e "${GREEN}Done!${RESET}"
 echo -e "Information collected and saved to: ${BOLD}$OUTPUT_FILE${RESET}"

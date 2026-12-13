@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-__version__ = '20261201'
+__version__ = '20261213'
 
 import os
 import sys
+import stat
 import time
 import shutil
 import signal
 import zipfile
+import tempfile
 import platform
 import subprocess
 
-from typing import Dict
 from subprocess import DEVNULL
 from xwaykeyz.lib.logger import debug, error
 
@@ -19,7 +20,6 @@ from xwaykeyz.lib.logger import debug, error
 
 # Add paths to avoid errors like ModuleNotFoundError or ImportError
 home_dir            = os.path.expanduser("~")
-run_tmp_dir         = os.environ.get('XDG_RUNTIME_DIR') or '/tmp'
 parent_folder_path  = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 current_folder_path = os.path.abspath(os.path.dirname(__file__))
 
@@ -213,6 +213,25 @@ def unload_kwin_script():
         return False
 
 
+def private_work_dir() -> str:
+    """
+    A new folder (mode 700, a unique name) for the kwinscript file, made in XDG_RUNTIME_DIR
+    when that is an absolute path to a real folder owned by this user, else in the system
+    temporary folder. A fixed name in a shared folder such as /tmp could be taken first by
+    another user, as a file or a symlink. The caller removes the folder.
+    """
+    runtime_dir = os.environ.get('XDG_RUNTIME_DIR') or ''
+    parent_dir  = None
+    if os.path.isabs(runtime_dir):
+        try:
+            runtime_stat = os.lstat(runtime_dir)
+            if stat.S_ISDIR(runtime_stat.st_mode) and runtime_stat.st_uid == os.geteuid():
+                parent_dir = runtime_dir
+        except OSError:
+            pass
+    return tempfile.mkdtemp(prefix='toshy-kwin-script-', dir=parent_dir)
+
+
 def setup_kwin2dbus_script():
     """Install the KWin script to notify D-Bus service about window focus changes"""
     # print(f'\n\n§  Setting up the Toshy KWin script...\n{separator}')
@@ -235,36 +254,37 @@ def setup_kwin2dbus_script():
                                             # f'kde{KDE_ver}',
                                             'kde5_kde6_merged',
                                             kwin_script_name)
-    script_tmp_file         = f'{run_tmp_dir}/{kwin_script_name}.kwinscript'
+    work_dir                = private_work_dir()
+    script_tmp_file         = os.path.join(work_dir, f'{kwin_script_name}.kwinscript')
 
-    # Create a zip file (overwrite if it exists)
-    with zipfile.ZipFile(script_tmp_file, 'w') as zipf:
-        # Add main.js to the kwinscript package
-        zipf.write(os.path.join(kwin_script_path, 'contents', 'code', 'main.js'),
-                                arcname='contents/code/main.js')
-        # Add metadata.desktop to the kwinscript package
-        zipf.write(os.path.join(kwin_script_path, 'metadata.json'), arcname='metadata.json')
-
-    # Try to remove any installed KWin script entirely
-    cmd_lst = [kpackagetool_cmd, '-t', 'KWin/Script', '-r', kwin_script_name]
-    result = subprocess.run(cmd_lst, capture_output=True, text=True)
-    if result.returncode != 0:
-        pass
-    else:
-        print(f"{LOG_PFX}: Removed existing KWin script.", flush=True)
-
-    # Install the KWin script
-    cmd_lst = [kpackagetool_cmd, '-t', 'KWin/Script', '-i', script_tmp_file]
+    # The work folder is removed in 'finally', also when writing the package fails
     try:
-        subprocess.run(cmd_lst, check=True, capture_output=True, text=True)
-        print(f"{LOG_PFX}: Installed the KWin script.", flush=True)
-    except subprocess.CalledProcessError as proc_err:
-        error(f"{LOG_PFX}: Error installing the KWin script. The error was:\n\t{proc_err.stderr}")
+        # Create a zip file (overwrite if it exists)
+        with zipfile.ZipFile(script_tmp_file, 'w') as zipf:
+            # Add main.js to the kwinscript package
+            zipf.write(os.path.join(kwin_script_path, 'contents', 'code', 'main.js'),
+                                    arcname='contents/code/main.js')
+            # Add metadata.desktop to the kwinscript package
+            zipf.write(os.path.join(kwin_script_path, 'metadata.json'), arcname='metadata.json')
 
-    # Remove the temporary kwinscript file
-    try:
-        os.remove(script_tmp_file)
-    except (FileNotFoundError, PermissionError): pass
+        # Try to remove any installed KWin script entirely
+        cmd_lst = [kpackagetool_cmd, '-t', 'KWin/Script', '-r', kwin_script_name]
+        result = subprocess.run(cmd_lst, capture_output=True, text=True)
+        if result.returncode != 0:
+            pass
+        else:
+            print(f"{LOG_PFX}: Removed existing KWin script.", flush=True)
+
+        # Install the KWin script
+        cmd_lst = [kpackagetool_cmd, '-t', 'KWin/Script', '-i', script_tmp_file]
+        try:
+            subprocess.run(cmd_lst, check=True, capture_output=True, text=True)
+            print(f"{LOG_PFX}: Installed the KWin script.", flush=True)
+        except subprocess.CalledProcessError as proc_err:
+            error(f"{LOG_PFX}: Error installing the KWin script. The error was:\n\t{proc_err.stderr}")
+    finally:
+        # Remove the temporary kwinscript file and its folder
+        shutil.rmtree(work_dir, ignore_errors=True)
 
     # Keep the script enabled after restart using kwriteconfig5 to kwinrc file
     cmd_lst = [kwriteconfig_cmd, '--file', 'kwinrc', '--group', 'Plugins', '--key',
@@ -311,3 +331,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# End of file #
