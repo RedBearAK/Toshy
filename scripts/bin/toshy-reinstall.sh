@@ -58,9 +58,18 @@ fi
 runtime_link_places+=("$HOME/.local/state/toshy/runtime")
 
 runtime_link=''
+runtime_kind=''
 for link_place in "${runtime_link_places[@]}"; do
     if [[ -L "$link_place" || -e "$link_place" ]]; then
         runtime_link="$link_place"
+        # What is there, for messages: only a symbolic link is called a link.
+        if [[ -L "$link_place" ]]; then
+            runtime_kind='link'
+        elif [[ -d "$link_place" ]]; then
+            runtime_kind='folder'
+        else
+            runtime_kind='file'
+        fi
         break
     fi
 done
@@ -73,14 +82,16 @@ done
 # 'source toshy-venv' export it, so it says nothing about the route.
 # ---------------------------------------------------------------------------
 if [[ "$os_release_id" != "nixos" ]] && [[ -n "$runtime_link" ]]; then
-    echo "ERROR: Found a Toshy runtime link at '${runtime_link}'"
-    if [[ -L "$runtime_link" ]]; then
+    if [[ "$runtime_kind" == link ]]; then
+        echo "ERROR: Found a Toshy runtime link at '${runtime_link}'"
         echo "pointing to '$(readlink "$runtime_link")'."
+    else
+        echo "ERROR: Found a Toshy runtime ${runtime_kind} at '${runtime_link}'."
     fi
     if [[ ! -x "${runtime_link}/bin/python" ]]; then
         echo "There is no executable '${runtime_link}/bin/python'."
     fi
-    echo "With this link present, 'toshy-reinstall' does not run the bootstrap or"
+    echo "While it is there, 'toshy-reinstall' does not run the bootstrap or"
     echo "the 'install' command. Nothing was changed."
     echo
     echo "To stay on the Nix runtime, run these steps in order. The commands assume"
@@ -89,21 +100,25 @@ if [[ "$os_release_id" != "nixos" ]] && [[ -n "$runtime_link" ]]; then
     echo
     echo "1. If you are switching branch, set the 'toshy' input of the flake to"
     echo "   github:RedBearAK/toshy/main or github:RedBearAK/toshy/dev_beta."
-    echo "   Then update its lock:"
+    echo "2. Update the lock of the 'toshy' input:"
     echo "       nix flake update toshy --refresh --flake ~/.config/home-manager"
-    echo "   (Older Nix: nix flake lock --update-input toshy ~/.config/home-manager)"
-    echo "2. Apply it:"
+    echo "   (Older Nix: nix flake lock --update-input toshy --refresh ~/.config/home-manager)"
+    echo "3. Apply it:"
     echo "       home-manager switch"
-    echo "3. Read the revision the lock records for the 'toshy' input:"
+    echo "4. Read the revision the lock records for the 'toshy' input:"
     echo "       nix flake metadata ~/.config/home-manager"
-    echo "4. From a checkout at that revision, run 'nix-install':"
+    echo "5. From a checkout at that revision, run 'nix-install' (it needs sudo/doas/run0"
+    echo "   rights for your user):"
     echo "       git clone https://github.com/RedBearAK/toshy.git"
     echo "       cd toshy"
     echo "       git checkout <revision>"
     echo "       ./setup_toshy.py nix-install"
+    echo "   Without those rights, run this instead; it installs only the user files,"
+    echo "   and the udev rules and the \"input\" group membership then need an admin:"
+    echo "       ./setup_toshy.py install-user-files"
     echo
     echo "To use the normal install instead, disable 'services.toshy' in Home Manager"
-    echo "and run 'home-manager switch' so the link is removed (or remove the link),"
+    echo "and run 'home-manager switch' so the link is removed (or remove it yourself),"
     echo "then run:"
     echo "    toshy-reinstall"
     echo
@@ -170,7 +185,7 @@ if [[ -z "$runtime_link" ]]; then
 fi
 
 if [[ ! -x "${runtime_link}/bin/python" ]]; then
-    echo "ERROR: The Toshy runtime link is broken:"
+    echo "ERROR: The Toshy runtime ${runtime_kind} is broken:"
     echo "    $runtime_link"
     echo "Re-apply your NixOS / Home Manager configuration first."
     exit 1
@@ -213,10 +228,10 @@ if ! sudo NIX_CONFIG='experimental-features = nix-command flakes' \
 fi
 
 if [[ ! -x "${runtime_link}/bin/python" ]]; then
-    echo "ERROR: The runtime link is broken after the rebuild:"
+    echo "ERROR: The runtime ${runtime_kind} is broken after the rebuild:"
     echo "    $runtime_link"
-    echo "If the link is managed by STANDALONE home-manager (not the NixOS"
-    echo "module), run 'home-manager switch' as well, then rerun this command."
+    echo "If the runtime ${runtime_kind} is managed by STANDALONE home-manager (not the"
+    echo "NixOS module), run 'home-manager switch' as well, then rerun this command."
     exit 1
 fi
 

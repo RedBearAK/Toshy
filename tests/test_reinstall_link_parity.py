@@ -46,7 +46,8 @@ OS_RELEASE_PATH = '/etc/os-release'
 SYSTEM_FLAKE_PATH = '/etc/nixos/flake.nix'
 STAND_IN_TOOLS = ('curl', 'wget', 'git', 'sudo', 'nix', 'nixos-rebuild', 'home-manager')
 
-REFUSAL_TEXT = 'ERROR: Found a Toshy runtime link at'
+# The refusal names what it found: 'link' for a symbolic link, else 'folder' or 'file'.
+REFUSAL_TEXT = 'ERROR: Found a Toshy runtime '
 NORMAL_PATH_TEXT = 'This usually works but could potentially break'
 CANCEL_TEXT = 'Toshy reinstall canceled.'
 NO_FLAKE_TEXT = 'ERROR: No system flake with a \'toshy\' input was found'
@@ -189,8 +190,10 @@ def _check_case(case_name, build_fn, expected_state, state_home_kind='unset',
             if expect_refusal:
                 assert proc.returncode == 1, (
                     f'{run_label}: exit {proc.returncode}, expected 1; out {proc.stdout!r}')
-                assert f'{REFUSAL_TEXT} \'{link_path}\'' in proc.stdout, (
-                    f'{run_label}: no refusal naming {link_path!r}; out {proc.stdout!r}')
+                link_kind = link_cases.installer.runtime_link_kind(link_path)
+                assert f'{REFUSAL_TEXT}{link_kind} at \'{link_path}\'' in proc.stdout, (
+                    f'{run_label}: no refusal naming the {link_kind} {link_path!r}; '
+                    f'out {proc.stdout!r}')
                 assert NORMAL_PATH_TEXT not in proc.stdout, (
                     f'{run_label}: reached the question despite the link ({installer_state})')
                 assert calls_lst == [], f'{run_label}: stand-ins were called: {calls_lst}'
