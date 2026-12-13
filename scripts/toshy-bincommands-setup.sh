@@ -115,12 +115,15 @@ echo ""
 
 
 LOCAL_BIN="${HOME}/.local/bin"
-RUN_TMP_DIR="${XDG_RUNTIME_DIR:-/tmp}"
-GOOD_PATH_TMP="${RUN_TMP_DIR}/toshy_installer_says_path_is_good"
-FIX_PATH_TMP="${RUN_TMP_DIR}/toshy_installer_says_fix_path"
+
+# The installer passes TOSHY_INSTALLER_PATH_STATE: 'good' (PATH already has ~/.local/bin,
+# skip this part) or 'fix' (add it without asking). Run by hand, it is unset and the
+# checks below decide. PATH_CONFIRMED_GOOD tells the second section below to skip too.
+PATH_STATE="${TOSHY_INSTALLER_PATH_STATE:-}"
+PATH_CONFIRMED_GOOD=""
 
 # Exit early if path is already confirmed good
-[ -f "${GOOD_PATH_TMP}" ] && exit 0
+[ "${PATH_STATE}" = "good" ] && exit 0
 
 mkdir -p "${LOCAL_BIN}"
 
@@ -171,7 +174,7 @@ setup_path() {
     # Check if ~/.local/bin is already in current PATH
     if is_local_bin_in_current_path; then
         echo "${HOME}/.local/bin is already in PATH"
-        touch "${GOOD_PATH_TMP}"
+        PATH_CONFIRMED_GOOD="yes"
         return 0
     fi
 
@@ -202,13 +205,13 @@ setup_path() {
     # If no files need modification, we're done
     if [ ${#files_needing_path[@]} -eq 0 ]; then
         echo "PATH is already configured in shell files"
-        touch "${GOOD_PATH_TMP}"
+        PATH_CONFIRMED_GOOD="yes"
         return 0
     fi
     
     # Ask once if we should add to PATH
     local response
-    if [ -f "${FIX_PATH_TMP}" ]; then
+    if [ "${PATH_STATE}" = "fix" ]; then
         response="y"
     else
         read -r -p "Add ~/.local/bin to PATH for Toshy commands? [Y/n] " response
@@ -246,11 +249,8 @@ PROFILE="${HOME}/.profile"
 BASH_PROFILE="${HOME}/.bash_profile"
 LOCAL_BIN="${HOME}/.local/bin"
 PATH_LINE="PATH=\"\${HOME}/.local/bin:\${PATH}\""
-RUN_TMP_DIR="${XDG_RUNTIME_DIR:-/tmp}"
-GOOD_PATH_TMP="${RUN_TMP_DIR}/toshy_installer_says_path_is_good"
-FIX_PATH_TMP="${RUN_TMP_DIR}/toshy_installer_says_fix_path"
 
-[ -f "${GOOD_PATH_TMP}" ] && exit 0
+[ "${PATH_STATE}" = "good" ] || [ "${PATH_CONFIRMED_GOOD}" = "yes" ] && exit 0
 
 mkdir -p "${LOCAL_BIN}"
 [ ! -f "${PROFILE}" ] && touch "${PROFILE}"
@@ -289,7 +289,7 @@ add_path_to_file() {
 
 # Handle .profile
 if ! path_contains_local_bin "${PROFILE}"; then
-    if [ -f "${FIX_PATH_TMP}" ]; then
+    if [ "${PATH_STATE}" = "fix" ]; then
         response="y"
     else
         read -r -p "Add ~/.local/bin to PATH in ~/.profile? [Y/n] " response
@@ -307,7 +307,7 @@ fi
 
 # Handle .bash_profile
 if ! path_contains_local_bin "${BASH_PROFILE}"; then
-    if [ -f "${FIX_PATH_TMP}" ]; then
+    if [ "${PATH_STATE}" = "fix" ]; then
         response="y"
     else
         read -r -p "Add ~/.local/bin to PATH in ~/.bash_profile? [Y/n] " response

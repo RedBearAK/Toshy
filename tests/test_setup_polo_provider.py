@@ -24,7 +24,7 @@ stubbed before the import, the same way the sibling test files do it.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261212'
+__version__ = '20261213'
 
 import io
 import os
@@ -51,10 +51,11 @@ _fake_logger.VERBOSE = False
 _fake_logger.FLUSH = False
 sys.modules['toshy_common.logger'] = _fake_logger
 
-# At import the script may drop a marker file into XDG_RUNTIME_DIR; point that at a scratch
-# folder, and put the environment and print() back afterwards. Inside a venv the script also
-# removes the venv's folders from sys.path and resets sys.prefix; put those back too, or every
-# test module imported after this one in the same process loses the venv's packages.
+# Older versions of the script dropped a marker file into XDG_RUNTIME_DIR at import; it is
+# still pointed at a scratch folder, and the environment and print() are put back afterwards.
+# Inside a venv the script also removes the venv's folders from sys.path and resets
+# sys.prefix; put those back too, or every test module imported after this one in the same
+# process loses the venv's packages.
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print
 _saved_sys_path = list(sys.path)
