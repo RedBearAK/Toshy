@@ -315,6 +315,8 @@ class InstallerSettings:
         self.enabled_gnome_exts     = None
         self.dwt_quirk_installed    = None
         self.should_reboot          = None
+        # Shell files the bincommands script named in "Needs a look:" lines (exit status 3)
+        self.rc_files_to_check      = []
 
         self.reboot_ascii_art       = textwrap.dedent("""
             ██████      ███████     ██████       ██████       ██████      ████████     ██ 
@@ -6356,18 +6358,85 @@ def install_bin_commands():
         print('(Takes effect after logging out and back in, or rebooting.)')
         cnfg.should_reboot = True
 
-    # Tell the script whether PATH already has '~/.local/bin' ('good': skip its PATH setup)
-    # or must get it ('fix': add it without asking). Run by hand, it checks for itself.
+    # Tell the script whether PATH already has '~/.local/bin' ('good': add no block, only
+    # replace blocks of earlier versions, each named) or must get it ('fix': add it without
+    # asking). Run by hand, it checks for itself.
     script_env  = dict(os.environ)
     script_env['TOSHY_INSTALLER_PATH_STATE'] = 'good' if home_local_bin_in_path else 'fix'
     script_path = os.path.join(cnfg.toshy_dir_path, 'scripts', 'toshy-bincommands-setup.sh')
+    # The script's output is passed on line by line as it comes, byte for byte; its "Needs a
+    # look:" lines are also kept (decoded as file names are, so any byte survives), to be
+    # repeated after it and at the end of the install
+    needs_look_prefix = 'Needs a look: '
+    files_to_check = []
     try:
-        subprocess.run([script_path], check=True, env=script_env)
-    except subprocess.CalledProcessError as proc_err:
+        proc = subprocess.Popen([script_path], env=script_env, stdout=subprocess.PIPE)
+        for raw_line in proc.stdout:
+            pass_script_output_on(raw_line)
+            line = os.fsdecode(raw_line)
+            if line.startswith(needs_look_prefix):
+                files_to_check.append(rc_file_from_needs_look_line(line))
+        proc.stdout.close()
+        return_code = proc.wait()
+    except OSError as os_err:
         print()
-        error(f'Problem while installing terminal commands:\n\t{proc_err}')
+        error(f'Problem while installing terminal commands:\n\t{os_err}')
+        safe_shutdown(1)
+    if return_code == 3:
+        # Done, but a shell file needs a look: not a reason to stop the install
+        cnfg.rc_files_to_check.extend(files_to_check)
+        print()
+        warn(rc_files_to_check_msg(files_to_check))
+    elif return_code != 0:
+        print()
+        error(f'Problem while installing terminal commands:\n\t'
+                f'{script_path!a} exited with status {return_code}')
         safe_shutdown(1)
     show_task_completed_msg()
+
+
+def pass_script_output_on(raw_line):
+    """Writes a line of a script's output (bytes) to stdout unchanged, as the script would
+    have written it itself; a stdout without a byte buffer gets it decoded in its own
+    encoding, with any byte that does not fit shown as an escape"""
+    sys.stdout.flush()
+    stream = getattr(sys.stdout, 'buffer', None)
+    if stream is not None:
+        stream.write(raw_line)
+        stream.flush()
+    else:
+        encoding = getattr(sys.stdout, 'encoding', None) or 'ascii'
+        sys.stdout.write(raw_line.decode(encoding, 'backslashreplace'))
+        sys.stdout.flush()
+
+
+def rc_file_from_needs_look_line(line):
+    """The file name from the script's line "Needs a look: '<file>' (...)", or the line
+    itself (stripped) when it does not have that shape"""
+    text = line.rstrip('\n')[len('Needs a look: '):]
+    if text.startswith("'") and "' (" in text:
+        return text[1:text.rindex("' (")]
+    return text
+
+
+def rc_files_to_check_msg(files_to_check):
+    """One line naming the shell files the bincommands script says need a look (at most
+    three names, each shortened to 200 characters); the reason is in its own lines above"""
+    shown = ', '.join(f'{name[:200]!a}' for name in files_to_check[:3])
+    if len(files_to_check) > 3:
+        shown += f' and {len(files_to_check) - 3} more'
+    if not shown:
+        shown = 'see the lines above'
+    return ('A shell file needs a look after the PATH block was written, for the reason '
+            'given in the lines above: ' + shown)
+
+
+def show_rc_files_reminder(lb):
+    """The end-of-install line for shell files that need a look, if any (read with getattr:
+    the tests of the closing banners build settings objects with only the fields they use)"""
+    files_to_check = getattr(cnfg, 'rc_files_to_check', None)
+    if files_to_check:
+        print(f'{lb}  >>  ALERT: {rc_files_to_check_msg(files_to_check)}')
 
 
 def replace_home_in_file(filename):
@@ -7964,6 +8033,7 @@ def finish_install_with_reboot_check():
         if cnfg.polo_relogin_needed:
             print(f'{lb}  >>  ALERT: Polo starts the window information helper at login. Log out')
             print(f'{lb}  >>  and back in (or reboot) for app-specific shortcuts to work.')
+        show_rc_files_reminder(lb)
         print(cnfg.separator)
         print(cnfg.separator)
         print()
@@ -7987,6 +8057,7 @@ def finish_install_with_reboot_check():
         print_install_finished_lines(lb, 'Rebooting should not be necessary.')
         print(f'{lb}  Report issues on the GitHub repo.')
         print(f'{lb}  https://github.com/RedBearAK/toshy/issues/')
+        show_rc_files_reminder(lb)
         print(cnfg.separator)
         print(cnfg.separator)
         print()
@@ -8313,6 +8384,7 @@ def run_user_files_sequence(cnfg: InstallerSettings):
         print(f'{lb}  Tray icon has been (re)started with the updated files.')
     elif cnfg.autostart_tray_icon:
         print(f'{lb}  Tray icon will appear at the next login. (Or run "toshy-tray" now.)')
+    show_rc_files_reminder(lb)
     print(cnfg.separator)
     print(cnfg.separator)
     print()
