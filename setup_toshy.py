@@ -95,6 +95,11 @@ def signal_handler(sig, frame):
         print('\n')
         debug(f'SIGINT or SIGQUIT received. Exiting.\n')
         sys.exit(1)
+    if sig == signal.SIGTERM:
+        # Exit through sys.exit() so the atexit cleanup runs (it removes a private temporary
+        # folder, see decide_installer_tmp_dir()). The handling of SIGHUP, SIGUSR1 and
+        # SIGUSR2 is not changed here.
+        sys.exit(1)
 
 
 if platform.system() != 'Linux':
@@ -103,6 +108,7 @@ if platform.system() != 'Linux':
 
 signal.signal(signal.SIGINT,    signal_handler)
 signal.signal(signal.SIGQUIT,   signal_handler)
+signal.signal(signal.SIGTERM,   signal_handler)
 signal.signal(signal.SIGHUP,    signal_handler)
 signal.signal(signal.SIGUSR1,   signal_handler)
 signal.signal(signal.SIGUSR2,   signal_handler)
@@ -203,8 +209,15 @@ if sys.prefix != sys.base_prefix:
     sys.path = [p for p in sys.path if not p.startswith(sys.prefix)]
     sys.prefix = sys.base_prefix
 
+
+def path_has_folder(path_str: str, folder: str) -> bool:
+    """True when 'folder' is one whole entry of the PATH-style 'path_str' (a trailing slash on
+    the entry is allowed): '~/.local/bin-old' is not '~/.local/bin'."""
+    return folder in [path_entry.rstrip('/') for path_entry in path_str.split(':')]
+
+
 home_local_bin_in_path = None
-if home_local_bin in original_PATH_str:
+if path_has_folder(original_PATH_str, home_local_bin):
     home_local_bin_in_path = True
 else:
     debug("Home user local bin not part of PATH string.")
@@ -249,6 +262,8 @@ class InstallerSettings:
         self.db_file_name           = 'toshy_user_preferences.sqlite'
         self.db_file_path           = os.path.join(self.toshy_dir_path, self.db_file_name)
         self.backup_succeeded       = None
+        self.config_backup_dir_path: 'str | None' = None    # this run's backup folder, if made
+        self.db_copy_made_this_run  = False     # backup_toshy_config() copied the db this run
         self.existing_cfg_data      = None
         self.existing_cfg_slices    = None
         self.venv_path              = os.path.join(self.toshy_dir_path, '.venv')
@@ -760,7 +775,7 @@ def installer_tmp_dir() -> str:
         except OSError as os_err:
             error(f"No usable folder for temporary files (tried XDG_RUNTIME_DIR, "
                     f"{shared_tmp_root!a} and a private folder):\n\t{os_err}")
-            sys.exit(1)
+            safe_shutdown(1)
     return _installer_tmp_dir
 
 
@@ -4621,8 +4636,10 @@ def backup_toshy_config():
             except (FileNotFoundError, PermissionError, OSError): pass
             try:
                 shutil.copy(cnfg.db_file_path, db_backup_path)
+                cnfg.db_copy_made_this_run = True
             except (FileNotFoundError, PermissionError, OSError) as file_err:
-                error(f"Problem copying preferences db file to '{installer_tmp_dir()}':\n\t{file_err}")
+                error(f"Problem copying preferences db file to {installer_tmp_dir()!a}:"
+                        f"\n\t{str(file_err)!a}")
         else:
             print(f'No existing preferences db file found in {cnfg.toshy_dir_path}.')
         try:
@@ -4638,8 +4655,56 @@ def backup_toshy_config():
             print(f"Failed to copy directory: {os_error}")
             safe_shutdown(1)
         print(f"Backup completed to '{toshy_cfg_bkup_timestamp_dir}'")
+        cnfg.config_backup_dir_path = toshy_cfg_bkup_timestamp_dir
         cnfg.backup_succeeded = True
     show_task_completed_msg()
+
+
+def _pasteable_path(path: str) -> str:
+    """The path quoted for a shell, to paste into a command; ascii() when it holds bytes
+    that are not valid UTF-8 (then it cannot be printed as it is)"""
+    quoted = shlex.quote(path)
+    try:
+        quoted.encode('utf-8')
+    except UnicodeEncodeError:
+        return ascii(path)
+    return quoted
+
+
+def newest_backup_with_db() -> 'str | None':
+    """The newest backup folder that holds a preferences db file: backup folders are named
+    'toshy_YYYYMMDD_HHMMSS' (see backup_toshy_config()), so the last name in sorted order
+    is the newest"""
+    backups_base_dir = os.path.join(home_dir, '.config', 'toshy_config_backups')
+    try:
+        names = sorted(os.listdir(backups_base_dir), reverse=True)
+    except OSError:
+        return None
+    for name in names:
+        if re.fullmatch(r'toshy_\d{8}_\d{6}', name) is None:
+            continue
+        backup_dir = os.path.join(backups_base_dir, name)
+        if os.path.isfile(os.path.join(backup_dir, cnfg.db_file_name)):
+            return backup_dir
+    return None
+
+
+def show_unrestored_db_copy(db_backup_path: str):
+    """Tell the user about a preferences db copy in the temporary folder that this run did
+    not make (left by an earlier run that did not finish, or could not remove it): it is
+    not restored and is left in place, and here is how to put it back by hand"""
+    db_target_path = os.path.join(cnfg.toshy_dir_path, cnfg.db_file_name)
+    warn(f"A preferences db copy left by an earlier run (one that did not finish, or could "
+            f"not remove the copy) was found at {db_backup_path!a} and was not restored "
+            f"(it is left in place).")
+    backup_dir = newest_backup_with_db()
+    if backup_dir is not None:
+        warn(f"The newest backup folder holding a preferences db file is {backup_dir!a}.")
+    else:
+        backups_base_dir = os.path.join(home_dir, '.config', 'toshy_config_backups')
+        warn(f"Backups of the config folder are kept in {backups_base_dir!a}.")
+    warn(f"To use the copy, stop Toshy and run:\n\t"
+            f"cp -- {_pasteable_path(db_backup_path)} {_pasteable_path(db_target_path)}")
 
 
 def install_toshy_files():
@@ -4706,13 +4771,40 @@ def install_toshy_files():
         print(f'Installed default Toshy config file.')
     print(f"Toshy files installed in '{cnfg.toshy_dir_path}'.")
 
-    # Copy the existing user prefs database file
-    if os.path.isfile(os.path.join(installer_tmp_dir(), cnfg.db_file_name)):
+    # Copy the existing user prefs database file back, only when this run made the copy: a
+    # copy left in the temporary folder by an earlier run (one that ended early, or whose
+    # removal below failed) is never restored, so a later fresh install (config folder
+    # removed by hand) does not bring back an old database; such a copy is left in place and
+    # the user is told how to restore it by hand. Once restored (copied, same size), this
+    # run's copy is removed.
+    db_backup_path = os.path.join(installer_tmp_dir(), cnfg.db_file_name)
+    if cnfg.db_copy_made_this_run and os.path.isfile(db_backup_path):
+        restore_problem = None
         try:
-            shutil.copy(os.path.join(installer_tmp_dir(), cnfg.db_file_name), cnfg.toshy_dir_path)
-            print(f'Copied preferences db file from existing config folder.')
+            shutil.copy(db_backup_path, cnfg.toshy_dir_path)
+            restored_size = os.path.getsize(cnfg.db_file_path)
+            copy_size = os.path.getsize(db_backup_path)
+            if restored_size != copy_size:
+                restore_problem = (f'the restored file has {restored_size} bytes, '
+                                    f'the copy {copy_size}')
         except (FileExistsError, FileNotFoundError, PermissionError, OSError) as file_err:
-            error(f"Problem copying preferences db file from '{installer_tmp_dir()}':\n\t{file_err}")
+            restore_problem = str(file_err)
+        if restore_problem is None:
+            print('Copied preferences db file from existing config folder.')
+            try:
+                os.unlink(db_backup_path)
+            except OSError as file_err:
+                error(f"Problem removing the preferences db copy {db_backup_path!a} (a later "
+                        f"run will not use it):\n\t{str(file_err)!a}")
+        else:
+            error(f"Could not restore the preferences db file into {cnfg.toshy_dir_path!a}:"
+                    f"\n\t{restore_problem!a}")
+            # This run made the copy, so it also backed up the config folder (a failed
+            # backup ends the run)
+            error(f"The preferences db file is in this run's backup of the config folder: "
+                    f"{cnfg.config_backup_dir_path!a}")
+    elif os.path.isfile(db_backup_path):
+        show_unrestored_db_copy(db_backup_path)
 
     # Apply user customizations to the new config file.
     new_cfg_file = os.path.join(cnfg.toshy_dir_path, 'toshy_config.py')
@@ -6112,7 +6204,8 @@ def install_bin_commands():
         # Without this the just-installed commands would not resolve, so it is
         # done unconditionally (idempotent; performed by the bincommands script
         # when it gets TOSHY_INSTALLER_PATH_STATE=fix). Requires a re-login to take effect.
-        print('The "~/.local/bin" folder is not in PATH. It will be added.')
+        print('The "~/.local/bin" folder is not in PATH. It will be added to the shell files '
+                'if they lack it.')
         print('(Takes effect after logging out and back in, or rebooting.)')
         cnfg.should_reboot = True
 

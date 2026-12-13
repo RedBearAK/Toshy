@@ -127,19 +127,82 @@ PATH_CONFIRMED_GOOD=""
 
 mkdir -p "${LOCAL_BIN}"
 
+# The path in a form for 'grep -E': every regex metacharacter escaped with a backslash, so
+# a HOME with '.', '+', '(', '[', '$' or the like matches only itself
+ere_literal() {
+    local text="$1"
+    local result=""
+    local char
+    local index
+    for (( index = 0; index < ${#text}; index++ )); do
+        char="${text:index:1}"
+        case "${char}" in
+            '.'|'['|']'|"\\"|'('|')'|'*'|'+'|'?'|'{'|'}'|'|'|'^'|'$')
+                result+="\\${char}" ;;
+            *)
+                result+="${char}" ;;
+        esac
+    done
+    printf '%s' "${result}"
+}
+
+# After '.local/bin' in a shell file, a whole PATH entry is any number of slashes, then a
+# character that ends a shell word or a PATH entry (one of : ; " ' ) } < > | &, backquote,
+# space, tab or CR), a backslash, the end of the line, or '${PATH:+:' or '${PATH+:' (a
+# double or single quote may stand before that ':'). Those count because the expansion
+# itself supplies the ':' after the folder; '$PATH', '${PATH}' and '${PATH:-x}' do not,
+# since they join 'bin' to the first entry of PATH. 'bin/' counts; 'bin-old', 'binx',
+# 'bin/sub' and 'bin$suffix' do not.
+# The two kinds of error are not equal: a form this check does not recognise costs one
+# extra block, which adds the folder only when PATH lacks it, while a form wrongly
+# recognised leaves the Toshy commands off PATH. So it accepts only spellings that
+# certainly end the entry.
+# shellcheck disable=SC2016  # '${PATH' is meant literally: the text in the file
+LOCAL_BIN_END='/*('$'[;:"\')}` \t\r<>|&]''|\\|\$\{PATH:?\+'$'["\']''?:|$)'
+# shellcheck disable=SC2016  # '${HOME}' is meant literally: the text in the file
+LOCAL_BIN_BRACED_RGX='PATH=.*\$\{HOME\}/\.local/bin'"${LOCAL_BIN_END}"
+LOCAL_BIN_FULL_RGX="PATH=.*$(ere_literal "${LOCAL_BIN}")${LOCAL_BIN_END}"
+LOCAL_BIN_FISH_RGX='fish_add_path.*\.local/bin'"${LOCAL_BIN_END}"
+
+# True when the file "$1" has a line that sets PATH with ~/.local/bin as a whole entry,
+# written as '${HOME}/.local/bin' or as the full path; with "$2" set, a fish_add_path line
+# counts too. One grep call per file, with up to three patterns.
+# Why LC_ALL=C and a class of plain ASCII characters: a negated class holding a character
+# class ('[^-[:alnum:]._]') made GNU grep leave its fast automaton in a UTF-8 locale and
+# take seconds to minutes on one long line. Under LC_ALL=C '.' matches any byte, so a line
+# with an invalid byte before the entry is still examined, and no grep has to decode the
+# user's file.
+file_has_local_bin_entry() {
+    local file="$1"
+    local with_fish="$2"
+    local patterns=(-e "${LOCAL_BIN_BRACED_RGX}" -e "${LOCAL_BIN_FULL_RGX}")
+    [[ -n "${with_fish}" ]] && patterns+=(-e "${LOCAL_BIN_FISH_RGX}")
+    LC_ALL=C grep -q -E "${patterns[@]}" "${file}"
+}
+
 # Function to check if a file contains the PATH modification
 path_contains_local_bin() {
     local file="$1"
     [ ! -f "${file}" ] && return 1
-    
-    grep -q "PATH=.*\${HOME}/.local/bin" "${file}" || \
-    grep -q "PATH=.*${LOCAL_BIN}" "${file}" || \
-    grep -q "fish_add_path.*\.local/bin" "${file}"
+
+    file_has_local_bin_entry "${file}" "with_fish"
 }
 
-# Function to check if ~/.local/bin is currently in PATH
+# Function to check if ~/.local/bin is currently in PATH (whole entries, with any number of
+# trailing slashes: '~/.local/bin-old' does not count; plain string comparison). An entry
+# counts when it is the folder, or the folder plus '/' with nothing but slashes after it.
 is_local_bin_in_current_path() {
-    echo "${PATH}" | grep -q -E "(^|:)${LOCAL_BIN}(:|$)"
+    local path_entry
+    local path_entries
+    IFS=':' read -r -a path_entries <<< "${PATH}"
+    for path_entry in "${path_entries[@]}"; do
+        if [[ "${path_entry}" == "${LOCAL_BIN}" ]] || {
+                [[ "${path_entry}" == "${LOCAL_BIN}"/* ]] &&
+                [[ "${path_entry:${#LOCAL_BIN}}" != *[!/]* ]]; }; then
+            return 0
+        fi
+    done
+    return 1
 }
 
 # Function to add path to a specified file
@@ -258,8 +321,7 @@ mkdir -p "${LOCAL_BIN}"
 
 path_contains_local_bin() {
     local file="$1"
-    grep -q "PATH=.*\${HOME}/.local/bin" "${file}" || \
-    grep -q "PATH=.*${LOCAL_BIN}" "${file}"
+    file_has_local_bin_entry "${file}" ""
 }
 
 check_rc_files() {
