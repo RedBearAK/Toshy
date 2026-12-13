@@ -154,8 +154,24 @@ the flake update.
   the modern derivation's build steps expect, and `python-xlib`'s
   setuptools-scm build reads its version from sdist metadata. Still the most
   likely place for build failures if nixpkgs drifts again; report build logs.
-- **`XDG_STATE_HOME`**: the home-manager module places the runtime link at the
-  default state location only.
+- **`XDG_STATE_HOME`**: the home-manager module writes the runtime link at
+  `~/.local/state/toshy/runtime`, but Toshy's launchers, services and
+  installer look under `${XDG_STATE_HOME:-~/.local/state}`. With a
+  non-default `XDG_STATE_HOME` in the session (for example Home Manager's
+  `xdg.enable = true` with a custom `xdg.stateHome`) they look in the other
+  folder and do not find it. Make one link by hand where they look, pointing
+  at the module's link:
+
+  ```
+  mkdir -p "$XDG_STATE_HOME/toshy"
+  ln -s "$HOME/.local/state/toshy/runtime" "$XDG_STATE_HOME/toshy/runtime"
+  ```
+
+  This keeps working across updates: Home Manager manages only the link at
+  the default place, and the hand-made link points through it. Do not point
+  the hand-made link or `TOSHY_RUNTIME_DIR` at a `/nix/store` path; that
+  keeps using the old runtime after the next update. To check both places:
+  `ls -l ~/.local/state/toshy/runtime "$XDG_STATE_HOME/toshy/runtime"`.
 
 ## Troubleshooting
 
