@@ -28,6 +28,8 @@ import platform
 import tempfile
 import textwrap
 import subprocess
+import selectors
+import time
 
 from subprocess import DEVNULL, PIPE
 
@@ -4094,77 +4096,521 @@ def install_libinput_dwt_quirk():
     show_task_completed_msg()
 
 
+# Paths of the group files, module-level so tests can point them at scratch files.
+etc_group_path                  = '/etc/group'
+lib_group_path                  = '/usr/lib/group'
+
+
 def group_exists_in_etc_group(group_name):
-    """Utility function to check if the group exists in /etc/group file."""
+    """Utility function to check if the group exists in /etc/group file, as the shadow tools
+    ('groupadd', 'usermod') see it: a line, split on '\n' only, that starts with the name
+    and ':' at column 0. A CR is data here, as it is to those tools."""
     try:
-        with open('/etc/group', encoding='utf-8', errors='replace') as f:
-            return re.search(rf'^{group_name}:', f.read(), re.MULTILINE) is not None
+        with open(etc_group_path, 'rb') as f:
+            etc_group_bytes = f.read()
     except FileNotFoundError:
         error(f'Warning: /etc/group file not found. Cannot add "{group_name}" group.')
         safe_shutdown(1)
+    name_prefix = group_name.encode('utf-8') + b':'
+    return any(line.startswith(name_prefix) for line in etc_group_bytes.split(b'\n'))
 
 
 def group_exists_in_usr_lib_group(group_name):
     """Utility function to check if the group exists in the image-provided '/usr/lib/group'
-    file (Fedora atomic and bootc systems, read through 'nss-altfiles')."""
+    file (Fedora atomic and bootc systems, read through 'nss-altfiles', which skips
+    whitespace before the name as glibc does). Only decides whether the image-based route
+    runs; the GID comes from the system resolver, or from lib_group_file_gid() when the
+    resolver does not report the group."""
     try:
-        # Bytes that are not UTF-8 on other lines must not hide the group or raise.
-        with open('/usr/lib/group', encoding='utf-8', errors='replace') as f:
-            return re.search(rf'^{group_name}:', f.read(), re.MULTILINE) is not None
+        with open(lib_group_path, 'rb') as f:
+            lib_group_bytes = f.read()
     except OSError:
         return False
+    name_prefix = group_name.encode('utf-8') + b':'
+    return any(line.lstrip(b' \t\v\f\r').startswith(name_prefix)
+                for line in lib_group_bytes.split(b'\n'))
+
+
+def etc_group_lines_hidden_from_shadow(group_name):
+    """'/etc/group' lines (line number, text) that the system resolver reads as 'group_name'
+    but the shadow tools do not: whitespace before the name, which glibc skips and
+    'groupadd' and 'usermod' do not. Only used to explain a failure."""
+    try:
+        with open(etc_group_path, 'rb') as f:
+            etc_group_bytes = f.read()
+    except OSError:
+        return []
+    name_prefix = group_name.encode('utf-8') + b':'
+    return [(line_nbr, line.decode('utf-8', errors='replace'))
+            for line_nbr, line in enumerate(etc_group_bytes.split(b'\n'), start=1)
+            if not line.startswith(name_prefix)
+            and line.lstrip(b' \t\v\f\r').startswith(name_prefix)]
+
+
+def explain_hidden_group_lines(group_name):
+    """Name each '/etc/group' line that probably explains a group the shadow tools cannot
+    see. Returns True when one was named."""
+    hidden_lines = etc_group_lines_hidden_from_shadow(group_name)
+    for line_nbr, line in hidden_lines:
+        error(f"'/etc/group' line {line_nbr} ({line!a}) has whitespace before the name "
+                f"{group_name!a}. The shadow tools ('groupadd', 'usermod') do not read it as "
+                "that group, while glibc does. Remove that whitespace, then run the installer "
+                "again.")
+    return bool(hidden_lines)
+
+
+# Highest GID accepted: 4294967295 is (gid_t) -1, which means "no group" to the tools.
+lib_group_gid_max               = 4294967294
+
+# Host tools that answer group questions are taken from these folders only: the installer's
+# own Python can be a Nix build that cannot load the host's NSS modules ('nss-altfiles'),
+# so neither it nor a child of the same interpreter can stand in for the host's resolver.
+host_tool_dirs                  = ['/usr/bin', '/bin', '/usr/sbin', '/sbin']
+host_tool_timeout_secs          = 10        # limit for one answer
+host_tool_notice_secs           = 2         # a longer wait is announced
+host_tool_reap_secs             = 2         # wait for a killed tool to exit
+host_tool_exit_grace_secs       = 0.5       # read left in the pipe after the tool exited
+host_tool_poll_secs             = 0.1       # how often a running tool's exit is checked
+host_tool_output_max            = 1024 * 1024   # bytes of output read from one answer
+host_tools_timed_out            = set()     # tools that hit the limit once: not asked again
+
+
+def ascii_digits_value(text: 'str', max_digits: 'int' = 10):
+    """int(text) when text is 1 to max_digits ASCII digits, else None ('²' and other
+    Unicode digits are refused: str.isdigit() accepts them and int() does not)."""
+    if not 1 <= len(text) <= max_digits or any(char not in '0123456789' for char in text):
+        return None
+    return int(text)
+
+
+def gid_from_field(gid_field):
+    """The GID in a group entry's GID field (str or bytes): ASCII digits only, leading
+    zeros allowed and read as decimal, value 0 to lib_group_gid_max. 0 is returned (the
+    callers refuse it by name); anything else is None."""
+    if isinstance(gid_field, bytes):
+        try:
+            gid_field = gid_field.decode('ascii')
+        except UnicodeDecodeError:
+            return None
+    if gid_field == '' or any(char not in '0123456789' for char in gid_field):
+        return None
+    gid_nbr = ascii_digits_value(gid_field.lstrip('0') or '0')
+    if gid_nbr is None or gid_nbr > lib_group_gid_max:
+        return None
+    return gid_nbr
+
+
+def composed_group_line(group_name: 'str', gid_nbr: 'int'):
+    """The line the installer appends to '/etc/group': composed from the wanted name, the
+    password field 'x' and the GID, with no members. No text of the source entry is
+    copied. Members of the image's line keep the group through the system's own lookup
+    (initgroups asks every source), and 'usermod -aG' adds the user to this line."""
+    return f'{group_name}:x:{gid_nbr}:'.encode('ascii')
+
+
+def gid_zero_message(group_name: 'str'):
+    return (f"Group {group_name!a} has GID 0, the GID of the 'root' group. The installer "
+            "does not add a user to a group with GID 0 (it would give them root's group). "
+            f"Give {group_name!a} its own GID, then run the installer again.")
+
+
+class HostAnswer:
+    """The host resolver's answer to one question. 'state' is 'present', 'absent' or
+    'unknown' (with 'reason'; 'asked' says whether the tool ran and answered, in a form
+    that could not be used). A group answer fills name and gid (the member field is not
+    read); a user answer fills gids (the user's group IDs as a login would get them)."""
+    def __init__(self, state, name=None, gid=None, gids=(), reason='', asked=True):
+        self.state      = state
+        self.name       = name
+        self.gid        = gid
+        self.gids       = set(gids)
+        self.reason     = reason
+        self.asked      = asked
+
+    def __repr__(self):
+        return (f'HostAnswer({self.state!r}, name={self.name!r}, gid={self.gid!r}, '
+                f'gids={sorted(self.gids)!r}, reason={self.reason!r}, asked={self.asked!r})')
+
+
+def stop_tool_group(proc):
+    """Kill the tool's whole process group (it was started in a session of its own), so no
+    child of it outlives the question, then close the pipe and wait for the tool to exit
+    for host_tool_reap_secs at most."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    proc.stdout.close()
+    try:
+        proc.wait(timeout=host_tool_reap_secs)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def run_host_tool(cmd_lst: 'list', shown_cmd: 'str', tool_name: 'str'):
+    """Run a host tool in a session of its own, with limits on time and output size that
+    hold on every Python version. Its output is read in pieces, with a notice after
+    host_tool_notice_secs. When the tool has exited, what its pipe still holds is read for
+    host_tool_exit_grace_secs at most and the answer is used, even if a child of it keeps
+    the pipe open. A tool still running at host_tool_timeout_secs, or that writes more than
+    host_tool_output_max bytes, is stopped; its process group is killed in every case, so
+    nothing it started is left running. stderr goes to DEVNULL, so it cannot fill up and
+    block the tool. Returns (exit code, stdout bytes, None), or (None, reason, asked):
+    'asked' is True when the tool answered (too much), False when it could not be run or
+    did not answer in time."""
+    try:
+        proc = subprocess.Popen(cmd_lst, stdin=DEVNULL, stdout=PIPE, stderr=DEVNULL,
+                                start_new_session=True)
+    except OSError as os_err:
+        return None, f"{shown_cmd!a} could not run: {os_err.strerror}", False
+    started = time.monotonic()
+    chunks = []
+    read_total = 0
+    noticed = False
+    exited_at = None
+    failure = None
+    with selectors.DefaultSelector() as selector:
+        selector.register(proc.stdout, selectors.EVENT_READ)
+        while True:
+            now = time.monotonic()
+            if exited_at is None and proc.poll() is not None:
+                exited_at = now
+            if exited_at is not None:
+                if now - exited_at >= host_tool_exit_grace_secs:
+                    break
+                wake_at = exited_at + host_tool_exit_grace_secs
+            else:
+                if now - started >= host_tool_timeout_secs:
+                    failure = 'timeout'
+                    break
+                if not noticed and now - started >= host_tool_notice_secs:
+                    print(f"Waiting for {shown_cmd!a} to answer "
+                            f"(up to {host_tool_timeout_secs} s)...")
+                    noticed = True
+                wake_at = min(started + (host_tool_timeout_secs if noticed
+                                            else min(host_tool_notice_secs,
+                                                    host_tool_timeout_secs)),
+                                now + host_tool_poll_secs)
+            if not selector.select(timeout=max(wake_at - now, 0)):
+                continue
+            data = os.read(proc.stdout.fileno(), 65536)
+            if not data:
+                # End of output: the answer is complete once the tool has exited.
+                try:
+                    proc.wait(timeout=max(host_tool_timeout_secs - (time.monotonic() - started), 0))
+                except subprocess.TimeoutExpired:
+                    failure = 'timeout'
+                break
+            chunks.append(data)
+            read_total += len(data)
+            if read_total > host_tool_output_max:
+                failure = 'size'
+                break
+    stop_tool_group(proc)
+    if failure is None:
+        return proc.returncode, b''.join(chunks), None
+    if failure == 'size':
+        return None, (f"{shown_cmd!a} wrote more than {host_tool_output_max} bytes of output "
+                        "and was stopped"), True
+    host_tools_timed_out.add(tool_name)
+    warn(f"{shown_cmd!a} did not answer within {host_tool_timeout_secs} s. Further checks "
+            f"with {tool_name!a} are skipped in this run.")
+    return None, f"{shown_cmd!a} did not answer within {host_tool_timeout_secs} s", False
+
+
+def ask_host_resolver(question: 'str', key: 'str', tool_dirs: 'list' = None):
+    """Ask the host's resolver, through 'getent group <key>' (question 'group', key a name
+    or a decimal GID) or 'id -G -- <key>' (question 'user_gids', key a user name). The tools
+    are looked up in 'tool_dirs' only (host_tool_dirs by default). Without the tool, this
+    process's own lookup is used instead (said at debug level). Returns a HostAnswer. Of a
+    group entry only the name and the GID field are read: three or more fields, the GID
+    read by gid_from_field()."""
+    tool_name = 'getent' if question == 'group' else 'id'
+    tool_path = shutil.which(tool_name, path=os.pathsep.join(tool_dirs or host_tool_dirs))
+    if tool_path is None:
+        debug(f"No '{tool_name}' in {tool_dirs or host_tool_dirs}: asking this process's "
+                "resolver instead.")
+        return ask_process_resolver(question, key)
+    if tool_name in host_tools_timed_out:
+        return HostAnswer('unknown', asked=False, reason=f"{tool_name!a} did not answer earlier "
+                                                            "in this run")
+    if key == '' or key.startswith('-'):
+        # musl's and Chimera's 'getent' do not accept '--', so no key may look like an option.
+        return HostAnswer('unknown', asked=False, reason=f'cannot ask about {key!a}')
+    if question == 'group':
+        cmd_lst = [tool_path, 'group', key]
+    else:
+        cmd_lst = [tool_path, '-G', '--', key]
+    shown_cmd = ' '.join([tool_name] + cmd_lst[1:])
+    returncode, stdout, asked = run_host_tool(cmd_lst, shown_cmd, tool_name)
+    if returncode is None:
+        return HostAnswer('unknown', asked=asked, reason=stdout)
+    output = os.fsdecode(stdout).strip('\n')
+    shown_output = output[:200] + ('...' if len(output) > 200 else '')
+    unusable = HostAnswer('unknown', reason=f"{shown_cmd!a} answered with exit code "
+                                            f"{returncode} and output {shown_output!a}")
+    if question == 'group':
+        # 'getent' exits 2 when the key is not found (glibc, musl and Chimera alike).
+        if returncode == 2:
+            return HostAnswer('absent')
+        fields = output.split('\n', 1)[0].split(':', 3)
+        gid_nbr = gid_from_field(fields[2]) if len(fields) >= 3 else None
+        if returncode != 0 or gid_nbr is None:
+            return unusable
+        return HostAnswer('present', name=fields[0], gid=gid_nbr)
+    gid_values = [ascii_digits_value(gid_text) for gid_text in output.split()]
+    if (returncode != 0 or not gid_values
+            or any(gid is None or gid > lib_group_gid_max for gid in gid_values)):
+        return unusable
+    return HostAnswer('present', gids=gid_values)
+
+
+def ask_process_resolver(question: 'str', key: 'str'):
+    """ask_host_resolver() without the host tool: this process's own lookup."""
+    try:
+        if question == 'group':
+            gid_nbr = ascii_digits_value(key)
+            group_info = grp.getgrgid(gid_nbr) if gid_nbr is not None else grp.getgrnam(key)
+            return HostAnswer('present', name=group_info.gr_name, gid=group_info.gr_gid)
+        pw_gid = pwd.getpwnam(key).pw_gid
+        return HostAnswer('present', gids=os.getgrouplist(key, pw_gid))
+    except KeyError:
+        return HostAnswer('absent')
+    except (OSError, OverflowError, ValueError) as lookup_err:
+        return HostAnswer('unknown', reason=f'lookup failed: {lookup_err!a}')
+
+
+def user_in_group_on_host(group_name: 'str', user_name: 'str'):
+    """True or False when the host resolver answers, else a HostAnswer that says why not."""
+    group_answer = ask_host_resolver('group', group_name)
+    if group_answer.state != 'present':
+        return group_answer
+    user_answer = ask_host_resolver('user_gids', user_name)
+    if user_answer.state != 'present':
+        # Never 'absent' here: that answer is about the group.
+        return HostAnswer('unknown', asked=user_answer.asked,
+                            reason=user_answer.reason or f'no user {user_name!a}')
+    return group_answer.gid in user_answer.gids
+
+
+def etc_group_gid(group_name: 'str'):
+    """The GID of the first '/etc/group' line for 'group_name' at column 0 (as the shadow
+    tools read it), or None. Only a second source for the GID 0 check when the resolver
+    cannot answer."""
+    try:
+        with open(etc_group_path, 'rb') as f:
+            etc_group_bytes = f.read()
+    except OSError:
+        return None
+    name_prefix = group_name.encode('utf-8') + b':'
+    for line in etc_group_bytes.split(b'\n'):
+        if line.startswith(name_prefix):
+            fields = line.rstrip(b'\r').split(b':', 3)
+            return gid_from_field(fields[2]) if len(fields) >= 3 else None
+    return None
+
+
+def group_has_gid_zero(group_name: 'str'):
+    """True when the resolver reports 'group_name' with GID 0, or cannot answer and
+    '/etc/group' holds it with GID 0."""
+    answer = ask_host_resolver('group', group_name)
+    if answer.state == 'present':
+        return answer.gid == 0
+    return answer.state == 'unknown' and etc_group_gid(group_name) == 0
+
+
+def resolver_phrase(answer: 'HostAnswer', group_name: 'str'):
+    """How a non-present answer about 'group_name' reads in a message."""
+    if answer.state == 'absent':
+        return f"The system resolver does not report group {group_name!a}"
+    if answer.asked:
+        return (f"The system resolver's answer about group {group_name!a} could not be used "
+                f"({answer.reason})")
+    return f"The system resolver could not be asked about group {group_name!a} ({answer.reason})"
+
+
+def lib_group_file_gid(group_name: 'str'):
+    """The GID '/usr/lib/group' gives 'group_name', read as the resolvers read the file:
+    lines whose name (the bytes before the first ':', with nothing before them) is the
+    group's, in file order; a line whose GID field cannot be read (gid_from_field()) is
+    skipped, as glibc, musl and nss-altfiles skip it. Returns (GID or None, skipped lines),
+    each skipped line as (line number, its GID field cut to 40 characters). The member
+    field is never read. GID None with no skipped lines: the file has no line for it."""
+    try:
+        with open(lib_group_path, 'rb') as f:
+            lib_group_bytes = f.read()
+    except OSError:
+        return None, []
+    skipped = []
+    for line_nbr, line in enumerate(lib_group_bytes.split(b'\n'), start=1):
+        fields = line.rstrip(b'\r').split(b':', 3)
+        if len(fields) < 2 or fields[0] != group_name.encode('utf-8'):
+            continue
+        gid_field = fields[2] if len(fields) >= 3 else b''
+        gid_nbr = gid_from_field(gid_field)
+        if gid_nbr is None:
+            skipped.append((line_nbr, os.fsdecode(gid_field[:40])
+                            + ('...' if len(gid_field) > 40 else '')))
+            continue
+        return gid_nbr, skipped
+    return None, skipped
+
+
+def entry_to_copy(group_name: 'str', lib_lists_group: 'bool'):
+    """What to do for a group the image-based route handles, as (action, line or None,
+    [(level, text)]): action 'copy' with the composed line to append to '/etc/group'
+    (composed_group_line(): no text of the source is copied), 'stop', or 'groupadd' (no
+    source has the group). The GID comes from the host resolver's answer for the name or,
+    when the resolver does not report it, from '/usr/lib/group' (lib_group_file_gid()).
+    GID 0 stops the install. A GID that another group already holds is used with a
+    warning: that clash exists before the installer runs, and the user needs the GID that
+    owns the devices."""
+    answer = ask_host_resolver('group', group_name)
+    if answer.state == 'present' and answer.name != group_name:
+        answer = HostAnswer('unknown', reason=f"'getent group {group_name}' answered with "
+                                                f"group name {answer.name!a}")
+    messages = []
+    if answer.state == 'present':
+        gid_nbr = answer.gid
+        source = f"the system reports group {group_name!a} with GID {gid_nbr}"
+    elif lib_lists_group:
+        phrase = resolver_phrase(answer, group_name)
+        gid_nbr, skipped = lib_group_file_gid(group_name)
+        for line_nbr, gid_text in skipped:
+            messages.append(('warn', f"'/usr/lib/group' line {line_nbr} for group "
+                                        f"{group_name!a} has a GID field that cannot be read "
+                                        f"({gid_text!a}): skipping it, as the system does."))
+        if gid_nbr is None and skipped:
+            lines = ', '.join(str(line_nbr) for line_nbr, _ in skipped)
+            return 'stop', None, messages + [
+                ('error', f"{phrase}. No '/usr/lib/group' line for it has a GID that can be "
+                            f"read (lines {lines}).")]
+        if gid_nbr is None:
+            return 'groupadd', None, messages + [
+                ('print', f"{phrase}, and no '/usr/lib/group' line starts with that name. "
+                            "Creating it with 'groupadd'.")]
+        messages.append(('warn', f"{phrase}. Using GID {gid_nbr} from '/usr/lib/group'."))
+        source = f"'/usr/lib/group' gives group {group_name!a} GID {gid_nbr}"
+    else:
+        if answer.state == 'absent':
+            text = f"Group {group_name!a} is not known to the system."
+        else:
+            text = (f"{resolver_phrase(answer, group_name)}, and '/usr/lib/group' does not "
+                    "list it.")
+        return 'groupadd', None, [('print', text + " Creating it with 'groupadd'.")]
+    if gid_nbr == 0:
+        return 'stop', None, messages + [('error', f"{source[0].upper()}{source[1:]}. "
+                                                    + gid_zero_message(group_name))]
+    owner = ask_host_resolver('group', str(gid_nbr))
+    if owner.state == 'present' and owner.name != group_name:
+        messages.append(('warn', f"GID {gid_nbr} of group {group_name!a} is also held by group "
+                                    f"{owner.name!a}. Using it anyway (the devices belong to "
+                                    f"that GID); tools will show the name {owner.name!a} for it."))
+    return 'copy', composed_group_line(group_name, gid_nbr), messages
+
+
+def run_group_command(cmd_lst: 'list', **kwargs):
+    """subprocess.run(cmd_lst, check=True, **kwargs), stopping the install with a message
+    naming the command when it cannot be started (a missing privilege command or tool)."""
+    try:
+        return subprocess.run(cmd_lst, check=True, **kwargs)
+    except OSError as os_err:
+        print()
+        error(f"ERROR: Could not run {cmd_lst[0]!a} ({os_err.strerror}): "
+                f"{' '.join(cmd_lst)!a}")
+        safe_shutdown(1)
 
 
 def create_group(group_name):
     """Utility function to create the specified group if it does not already exist."""
     if group_exists_in_etc_group(group_name):
         print(f'Group "{group_name}" already exists.')
-    else:
-        print(f'Creating "{group_name}" group...')
-        call_attn_to_pwd_prompt_if_needed()
-        # Image-based Fedora variants that keep the 'fedora' distro ID (Silverblue, Kinoite,
-        # bootc images) are not in the immutables list, but have the same split group files:
-        # the group exists only in '/usr/lib/group', so 'groupadd' fails ("already exists").
-        if (env_ctx.DISTRO_ID in distro_groups_map['fedora-immutables']
-                or group_exists_in_usr_lib_group(group_name)):
-            # Special handling for Fedora immutable distributions
-            # Bytes that are not UTF-8 must not raise here (this runs after elevation).
-            with open('/etc/group', encoding='utf-8', errors='replace') as f:
-                etc_group_text = f.read()
-            if not re.search(rf'^{group_name}:', etc_group_text, re.MULTILINE):
-                # https://docs.fedoraproject.org/en-US/fedora-silverblue/troubleshooting/
-                # Special command to make Fedora Silverblue/uBlue work, or usermod will fail:
-                # grep -E '^input:' /usr/lib/group | sudo tee -a /etc/group
-                # Start on a fresh line when '/etc/group' does not end with a newline, or the
-                # copied line would be glued to the last entry.
-                newline_cmd = 'echo; ' if etc_group_text and not etc_group_text.endswith('\n') else ''
-                command = (f"{{ {newline_cmd}grep -E '^{group_name}:' /usr/lib/group; }} | "
-                            f"{cnfg.priv_elev_cmd} tee -a /etc/group >/dev/null")
-                try:
-                    subprocess.run(command, shell=True, check=True)
-                    print(f"Added '{group_name}' group to system.")
-                except subprocess.CalledProcessError as proc_err:
-                    error(f"Problem adding '{group_name}' group to system.\n\t{proc_err}")
-                    safe_shutdown(1)
-        else:
-            try:
-                cmd_lst = [cnfg.priv_elev_cmd, 'groupadd', group_name]
-                subprocess.run(cmd_lst, check=True)
-                print(f'Group "{group_name}" created successfully.')
-            except subprocess.CalledProcessError as proc_err:
-                print()
-                error(f'ERROR: Problem when trying to create "input" group.\n')
-                err_output: bytes = proc_err.output  # Type hinting the error output variable
-                # Deal with possible 'NoneType' error output
-                error(f'Command output:\n{err_output.decode() if err_output else "No error output"}')
-                safe_shutdown(1)
+        return
+
+    def run_groupadd():
+        try:
+            run_group_command([cnfg.priv_elev_cmd, 'groupadd', group_name])
+            print(f'Group "{group_name}" created successfully.')
+        except subprocess.CalledProcessError as proc_err:
+            print()
+            error(f'ERROR: Problem when trying to create "input" group.\n')
+            err_output: bytes = proc_err.output  # Type hinting the error output variable
+            # Deal with possible 'NoneType' error output
+            error(f'Command output:\n{err_output.decode() if err_output else "No error output"}')
+            explain_hidden_group_lines(group_name)
+            safe_shutdown(1)
+
+    print(f'Creating "{group_name}" group...')
+    call_attn_to_pwd_prompt_if_needed()
+    # Image-based Fedora variants that keep the 'fedora' distro ID (Silverblue, Kinoite,
+    # bootc images) are not in the immutables list, but have the same split group files:
+    # the group exists only in '/usr/lib/group', so 'groupadd' fails ("already exists").
+    lib_lists_group = group_exists_in_usr_lib_group(group_name)
+    if not (env_ctx.DISTRO_ID in distro_groups_map['fedora-immutables'] or lib_lists_group):
+        run_groupadd()
+        return
+
+    # Special handling for Fedora immutable distributions
+    # https://docs.fedoraproject.org/en-US/fedora-silverblue/troubleshooting/
+    # Copy the group into '/etc/group', or usermod will fail.
+    action, entry, messages = entry_to_copy(group_name, lib_lists_group)
+    for level, text in messages:
+        {'error': error, 'warn': warn, 'print': print}[level](text)
+    if action == 'stop':
+        error(f"Cannot add group {group_name!a} to '/etc/group'. Fix the entry named "
+                "above (on image-based systems it comes from the system image), then run the "
+                "installer again.")
+        safe_shutdown(1)
+    if action == 'groupadd':
+        run_groupadd()
+        return
+
+    # Start on a fresh line when '/etc/group' does not end with a newline, or the composed
+    # line would be glued to the last entry. Appended in place ('tee -a' opens the file
+    # for appending), never rewritten; list form keeps the doas ticket valid.
+    with open(etc_group_path, 'rb') as f:
+        etc_group_bytes = f.read()
+    bytes_to_add = b'\n' if etc_group_bytes and not etc_group_bytes.endswith(b'\n') else b''
+    bytes_to_add += entry + b'\n'
+    try:
+        run_group_command([cnfg.priv_elev_cmd, 'tee', '-a', etc_group_path],
+                            input=bytes_to_add, stdout=DEVNULL)
+    except subprocess.CalledProcessError as proc_err:
+        error(f"Problem adding '{group_name}' group to system.\n\t{proc_err}")
+        safe_shutdown(1)
+
+    # The line counts only when the shadow tools find it in '/etc/group' (usermod runs
+    # next) and the host resolver returns the group with the GID that was written.
+    expected_gid = int(entry.split(b':')[2])
+    answer = ask_host_resolver('group', group_name)
+    if (not group_exists_in_etc_group(group_name) or answer.state == 'absent'
+            or (answer.state == 'present' and answer.gid != expected_gid)):
+        found = f'GID {answer.gid}' if answer.state == 'present' else 'nothing'
+        error(f"Appended {entry.decode('ascii')!a} to '/etc/group', but the system does not "
+                f"report group {group_name!a} with GID {expected_gid} (it resolves {found}). "
+                "The appended line stays in '/etc/group'.")
+        if not explain_hidden_group_lines(group_name):
+            error(f"Check the {group_name!a} lines in '/etc/group', then run the installer "
+                    "again.")
+        safe_shutdown(1)
+    if answer.state != 'present':
+        warn(f"Could not check that the system now resolves group {group_name!a} "
+                f"({answer.reason or 'not reported'}). Check with 'getent group {group_name}'.")
+    print(f"Added '{group_name}' group to system.")
 
 
 def add_user_to_group(group_name: str, user_name: str) -> None:
-    """Utility function to add a user to a system group, handling errors appropriately."""
+    """Utility function to add a user to a system group, handling errors appropriately.
+    The membership is then checked with the host resolver, because 'usermod' can exit 0
+    without changing anything (a group it does not find in '/etc/group')."""
+    cmd_lst = [cnfg.priv_elev_cmd, 'usermod', '-aG', group_name, user_name]
+    if group_has_gid_zero(group_name):
+        print()
+        error(f"ERROR: {gid_zero_message(group_name)}")
+        safe_shutdown(1)
     try:
         call_attn_to_pwd_prompt_if_needed()
-        subprocess.run([cnfg.priv_elev_cmd, 'usermod', '-aG', group_name, user_name], check=True)
+        run_group_command(cmd_lst)
     except subprocess.CalledProcessError as proc_err:
         print()
         error(f'ERROR: Problem when trying to add user "{user_name}" to '
@@ -4175,6 +4621,21 @@ def add_user_to_group(group_name: str, user_name: str) -> None:
         error('ERROR: Install failed.')
         safe_shutdown(1)
 
+    membership = user_in_group_on_host(group_name, user_name)
+    if membership is False:
+        print()
+        error(f"ERROR: {' '.join(cmd_lst[1:])!a} reported success, but the system does not "
+                f"list user {user_name!a} in group {group_name!a}.")
+        if not explain_hidden_group_lines(group_name):
+            error(f"Check the {group_name!a} lines in '/etc/group' (and '/usr/lib/group' on "
+                    "image-based systems), then run the installer again.")
+        error('ERROR: Install failed.')
+        safe_shutdown(1)
+    if membership is not True:
+        warn(f"Could not check that user {user_name!a} is now in group {group_name!a} "
+                f"({membership.reason or 'not reported'}). After logging in again, "
+                f"'id {user_name}' should list {group_name!a}.")
+
     print(f'User "{user_name}" added to group "{group_name}".')
     enable_prompt_for_reboot()
 
@@ -4183,16 +4644,26 @@ def warn_if_missing_input_group():
     """Passive check that warns (but does not fix) if the user does not appear
     to be a member of the 'input' group. Used by the user-files-only sequence,
     where system-level setup is the responsibility of external management.
-    Returns True if a warning was issued, False if membership looks OK."""
-    try:
-        input_grp = grp.getgrnam('input')
-    except KeyError:
+    Asks the host resolver (this sequence often runs on a Nix Python, which cannot
+    see groups from the host's NSS modules). A group with GID 0 is warned about first.
+    Returns True if a warning was issued, False if membership looks OK or could not be
+    checked (said in one line)."""
+    if group_has_gid_zero(cnfg.input_group):
+        error(gid_zero_message(cnfg.input_group))
+        return True
+    membership = user_in_group_on_host(cnfg.input_group, cnfg.user_name)
+    if isinstance(membership, HostAnswer) and membership.state == 'absent':
         error("Group 'input' does not exist on this system.")
         error("System-level setup (udev rules, groups) must be handled externally.")
         if env_ctx.DISTRO_ID != 'nixos':
             nix_install_hint()
         return True
-    if cnfg.user_name not in input_grp.gr_mem:
+    if isinstance(membership, HostAnswer):
+        warn(f"Could not check that user {cnfg.user_name!a} is in the 'input' group "
+                f"({membership.reason or 'not reported'}). Check with 'id {cnfg.user_name}' "
+                "after logging in again.")
+        return False
+    if membership is False:
         error(f"User '{cnfg.user_name}' does not appear to be in the 'input' group")
         error("(or the membership is not active yet in this session).")
         error("Toshy will not function until group membership and udev rules are")
@@ -4213,8 +4684,7 @@ def verify_user_groups():
 
     # Handle 'input' group
     create_group(cnfg.input_group)
-    group_info = grp.getgrnam(cnfg.input_group)
-    if cnfg.user_name not in group_info.gr_mem:
+    if user_in_group_on_host(cnfg.input_group, cnfg.user_name) is not True:
         add_user_to_group(cnfg.input_group, cnfg.user_name)
     else:
         print(f'User "{cnfg.user_name}" is a member of group "{cnfg.input_group}".')
@@ -4232,8 +4702,7 @@ def verify_user_groups():
     if env_ctx.DISTRO_ID in systemd_journal_grp_distros:
         sysd_jrnl_group = 'systemd-journal'
         create_group(sysd_jrnl_group)
-        group_info = grp.getgrnam(sysd_jrnl_group)
-        if cnfg.user_name not in group_info.gr_mem:
+        if user_in_group_on_host(sysd_jrnl_group, cnfg.user_name) is not True:
             add_user_to_group(sysd_jrnl_group, cnfg.user_name)
         else:
             print(f'User "{cnfg.user_name}" is a member of group "{sysd_jrnl_group}".')
