@@ -1,6 +1,8 @@
 # Application Switcher
 
-[latest release](https://github.com/nclarius/kwin-application-switcher/releases/latest) | [view in KDE store](https://store.kde.org/p/1805105)
+This is a fork of [Application Switcher](https://github.com/nclarius/kwin-application-switcher) by Natalie Clarius ([nclarius](https://github.com/nclarius)), who created the original design and implementation at my behest. I ([RedBearAK](https://github.com/RedBearAK)) maintain this fork, which installs a single KWin script that works on both KDE Plasma 5 and Plasma 6.
+
+[original project](https://github.com/nclarius/kwin-application-switcher) | [original in KDE store](https://store.kde.org/p/1805105)
 
 Extension for KDE's window manager to automatically raise all other visible windows of the same application together when activating one of them, effectively creating application groups to task-switch between.
 
@@ -20,17 +22,16 @@ Seen in the screencast: Switching from Konsole back to Dolphin also brings the o
 
 ### Installation via graphical interface
 
-**Please make sure to select the most recent version (v1.7)** in the installation process.
+Note: the KDE store entry (*Get New Scripts …*) installs the original project, not this fork.
 
-A [bug](https://bugs.kde.org/show_bug.cgi?id=453521) in Discover causes a wrong version to be installed, so using the installation module in System Settings instead is recommended.
-
-1. Install the script via *System Settings* > *Window Management* > *KWin Scripts* > *Get New Scripts …* > search for *Application Switcher* > *Install*.
-2. Enable the script by activating its checkbox, and apply the settings.
+1. Download `application-switcher_v1.8.kwinscript` from this repository.
+2. Install it via *System Settings* > *Window Management* > *KWin Scripts* > *Install from File…*.
+3. Enable the script by activating its checkbox, and apply the settings.
 
 ### Installation via command line
 
 ```bash
-git clone https://github.com/nclarius/kwin-application-switcher.git
+git clone https://github.com/RedBearAK/kwin-application-switcher.git
 cd kwin-application-switcher
 ./install.sh
 ```
@@ -58,6 +59,16 @@ If you are intending to have one mode for switching applications and one mode fo
 - The KWin scripting API provides no possibility to distinguish how a window was activated (via alt-tabbing, clicking on the task bar, clicking on the window, or being requested from another process), so the plugin can not be applied selectively to only some activation types.
 - The KWin scripting API provides no possibility to manipulate the recently used and stacking order without actually activating the window, so focus will briefly shift as windows are being brought to the front; however this happens so fast it shouldn’t be noticeable.
 
+## Tests
+
+The tests need Node.js, bash, Python 3, git and common core utilities such as `cmp`, `mktemp` and `timeout`. They run without KWin, against mock workspace objects and stub commands, so nothing is installed and the desktop session is not touched. To run them all:
+
+```bash
+./tests/run_all.sh
+```
+
+After a change to the KWin script, rebuild the packaged file with `./tools/build_kwinscript.py`; the tests fail while it is out of date.
+
 ## Small Print
 
 © 2022-2023 Natalie Clarius \<natalie_clarius@yahoo.de\> [nclarius.github.io](https://nclarius.github.io)
@@ -67,5 +78,3 @@ This program comes with absolutely no warranty.
 This is free software, and you are welcome to redistribute and/or modify it under certain conditions.  
 
 Development was sponsored by user [RedBearAK](https://github.com/RedBearAK).
-
-If you like this project, you can make me happy with a review in the [app store](https://store.kde.org/p/1619690).

@@ -9,6 +9,74 @@ exit_w_error() {
     exit 1
 }
 
+# Ask KWin to unload the running copy of the script. This runs once the new files
+# are in place, so the reconfigure that follows loads the new version instead of
+# keeping the old code until logout.
+# This never prompts and never stops the installation: it only says what happened.
+unload_kwin_script() {
+    # Same order of D-Bus utilities as the reconfigure section below
+    local unload_commands=("gdbus" "qdbus6" "qdbus-qt6" "qdbus-qt5" "qdbus" "dbus-send")
+    local unload_cmd=""
+    local output=""
+    local call_status=0
+    local result="unexpected"
+    local reason=""
+    local cmd=""
+
+    for cmd in "${unload_commands[@]}"; do
+        if command -v "${cmd}" &> /dev/null; then
+            unload_cmd="${cmd}"
+            break
+        fi
+    done
+
+    case "${unload_cmd}" in
+        gdbus)
+            output=$(gdbus call --session --dest org.kde.KWin --object-path /Scripting \
+                        --method org.kde.kwin.Scripting.unloadScript "${script_name}" 2>&1)
+            call_status=$?
+            [[ "$output" == "(true,)" ]] && result="unloaded"
+            [[ "$output" == "(false,)" ]] && result="not_loaded"
+            ;;
+        qdbus6 | qdbus-qt6 | qdbus-qt5 | qdbus)
+            output=$("${unload_cmd}" org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript \
+                        "${script_name}" 2>&1)
+            call_status=$?
+            [[ "$output" == "true" ]] && result="unloaded"
+            [[ "$output" == "false" ]] && result="not_loaded"
+            ;;
+        dbus-send)
+            output=$(dbus-send --session --print-reply --type=method_call --dest=org.kde.KWin \
+                        /Scripting org.kde.kwin.Scripting.unloadScript string:"${script_name}" 2>&1)
+            call_status=$?
+            [[ "$output" == *"boolean true"* ]] && result="unloaded"
+            [[ "$output" == *"boolean false"* ]] && result="not_loaded"
+            ;;
+    esac
+
+    # Keep any reply on the one line this function prints
+    output="${output//$'\n'/ }"
+
+    if [[ "${unload_cmd}" == "" ]]; then
+        reason="no D-Bus utility found"
+    elif [[ ${call_status} -ne 0 ]]; then
+        reason="'${unload_cmd}' call failed: ${output}"
+        result="failed"
+    else
+        reason="unexpected reply from '${unload_cmd}': ${output}"
+    fi
+
+    if [[ "${result}" == "unloaded" ]]; then
+        echo "The running copy of KWin script '${script_name}' was unloaded so the new version gets loaded."
+    elif [[ "${result}" == "not_loaded" ]]; then
+        echo "KWin script '${script_name}' was not loaded, nothing to unload."
+    else
+        echo "Could not unload KWin script '${script_name}' (${reason}), the previous version may stay active until you log out and back in."
+    fi
+
+    return 0
+}
+
 install_w_kpackagetool6() {
     if ! command -v kpackagetool6 &> /dev/null; then
         exit_w_error "The 'kpackagetool6' command was not found. Cannot install KWin script."
@@ -74,6 +142,7 @@ else
     exit_w_error "This script is meant to run only on KDE 5 or 6."
 fi
 
+unload_kwin_script
 
 sleep 0.5
 

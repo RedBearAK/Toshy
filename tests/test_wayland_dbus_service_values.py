@@ -13,7 +13,7 @@ signal handlers are suppressed while a service loads.
 Runnable standalone (accumulates a score in main) and collectable by pytest (each test asserts and
 returns a bool).
 """
-__version__ = '20261201'
+__version__ = '20261211'
 
 import os
 import sys
@@ -36,6 +36,7 @@ COSMIC_PATH = os.path.join(REPO_DIR, 'cosmic-dbus-service', 'toshy_cosmic_dbus_s
 
 ACTIVATED_STATE = struct.pack('I', 2)       # 'activated' is 2 in both protocols
 MAXIMIZED_STATE = struct.pack('I', 0)
+MINIMIZED_STATE = struct.pack('I', 1)
 
 
 def _report(label_str: str, ok: bool) -> bool:
@@ -193,6 +194,37 @@ def test_wlroots_values() -> bool:
     late_title_for_closed = client.handle_title_change(bravo, 'Late title') or _answer(service, client)
     client.active_app_class, client.active_wdw_title = None, b'raw\xfe'
     raw_state = _answer(service, client)
+    # Losing activation: three windows, a fresh client
+    placeholders = {'app_id': no_class, 'title': no_title}
+    switch_client = service.WaylandClient()
+    charlie, delta, echo = _StubHandle('charlie'), _StubHandle('delta'), _StubHandle('echo')
+    for handle, app_id, title in ((charlie, 'charlieterm', 'Charlie window'),
+                                  (delta, 'deltaedit', 'Delta notes'), (echo, 'echoview', 'Echo image')):
+        switch_client.handle_toplevel_event(None, handle)
+        switch_client.handle_app_id_change(handle, app_id)
+        switch_client.handle_title_change(handle, title)
+    switch_client.handle_state_change(charlie, MAXIMIZED_STATE + ACTIVATED_STATE)
+    charlie_active = _answer(service, switch_client)
+    switch_client.handle_state_change(charlie, b'')
+    empty_for_active = _answer(service, switch_client)
+    empty_cleared_handle = switch_client.active_handle is None
+    switch_client.handle_state_change(delta, ACTIVATED_STATE)
+    delta_active = _answer(service, switch_client)
+    switch_client.handle_state_change(echo, b'')
+    empty_for_other = _answer(service, switch_client)
+    switch_client.handle_state_change(delta, MINIMIZED_STATE)
+    minimized_active = _answer(service, switch_client)
+    minimized_cleared_handle = switch_client.active_handle is None
+    switch_client.handle_state_change(echo, ACTIVATED_STATE)
+    switch_client.handle_state_change(charlie, ACTIVATED_STATE)
+    switch_client.handle_state_change(echo, MAXIMIZED_STATE)
+    late_deactivation = _answer(service, switch_client)
+    late_kept_handle = switch_client.active_handle is charlie
+    switch_client.handle_state_change(charlie, MAXIMIZED_STATE)
+    maximized_active = _answer(service, switch_client)
+    maximized_cleared_handle = switch_client.active_handle is None
+    switch_client.handle_state_change(charlie, ACTIVATED_STATE + MAXIMIZED_STATE)
+    reactivated = _answer(service, switch_client)
     results_lst = [
         _report('a good window is reported', first == {'app_id': 'alphaterm', 'title': 'Alpha window'}),
         _report('bytes with invalid UTF-8 and None become text and the placeholder',
@@ -208,6 +240,20 @@ def test_wlroots_values() -> bool:
                 raw_state == {'app_id': no_class, 'title': 'raw\ufffd'}),
         _report('every answer is all str', all(_all_text(answer) for answer in
                 (first, odd, number, after_other_closed, after_active_closed, raw_state))),
+        _report('a window activated with maximized is reported',
+                charlie_active == {'app_id': 'charlieterm', 'title': 'Charlie window'}),
+        _report('an empty state array for the active window gives the placeholders',
+                empty_for_active == placeholders and empty_cleared_handle),
+        _report('an empty state array for another window keeps the answer',
+                delta_active == {'app_id': 'deltaedit', 'title': 'Delta notes'} and empty_for_other == delta_active),
+        _report('minimized without activated for the active window gives the placeholders',
+                minimized_active == placeholders and minimized_cleared_handle),
+        _report('a late deactivation of the old window keeps the newly activated one',
+                late_deactivation == charlie_active and late_kept_handle),
+        _report('maximized without activated for the active window gives the placeholders',
+                maximized_active == placeholders and maximized_cleared_handle),
+        _report('a window activated again after losing activation is reported',
+                reactivated == charlie_active and switch_client.active_handle is charlie),
     ]
     return _finish('test_wlroots_values', results_lst)
 
@@ -243,8 +289,11 @@ def test_cosmic_values() -> bool:
     odd = _answer(service, client)
     client.handle_state_change(bravo_cosmic, MAXIMIZED_STATE)
     not_activated = _answer(service, client)
+    not_activated_handle = client.active_foreign_handle
     stored_text = all(type(info[key]) is str for info in client.wdw_handles_dct.values()
                       for key in ('app_id', 'title'))
+    client.handle_state_change(bravo_cosmic, ACTIVATED_STATE)
+    bravo_again = _answer(service, client)
     unknown_error = ''
     try:
         client.handle_state_change(_StubHandle('unknown cosmic'), ACTIVATED_STATE)
@@ -259,6 +308,74 @@ def test_cosmic_values() -> bool:
     after_active_closed = _answer(service, client)
     client.active_app_class, client.active_wdw_title = None, b'raw\xfe'
     raw_state = _answer(service, client)
+    # Losing activation: three windows, a fresh client
+    placeholders = {'app_id': no_class, 'title': no_title}
+    switch_client = service.WaylandClient()
+    switch_client.cosmic_protocol_ver = 3
+    switch_client.cosmic_toplvl_mgr = _StubCosmicManager()
+    windows = {}
+    for label, app_id, title in (('charlie', 'charlieterm', 'Charlie window'),
+                                 ('delta', 'deltaedit', 'Delta notes'), ('echo', 'echoview', 'Echo image')):
+        windows[label] = _cosmic_window(switch_client, label)
+        switch_client.handle_app_id_change(windows[label][0], app_id)
+        switch_client.handle_title_change(windows[label][0], title)
+    (charlie, charlie_cosmic), (_, delta_cosmic), (_, echo_cosmic) = (
+        windows['charlie'], windows['delta'], windows['echo'])
+    switch_client.handle_state_change(charlie_cosmic, MAXIMIZED_STATE + ACTIVATED_STATE)
+    charlie_active = _answer(service, switch_client)
+    switch_client.handle_state_change(charlie_cosmic, b'')
+    empty_for_active = _answer(service, switch_client)
+    empty_cleared_handle = switch_client.active_foreign_handle is None
+    switch_client.handle_state_change(delta_cosmic, ACTIVATED_STATE)
+    delta_active = _answer(service, switch_client)
+    switch_client.handle_state_change(echo_cosmic, b'')
+    empty_for_other = _answer(service, switch_client)
+    switch_client.handle_state_change(delta_cosmic, MINIMIZED_STATE)
+    minimized_active = _answer(service, switch_client)
+    minimized_cleared_handle = switch_client.active_foreign_handle is None
+    switch_client.handle_state_change(echo_cosmic, ACTIVATED_STATE)
+    switch_client.handle_state_change(charlie_cosmic, ACTIVATED_STATE)
+    switch_client.handle_state_change(echo_cosmic, MAXIMIZED_STATE)
+    late_deactivation = _answer(service, switch_client)
+    late_kept_handle = switch_client.active_foreign_handle is charlie
+    switch_client.handle_state_change(charlie_cosmic, MAXIMIZED_STATE)
+    maximized_active = _answer(service, switch_client)
+    maximized_cleared_handle = switch_client.active_foreign_handle is None
+    switch_client.handle_state_change(charlie_cosmic, ACTIVATED_STATE + MAXIMIZED_STATE)
+    reactivated = _answer(service, switch_client)
+    reactivated_handle = switch_client.active_foreign_handle
+    odd_length_errors = []
+    for odd_bytes in (ACTIVATED_STATE[:3], MINIMIZED_STATE + b'\x02'):
+        try:
+            switch_client.handle_state_change(charlie_cosmic, odd_bytes)
+        except Exception as error:
+            odd_length_errors.append(f'{type(error).__name__}: {error}')
+    odd_length = _answer(service, switch_client)
+    odd_length_handle = switch_client.active_foreign_handle
+    # Protocol version 1: one handle per window, the key of 'wdw_handles_dct'
+    version_one_client = service.WaylandClient()
+    version_one_client.cosmic_protocol_ver = 1
+    foxtrot, golf, hotel = _StubHandle('foxtrot'), _StubHandle('golf'), _StubHandle('hotel')
+    for handle, app_id, title in ((foxtrot, 'foxtrotmail', 'Foxtrot inbox'),
+                                  (golf, 'golfcalc', b'Golf \xffsheet'), (hotel, 'hotelplay', 'Hotel video')):
+        version_one_client.handle_toplevel_event_v1(None, handle)
+        version_one_client.handle_app_id_change(handle, app_id)
+        version_one_client.handle_title_change(handle, title)
+    hooked_state = golf.dispatcher.get('state') == version_one_client.handle_state_change
+    version_one_client.handle_state_change(foxtrot, ACTIVATED_STATE)
+    one_foxtrot = _answer(service, version_one_client)
+    one_foxtrot_handle = version_one_client.active_foreign_handle
+    version_one_client.handle_state_change(golf, MAXIMIZED_STATE + ACTIVATED_STATE)
+    one_golf = _answer(service, version_one_client)
+    version_one_client.handle_state_change(golf, MINIMIZED_STATE)
+    one_deactivated = _answer(service, version_one_client)
+    one_deactivated_handle = version_one_client.active_foreign_handle
+    version_one_client.handle_state_change(hotel, ACTIVATED_STATE)
+    version_one_client.handle_window_closed(golf)
+    one_other_closed = _answer(service, version_one_client)
+    version_one_client.handle_window_closed(hotel)
+    one_active_closed = _answer(service, version_one_client)
+    one_closed_handle = version_one_client.active_foreign_handle
     results_lst = [
         _report('activated before app_id and title arrive: the placeholders, not None',
                 before_names == {'app_id': no_class, 'title': no_title}),
@@ -266,8 +383,10 @@ def test_cosmic_values() -> bool:
                 first == {'app_id': 'alphaterm', 'title': 'Alpha window'}),
         _report('None and bytes with invalid UTF-8 become the placeholder and text',
                 odd == {'app_id': no_class, 'title': 'Caf\ufffd title'}),
-        _report('a state event without activated keeps the answer', not_activated == odd),
+        _report('maximized without activated for the active window gives the placeholders',
+                not_activated == {'app_id': no_class, 'title': no_title} and not_activated_handle is None),
         _report('every stored app_id and title is a str', stored_text),
+        _report('the window activated again after losing activation is reported', bravo_again == odd),
         _report('an unknown handle activated raises nothing', unknown_error == ''),
         _report('an unknown handle activated gives the placeholders, not the previous window',
                 unknown == {'app_id': no_class, 'title': no_title}),
@@ -280,9 +399,40 @@ def test_cosmic_values() -> bool:
                 raw_state == {'app_id': no_class, 'title': 'raw\ufffd'}),
         _report('every answer is all str', all(_all_text(answer) for answer in
                 (before_names, first, odd, unknown, back_to_alpha, after_active_closed, raw_state))),
+        _report('a window activated with maximized is reported',
+                charlie_active == {'app_id': 'charlieterm', 'title': 'Charlie window'}),
+        _report('an empty state array for the active window gives the placeholders',
+                empty_for_active == placeholders and empty_cleared_handle),
+        _report('an empty state array for another window keeps the answer',
+                delta_active == {'app_id': 'deltaedit', 'title': 'Delta notes'} and empty_for_other == delta_active),
+        _report('minimized without activated for the active window gives the placeholders',
+                minimized_active == placeholders and minimized_cleared_handle),
+        _report('a late deactivation of the old window keeps the newly activated one',
+                late_deactivation == charlie_active and late_kept_handle),
+        _report('maximized without activated for the active window gives the placeholders (second window set)',
+                maximized_active == placeholders and maximized_cleared_handle),
+        _report('a window activated again after losing activation is reported',
+                reactivated == charlie_active and reactivated_handle is charlie),
+        _report('state arrays of three and five bytes raise nothing', odd_length_errors == []),
+        _report('state arrays of three and five bytes leave the answer unchanged',
+                odd_length == charlie_active and odd_length_handle is charlie),
+        _report('version 1: the state event is hooked to the handler', hooked_state),
+        _report('version 1: an activated window is reported',
+                one_foxtrot == {'app_id': 'foxtrotmail', 'title': 'Foxtrot inbox'}
+                and one_foxtrot_handle is foxtrot),
+        _report('version 1: another window activated with maximized is reported',
+                one_golf == {'app_id': 'golfcalc', 'title': 'Golf \ufffdsheet'}),
+        _report('version 1: minimized without activated for the active window gives the placeholders',
+                one_deactivated == placeholders and one_deactivated_handle is None),
+        _report('version 1: closing another window keeps the answer',
+                one_other_closed == {'app_id': 'hotelplay', 'title': 'Hotel video'}),
+        _report('version 1: closing the active window gives the placeholders',
+                one_active_closed == placeholders and one_closed_handle is None),
     ]
     if unknown_error:
         print(f'    unknown handle raised: {unknown_error}')
+    for odd_length_error in odd_length_errors:
+        print(f'    a state array of invalid length raised: {odd_length_error}')
     return _finish('test_cosmic_values', results_lst)
 
 

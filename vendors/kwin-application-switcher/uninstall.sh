@@ -15,14 +15,25 @@ unload_kwin_script() {
     local output=""
     local success=0
     local not_loaded=0
+    local qdbus_cmd=""
+    local cmd=""
+
+    # Same order of D-Bus utilities as the reconfigure section below:
+    # gdbus, then the first qdbus variant found, then dbus-send
+    for cmd in qdbus6 qdbus-qt6 qdbus-qt5 qdbus; do
+        if command -v "${cmd}" &> /dev/null; then
+            qdbus_cmd="${cmd}"
+            break
+        fi
+    done
 
     if command -v gdbus &> /dev/null; then
         output=$(gdbus call --session --dest org.kde.KWin --object-path /Scripting \
                             --method org.kde.kwin.Scripting.unloadScript "${script_name}")
         [[ "$output" == "(true,)" ]] && success=1
         [[ "$output" == "(false,)" ]] && not_loaded=1
-    elif command -v qdbus &> /dev/null; then
-        output=$(qdbus org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript "${script_name}")
+    elif [[ -n "${qdbus_cmd}" ]]; then
+        output=$("${qdbus_cmd}" org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript "${script_name}")
         [[ "$output" == "true" ]] && success=1
         [[ "$output" == "false" ]] && not_loaded=1
     elif command -v dbus-send &> /dev/null; then
@@ -64,7 +75,7 @@ remove_w_kpackagetool6() {
         exit_w_error "The 'kpackagetool6' command is missing. Cannot remove KWin script."
     else
         echo "Removing '${script_name}' KWin script."
-        kpackagetool6 --type=${script_type} --remove "${script_name}"
+        kpackagetool6 --type="${script_type}" --remove "${script_name}"
     fi
 }
 
@@ -73,7 +84,7 @@ remove_w_kpackagetool5() {
         exit_w_error "The 'kpackagetool5' command is missing. Cannot remove KWin script."
     else
         echo "Removing '${script_name}' KWin script."
-        kpackagetool5 --type=${script_type} --remove "${script_name}"
+        kpackagetool5 --type="${script_type}" --remove "${script_name}"
     fi
 }
 
