@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261212'                        # CLI option "--version" will print this out.
+__version__ = '20261213'                        # CLI option "--version" will print this out.
 
 import os
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'     # prevent this script from creating cache files
@@ -10,6 +10,7 @@ import sys
 import copy
 import glob
 import json
+import atexit
 import random
 import stat
 import shlex
@@ -162,13 +163,14 @@ if trash_dir in this_file_path or '/trash/' in this_file_path.lower():
     sys.exit(1)
 
 home_local_bin          = os.path.join(home_dir, '.local', 'bin')
-run_tmp_dir             = os.environ.get('XDG_RUNTIME_DIR') or '/tmp'
 
-good_path_tmp_file      = 'toshy_installer_says_path_is_good'
-good_path_tmp_path      = os.path.join(run_tmp_dir, good_path_tmp_file)
-
-fix_path_tmp_file       = 'toshy_installer_says_fix_path'
-fix_path_tmp_path       = os.path.join(run_tmp_dir, fix_path_tmp_file)
+# Where the per-user temporary folder is made when XDG_RUNTIME_DIR cannot be used, and
+# the system folders a private fallback folder may be made in (after TMPDIR, if absolute;
+# never the current folder). See installer_tmp_dir(). Module constants so the tests can
+# point them elsewhere.
+shared_tmp_root         = '/tmp'
+fallback_tmp_parents    = ['/tmp', '/var/tmp']
+reboot_marker_name      = 'toshy_installer_says_reboot'
 
 # set a standard path for duration of script run, to avoid issues with user customized paths
 os.environ['PATH']      = '/bin:/sbin:/usr/bin:/usr/sbin:/usr/local/bin:/usr/local/sbin'
@@ -202,13 +204,10 @@ if sys.prefix != sys.base_prefix:
 
 home_local_bin_in_path = None
 if home_local_bin in original_PATH_str:
-    with open(good_path_tmp_path, 'a') as file:
-        file.write('Nothing to see here.')
-    # subprocess.run(['touch', path_good_tmp_path])
     home_local_bin_in_path = True
 else:
     debug("Home user local bin not part of PATH string.")
-# do the 'else' of creating 'path_fix_tmp_path' later in function that prompts user
+# install_bin_commands() passes the answer to the bincommands script in its environment
 
 # system Python version
 py_ver_mjr, py_ver_mnr  = sys.version_info[:2]
@@ -300,8 +299,6 @@ class InstallerSettings:
         self.dwt_quirk_installed    = None
         self.should_reboot          = None
 
-        self.run_tmp_dir            = run_tmp_dir
-        self.reboot_tmp_file        = f"{self.run_tmp_dir}/toshy_installer_says_reboot"
         self.reboot_ascii_art       = textwrap.dedent("""
             ██████      ███████     ██████       ██████       ██████      ████████     ██ 
             ██   ██     ██          ██   ██     ██    ██     ██    ██        ██        ██ 
@@ -625,11 +622,159 @@ def call_attn_to_pwd_prompt_if_needed():
         print()
 
 
+_installer_tmp_dir: 'str | None'    = None
+
+
+def _folder_problem(path: str, euid: int, need_mode_700: bool) -> 'str | None':
+    """None when 'path' is a real folder (not a symlink) owned by 'euid' (and, if asked, with
+    mode 700); otherwise a short reason. Errors from lstat() become the reason."""
+    try:
+        folder_stat = os.lstat(path)
+    except OSError as os_err:
+        return str(os_err)
+    if stat.S_ISLNK(folder_stat.st_mode):
+        return 'it is a symlink'
+    if not stat.S_ISDIR(folder_stat.st_mode):
+        return 'it is not a folder'
+    if folder_stat.st_uid != euid:
+        return f'it is owned by UID {folder_stat.st_uid}, not {euid}'
+    if need_mode_700 and stat.S_IMODE(folder_stat.st_mode) != 0o700:
+        return f'its mode is {stat.S_IMODE(folder_stat.st_mode):o}, not 700'
+    return None
+
+
+def decide_installer_tmp_dir() -> 'tuple[str, bool]':
+    """
+    Pick the folder for the installer's temporary files, separated per user the way
+    /run/user/<uid> is. Returns (folder, private), where 'private' means a folder made for
+    this run only, so nothing in it carries over to a later run.
+      1. XDG_RUNTIME_DIR, when it is an absolute path to a real folder owned by this user.
+         (Under 'su user' without a dash it can be the other user's folder; then it is not
+         used.)
+      2. Otherwise '/tmp/toshy-installer-<uid>', created with mode 700 if missing, used only
+         when it is a real folder owned by this user with mode 700.
+      3. Otherwise a new private folder, removed at exit, made in the first usable one of
+         TMPDIR (if absolute), '/tmp' and '/var/tmp'; never in the current folder.
+    Raises OSError when no private folder can be made either. Paths in messages are shown
+    with ascii(), so a value that is not valid UTF-8 cannot break the output.
+    """
+    euid            = os.geteuid()
+    runtime_dir     = os.environ.get('XDG_RUNTIME_DIR') or ''
+    if runtime_dir:
+        if not os.path.isabs(runtime_dir):
+            runtime_problem = 'it is not an absolute path'
+        else:
+            runtime_problem = _folder_problem(runtime_dir, euid, need_mode_700=False)
+        if runtime_problem is None:
+            return runtime_dir, False
+        debug(f"Not using XDG_RUNTIME_DIR {runtime_dir!a}: {runtime_problem}")
+
+    user_tmp_dir    = os.path.join(shared_tmp_root, f'toshy-installer-{euid}')
+    user_problem    = None
+    try:
+        os.mkdir(user_tmp_dir, 0o700)
+        os.chmod(user_tmp_dir, 0o700)       # in case the umask removed owner bits
+    except FileExistsError:
+        pass
+    except OSError as os_err:
+        user_problem = f'could not create it: {os_err}'
+    if user_problem is None:
+        user_problem = _folder_problem(user_tmp_dir, euid, need_mode_700=True)
+    if user_problem is None:
+        return user_tmp_dir, False
+
+    private_dir     = _make_private_tmp_dir(euid)
+    atexit.register(shutil.rmtree, private_dir, ignore_errors=True)
+    warn(f"Could not use the temporary folder {user_tmp_dir!a}: {user_problem}.")
+    warn(f"Using {private_dir!a} for this run only (removed at exit).")
+    warn("A reboot reminder from an earlier run cannot be carried over while that folder "
+            "is unusable.")
+    return private_dir, True
+
+
+def _make_private_tmp_dir(euid: int) -> str:
+    """A new mode-700 folder in the first system temporary folder that takes one: TMPDIR
+    (only if absolute), then 'fallback_tmp_parents'. Unlike tempfile.gettempdir(), never
+    the current folder. Raises OSError naming each folder tried when none works."""
+    candidates  = []
+    tmpdir_env  = os.environ.get('TMPDIR') or ''
+    if os.path.isabs(tmpdir_env):
+        candidates.append(tmpdir_env)
+    candidates.extend(parent for parent in fallback_tmp_parents if parent not in candidates)
+    problems    = []
+    for parent in candidates:
+        try:
+            return tempfile.mkdtemp(prefix=f'toshy-installer-{euid}-', dir=parent)
+        except OSError as os_err:
+            problems.append(f'{parent!a}: {os_err}')
+    raise OSError(f"could not make a private folder in any of: {'; '.join(problems)}")
+
+
+def installer_tmp_dir() -> str:
+    """The installer's temporary folder for this run, decided once (see above)."""
+    global _installer_tmp_dir
+    if _installer_tmp_dir is None:
+        try:
+            _installer_tmp_dir = decide_installer_tmp_dir()[0]
+        except OSError as os_err:
+            error(f"No usable folder for temporary files (tried XDG_RUNTIME_DIR, "
+                    f"{shared_tmp_root!a} and a private folder):\n\t{os_err}")
+            sys.exit(1)
+    return _installer_tmp_dir
+
+
+def reboot_marker_path() -> str:
+    return os.path.join(installer_tmp_dir(), reboot_marker_name)
+
+
+def _reboot_marker_file_exists() -> bool:
+    """The marker is a regular file owned by this user; a symlink at the name is not followed."""
+    try:
+        marker_stat = os.lstat(reboot_marker_path())
+    except OSError:
+        return False
+    return stat.S_ISREG(marker_stat.st_mode) and marker_stat.st_uid == os.geteuid()
+
+
+def reboot_marker_present() -> bool:
+    """
+    True when this user's reboot marker from an earlier run is there. A private folder made
+    for this run holds no earlier marker, so there the answer is False, as on a system
+    where no marker file exists; this run's own reasons still set the reboot notice.
+    """
+    return _reboot_marker_file_exists()
+
+
+def create_reboot_marker():
+    """Create the reboot marker if it is not there. Whatever else is at the name (a symlink,
+    for one) is removed first, never followed. A failure to create the file is reported as a
+    warning; the first call may end the run if no temporary folder is usable at all (see
+    installer_tmp_dir())."""
+    if _reboot_marker_file_exists():
+        return
+    marker_path = reboot_marker_path()
+    try:
+        if os.path.lexists(marker_path):
+            os.unlink(marker_path)
+        fd = os.open(marker_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        os.close(fd)
+    except OSError as os_err:
+        warn(f"Could not create the reboot marker {marker_path!a}: {os_err}")
+
+
+def remove_reboot_marker():
+    """Remove the reboot marker (or whatever is at its name, without following it)."""
+    marker_path = reboot_marker_path()
+    try:
+        os.unlink(marker_path)
+    except OSError:
+        pass
+
+
 def enable_prompt_for_reboot():
     """Utility function to make sure user is reminded to reboot if necessary"""
     cnfg.should_reboot = True
-    if not os.path.exists(cnfg.reboot_tmp_file):
-        os.mknod(cnfg.reboot_tmp_file)
+    create_reboot_marker()
 
 
 def verify_device_permissions():
@@ -4357,13 +4502,14 @@ def backup_toshy_config():
             print(f"No existing config file found at '{cfg_file_path}'.")
 
         if os.path.isfile(cnfg.db_file_path):
+            db_backup_path = os.path.join(installer_tmp_dir(), cnfg.db_file_name)
             try:
-                os.unlink(f'{cnfg.run_tmp_dir}/{cnfg.db_file_name}')
+                os.unlink(db_backup_path)
             except (FileNotFoundError, PermissionError, OSError): pass
             try:
-                shutil.copy(cnfg.db_file_path, f'{cnfg.run_tmp_dir}/')
+                shutil.copy(cnfg.db_file_path, db_backup_path)
             except (FileNotFoundError, PermissionError, OSError) as file_err:
-                error(f"Problem copying preferences db file to '{cnfg.run_tmp_dir}':\n\t{file_err}")
+                error(f"Problem copying preferences db file to '{installer_tmp_dir()}':\n\t{file_err}")
         else:
             print(f'No existing preferences db file found in {cnfg.toshy_dir_path}.')
         try:
@@ -4448,12 +4594,12 @@ def install_toshy_files():
     print(f"Toshy files installed in '{cnfg.toshy_dir_path}'.")
 
     # Copy the existing user prefs database file
-    if os.path.isfile(f'{cnfg.run_tmp_dir}/{cnfg.db_file_name}'):
+    if os.path.isfile(os.path.join(installer_tmp_dir(), cnfg.db_file_name)):
         try:
-            shutil.copy(f'{cnfg.run_tmp_dir}/{cnfg.db_file_name}', cnfg.toshy_dir_path)
+            shutil.copy(os.path.join(installer_tmp_dir(), cnfg.db_file_name), cnfg.toshy_dir_path)
             print(f'Copied preferences db file from existing config folder.')
         except (FileExistsError, FileNotFoundError, PermissionError, OSError) as file_err:
-            error(f"Problem copying preferences db file from '{cnfg.run_tmp_dir}':\n\t{file_err}")
+            error(f"Problem copying preferences db file from '{installer_tmp_dir()}':\n\t{file_err}")
 
     # Apply user customizations to the new config file.
     new_cfg_file = os.path.join(cnfg.toshy_dir_path, 'toshy_config.py')
@@ -5837,16 +5983,18 @@ def install_bin_commands():
     if not home_local_bin_in_path:
         # Without this the just-installed commands would not resolve, so it is
         # done unconditionally (idempotent; performed by the bincommands script
-        # when it sees the temp file). Requires a re-login to take effect.
+        # when it gets TOSHY_INSTALLER_PATH_STATE=fix). Requires a re-login to take effect.
         print('The "~/.local/bin" folder is not in PATH. It will be added.')
         print('(Takes effect after logging out and back in, or rebooting.)')
         cnfg.should_reboot = True
-        with open(fix_path_tmp_path, 'a') as file:
-            file.write('Nothing to see here.')
 
+    # Tell the script whether PATH already has '~/.local/bin' ('good': skip its PATH setup)
+    # or must get it ('fix': add it without asking). Run by hand, it checks for itself.
+    script_env  = dict(os.environ)
+    script_env['TOSHY_INSTALLER_PATH_STATE'] = 'good' if home_local_bin_in_path else 'fix'
     script_path = os.path.join(cnfg.toshy_dir_path, 'scripts', 'toshy-bincommands-setup.sh')
     try:
-        subprocess.run([script_path], check=True)
+        subprocess.run([script_path], check=True, env=script_env)
     except subprocess.CalledProcessError as proc_err:
         print()
         error(f'Problem while installing terminal commands:\n\t{proc_err}')
@@ -6034,7 +6182,7 @@ def setup_kwin_dbus_script():
                                             # f'kde{KDE_ver}',
                                             'kde5_kde6_merged',
                                             kwin_script_name)
-    kwin_script_tmp_file    = f'{cnfg.run_tmp_dir}/{kwin_script_name}.kwinscript'
+    kwin_script_tmp_file    = os.path.join(installer_tmp_dir(), f'{kwin_script_name}.kwinscript')
     curr_script_path        = os.path.join( home_dir,
                                             '.local',
                                             'share',
@@ -6806,7 +6954,7 @@ def install_coding_font():
     # Direct raw host avoids the github.com -> raw.githubusercontent.com redirect hop.
     font_url    = 'https://raw.githubusercontent.com/RedBearAK/FantasqueSansMNoLigNerdFont/main'
     font_link               = f'{font_url}/{font_file}'
-    zip_path                = f'{cnfg.run_tmp_dir}/{font_file}'
+    zip_path                = os.path.join(installer_tmp_dir(), font_file)
 
     print(f'  Downloading… ', end='', flush=True)
 
@@ -7247,7 +7395,7 @@ def finish_install_with_reboot_check():
     whether the permission changes need a reboot, then show the closing message (and start
     the tray icon when no reboot is needed). Shared by "install" and "nix-install"."""
 
-    if os.path.exists(cnfg.reboot_tmp_file):
+    if reboot_marker_present():
         cnfg.should_reboot = True
 
     # Check if we can skip the reboot notice on some systems where 'uaccess' works well
@@ -7255,11 +7403,7 @@ def finish_install_with_reboot_check():
         if can_skip_reboot():
             print()     # Blank line to separate from apply_desktop_tweaks() output.
             print("Device permissions verified in current session.")
-            if os.path.exists(cnfg.reboot_tmp_file):
-                try:
-                    os.remove(cnfg.reboot_tmp_file)
-                except OSError:
-                    pass
+            remove_reboot_marker()
             cnfg.should_reboot = False
 
     # Decided after the check above, so that working device permissions cannot cancel it.
@@ -7273,8 +7417,8 @@ def finish_install_with_reboot_check():
     if cnfg.should_reboot:
         # create reboot reminder temp file, in case installer is run again before a reboot
         # (not for the Polo helper alone: that condition is derived again on the next run)
-        if permissions_reboot and not os.path.exists(cnfg.reboot_tmp_file):
-            os.mknod(cnfg.reboot_tmp_file)
+        if permissions_reboot:
+            create_reboot_marker()
         lb = cnfg.sep_char * 2      # shorter variable name for left border chars
         show_reboot_prompt()
         print(f'{lb}  Toshy install complete. Report issues on the GitHub repo.')

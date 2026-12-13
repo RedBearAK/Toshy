@@ -244,16 +244,13 @@ transitive chain — the error is precise; trust it and add the node.
 - **Piping a rebuild through tee suppresses nix's live progress display**
   (it renders only on a terminal). The build header's declared totals plus
   grep -c on the log serve as a crude progress meter.
-- **Session latches can make fixes invisible during development.** The
-  bincommands PATH logic uses latch files in XDG_RUNTIME_DIR, which only
-  clears at full logout — and a development session that never logs out
-  keeps them forever. A "path is good" latch (set the moment any install
-  runs from a profile-sourced shell) early-exits the script before its fix
-  logic, and the script re-touches the latch itself when the current shell's
-  PATH looks correct, so the trap self-renews. Order matters when testing:
-  delete the latch first, then run from a terminal that has NOT sourced the
-  profile. (Not a bug — the latches behave correctly for real installs —
-  but a two-hour lesson for a developer mid-campaign.)
+- **Session latches used to make fixes invisible during development.** The
+  bincommands PATH logic once kept "path is good" and "fix path" latch files
+  in XDG_RUNTIME_DIR, which lasted until logout and could early-exit the
+  script before its fix logic. Now the installer passes the answer for that
+  run only, in the script's environment (TOSHY_INSTALLER_PATH_STATE=good or
+  fix); nothing carries over between runs. Run by hand, the script checks the
+  current PATH and the shell files itself.
 - **VM debugging without clipboard integration** was solved with bash's
   built-in /dev/tcp redirection to a host-side `nc --keep-open` listener
   (Fedora's ncat is one-shot by default; the libvirt zone may need the
