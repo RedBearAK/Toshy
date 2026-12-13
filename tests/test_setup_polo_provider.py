@@ -16,14 +16,15 @@ file ending the Polo step with a message instead of an exception. One more test 
 environment the installer keeps after detection, with and without '--override-distro'.
 
 'setup_toshy.py' is a script, but its install sequence runs only under "__main__", so it is
-imported here as a module. Importing it still sanitizes PATH, overrides print() and installs
-signal handlers; the test restores PATH and print() right after the import. The logger is
+imported here as a module. Importing it still sanitizes PATH, overrides print(), installs
+signal handlers and, inside a venv, drops the venv from sys.path and resets sys.prefix; the
+test restores the environment, print(), sys.path and sys.prefix right after the import. The logger is
 stubbed before the import, the same way the sibling test files do it.
 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261201'
+__version__ = '20261212'
 
 import io
 import os
@@ -51,15 +52,21 @@ _fake_logger.FLUSH = False
 sys.modules['toshy_common.logger'] = _fake_logger
 
 # At import the script may drop a marker file into XDG_RUNTIME_DIR; point that at a scratch
-# folder, and put the environment and print() back afterwards.
+# folder, and put the environment and print() back afterwards. Inside a venv the script also
+# removes the venv's folders from sys.path and resets sys.prefix; put those back too, or every
+# test module imported after this one in the same process loses the venv's packages.
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print
+_saved_sys_path = list(sys.path)
+_saved_sys_prefix = sys.prefix
 _import_runtime_dir = tempfile.mkdtemp(prefix='toshy-polo-test-runtime-')
 os.environ['XDG_RUNTIME_DIR'] = _import_runtime_dir
 import setup_toshy as installer
 os.environ.clear()
 os.environ.update(_saved_environ)
 builtins.print = _saved_print
+sys.path[:] = _saved_sys_path
+sys.prefix = _saved_sys_prefix
 shutil.rmtree(_import_runtime_dir, ignore_errors=True)
 
 ENTRY = 'toshy-window-info'
