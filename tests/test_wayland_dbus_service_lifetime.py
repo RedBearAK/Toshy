@@ -65,6 +65,47 @@ class _RecordingCosmicManager:
         return _RecordingHandle(f'cosmic {foreign_handle.label}', self.destroy_log)
 
 
+class _StubInterface:
+    """A generated interface class as the services use it: a name and the version it implements."""
+
+    def __init__(self, name, version):
+        self.name = name
+        self.version = version
+
+
+class _StubRegistry:
+    """Records each bind and returns a stub proxy with a dispatcher table."""
+
+    def __init__(self):
+        self.binds = []
+
+    def bind(self, id_, interface, version):
+        self.binds.append((interface.name, version))
+        return _StubHandle(f'{interface.name} v{version}')
+
+
+class _StubDisplay:
+    """Runs the queued callbacks on roundtrip(), as the events a compositor sends in reply would."""
+
+    def __init__(self):
+        self.pending = []
+        self.roundtrips = 0
+
+    def roundtrip(self):
+        self.roundtrips += 1
+        queued, self.pending = self.pending, []
+        for callback in queued:
+            callback()
+
+
+def _without_kickstart(service):
+    started = []
+    service.subprocess = type('StubSubprocess', (), {
+        'Popen': staticmethod(lambda *args, **kwargs: started.append(args)),
+        'CalledProcessError': RuntimeError})
+    return started
+
+
 def _fresh(path, module_name):
     service = _load_service(path, module_name)
     service.error = _StrictLog()
@@ -194,8 +235,44 @@ def test_cosmic_destroy_on_closed() -> bool:
     return _finish('test_cosmic_destroy_on_closed', results_lst)
 
 
+def test_bind_version_clamp() -> bool:
+    wlroots = _fresh(WLROOTS_PATH, 'toshy_wlroots_dbus_service_clamp_test')
+    wlroots.ZwlrForeignToplevelManagerV1 = _StubInterface('zwlr_foreign_toplevel_manager_v1', 3)
+    _without_kickstart(wlroots)
+    wlroots_bound = []
+    for advertised in (2, 3, 5):
+        client = wlroots.WaylandClient()
+        registry = _StubRegistry()
+        client.handle_registry_global(registry, 41, 'zwlr_foreign_toplevel_manager_v1', advertised)
+        wlroots_bound.append(registry.binds)
+    cosmic = _fresh(COSMIC_PATH, 'toshy_cosmic_dbus_service_clamp_test')
+    cosmic.ZcosmicToplevelInfoV1 = _StubInterface('zcosmic_toplevel_info_v1', 2)
+    cosmic.ExtForeignToplevelListV1 = _StubInterface('ext_foreign_toplevel_list_v1', 1)
+    cosmic_bound, cosmic_versions = [], []
+    for info_advertised, list_advertised in ((1, 1), (2, 1), (4, 3)):
+        client = cosmic.WaylandClient()
+        client.display = _StubDisplay()
+        registry = _StubRegistry()
+        client.handle_registry_global(registry, 7, 'ext_foreign_toplevel_list_v1', list_advertised)
+        client.handle_registry_global(registry, 9, 'zcosmic_toplevel_info_v1', info_advertised)
+        cosmic_bound.append(registry.binds)
+        cosmic_versions.append(client.cosmic_protocol_ver)
+    results_lst = [
+        _report('wlroots: an advertised version below, equal to and above the module binds 2, 3 and 3',
+                wlroots_bound == [[('zwlr_foreign_toplevel_manager_v1', 2)], [('zwlr_foreign_toplevel_manager_v1', 3)],
+                                  [('zwlr_foreign_toplevel_manager_v1', 3)]]),
+        _report('COSMIC: the info manager binds 1, 2 and 2 for advertised 1, 2 and 4',
+                [binds[1] for binds in cosmic_bound] == [('zcosmic_toplevel_info_v1', 1), ('zcosmic_toplevel_info_v1', 2),
+                                                         ('zcosmic_toplevel_info_v1', 2)]),
+        _report('COSMIC: the foreign toplevel list binds 1 for advertised 1 and 3',
+                [binds[0] for binds in cosmic_bound] == [('ext_foreign_toplevel_list_v1', 1)] * 3),
+        _report('COSMIC: the protocol version the handlers follow is the bound one', cosmic_versions == [1, 2, 2]),
+    ]
+    return _finish('test_bind_version_clamp', results_lst)
+
+
 def main():
-    tests = [test_wlroots_destroy_on_closed, test_cosmic_destroy_on_closed]
+    tests = [test_wlroots_destroy_on_closed, test_cosmic_destroy_on_closed, test_bind_version_clamp]
     passed = 0
     for test in tests:
         print(f'{test.__name__}:')

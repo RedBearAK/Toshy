@@ -202,7 +202,10 @@ class WaylandClient:
     def handle_registry_global(self, registry, id_, interface_name, version):
         global interface_is_bound
         if interface_name == 'zwlr_foreign_toplevel_manager_v1':
-            self.toplevel_manager = registry.bind(id_, ZwlrForeignToplevelManagerV1, version)
+            # Never above the version the generated module implements: a newer compositor would
+            # otherwise send events the module has no entry for
+            bind_version = min(version, ZwlrForeignToplevelManagerV1.version)
+            self.toplevel_manager = registry.bind(id_, ZwlrForeignToplevelManagerV1, bind_version)
             self.toplevel_manager.dispatcher["toplevel"] = self.handle_toplevel_event
             interface_is_bound = True
             # run the kickstart script here to generate a KWin event (hopefully)

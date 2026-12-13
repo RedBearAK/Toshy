@@ -208,7 +208,10 @@ class WaylandClient:
 
     def handle_registry_global(self, registry, id_, interface_name, version):
         # COSMIC is using their own namespace instead of 'zwlr_foreign_toplevel_manager_v1'
+        # Each global is bound at no more than the version the generated module implements: a newer
+        # compositor would otherwise send events the module has no entry for
         if interface_name == 'zcosmic_toplevel_info_v1':
+            version = min(version, ZcosmicToplevelInfoV1.version)
             self.cosmic_protocol_ver = version
             self.cosmic_toplvl_mgr = registry.bind(id_, ZcosmicToplevelInfoV1, version)
             if version == 1:
@@ -220,7 +223,8 @@ class WaylandClient:
                 pass
         if interface_name == 'ext_foreign_toplevel_list_v1':
             print(f"Subscribing to 'toplevel' events from foreign toplevel manager...")
-            self.foreign_toplvl_mgr = registry.bind(id_, ExtForeignToplevelListV1, version)
+            self.foreign_toplvl_mgr = registry.bind(id_, ExtForeignToplevelListV1,
+                                                    min(version, ExtForeignToplevelListV1.version))
             self.foreign_toplvl_mgr.dispatcher['toplevel'] = self.handle_toplevel_event_v2
         self.display.roundtrip()
 
