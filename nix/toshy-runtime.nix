@@ -83,6 +83,14 @@ let
 
   pyPkgs = pythonPinned.pkgs;
 
+  # Newest pywayland tested with the generated Wayland protocol modules that
+  # Toshy ships (wlroots-dbus-service/protocols, cosmic-dbus-service/protocols,
+  # polo-provider/protocols_scanner_*); those modules are tied to the library
+  # version. Kept in step with the pip cap in setup_toshy.py, the
+  # "pywayland<=0.4.19" line. The guard before runCommand below enforces it.
+  pywaylandMaxVersion = "0.4.19";
+  pywaylandFoundVersion = pyPkgs.pywayland.version;
+
   kmSrcPath = "${toshySrc}/vendors/xwaykeyz-${keymapperBranch}";
 
   # The vendored keymapper's hatchling "dynamic" version reads a plain file,
@@ -204,6 +212,16 @@ let
   ];
 
 in
+assert lib.assertMsg (lib.versionAtLeast pywaylandMaxVersion pywaylandFoundVersion) ''
+  toshy-runtime: nixpkgs provides pywayland ${pywaylandFoundVersion}, newer than the
+  tested cap ${pywaylandMaxVersion} ('pywaylandMaxVersion' in nix/toshy-runtime.nix).
+  The generated Wayland protocol modules Toshy ships are tied to the pywayland
+  version, so this combination is untested. The pip install path has the same
+  cap in setup_toshy.py (the "pywayland<=" line in the pip package list).
+  Test the shipped modules with the new release and raise both caps together,
+  or pin pywayland to ${pywaylandMaxVersion} in the packageOverrides overlay in
+  nix/toshy-runtime.nix.
+'';
 runCommand "toshy-runtime-${keymapperBranch}-${kmVersion}"
   {
     nativeBuildInputs = [ makeWrapper ];
