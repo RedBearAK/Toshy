@@ -388,9 +388,60 @@ def test_cosmic_info_bound_twice() -> bool:
     return _finish('test_cosmic_info_bound_twice', results_lst)
 
 
+def test_wlroots_manager_finished() -> bool:
+    service = _fresh(WLROOTS_PATH, 'toshy_wlroots_dbus_service_finished_test')
+    service.ZwlrForeignToplevelManagerV1 = _StubInterface('zwlr_foreign_toplevel_manager_v1', 3)
+    _without_kickstart(service)
+    placeholders = {'app_id': service.ERR_NO_WLR_APP_CLASS, 'title': service.ERR_NO_WLR_WDW_TITLE}
+    destroyed = []
+    manager = _RecordingHandle('manager', destroyed)
+    client = service.WaylandClient()
+    client.handle_registry_global(_StubRegistry({'zwlr_foreign_toplevel_manager_v1': manager}),
+                                  12, 'zwlr_foreign_toplevel_manager_v1', 3)
+    listener_set = manager.dispatcher.get('finished') == client.handle_manager_finished
+    alfa, bravo, charlie, delta = (_RecordingHandle(label, destroyed) for label in ('alfa', 'bravo', 'charlie', 'delta'))
+    for handle, app_id in ((alfa, 'alfaterm'), (bravo, 'bravodocs'), (charlie, 'charliemail'), (delta, 'deltamusic')):
+        client.handle_toplevel_event(manager, handle)
+        client.handle_app_id_change(handle, app_id)
+        client.handle_title_change(handle, f'{app_id} main')
+    client.handle_window_closed(bravo)
+    client.handle_state_change(delta, ACTIVATED_STATE)
+    before = _answer(service, client)
+    client.handle_manager_finished(manager)
+    after = _answer(service, client)
+    after_finished_order = list(destroyed)
+    client.handle_window_closed(charlie)
+    client.handle_title_change(alfa, 'alfa late title')
+    shutdowns = []
+    service.wl_client = client
+
+    def shutdown_stand_in():        # the real one disconnects and calls sys.exit(0)
+        shutdowns.append('shutdown')
+        raise SystemExit(0)
+    service.clean_shutdown = shutdown_stand_in
+    try:
+        service.check_interface_availability()
+    except SystemExit:
+        pass
+    results_lst = [
+        _report("the 'finished' listener is set on the manager", listener_set),
+        _report('the active window was reported before', before == {'app_id': 'deltamusic', 'title': 'deltamusic main'}),
+        _report("after 'finished' the answer is the placeholders", after == placeholders and client.active_handle is None),
+        _report('each held handle is destroyed once, then the manager is freed',
+                after_finished_order == ['bravo', 'alfa', 'charlie', 'delta', 'manager']),
+        _report('the lists are empty and the manager is dropped',
+                client.wdw_handles_dct == {} and client.toplevel_manager is None),
+        _report("a late 'closed' or title after 'finished' destroys nothing and adds nothing",
+                destroyed == after_finished_order and client.wdw_handles_dct == {}),
+        _report('the periodic check then shuts the service down, as without a manager', shutdowns == ['shutdown']),
+        _report('nothing is logged as an error', service.error.messages == []),
+    ]
+    return _finish('test_wlroots_manager_finished', results_lst)
+
+
 def main():
     tests = [test_wlroots_destroy_on_closed, test_cosmic_destroy_on_closed, test_bind_version_clamp,
-             test_cosmic_global_order, test_cosmic_info_bound_twice]
+             test_cosmic_global_order, test_cosmic_info_bound_twice, test_wlroots_manager_finished]
     passed = 0
     for test in tests:
         print(f'{test.__name__}:')

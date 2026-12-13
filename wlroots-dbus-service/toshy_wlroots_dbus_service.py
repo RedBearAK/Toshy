@@ -167,11 +167,11 @@ def check_interface_availability():
 
 
 def destroy_handle(handle, window_info):
-    """Send 'destroy' for a closed window's handle. A failure is logged, never raised."""
+    """Send 'destroy' for a window's handle. A failure is logged, never raised."""
     try:
         handle.destroy()
     except Exception as destroy_err:
-        error(f"{LOG_PFX}: Could not destroy the handle of the closed window with app_id "
+        error(f"{LOG_PFX}: Could not destroy the handle of the window with app_id "
               f"{window_info.get('app_id')!a} and title {window_info.get('title')!a}: {destroy_err!a}")
 
 
@@ -207,6 +207,7 @@ class WaylandClient:
             bind_version = min(version, ZwlrForeignToplevelManagerV1.version)
             self.toplevel_manager = registry.bind(id_, ZwlrForeignToplevelManagerV1, bind_version)
             self.toplevel_manager.dispatcher["toplevel"] = self.handle_toplevel_event
+            self.toplevel_manager.dispatcher["finished"] = self.handle_manager_finished
             interface_is_bound = True
             # run the kickstart script here to generate a KWin event (hopefully)
             kickstart_script    = 'toshy-kwin-script-kickstart.sh'
@@ -230,6 +231,26 @@ class WaylandClient:
         toplevel_handle.dispatcher["title"]             = self.handle_title_change
         toplevel_handle.dispatcher['closed']            = self.handle_window_closed
         toplevel_handle.dispatcher['state']             = self.handle_state_change
+
+    def handle_manager_finished(self, toplevel_manager):
+        """The compositor is done with the toplevel manager and has destroyed it."""
+        debug(f"{LOG_PFX}: The compositor sent 'finished' for the toplevel manager.")
+        # Nothing the service still holds can be kept current: answer with the placeholders
+        self.active_handle      = None
+        self.active_app_class   = ERR_NO_WLR_APP_CLASS
+        self.active_wdw_title   = ERR_NO_WLR_WDW_TITLE
+        held_windows = list(self.wdw_handles_dct.items())
+        self.wdw_handles_dct.clear()
+        for handle, window_info in held_windows:
+            destroy_handle(handle, window_info)
+        # The manager has no destroy request; pywayland's destroy() frees only the client side
+        try:
+            toplevel_manager.destroy()
+        except Exception as destroy_err:
+            error(f"{LOG_PFX}: Could not free the toplevel manager: {destroy_err!a}")
+        # Without a manager, check_interface_availability() shuts the service down on its next
+        # run (within a second), outside this Wayland event, as when the manager is missing
+        self.toplevel_manager = None
 
     def handle_app_id_change(self, handle, app_id):
         if handle not in self.wdw_handles_dct:
