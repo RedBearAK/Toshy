@@ -31,10 +31,11 @@ in
       description = ''
         The Toshy runtime environment package (a wrapped Python environment
         containing the xwaykeyz keymapper and all Toshy dependencies). When
-        this module is used through the Toshy flake's homeManagerModules
-        output, this defaults to the flake's toshy-runtime package (vendored
-        keymapper "main" variant). Set it to the toshy-runtime-dev-beta
-        package to use the "dev_beta" vendored keymapper instead.
+        this module is used through the Toshy flake's homeModules output
+        (or its older name homeManagerModules), this defaults to the flake's
+        toshy-runtime package (vendored keymapper "main" variant). Set it to
+        the toshy-runtime-dev-beta package to use the "dev_beta" vendored
+        keymapper instead.
       '';
     };
   };

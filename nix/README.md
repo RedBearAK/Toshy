@@ -3,12 +3,13 @@
 This folder holds the Nix support for Toshy: the NixOS setup below, and Nix
 with Home Manager on another distro (see "Nix on a non-NixOS distro").
 
-Status: **experimental and untested on real NixOS hardware.** The Nix
-expressions in this folder are structurally complete but were written without
-access to a NixOS test machine. They are expected to need iteration. Please
-report successes and failures on the GitHub issue tracker, ideally with build
-logs and the output of `toshy-versions` when you get far enough for that to
-work.
+Status: **experimental.** The NixOS setup was verified in a NixOS VM (Plasma 6,
+Wayland): the keymapper with per-window context, the services, the tray icon,
+the preferences app and the terminal commands. It has not been verified on
+real NixOS hardware yet; the `nix-install` route for other distros has
+been tested in containers. Please report successes and failures on the
+GitHub issue tracker, ideally with build logs and the output of
+`toshy-versions` when you get far enough for that to work.
 
 For the full record of missteps and corrections made while building this
 support (useful before touching these files), see `DEVELOPMENT_NOTES.md`
@@ -67,7 +68,7 @@ In your home-manager configuration:
 
 ```nix
 {
-  imports = [ inputs.toshy.homeManagerModules.toshy ];
+  imports = [ inputs.toshy.homeModules.toshy ];
 
   services.toshy.enable = true;
 
@@ -276,8 +277,10 @@ the flake update.
 
 - For any rebuild (especially the first), `bash ./nix/nixos-rebuild-capture.sh`
   runs it with the experimental features enabled, keeps a full log, and on
-  failure offers to upload the log to a public paste service and print a
-  short URL, which helps on VMs without working clipboard integration.
+  failure offers to send the log either straight to a listener on another
+  machine (for example the VM host, with `nc -l 9999 > received.log` there)
+  or to a public paste service that returns a short URL. Both help on VMs
+  without working clipboard integration.
 
 - `install-user-files` refuses with "No externally managed Python runtime":
   the home-manager module did not run or did not create the link. Check

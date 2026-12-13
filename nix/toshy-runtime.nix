@@ -144,10 +144,12 @@ let
     ] ++ [
       hyprpy
     ];
-    # nixpkgs ships newer versions than the compatible-release pins in the
-    # keymapper's pyproject (dbus-python 1.4.x vs ~=1.3.2, inotify-simple
-    # 2.x vs ~=1.3). Both are runtime-compatible for xwaykeyz's usage, so
-    # those two constraints are relaxed in the wheel metadata. The strict
+    # The keymapper's pyproject once pinned these two with compatible-release
+    # pins (dbus-python ~=1.3.2, inotify-simple ~=1.3), which the newer
+    # nixpkgs versions failed. The vendored pyprojects now ask only for
+    # minimums (>= 1.3.2, >= 1.3), so relaxing them changes nothing today;
+    # the entries stay so that a vendored copy with the old pins still
+    # builds (see entry 2 of DEVELOPMENT_NOTES.md). The strict
     # python-xlib==0.31 pin is deliberately NOT relaxed: it exists for a
     # runtime bug in newer python-xlib, the overlay-pinned 0.31 satisfies
     # it, and the check then guards that the overlay actually took effect

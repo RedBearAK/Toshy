@@ -210,7 +210,7 @@ cat > "$out_file" << EOF
           };
 
           home-manager.users.${user_name} = { pkgs, ... }: {
-            imports = [ toshy.homeManagerModules.toshy ];
+            imports = [ toshy.homeModules.toshy ];
             services.toshy.enable = true;${dev_keymapper_line}
             home.stateVersion = "${state_version}";
           };
