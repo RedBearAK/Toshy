@@ -34,13 +34,22 @@ in
   config = lib.mkIf cfg.enable {
     boot.kernelModules = [ "uinput" ];
 
-    # Mirrors the rules Toshy's installer writes on other distros
-    # ('70-toshy-keymapper-input.rules'), with the setfacl path made
-    # deterministic instead of located with which().
-    services.udev.extraRules = ''
-      SUBSYSTEM=="input", GROUP="input", MODE="0660", TAG+="uaccess"
-      KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="input", MODE="0660", TAG+="uaccess", RUN+="${pkgs.acl}/bin/setfacl -m g::rw /dev/uinput"
-    '';
+    # Mirrors the rules Toshy's installer writes on other distros, under the
+    # same file name, with the setfacl path made deterministic instead of
+    # located with which(). The rules ship as a package rather than through
+    # 'services.udev.extraRules', which NixOS writes into '99-local.rules':
+    # systemd acts on the 'uaccess' tag in '73-seat-late.rules', so the tag
+    # must be set by a file that sorts before '73-'.
+    services.udev.packages = [
+      (pkgs.writeTextFile {
+        name = "toshy-udev-rules";
+        destination = "/lib/udev/rules.d/70-toshy-keymapper-input.rules";
+        text = ''
+          SUBSYSTEM=="input", GROUP="input", MODE="0660", TAG+="uaccess"
+          KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="input", MODE="0660", TAG+="uaccess", RUN+="${pkgs.acl}/bin/setfacl -m g::rw /dev/uinput"
+        '';
+      })
+    ];
 
     users.users = lib.genAttrs cfg.users (user: {
       extraGroups = [ "input" ];

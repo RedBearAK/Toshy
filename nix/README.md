@@ -49,6 +49,17 @@ In your NixOS configuration:
 }
 ```
 
+The module installs the same udev rules file the installer writes on other
+distros, `70-toshy-keymapper-input.rules`. It gives the "input" group access
+to input devices and `/dev/uinput` and tags them `uaccess`, so the user of the
+active local session also gets access to them, as on other distros with
+Toshy, even when not listed in `services.toshy.users`. The users listed there
+are added to the "input" group, which keeps access working when their session
+is not the active local one. A rebuild reloads the rules but does not apply
+them to devices already present: the session access reaches those after the
+next reboot, or at once with
+`sudo udevadm trigger --subsystem-match=input --subsystem-match=misc`.
+
 In your home-manager configuration:
 
 ```nix
