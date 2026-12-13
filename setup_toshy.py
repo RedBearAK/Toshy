@@ -1560,7 +1560,10 @@ pkg_groups_map = {
         'zenity',
     ],
 
+    # NOTE: 'bash' is not part of Chimera's base install ('base-full' does not pull it in).
+    # Toshy's scripts need bash, see the Alpine note above.
     'chimera-based': [
+        'bash',
         'cairo-devel',
         'clang',
         'cmake',
@@ -1911,7 +1914,10 @@ pkg_groups_map = {
         'zenity',
     ],
 
+    # NOTE: Void's 'base-system' pulls in 'bash', but the official container images and
+    # other minimal installs do not have it. Toshy's scripts need bash, see the Alpine note.
     'void-based': [
+        'bash',
         'cairo-devel',
         'curl',
         'dbus-devel',
