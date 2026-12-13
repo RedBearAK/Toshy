@@ -383,6 +383,46 @@ def safe_shutdown(exit_code: int):
     sys.exit(exit_code)
 
 
+def command_is_missing(cmd_lst, env=None):
+    """True when the program that 'cmd_lst' starts cannot be found: a path (every call site
+    gives an absolute one) that does not exist, or a bare name that is not on the PATH the
+    call uses. A FileNotFoundError for any other reason (a missing 'cwd', a script whose '#!'
+    interpreter is missing) is not this case."""
+    program = cmd_lst[0]
+    if os.sep in program:
+        return not os.path.exists(program)
+    search_path = (env if env is not None else os.environ).get('PATH', os.defpath)
+    return shutil.which(program, path=search_path) is None
+
+
+# Tasks that run_unless_missing() skipped because their command was missing, in order. A
+# task's closing line compares the length before and after, so a run that skipped
+# something does not end with a success line.
+skipped_tasks_lst               = []
+
+
+def run_unless_missing(call, cmd_lst, task: 'str', **kwargs):
+    """Call 'call(cmd_lst, **kwargs)' (subprocess.run, Popen or check_output) exactly as
+    given and return what it returns. When the program itself is not installed (or already
+    removed), print that 'task' was skipped, naming the command, add 'task' to
+    skipped_tasks_lst, and return None instead of raising. Every other error, a non-zero
+    exit included, passes through unchanged. Use this for any command that may be absent
+    on some supported system."""
+    try:
+        return call(cmd_lst, **kwargs)
+    except FileNotFoundError:
+        if not command_is_missing(cmd_lst, env=kwargs.get('env')):
+            raise
+    print(f"Skipped {task}: command {cmd_lst[0]!a} not found.")
+    skipped_tasks_lst.append(task)
+    return None
+
+
+def skipped_tasks_since(skipped_count: 'int'):
+    """The tasks skipped since skipped_tasks_lst had 'skipped_count' entries."""
+    return skipped_tasks_lst[skipped_count:]
+
+
 # Limit script to operating on Python 3.6 or later (e.g. CentOS 7, Leap, RHEL 8, etc.)
 if py_interp_ver_tup < (3, 6):
     print()
@@ -841,8 +881,15 @@ def can_skip_reboot():
     return True
 
 
-def show_task_completed_msg():
-    """Utility function to show a standard message after each major section completes"""
+def show_task_completed_msg(skipped_count: 'int' = None):
+    """Utility function to show a standard message after each major section completes.
+    With 'skipped_count' (the length of skipped_tasks_lst when the section started), a
+    section that skipped a step for a missing command says so instead."""
+    skipped = skipped_tasks_since(skipped_count) if skipped_count is not None else []
+    if skipped:
+        print(fancy_str(f'   >> Task completed, but skipped: {"; ".join(skipped)} <<   ',
+                        'yellow', bold=True))
+        return
     print(fancy_str('   >> Task completed successfully <<   ', 'green', bold=True))
 
 
@@ -2728,6 +2775,12 @@ class DistroQuirksHandler:
         ]
         DistroQuirksHandler.add_available_deb_pkgs(gtk4_packages, "GTK4 GUI support packages")
 
+        # The KWin script step needs 'kpackagetool6' (or '5'), which Plasma here pulls in
+        # only as a Recommends: a desktop installed without recommends lacks it.
+        if env_ctx.DESKTOP_ENV == 'kde' and env_ctx.DE_MAJ_VER in ['5', '6']:
+            DistroQuirksHandler.add_available_deb_pkgs([f'kpackagetool{env_ctx.DE_MAJ_VER}'],
+                                                        "the KWin script install tool")
+
         # This quirk is just for stock Debian with KDE, so it only checks for 'debian' as
         # distro ID, instead of DISTRO_ID in "debian-based".
         if env_ctx.DISTRO_ID == 'debian' and env_ctx.DESKTOP_ENV == 'kde':
@@ -2967,6 +3020,12 @@ class DistroQuirksHandler:
             'libgirepository-2.0-dev',  # For PyGObject with girepository-2.0 (Debian 13+, Ubuntu 24.04+)
         ]
         DistroQuirksHandler.add_available_deb_pkgs(gtk4_packages, "GTK4 GUI support packages")
+
+        # The KWin script step needs 'kpackagetool6' (or '5'), which Plasma here pulls in
+        # only as a Recommends: a desktop installed without recommends lacks it.
+        if env_ctx.DESKTOP_ENV == 'kde' and env_ctx.DE_MAJ_VER in ['5', '6']:
+            DistroQuirksHandler.add_available_deb_pkgs([f'kpackagetool{env_ctx.DE_MAJ_VER}'],
+                                                        "the KWin script install tool")
 
 
 class NativePackageInstaller:
@@ -3911,7 +3970,13 @@ def install_libinput_dwt_quirk():
 
     # Check if already installed (no elevation needed, exit code 0 = installed)
     cmd_lst     = ['bash', script_path, 'check-quirk']
-    result      = subprocess.run(cmd_lst, stdout=PIPE, stderr=PIPE, universal_newlines=True)
+    skipped_count = len(skipped_tasks_lst)
+    result      = run_unless_missing(subprocess.run, cmd_lst, 'the libinput DWT quirk',
+                                        stdout=PIPE, stderr=PIPE, universal_newlines=True)
+    if result is None:
+        print('Continuing with setup...')
+        show_task_completed_msg(skipped_count)
+        return
 
     if result.returncode == 0:
         print('DWT quirk is already installed. Nothing to do.')
@@ -6157,6 +6222,7 @@ def run_kwin_script(script_name):
 def setup_kwin_dbus_script():
     """Install the KWin script to notify D-Bus service about window focus changes"""
     print(f'\n\n§  Setting up the Toshy KWin script...\n{cnfg.separator}')
+    skipped_count = len(skipped_tasks_lst)
 
     if env_ctx.DESKTOP_ENV == 'kde':
         KDE_ver = env_ctx.DE_MAJ_VER
@@ -6175,6 +6241,30 @@ def setup_kwin_dbus_script():
 
     kpackagetool_cmd        = f'kpackagetool{KDE_ver}'
     kwriteconfig_cmd        = f'kwriteconfig{KDE_ver}'
+
+    # Checked before anything is changed: the script cannot be installed without the package
+    # tool, nor enabled without 'kwriteconfig' (installed but not enabled, it never loads).
+    # This step runs only on KDE (callers check DESKTOP_ENV, and it returns above otherwise).
+    # On X11 window context comes from X itself, so the script is skipped there. In any other
+    # session (Wayland, or a session type that was not detected) the keymapper needs it, so a
+    # missing tool stops the install, the same way a failed script install does below.
+    missing_tools = [cmd for cmd in (kpackagetool_cmd, kwriteconfig_cmd) if not shutil.which(cmd)]
+    if missing_tools:
+        missing_text = ' and '.join(f"{cmd!a}" for cmd in missing_tools)
+        noun, pronoun = ('Command', 'it') if len(missing_tools) == 1 else ('Commands', 'them')
+        error(f"{noun} {missing_text} not found. The Toshy KWin script cannot be installed "
+                f"and enabled without {pronoun}.")
+        if env_ctx.SESSION_TYPE == 'x11':
+            print("Skipped the Toshy KWin script (not needed in an X11 session). A Plasma "
+                    f"Wayland session needs it: install the package that provides {missing_text}, "
+                    "then run the installer again.")
+            skipped_tasks_lst.append('the Toshy KWin script')
+            show_task_completed_msg(skipped_count)
+            return
+        error("The KWin script is needed for app-specific shortcuts outside X11 (session type: "
+                f"{env_ctx.SESSION_TYPE!a}). Install the package that provides {missing_text}, "
+                "then run the installer again.")
+        safe_shutdown(1)
 
     kwin_script_name        = 'toshy-dbus-notifyactivewindow'
     kwin_script_path        = os.path.join( cnfg.toshy_dir_path,
@@ -6211,8 +6301,9 @@ def setup_kwin_dbus_script():
     ]
     try:
         print(f"Trying to unload existing Toshy KWin script...")
-        subprocess.run(cmd_lst, check=True, stderr=DEVNULL, stdout=DEVNULL)
-        print(f"Unloaded existing Toshy KWin script.")
+        if run_unless_missing(subprocess.run, cmd_lst, 'unloading the existing Toshy KWin script',
+                                check=True, stderr=DEVNULL, stdout=DEVNULL) is not None:
+            print(f"Unloaded existing Toshy KWin script.")
     except subprocess.CalledProcessError as proc_err:
         error(f"Problem while trying to unload existing Toshy KWin script:\n\t{proc_err}")
         error("You may need to remove existing Toshy KWin script and restart Toshy.")
@@ -6281,7 +6372,7 @@ def setup_kwin_dbus_script():
     # Try to get KWin to notice and activate the script on its own, now that it's in RC file
     do_kwin_reconfigure()
 
-    show_task_completed_msg()
+    show_task_completed_msg(skipped_count)
 
 
 def ensure_XDG_autostart_dir_exists():
@@ -6465,8 +6556,9 @@ def apply_tweaks_Cinnamon():
     dir_path        = os.path.join(this_file_dir, 'cinnamon-extension')
 
     try:
-        subprocess.run(cmd_lst, cwd=dir_path, check=True)
-        print(f'Installed Cinnamon extension for window context.')
+        if run_unless_missing(subprocess.run, cmd_lst, 'the Cinnamon extension install',
+                                cwd=dir_path, check=True):
+            print(f'Installed Cinnamon extension for window context.')
     except subprocess.CalledProcessError as proc_err:
         error(f'Problem while installing Cinnamon extension:\n\t{proc_err}')
 
@@ -6698,9 +6790,8 @@ def apply_tweaks_GNOME():
     # Interferes with some Meta/Super/Win/Cmd shortcuts.
     # gsettings set org.gnome.mutter overlay-key ''
     cmd_lst = ['gsettings', 'set', 'org.gnome.mutter', 'overlay-key', '']
-    subprocess.run(cmd_lst)
-
-    print(f'Disabled Super key opening GNOME overview. (Use Cmd+Space instead.)')
+    if run_unless_missing(subprocess.run, cmd_lst, 'the GNOME overview Super key tweak'):
+        print(f'Disabled Super key opening GNOME overview. (Use Cmd+Space instead.)')
 
     # On GNOME 45 and later 'toggle-overview' is disabled, so we need to differentiate versions.
     # GNOME 44 and earlier will remap Cmd+Space to Super+S to match default 'toggle-overview'.
@@ -6714,8 +6805,9 @@ def apply_tweaks_GNOME():
         cmd_lst = ['gsettings', 'set', 'org.gnome.shell.keybindings',
                     'toggle-overview', overview_binding]
         try:
-            subprocess.run(cmd_lst, check=True)
-            print(f'Set "toggle-overview" shortcut to "{overview_binding}".')
+            if run_unless_missing(subprocess.run, cmd_lst, 'the GNOME "toggle-overview" shortcut',
+                                    check=True):
+                print(f'Set "toggle-overview" shortcut to "{overview_binding}".')
         except subprocess.CalledProcessError as proc_err:
             error(f'Problem while setting the "toggle-overview" shortcut.\n\t{proc_err}')
 
@@ -6725,35 +6817,41 @@ def apply_tweaks_GNOME():
     cmd_path = 'org.gnome.Terminal.Legacy.Keybindings:/org/gnome/terminal/legacy/keybindings/'
     prefs_binding = '<Control>comma'
     cmd_lst = ['gsettings', 'set', cmd_path, 'preferences', prefs_binding]
-    subprocess.run(cmd_lst)
-    print(f'Set a keybinding for GNOME Terminal preferences.')
+    if run_unless_missing(subprocess.run, cmd_lst, 'the GNOME Terminal preferences keybinding'):
+        print(f'Set a keybinding for GNOME Terminal preferences.')
 
     # Enable "Expandable folders" in Nautilus
     # dconf write /org/gnome/nautilus/list-view/use-tree-view true
     cmd_path = '/org/gnome/nautilus/list-view/use-tree-view'
     cmd_lst = ['dconf', 'write', cmd_path, 'true']
-    subprocess.run(cmd_lst)
+    tree_view_done = run_unless_missing(subprocess.run, cmd_lst, 'the Nautilus "Expandable folders" tweak')
 
     # Set default view option in Nautilus to "list-view"
     # dconf write /org/gnome/nautilus/preferences/default-folder-viewer "'list-view'"
     cmd_path = '/org/gnome/nautilus/preferences/default-folder-viewer'
     cmd_lst = ['dconf', 'write', cmd_path, "'list-view'"]
-    subprocess.run(cmd_lst)
+    list_view_done = run_unless_missing(subprocess.run, cmd_lst, 'the Nautilus "List view" tweak')
 
-    print(f'Set Nautilus default to List view with "Expandable folders" enabled.')
+    if tree_view_done and list_view_done:
+        print(f'Set Nautilus default to List view with "Expandable folders" enabled.')
 
 
 def remove_tweaks_GNOME():
     """Utility function to remove the tweaks applied to GNOME"""
-    subprocess.run(['gsettings', 'reset', 'org.gnome.mutter', 'overlay-key'])
-    print(f'Removed tweak to disable GNOME "overlay-key" binding to Meta/Super.')
+    if run_unless_missing(subprocess.run, ['gsettings', 'reset', 'org.gnome.mutter', 'overlay-key'],
+                            'removing the GNOME overview Super key tweak'):
+        print(f'Removed tweak to disable GNOME "overlay-key" binding to Meta/Super.')
 
     # gsettings reset org.gnome.desktop.wm.keybindings switch-applications
-    subprocess.run(['gsettings', 'reset', 'org.gnome.desktop.wm.keybindings',
-                    'switch-applications'])
+    apps_reset = run_unless_missing(subprocess.run, ['gsettings', 'reset',
+                    'org.gnome.desktop.wm.keybindings', 'switch-applications'],
+                    'resetting the GNOME "switch-applications" shortcut')
     # gsettings reset org.gnome.desktop.wm.keybindings switch-group
-    subprocess.run(['gsettings', 'reset', 'org.gnome.desktop.wm.keybindings', 'switch-group'])
-    print(f'Removed tweak to enable more Mac-like task switching')
+    group_reset = run_unless_missing(subprocess.run, ['gsettings', 'reset',
+                    'org.gnome.desktop.wm.keybindings', 'switch-group'],
+                    'resetting the GNOME "switch-group" shortcut')
+    if apps_reset and group_reset:
+        print(f'Removed tweak to enable more Mac-like task switching')
 
 
 def install_app_switcher_kwin_script():
@@ -6778,7 +6876,8 @@ def install_app_switcher_kwin_script():
     if os.path.isfile(vendored_script):
         print(f'Using vendored copy of {switcher_title}.')
         try:
-            subprocess.run(['bash', './install.sh'], cwd=vendored_dir_path, check=True)
+            run_unless_missing(subprocess.run, ['bash', './install.sh'],
+                                f'installing {switcher_title}', cwd=vendored_dir_path, check=True)
         except subprocess.CalledProcessError as proc_err:
             warn(f'Something went wrong installing {switcher_title}.\n\t{proc_err}')
         return
@@ -6821,7 +6920,8 @@ def install_app_switcher_kwin_script():
         return
 
     try:
-        subprocess.run(['bash', './install.sh'], cwd=switcher_dir_path, check=True)
+        run_unless_missing(subprocess.run, ['bash', './install.sh'],
+                            f'installing {switcher_title}', cwd=switcher_dir_path, check=True)
     except subprocess.CalledProcessError as proc_err:
         warn(f'Something went wrong installing {switcher_title}.\n\t{proc_err}')
 
@@ -6860,10 +6960,10 @@ def apply_tweaks_KDE():
 
     # Documentation on the use of Meta key in KDE:
     # https://userbase.kde.org/Plasma/Tips#Windows.2FMeta_Key
-    subprocess.run([kwriteconfig_cmd, '--file', 'kwinrc',
-                    '--group', 'ModifierOnlyShortcuts',
-                    '--key', 'Meta', ''], check=True)
-    print(f'Disabled Meta key opening application menu. (Use Cmd+Space instead.)')
+    if run_unless_missing(subprocess.run, [kwriteconfig_cmd, '--file', 'kwinrc',
+                            '--group', 'ModifierOnlyShortcuts',
+                            '--key', 'Meta', ''], 'the KDE Meta key tweak', check=True):
+        print(f'Disabled Meta key opening application menu. (Use Cmd+Space instead.)')
 
     # Run reconfigure command
     do_kwin_reconfigure()
@@ -6897,8 +6997,9 @@ def apply_tweaks_KDE():
                                     '--file', 'kdeglobals',
                                     '--group', 'KDE',
                                     '--key', 'SingleClick', 'false']
-        subprocess.run(SingleClick_cmd, check=True)
-        print('Disabled single-click to open/launch files/folders')
+        if run_unless_missing(subprocess.run, SingleClick_cmd, 'the KDE single-click tweak',
+                                check=True):
+            print('Disabled single-click to open/launch files/folders')
 
 
 def remove_tweaks_KDE():
@@ -6923,22 +7024,24 @@ def remove_tweaks_KDE():
     kwriteconfig_cmd    = f'kwriteconfig{KDE_ver}'
 
     # Re-enable Meta key opening the application menu
-    subprocess.run([kwriteconfig_cmd,
+    meta_reset = run_unless_missing(subprocess.run, [kwriteconfig_cmd,
                     '--file', 'kwinrc',
                     '--group', 'ModifierOnlyShortcuts',
                     '--key', 'Meta', '--delete'],
-                    check=True)
+                    'removing the KDE Meta key tweak', check=True)
     # Disable the "Only one window per application" task switcher option
-    subprocess.run([kwriteconfig_cmd,
+    switcher_reset = run_unless_missing(subprocess.run, [kwriteconfig_cmd,
                     '--file', 'kwinrc',
                     '--group', 'TabBox',
                     '--key', 'ApplicationsMode', '--delete'],
-                    check=True)
+                    'removing the KDE task switcher tweak', check=True)
 
     # Run reconfigure command
     do_kwin_reconfigure()
-    print(f'Re-enabled Meta key opening application menu.')
-    print(f'Disabled "Only one window per application" task switcher option.')
+    if meta_reset:
+        print(f'Re-enabled Meta key opening application menu.')
+    if switcher_reset:
+        print(f'Disabled "Only one window per application" task switcher option.')
 
 
 def install_coding_font():
@@ -7081,8 +7184,9 @@ def install_coding_font():
     # Any open applications will still need to be restarted to see a new font
     cmd_lst = ['fc-cache', '-f', '-v']
     try:
-        subprocess.run(cmd_lst, stdout=DEVNULL, stderr=DEVNULL)
-        print(f'Done.', flush=True)
+        if run_unless_missing(subprocess.run, cmd_lst, 'refreshing the font cache',
+                                stdout=DEVNULL, stderr=DEVNULL):
+            print(f'Done.', flush=True)
     except subprocess.CalledProcessError as proc_err:
         error(f"\nERROR: Problem while attempting to refresh font cache:\n  {proc_err}")
 
@@ -7173,6 +7277,7 @@ def apply_desktop_tweaks():
     """
 
     print(f'\n\n§  Applying any known desktop environment tweaks...\n{cnfg.separator}')
+    skipped_count = len(skipped_tasks_lst)
 
     # Window information is needed with a barebones config too, so this comes before the
     # barebones early return below.
@@ -7215,13 +7320,14 @@ def apply_desktop_tweaks():
     if not cnfg.tweak_applied:
         print(f'If nothing printed, no tweaks available for "{env_ctx.DESKTOP_ENV}" yet.')
 
-    show_task_completed_msg()
+    show_task_completed_msg(skipped_count)
 
 
 def remove_desktop_tweaks():
     """Undo the relevant desktop tweaks"""
 
     print(f'\n\n§  Removing any applied desktop environment tweaks...\n{cnfg.separator}')
+    skipped_count = len(skipped_tasks_lst)
 
     # Polo's trusted list entry is not a keymapper tweak, so it is removed even when the
     # barebones early return below applies. Never 'gsettings reset': that drops other entries.
@@ -7247,8 +7353,55 @@ def remove_desktop_tweaks():
         print(f'Removing Cinnamon desktop tweaks...')
         remove_tweaks_Cinnamon()
 
-    print('Removed known desktop tweaks applied by installer.')
-    show_task_completed_msg()
+    if skipped_tasks_since(skipped_count):
+        print('Removed the known desktop tweaks applied by installer that could be removed.')
+    else:
+        print('Removed known desktop tweaks applied by installer.')
+    show_task_completed_msg(skipped_count)
+
+
+def remove_kwin_script_without_kpackagetool(kwin_script_name, kpackagetool_cmd, kwriteconfig_cmd):
+    """Uninstall fallback when the KWin package tool is missing: remove the installed script's
+    folder directly and delete its "Enabled" key from 'kwinrc'. The two commands are None
+    when the KDE version could not be detected."""
+    reset_task = "resetting the Toshy KWin script's key in 'kwinrc'"
+    if kpackagetool_cmd is None:
+        print("The KDE version could not be detected, so the KWin package tool is not known. "
+                "Removing the Toshy KWin script folder directly.")
+    else:
+        print(f"Command {kpackagetool_cmd!a} not found. Removing the Toshy KWin script folder "
+                "directly.")
+    script_dir = os.path.join(home_dir, '.local', 'share', 'kwin', 'scripts', kwin_script_name)
+    if os.path.isdir(script_dir):
+        try:
+            shutil.rmtree(script_dir)
+            print(f"Removed the Toshy KWin script folder {script_dir!a}.")
+        except OSError as os_err:
+            error(f"Problem removing the Toshy KWin script folder {script_dir!a}: "
+                    f"{os_err.strerror}")
+    else:
+        print(f"No Toshy KWin script folder at {script_dir!a}.")
+    if kwriteconfig_cmd is None:
+        print(f"Skipped {reset_task}: the KDE version could not be detected.")
+        skipped_tasks_lst.append(reset_task)
+        return
+    cmd_lst = [kwriteconfig_cmd, '--file', 'kwinrc', '--group', 'Plugins',
+                '--key', f'{kwin_script_name}Enabled', '--delete']
+    try:
+        if run_unless_missing(subprocess.run, cmd_lst, reset_task, check=True):
+            print("Reset the Toshy KWin script's key in 'kwinrc'.")
+    except subprocess.CalledProcessError as proc_err:
+        error(f"Problem resetting the Toshy KWin script's key in 'kwinrc':\n\t{proc_err}")
+
+
+def installed_or_shipped_script(installed_path, *shipped_parts):
+    """Path of a script the uninstall runs: the installed copy, or, when that copy (or the
+    config folder it points into) is gone, the copy shipped beside this installer. The
+    scripts used this way (the two stop scripts and the three removal scripts) work from
+    $HOME alone, so either copy does the same job."""
+    if os.path.exists(installed_path):
+        return installed_path
+    return os.path.join(this_file_dir, *shipped_parts)
 
 
 def uninstall_toshy():
@@ -7263,22 +7416,31 @@ def uninstall_toshy():
         print(f'\nToshy uninstall proceeding...\n')
 
     get_environment_info()
+    skipped_count = len(skipped_tasks_lst)
 
     remove_desktop_tweaks()     # also removes the Polo helper from Polo's trusted components
 
     uninstall_polo_window_info()    # autostart entry only; the root-owned folders come last
 
     # stop Toshy manual script if it is running
-    toshy_cfg_stop_cmd = os.path.join(home_local_bin, 'toshy-config-stop')
-    subprocess.run([toshy_cfg_stop_cmd])
+    # Commands and scripts below may be gone already (a second uninstall, or an install that
+    # stopped early): each missing one is reported and skipped, and the rest still runs.
+    toshy_cfg_stop_cmd = installed_or_shipped_script(
+                                os.path.join(home_local_bin, 'toshy-config-stop'),
+                                'scripts', 'bin', 'toshy-config-stop.sh')
+    run_unless_missing(subprocess.run, [toshy_cfg_stop_cmd], 'stopping the Toshy config')
 
     if cnfg.systemctl_present and cnfg.init_system == 'systemd':
         # stop Toshy systemd services if they are running
-        toshy_svcs_stop_cmd = os.path.join(home_local_bin, 'toshy-services-stop')
-        subprocess.run([toshy_svcs_stop_cmd])
+        toshy_svcs_stop_cmd = installed_or_shipped_script(
+                                    os.path.join(home_local_bin, 'toshy-services-stop'),
+                                    'scripts', 'bin', 'toshy-services-stop.sh')
+        run_unless_missing(subprocess.run, [toshy_svcs_stop_cmd], 'stopping the Toshy services')
         # run the systemd-remove script
-        sysd_rm_cmd = os.path.join(cnfg.toshy_dir_path, 'scripts', 'bin', 'toshy-systemd-remove.sh')
-        subprocess.run([sysd_rm_cmd])
+        sysd_rm_cmd = installed_or_shipped_script(
+            os.path.join(cnfg.toshy_dir_path, 'scripts', 'bin', 'toshy-systemd-remove.sh'),
+            'scripts', 'bin', 'toshy-systemd-remove.sh')
+        run_unless_missing(subprocess.run, [sysd_rm_cmd], 'removing the Toshy services')
     else:
         print(f'System does not seem to be using "systemd". Skipping removal of services.')
 
@@ -7286,17 +7448,28 @@ def uninstall_toshy():
         # unload/uninstall/remove KWin script(s)
         kwin_script_name = 'toshy-dbus-notifyactivewindow'
         KDE_ver = env_ctx.DE_MAJ_VER
-        try:
-            cmd_lst = [f'kpackagetool{KDE_ver}', '-t', 'KWin/Script', '-r', kwin_script_name]
-            subprocess.run(cmd_lst, check=True)
-            print("Successfully removed the Toshy D-Bus NotifyActiveWindow KWin script.")
-        except subprocess.CalledProcessError as proc_err:
-            error(f'Problem removing Toshy KWin script {kwin_script_name}:\n\t{proc_err}')
+        kpackagetool_cmd = f'kpackagetool{KDE_ver}'
+        if KDE_ver not in cnfg.valid_KDE_vers:
+            # No program is named after an undetected version; the folder is still removed.
+            remove_kwin_script_without_kpackagetool(kwin_script_name, None, None)
+        elif shutil.which(kpackagetool_cmd):
+            try:
+                cmd_lst = [kpackagetool_cmd, '-t', 'KWin/Script', '-r', kwin_script_name]
+                subprocess.run(cmd_lst, check=True)
+                print("Successfully removed the Toshy D-Bus NotifyActiveWindow KWin script.")
+            except subprocess.CalledProcessError as proc_err:
+                error(f'Problem removing Toshy KWin script {kwin_script_name}:\n\t{proc_err}')
+        else:
+            # Without the package tool, remove the script folder directly (as the install
+            # step does when the tool fails) and reset its "Enabled" key in 'kwinrc'.
+            remove_kwin_script_without_kpackagetool(kwin_script_name, kpackagetool_cmd,
+                                                    f'kwriteconfig{KDE_ver}')
 
         # kill the KDE D-Bus service script
         try:
             cmd_lst = ['pkill', '-u', cnfg.user_name, '-f', 'toshy_kwin_dbus_service']
-            subprocess.run(cmd_lst, check=True)
+            run_unless_missing(subprocess.run, cmd_lst,
+                                'terminating the Toshy KWin D-Bus service script', check=True)
         except subprocess.CalledProcessError as proc_err:
             error(f'Problem terminating Toshy KWin D-Bus service script:\n\t{proc_err}')
 
@@ -7333,7 +7506,8 @@ def uninstall_toshy():
     stop_tray_cmd = ['pkill', '-u', cnfg.user_name, '-f', 'toshy_tray']
     try:
         # do not pass as list (brackets) since it is already a list
-        subprocess.run(stop_tray_cmd, check=True)
+        run_unless_missing(subprocess.run, stop_tray_cmd, 'stopping the tray icon process',
+                            check=True)
     except subprocess.CalledProcessError as proc_err:
         print(f'Problem stopping the tray icon process:\n\t{proc_err}')
 
@@ -7347,16 +7521,22 @@ def uninstall_toshy():
         error(f'Problem removing Toshy tray icon autostart:\n\t{proc_err}')
 
     # run the desktopapps-remove script
-    apps_rm_cmd = os.path.join(cnfg.toshy_dir_path, 'scripts', 'toshy-desktopapps-remove.sh')
+    apps_rm_cmd = installed_or_shipped_script(
+        os.path.join(cnfg.toshy_dir_path, 'scripts', 'toshy-desktopapps-remove.sh'),
+        'scripts', 'toshy-desktopapps-remove.sh')
     try:
-        subprocess.run([apps_rm_cmd], check=True)
+        run_unless_missing(subprocess.run, [apps_rm_cmd], 'removing the Toshy desktop apps',
+                            check=True)
     except subprocess.CalledProcessError as proc_err:
         error(f'Problem removing Toshy desktop apps:\n\t{proc_err}')
 
     # run the bincommands-remove script
-    bin_rm_cmd = os.path.join(cnfg.toshy_dir_path, 'scripts', 'toshy-bincommands-remove.sh')
+    bin_rm_cmd = installed_or_shipped_script(
+        os.path.join(cnfg.toshy_dir_path, 'scripts', 'toshy-bincommands-remove.sh'),
+        'scripts', 'toshy-bincommands-remove.sh')
     try:
-        subprocess.run([bin_rm_cmd], check=True)
+        run_unless_missing(subprocess.run, [bin_rm_cmd], 'removing the Toshy bin commands',
+                            check=True)
     except subprocess.CalledProcessError as proc_err:
         error(f'Problem removing Toshy bin commands apps:\n\t{proc_err}')
 
@@ -7382,12 +7562,30 @@ def uninstall_toshy():
     print()
     print()
     print(cnfg.separator)
-    print('Toshy uninstall complete. Reboot if indicated above with ASCII banner.')
+    skipped = skipped_tasks_since(skipped_count)
+    if skipped:
+        print(f'Toshy uninstall finished, but skipped: {"; ".join(skipped)}.')
+        print('Install the missing commands named above and run the uninstall again to '
+                'finish those steps. Reboot if indicated above with ASCII banner.')
+    else:
+        print('Toshy uninstall complete. Reboot if indicated above with ASCII banner.')
     print("The '~/.config/toshy' folder with your settings has NOT been removed.")
     print('Please report any problems or leftover files/commands on the GitHub repo:')
     print('  https://github.com/RedBearAK/toshy/issues/')
     print(cnfg.separator)
     print()
+
+
+def print_install_finished_lines(lb: 'str', closing: 'str'):
+    """The install's closing line: 'Toshy install complete.' plus 'closing', or, when any
+    task was skipped in this run for a missing command, the skipped tasks and what to do."""
+    if skipped_tasks_lst:
+        print(f'{lb}  Toshy install finished, but skipped: {"; ".join(skipped_tasks_lst)}.')
+        print(f'{lb}  Install the missing commands named above and run the installer again '
+                'to finish those steps.')
+        print(f'{lb}  {closing}')
+    else:
+        print(f'{lb}  Toshy install complete. {closing}')
 
 
 def finish_install_with_reboot_check():
@@ -7421,7 +7619,7 @@ def finish_install_with_reboot_check():
             create_reboot_marker()
         lb = cnfg.sep_char * 2      # shorter variable name for left border chars
         show_reboot_prompt()
-        print(f'{lb}  Toshy install complete. Report issues on the GitHub repo.')
+        print_install_finished_lines(lb, 'Report issues on the GitHub repo.')
         print(f'{lb}  https://github.com/RedBearAK/toshy/issues/')
         if permissions_reboot:
             print(f'{lb}  >>  ALERT: Permissions changed. You MUST reboot for Toshy to work.')
@@ -7448,7 +7646,7 @@ def finish_install_with_reboot_check():
         print()
         print(cnfg.separator)
         print(cnfg.separator)
-        print(f'{lb}  Toshy install complete. Rebooting should not be necessary.')
+        print_install_finished_lines(lb, 'Rebooting should not be necessary.')
         print(f'{lb}  Report issues on the GitHub repo.')
         print(f'{lb}  https://github.com/RedBearAK/toshy/issues/')
         print(cnfg.separator)
@@ -8207,8 +8405,9 @@ def main():
 
     elif args.command == 'install-font':
         print(f'\n§  Installing coding/terminal font...\n{cnfg.separator}')
+        skipped_count = len(skipped_tasks_lst)
         install_coding_font()
-        show_task_completed_msg()
+        show_task_completed_msg(skipped_count)
         safe_shutdown(0)
 
     elif args.command == 'uninstall':
@@ -8228,3 +8427,5 @@ if __name__ == '__main__':
 
     # main() will parse the CLI arguments and dispatch the install sequence if appropriate
     main()
+
+# End of file #

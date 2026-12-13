@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261201'
+__version__ = '20261213'
 
 import os
 import sys
@@ -228,6 +228,17 @@ def setup_kwin2dbus_script():
 
     kpackagetool_cmd        = f'kpackagetool{KDE_ver}'
     kwriteconfig_cmd        = f'kwriteconfig{KDE_ver}'
+
+    # The script cannot be installed without the package tool, nor kept enabled without
+    # kwriteconfig. A missing one is logged once and this script exits. It runs in the
+    # background of the KWin D-Bus service launcher, so its exit neither stops nor restarts
+    # that service.
+    for tool_cmd in (kpackagetool_cmd, kwriteconfig_cmd):
+        if not shutil.which(tool_cmd):
+            error(f"{LOG_PFX}: Command {tool_cmd!a} not found, so the Toshy KWin script cannot "
+                    "be installed. Install the package that provides it, then log out and back "
+                    "in, or run the Toshy installer again.")
+            sys.exit(1)
 
     kwin_script_name        = 'toshy-dbus-notifyactivewindow'
     kwin_script_path        = os.path.join( parent_folder_path,
