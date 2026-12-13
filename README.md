@@ -52,7 +52,7 @@ I don't really know many other places where it might be considered appropriate t
 
 **2025-06-13 UPDATE**: The window context provider KWin script component (for Plasma Wayland) has always had a significant defect in seeing window title changes, such as what happens in apps with a tabbed UI (browsers, file managers, terminals, code editors, etc.). That KWin script has been updated to follow the window title changes via the `captionChanged()` signal, from the KWin API. Now the window title (name) can be added to app class conditionals in the config file, to invoke custom remaps or actions on specific tabs or sub-dialogs with wonky titles. And it will work in Plasma just as reliably as in all other Wayland environments (and X11).
 
-**2025-05-03 UPDATE**: Added support for ALT Linux, another independent distro type. Required prerequisite: Install the 'python3-modules-sqlite3' package, or the setup script will fail immediately with a ModuleNotFoundError. This is unusual, since `sqlite3` is normally part of the standard Python library, but ALT seems to keep some of the standard modules in separate packages.
+**2025-05-03 UPDATE**: Added support for ALT Linux, another independent distro type. ALT keeps some of the standard Python modules in separate packages, including `sqlite3` ('python3-modules-sqlite3'). The setup script now installs that package itself; earlier versions needed it installed first.
 
 **2025-03-13 UPDATE**: The Chimera support required adapting the setup script to use `doas` or `run0` if `sudo` is not available to the user. So this is no longer an impediment to installing Toshy.
 

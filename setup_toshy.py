@@ -19,7 +19,6 @@ import signal
 import string
 import hashlib
 import importlib.util
-import sqlite3
 import zipfile
 import argparse
 import builtins
@@ -1514,7 +1513,8 @@ pkg_groups_map = {
         'zenity',
     ],
 
-    # 'libwayland-devel' and 'wayland-protocols-devel' names are predicted, not verified.
+    # Names checked against the ALT p11 package index. 'libwayland-client-devel' pulls in
+    # 'wayland-devel' (the scanner). ALT ships Python's 'sqlite3' module separately.
     'alt-based': [
         'evtest',
         'gcc',
@@ -1526,14 +1526,15 @@ pkg_groups_map = {
         'libdbus-devel',
         'libinput-tools',
         'libnotify',
-        'libwayland-devel',             # UNTESTED but should prevent a build problem
+        'libsystemd-devel',
+        'libwayland-client-devel',
         'libxkbcommon-devel',
         'python3-dev',
         'python3-module-dbus',
         'python3-module-pip',
+        'python3-modules-sqlite3',
         'python3-modules-tkinter',
-        'systemd-devel',
-        'wayland-protocols-devel',      # UNTESTED but should fix a build problem
+        'wayland-protocols',
         'xset',
         'zenity',
     ],
@@ -6333,6 +6334,23 @@ def setup_kwin_dbus_script():
     show_task_completed_msg()
 
 
+def import_sqlite3_module():
+    """Import Python's 'sqlite3' module for the steps that read the preferences database.
+    ALT Linux ships the module in a separate package ('python3-modules-sqlite3'), which its
+    native package list installs, so an import at the top of this file would stop the installer
+    on a stock ALT system before it could install that package. Returns the module, or None
+    after an error message naming what is missing."""
+    try:
+        import sqlite3
+        return sqlite3
+    except ImportError as import_err:
+        error(f"Python's 'sqlite3' module is not available, so the Toshy preferences database "
+                f"cannot be read:\n\t{import_err}")
+        error("Install the distro package that provides it (on ALT Linux: "
+                "'python3-modules-sqlite3'). Toshy itself needs it to keep its preferences.")
+        return None
+
+
 def ensure_XDG_autostart_dir_exists():
     """Utility function to make sure XDG autostart directory exists"""
     # autostart_dir_path      = os.path.join(home_dir, '.config', 'autostart')
@@ -6408,7 +6426,13 @@ def autostart_config_nonsystemd():
     autostart_preference        = True  # Default to autostarting the config process
 
     # Check if the database file exists
+    sqlite3 = None
     if os.path.isfile(prefs_db_file_path):
+        sqlite3 = import_sqlite3_module()
+        if sqlite3 is None:
+            print("Defaulting to enabling config autostart for non-systemd systems.")
+
+    if sqlite3 is not None:
         try:
             sql_query = ("SELECT value FROM config_preferences "
                             "WHERE name = 'autostart_config_nonsystemd'")
@@ -6463,7 +6487,13 @@ def autostart_tray_icon():
     autostart_preference        = True  # Default to autostarting tray icon
 
     # Check if the database file exists
+    sqlite3 = None
     if os.path.isfile(prefs_db_file_path):
+        sqlite3 = import_sqlite3_module()
+        if sqlite3 is None:
+            print("Defaulting to enabling autostart of tray icon.")
+
+    if sqlite3 is not None:
         try:
             sql_query = "SELECT value FROM config_preferences WHERE name = 'autoload_tray_icon'"
 
