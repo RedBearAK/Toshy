@@ -20,6 +20,48 @@
 # shellcheck disable=SC2034
 SCRIPT_VERSION='20261213'
 
+# Prints "new" when 'nix --version' (given as the argument) is the reference
+# Nix, in the plain form 'nix (Nix) X.Y.Z', at 2.19 or later, where
+# 'nix flake update <input>' exists; "old" for that form below 2.19, which
+# knows only 'nix flake lock --update-input'; "unknown" for anything else (a
+# pre-release suffix, another implementation, output that does not parse).
+nix_version_kind() {
+    local version_text="$1"
+    local version_re='^nix \(Nix\) ([0-9]{1,6})\.([0-9]{1,6})\.[0-9]{1,6}$'
+    if [[ "$version_text" == *$'\n'* ]] || ! [[ "$version_text" =~ $version_re ]]; then
+        echo unknown
+        return
+    fi
+    local version_major="${BASH_REMATCH[1]}"
+    local version_minor="${BASH_REMATCH[2]}"
+    if (( 10#$version_major > 2 || (10#$version_major == 2 && 10#$version_minor >= 19) )); then
+        echo new
+    else
+        echo old
+    fi
+}
+
+# Succeeds unless the version (given as the argument) is "new" by
+# nix_version_kind(), where the older spelling only repeats a real failure.
+old_lock_spelling_may_help() {
+    [[ "$(nix_version_kind "$1")" != new ]]
+}
+
+# Prints the command that updates the 'toshy' input of the flake in the folder
+# given second, in the spelling of the Nix whose version text is given first,
+# indented by the third argument; both spellings when the version is unknown.
+print_flake_update_cmds() {
+    local version_text="$1" flake_dir="$2" indent="$3"
+    local new_cmd="nix flake update toshy --refresh --flake ${flake_dir}"
+    local old_cmd="nix flake lock --update-input toshy --refresh ${flake_dir}"
+    case "$(nix_version_kind "$version_text")" in
+        new)    echo "${indent}${new_cmd}" ;;
+        old)    echo "${indent}${old_cmd}" ;;
+        *)      echo "${indent}${new_cmd}"
+                echo "${indent}(Nix before 2.19: ${old_cmd})" ;;
+    esac
+}
+
 echo        # blank line to separate from command
 
 os_release_id=''
@@ -101,8 +143,8 @@ if [[ "$os_release_id" != "nixos" ]] && [[ -n "$runtime_link" ]]; then
     echo "1. If you are switching branch, set the 'toshy' input of the flake to"
     echo "   github:RedBearAK/toshy/main or github:RedBearAK/toshy/dev_beta."
     echo "2. Update the lock of the 'toshy' input:"
-    echo "       nix flake update toshy --refresh --flake ~/.config/home-manager"
-    echo "   (Older Nix: nix flake lock --update-input toshy --refresh ~/.config/home-manager)"
+    # shellcheck disable=SC2088  # the folder as the user would type it, printed, not opened
+    print_flake_update_cmds "$(nix --version 2>/dev/null)" '~/.config/home-manager' "       "
     echo "3. Apply it:"
     echo "       home-manager switch"
     echo "4. Read the revision the lock records for the 'toshy' input:"
@@ -204,25 +246,6 @@ if [[ "$result" != "y" && "$result" != "Y" ]]; then
     exit 0
 fi
 
-# Succeeds unless 'nix --version' (given as the argument) is the reference Nix,
-# in the plain form 'nix (Nix) X.Y.Z', at 2.19 or later, where the
-# 'nix flake update <input>' spelling exists and the older spelling only
-# repeats a real failure. Anything else (Nix before 2.19, a pre-release
-# suffix, another implementation, output that does not parse) keeps the retry.
-old_lock_spelling_may_help() {
-    local version_text="$1"
-    local version_re='^nix \(Nix\) ([0-9]{1,6})\.([0-9]{1,6})\.[0-9]{1,6}$'
-    if [[ "$version_text" == *$'\n'* ]] || ! [[ "$version_text" =~ $version_re ]]; then
-        return 0
-    fi
-    local version_major="${BASH_REMATCH[1]}"
-    local version_minor="${BASH_REMATCH[2]}"
-    if (( 10#$version_major > 2 || (10#$version_major == 2 && 10#$version_minor >= 19) )); then
-        return 1
-    fi
-    return 0
-}
-
 echo
 echo "Advancing the 'toshy' flake input to the current branch tip..."
 # --refresh bypasses Nix's fetch cache (roughly a one-hour TTL on branch
@@ -264,7 +287,7 @@ fi
 
 echo
 echo "Determining the locked Toshy revision..."
-locked_rev="$("${runtime_link}/bin/python" -c '
+locked_rev="$("${runtime_link}/bin/python" -I -c '
 import json, subprocess
 out = subprocess.check_output(
     ["nix", "--extra-experimental-features", "nix-command flakes",
@@ -279,6 +302,15 @@ fi
 echo "Locked revision: $locked_rev"
 
 src_tmp_dir="$(mktemp -d /tmp/toshy-reinstall-src-XXXXXX)"
+# The source folder is removed on exit, including Ctrl+C and termination,
+# unless a message names it for later use and sets keep_src_dir first.
+keep_src_dir='no'
+remove_src_dir() {
+    if [[ "$keep_src_dir" != 'yes' && -n "$src_tmp_dir" ]]; then
+        cd / && rm -rf "$src_tmp_dir"
+    fi
+}
+trap remove_src_dir EXIT
 tarball_url="https://codeload.github.com/RedBearAK/toshy/tar.gz/${locked_rev}"
 
 echo
@@ -286,19 +318,133 @@ echo "Fetching the matching source tree..."
 if ! curl -sL "$tarball_url" | tar xz --strip-components=1 -C "$src_tmp_dir"; then
     echo "ERROR: Could not download/unpack the Toshy source for revision:"
     echo "    $locked_rev"
-    rm -rf "$src_tmp_dir"
     exit 1
 fi
+
+# ---------------------------------------------------------------------------
+# The runtime must come from the locked revision too. The runtime build writes
+# the revision of its Toshy source into the file 'runtime_rev_relpath' below
+# (named by 'sourceRevisionFile' in nix/toshy-runtime.nix); only this script
+# reads that file. With Home Manager as a NixOS module, the rebuild above moved
+# the link to a runtime of the locked revision; standalone Home Manager has its
+# own lock, which the rebuild does not touch. Compared only when both sides
+# name a commit; otherwise a short message says why not, except where the runtime
+# claims a revision that cannot be read, or lacks the file that the locked
+# revision writes.
+# ---------------------------------------------------------------------------
+runtime_rev_relpath='share/toshy/source-revision'
+rev_file_marker="  sourceRevisionFile = \"${runtime_rev_relpath}\";"
+runtime_target="$(readlink -f "$runtime_link")"
+runtime_rev_file="${runtime_link}/${runtime_rev_relpath}"
+manual_install_cmd="$(printf 'cd %q && %q ./setup_toshy.py install-user-files' \
+                        "$src_tmp_dir" "${runtime_link}/bin/python")"
+
+print_stop_advice() {
+    # Set before the message names the folder, so a signal or a closed pipe during the
+    # printing cannot remove it.
+    keep_src_dir='yes'
+    echo "The system rebuild ran. The user files were not updated."
+    echo
+    echo "If Home Manager is standalone (not the NixOS module), update the 'toshy'"
+    echo "input of its flake and apply it, then run 'toshy-reinstall' again (it"
+    echo "stops again whenever the two revisions differ, for example when the"
+    echo "branch moved in between). With the Home Manager flake at"
+    echo "'~/.config/home-manager' (else use your folder):"
+    # shellcheck disable=SC2088  # the folder as the user would type it, printed, not opened
+    print_flake_update_cmds "$(nix --version 2>/dev/null)" '~/.config/home-manager' "    "
+    echo "    home-manager switch"
+    echo "    toshy-reinstall"
+    echo
+    echo "If you are sure the runtime is current, install the user files of revision"
+    echo "${locked_rev:0:12} by hand from the source folder '${src_tmp_dir}', which"
+    echo "stays until you remove it:"
+    echo "    ${manual_install_cmd}"
+}
+
+# The state of the runtime's revision file, read by the runtime's python: a
+# regular file only (anything else is never opened, so a FIFO cannot block),
+# at most 101 bytes (a bound on memory and time only: anything longer than a hash and
+# its line end is "malformed" whether read in full or not); one word and, for "rev" and "unreadable", a detail:
+# "absent", "unreadable <reason>", "rev <hash>" (a full lowercase commit hash,
+# the whole file, with an optional LF, CRLF or CR), "unknown", or "malformed".
+runtime_rev_state="$("${runtime_link}/bin/python" -I -c '
+import os, re, stat, sys
+rev_path = sys.argv[1]
+if not os.path.lexists(rev_path):
+    print("absent"); sys.exit()
+try:
+    rev_stat = os.stat(rev_path)
+except OSError as stat_err:
+    print("unreadable", stat_err.strerror); sys.exit()
+if not stat.S_ISREG(rev_stat.st_mode):
+    print("unreadable", "not a regular file"); sys.exit()
+try:
+    with open(rev_path, "rb") as rev_file:
+        rev_bytes = rev_file.read(101)
+except OSError as read_err:
+    print("unreadable", read_err.strerror); sys.exit()
+rev_match = re.fullmatch(rb"([0-9a-f]{40}|[0-9a-f]{64})(\r\n|\r|\n)?", rev_bytes)
+if rev_match:
+    print("rev", rev_match.group(1).decode("ascii"))
+elif re.fullmatch(rb"unknown(\r\n|\r|\n)?", rev_bytes):
+    print("unknown")
+else:
+    print("malformed")
+' "$runtime_rev_file" 2>/dev/null)"
+if [[ -z "$runtime_rev_state" ]]; then
+    runtime_rev_state='unreadable the runtime python gave no answer'
+fi
+runtime_rev_word="${runtime_rev_state%% *}"
+runtime_rev_detail="${runtime_rev_state#* }"
+
+case "$runtime_rev_word" in
+    absent)
+        if ! grep -qFx -- "$rev_file_marker" "${src_tmp_dir}/nix/toshy-runtime.nix" 2>/dev/null; then
+            echo "Revision ${locked_rev:0:12} predates the runtime revision check, so the"
+            echo "runtime's revision was not compared."
+        else
+            echo
+            echo "ERROR: The runtime at '${runtime_target}' records no revision, but"
+            echo "revision ${locked_rev:0:12} records one in every runtime it builds, so this"
+            echo "runtime was not built from it."
+            print_stop_advice
+            exit 1
+        fi
+        ;;
+    unreadable)
+        echo
+        echo "ERROR: The revision file of the runtime at '${runtime_target}' could not"
+        echo "be read (${runtime_rev_detail}), so its revision could not be compared."
+        print_stop_advice
+        exit 1
+        ;;
+    unknown)
+        echo "The runtime at '${runtime_target}' does not record its source revision"
+        echo "(a development build); its revision was not compared."
+        ;;
+    rev)
+        if [[ "$runtime_rev_detail" != "$locked_rev" ]]; then
+            echo
+            echo "ERROR: The runtime at '${runtime_target}' was built from"
+            echo "revision ${runtime_rev_detail:0:12}, but the system flake locks revision ${locked_rev:0:12}."
+            print_stop_advice
+            exit 1
+        fi
+        ;;
+    *)
+        echo "The revision file of the runtime at '${runtime_target}' holds no revision;"
+        echo "its revision was not compared."
+        ;;
+esac
 
 echo
 echo "Reinstalling the Toshy user files from the matching revision..."
 cd "$src_tmp_dir" || exit 1
-if "${runtime_link}/bin/python" ./setup_toshy.py install-user-files; then
-    cd / && rm -rf "$src_tmp_dir"
-else
+if ! "${runtime_link}/bin/python" ./setup_toshy.py install-user-files; then
     echo
     echo "ERROR: 'install-user-files' failed. Source tree left for inspection at:"
     echo "    $src_tmp_dir"
+    keep_src_dir='yes'
     exit 1
 fi
 

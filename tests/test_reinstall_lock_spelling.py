@@ -8,8 +8,8 @@ which lacks the newer spelling; on the reference Nix at 2.19 or later a failure 
 once. Any 'nix --version' output that is not the plain 'nix (Nix) X.Y.Z' form keeps the retry.
 
 Two parts:
-  - the version parser old_lock_spelling_may_help(), cut out of the script and run in bash
-    with version texts of several shapes;
+  - the version parser old_lock_spelling_may_help() and nix_version_kind(), which it asks,
+    cut out of the script and run in bash with version texts of several shapes;
   - the script itself on its NixOS path, from a copy in which '/etc/os-release' and
     '/etc/nixos/flake.nix' name scratch files (the script has no override for either; the
     test fails if those paths move), with stand-ins first on PATH for sudo (runs the rest of
@@ -32,7 +32,7 @@ REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 SCRIPT_PATH = os.path.join(REPO_DIR, 'scripts', 'bin', 'toshy-reinstall.sh')
 OS_RELEASE_PATH = '/etc/os-release'
 SYSTEM_FLAKE_PATH = '/etc/nixos/flake.nix'
-FUNCTION_START = 'old_lock_spelling_may_help() {'
+FUNCTION_STARTS = ('nix_version_kind() {', 'old_lock_spelling_may_help() {')
 RETRY_TEXT = "Retrying with older 'nix flake lock' syntax..."
 FAILURE_TEXT = 'ERROR: Could not update the flake input.'
 
@@ -60,9 +60,12 @@ VERSION_CASES = [
 def _function_text():
     with open(SCRIPT_PATH, 'r', encoding='utf-8') as script_file:
         script_lines = script_file.read().split('\n')
-    start_idx = script_lines.index(FUNCTION_START)
-    end_idx = script_lines.index('}', start_idx)
-    return '\n'.join(script_lines[start_idx:end_idx + 1])
+    function_texts = []
+    for function_start in FUNCTION_STARTS:
+        start_idx = script_lines.index(function_start)
+        end_idx = script_lines.index('}', start_idx)
+        function_texts.append('\n'.join(script_lines[start_idx:end_idx + 1]))
+    return '\n'.join(function_texts)
 
 
 def test_version_parser():

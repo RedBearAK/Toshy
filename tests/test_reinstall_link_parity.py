@@ -107,22 +107,26 @@ def _make_script_copy(scratch_path):
 
 def _make_stand_ins(home_path, scratch_path):
     """Stand-in bootstrap in the scratch home and stand-in tools on a PATH folder. Each
-    appends its name to a call log and exits. Returns (stand-in bin folder, call log)."""
+    appends its name and arguments to a call log and exits; 'nix --version' prints nothing,
+    as from an unknown Nix. Returns (stand-in bin folder, call log)."""
     call_log = os.path.join(scratch_path, 'stand-in-calls.log')
     bootstrap_path = os.path.join(home_path, '.config', 'toshy', 'scripts', 'bootstrap.sh')
     _write_file(bootstrap_path, f'#!/bin/sh\necho bootstrap >> \'{call_log}\'\nexit 0\n', 0o755)
     stand_in_bin = os.path.join(scratch_path, 'stand-in-bin')
     for tool_name in STAND_IN_TOOLS:
         _write_file(os.path.join(stand_in_bin, tool_name),
-                    f'#!/bin/sh\necho {tool_name} >> \'{call_log}\'\nexit 1\n', 0o755)
+                    f'#!/bin/sh\necho "{tool_name} $*" >> \'{call_log}\'\nexit 1\n', 0o755)
     return stand_in_bin, call_log
 
 
 def _read_calls(call_log):
+    """The calls recorded, one string each, without the read-only 'nix --version' that
+    the refusal makes to choose the spelling of its advice."""
     if not os.path.exists(call_log):
         return []
     with open(call_log) as log_file:
-        return log_file.read().split()
+        return [call.strip() for call in log_file.read().splitlines()
+                if call.strip() != 'nix --version']
 
 
 def _run_script(bash_path, script_copy, home_path, state_home, stand_in_bin, answer,

@@ -228,7 +228,23 @@ toshy-reinstall
 On NixOS this advances the pinned `toshy` input to the current tip of the
 branch it tracks, rebuilds the system (rebuilding the runtime), and
 reinstalls the user files from the exact locked revision, keeping both
-layers coupled. With Nix on another distro it stops and prints the steps
+layers coupled. Before the user files, it checks that the runtime the link
+leads to was built from that revision (the runtime records it in
+`share/toshy/source-revision`). With Home Manager as a NixOS module the
+rebuild builds that runtime, so the check passes. A runtime that does not
+come from the system flake (standalone Home Manager, whose own lock may hold
+another revision) can differ: then the script stops before the user files
+and prints the Home Manager steps and the command that installs the user
+files by hand from the downloaded source, which stays in `/tmp` for it.
+Running it again after the Home Manager update stops again if the branch
+moved in between. It also stops when the revision file is there but cannot
+be read, or is missing while the locked revision writes one. It compares only
+when both sides name a commit: a runtime built from uncommitted changes or a
+`path:` input records `unknown`, and a file that holds no commit hash, or a
+locked revision from before the check, is reported in a short message and not
+compared. A `toshy` input that locks no commit (a `path:` input, a dirty
+checkout) cannot be refreshed this way, since the source is fetched by the
+locked commit. With Nix on another distro it stops and prints the steps
 under "Updating or switching branch" above.
 
 **Manually**, the equivalent is:
