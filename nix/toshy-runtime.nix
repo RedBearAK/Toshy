@@ -7,8 +7,9 @@
 # preferences app; the keymapper itself does not need them).
 #
 # The result is meant to be linked (by the home-manager module) at:
-#     ${XDG_STATE_HOME:-~/.local/state}/toshy/runtime
-# where Toshy's launcher scripts resolve it via toshy-runtime-env.sh.
+#     ~/.local/state/toshy/runtime
+# where Toshy's launcher scripts resolve it via toshy-runtime-env.sh
+# (which looks at $XDG_STATE_HOME/toshy/runtime first when that is set).
 
 { lib
 , python3

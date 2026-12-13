@@ -145,14 +145,11 @@ home-manager switch
 ```
 
 `nix-install` uses only the runtime link the Home Manager module creates. It
-looks for it under `${XDG_STATE_HOME:-~/.local/state}`, as Toshy's launchers
-do, and the module writes it under `~/.local/state`. With a non-default
-`XDG_STATE_HOME`, make the hand-made link from the `XDG_STATE_HOME` entry
-under "Known weak points" below first; `nix-install` then finds the link
-there. Without that link, run `nix-install` from a session where
-`XDG_STATE_HOME` is unset or set to `~/.local/state`. The command refuses
-when `TOSHY_RUNTIME_DIR` is set to a path that does not resolve to the same
-place as the link.
+looks for it as Toshy's launchers do: at `$XDG_STATE_HOME/toshy/runtime` when
+`XDG_STATE_HOME` is set to another folder, then at
+`~/.local/state/toshy/runtime`, where the module writes it. The command
+refuses when `TOSHY_RUNTIME_DIR` is set to a path that does not resolve to
+the same place as the link.
 
 The refusals (NixOS, the `TOSHY_RUNTIME_DIR` variable, a missing or broken
 runtime link, a venv in `~/.config/toshy/.venv`) and the questions about the
@@ -174,8 +171,8 @@ later run reports the quirk as already installed. The command
 needs a `python3` from the distro; the runtime's own Python works too
 (`~/.local/state/toshy/runtime/bin/python ./setup_toshy.py nix-install`).
 
-While a runtime link exists at `${XDG_STATE_HOME:-~/.local/state}/toshy/runtime`,
-the `install` command refuses before asking anything.
+While a runtime link exists at either of those places, the `install` command
+refuses before asking anything.
 
 ### Updating or switching branch
 
@@ -254,22 +251,17 @@ the flake update.
   setuptools-scm build reads its version from sdist metadata. Still the most
   likely place for build failures if nixpkgs drifts again; report build logs.
 - **`XDG_STATE_HOME`**: the home-manager module writes the runtime link at
-  `~/.local/state/toshy/runtime`, but Toshy's launchers, services and
-  installer look under `${XDG_STATE_HOME:-~/.local/state}`. With a
-  non-default `XDG_STATE_HOME` in the session (for example Home Manager's
-  `xdg.enable = true` with a custom `xdg.stateHome`) they look in the other
-  folder and do not find it. Make one link by hand where they look, pointing
-  at the module's link:
-
-  ```
-  mkdir -p "$XDG_STATE_HOME/toshy"
-  ln -s "$HOME/.local/state/toshy/runtime" "$XDG_STATE_HOME/toshy/runtime"
-  ```
-
-  This keeps working across updates: Home Manager manages only the link at
-  the default place, and the hand-made link points through it. Do not point
-  the hand-made link or `TOSHY_RUNTIME_DIR` at a `/nix/store` path; that
-  keeps using the old runtime after the next update. To check both places:
+  `~/.local/state/toshy/runtime` whatever `XDG_STATE_HOME` says. Toshy's
+  launchers, services and installer look at `$XDG_STATE_HOME/toshy/runtime`
+  first when `XDG_STATE_HOME` is set to an absolute path other than
+  `~/.local/state`, and at `~/.local/state/toshy/runtime` second; the first
+  place that has anything there (even a dangling link) is used. So a
+  non-default `XDG_STATE_HOME` (for example Home Manager's `xdg.enable =
+  true` with a custom `xdg.stateHome`) needs no hand-made link. A hand-made
+  link at `$XDG_STATE_HOME/toshy/runtime` from an earlier version still
+  works, as long as it points at the module's link and not at a
+  `/nix/store` path (which keeps using the old runtime after the next
+  update; the same goes for `TOSHY_RUNTIME_DIR`). To check both places:
   `ls -l ~/.local/state/toshy/runtime "$XDG_STATE_HOME/toshy/runtime"`.
 
 ## Troubleshooting

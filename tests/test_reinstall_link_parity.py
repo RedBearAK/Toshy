@@ -10,7 +10,9 @@ runtime_link_state() is not 'absent', and must go on to the question when it is 
 NixOS the refusal must not fire.
 
 Each case builds a scratch home folder with the builders of 'test_runtime_link_state.py',
-asks runtime_link_state() for its verdict, and runs the script in bash with:
+asks runtime_link_state() for its verdict and the place it took (the script looks at the same
+two places in the same order: '$XDG_STATE_HOME/toshy/runtime', then
+'~/.local/state/toshy/runtime'), and runs the script in bash, from the scratch folder, with:
   - a minimal environment: HOME, PATH, LANG and XDG_STATE_HOME as the case requires;
   - a copy of the script in which '/etc/os-release' names a scratch os-release file and
     '/etc/nixos/flake.nix' a scratch path that does not exist (the script has no override
@@ -122,7 +124,8 @@ def _read_calls(call_log):
         return log_file.read().split()
 
 
-def _run_script(bash_path, script_copy, home_path, state_home, stand_in_bin, answer):
+def _run_script(bash_path, script_copy, home_path, state_home, stand_in_bin, answer,
+                work_dir):
     script_env = {
         'HOME': home_path,
         'PATH': f'{stand_in_bin}:/usr/bin:/bin',
@@ -131,29 +134,40 @@ def _run_script(bash_path, script_copy, home_path, state_home, stand_in_bin, ans
     if state_home is not None:
         script_env['XDG_STATE_HOME'] = state_home
     return subprocess.run([bash_path, script_copy], env=script_env, input=f'{answer}\n',
-                            capture_output=True, text=True, check=False, timeout=30)
+                            cwd=work_dir, capture_output=True, text=True, check=False,
+                            timeout=30)
 
 
 def _check_case(case_name, build_fn, expected_state, state_home_kind='unset',
-                other_release_idx=0, nixos_release_idx=0):
+                other_release_idx=0, nixos_release_idx=0, expected_place='xdg'):
     """Build a scratch home, compare runtime_link_state() with what the script does.
-    state_home_kind: 'unset', 'moved' (XDG_STATE_HOME in a folder outside the home) or
-    'empty' (XDG_STATE_HOME set to the empty string). build_fn(home, link_path, scratch)
-    gets the link path that XDG_STATE_HOME selects."""
+    state_home_kind: one of link_cases.STATE_HOME_KINDS ('unset', 'moved' for a folder
+    outside the home, 'default', 'default-slashes', 'relative', 'empty').
+    build_fn(home, xdg_link, default_link, scratch) gets the '$XDG_STATE_HOME/toshy/runtime'
+    path as XDG_STATE_HOME spells it (None when unset or empty) and the default place.
+    expected_place: 'xdg' or 'default', the place the link must be taken from (for 'absent',
+    the place runtime_link_state() names); 'xdg' falls back to the default place when
+    XDG_STATE_HOME is unset or ignored."""
     bash_path = _require_bash()
     scratch_path = tempfile.mkdtemp(prefix='toshy-reinstall-test-')
     try:
         home_path = os.path.join(scratch_path, 'home')
         os.makedirs(home_path)
-        state_home = {'unset': None,
-                      'moved': os.path.join(scratch_path, 'state-elsewhere'),
-                      'empty': ''}[state_home_kind]
-        state_dir = state_home or os.path.join(home_path, '.local', 'state')
-        link_path = os.path.join(state_dir, 'toshy', 'runtime')
-        os.makedirs(os.path.dirname(link_path), exist_ok=True)
-        build_fn(home_path, link_path, scratch_path)
+        state_home, taken_state_dir = link_cases.state_home_for(state_home_kind, home_path,
+                                                                scratch_path)
+        default_link = os.path.join(home_path, '.local', 'state', 'toshy', 'runtime')
+        xdg_link = None
+        if state_home:
+            xdg_link = os.path.join(scratch_path, state_home, 'toshy', 'runtime')
+            os.makedirs(os.path.dirname(xdg_link), exist_ok=True)
+        os.makedirs(os.path.dirname(default_link), exist_ok=True)
+        build_fn(home_path, xdg_link, default_link, scratch_path)
+        link_path = default_link
+        if expected_place == 'xdg' and taken_state_dir is not None:
+            link_path = os.path.join(taken_state_dir, 'toshy', 'runtime')
 
-        installer_link, installer_state = link_cases._installer_verdict(home_path, state_home)
+        installer_link, installer_state = link_cases._installer_verdict(home_path, state_home,
+                                                                        scratch_path)
         assert installer_link == link_path, (
             f'{case_name}: installer link {installer_link!r}, expected {link_path!r}')
         assert installer_state == expected_state, (
@@ -169,7 +183,7 @@ def _check_case(case_name, build_fn, expected_state, state_home_kind='unset',
             if os.path.exists(call_log):
                 os.remove(call_log)
             proc = _run_script(bash_path, script_copy, home_path, state_home,
-                                stand_in_bin, answer)
+                                stand_in_bin, answer, scratch_path)
             run_label = f'{case_name}, not NixOS, answer {answer!r}'
             calls_lst = _read_calls(call_log)
             if expect_refusal:
@@ -200,7 +214,7 @@ def _check_case(case_name, build_fn, expected_state, state_home_kind='unset',
             if os.path.exists(call_log):
                 os.remove(call_log)
             proc = _run_script(bash_path, script_copy, home_path, state_home,
-                                stand_in_bin, answer)
+                                stand_in_bin, answer, scratch_path)
             run_label = f'{case_name}, NixOS, answer {answer!r}'
             assert REFUSAL_TEXT not in proc.stdout, (
                 f'{run_label}: refused on NixOS; out {proc.stdout!r}')
@@ -215,66 +229,116 @@ def _check_case(case_name, build_fn, expected_state, state_home_kind='unset',
         shutil.rmtree(scratch_path, ignore_errors=True)
 
 
-def _build_valid_link_at_default_place(home_path, link_path, scratch_path):
-    """Put a valid link at '~/.local/state/toshy/runtime', whatever XDG_STATE_HOME says."""
-    default_link = os.path.join(home_path, '.local', 'state', 'toshy', 'runtime')
-    os.makedirs(os.path.dirname(default_link), exist_ok=True)
-    link_cases._build_link_with_python(home_path, default_link, scratch_path)
+def _at_selected_place(single_build_fn):
+    """Wrap a one-place builder of link_cases to build at the place XDG_STATE_HOME selects:
+    the XDG place when there is one, else the default place."""
+    def build_fn(home_path, xdg_link, default_link, scratch_path):
+        single_build_fn(home_path, xdg_link or default_link, scratch_path)
+    return build_fn
 
 
 def test_reinstall_no_link():
-    return _check_case('no link', link_cases._build_no_link, 'absent')
+    return _check_case('no link', _at_selected_place(link_cases._build_no_link), 'absent')
 
 
 def test_reinstall_dangling_link():
-    return _check_case('dangling link', link_cases._build_dangling_link, 'broken',
-                        other_release_idx=1)
+    return _check_case('dangling link', _at_selected_place(link_cases._build_dangling_link),
+                        'broken', other_release_idx=1)
 
 
 def test_reinstall_link_without_python():
     return _check_case('link to a folder without bin/python',
-                        link_cases._build_link_without_python, 'broken',
+                        _at_selected_place(link_cases._build_link_without_python), 'broken',
                         other_release_idx=3, nixos_release_idx=1)
 
 
 def test_reinstall_link_with_python():
     return _check_case('link to a folder with executable bin/python',
-                        link_cases._build_link_with_python, 'valid', other_release_idx=2)
+                        _at_selected_place(link_cases._build_link_with_python), 'valid',
+                        other_release_idx=2)
 
 
 def test_reinstall_real_folder_with_python():
     return _check_case('real folder in place of the link, with executable bin/python',
-                        link_cases._build_real_folder_with_python, 'valid',
+                        _at_selected_place(link_cases._build_real_folder_with_python), 'valid',
                         other_release_idx=4)
 
 
 def test_reinstall_python_not_executable():
     return _check_case('link with a bin/python that is not executable',
-                        link_cases._build_link_with_python_not_executable, 'broken',
-                        nixos_release_idx=1)
+                        _at_selected_place(link_cases._build_link_with_python_not_executable),
+                        'broken', nixos_release_idx=1)
 
 
 def test_reinstall_link_under_xdg_state_home():
     return _check_case('valid link under a non-default XDG_STATE_HOME',
-                        link_cases._build_link_with_python, 'valid', state_home_kind='moved',
-                        other_release_idx=1)
+                        _at_selected_place(link_cases._build_link_with_python), 'valid',
+                        state_home_kind='moved', other_release_idx=1)
 
 
 def test_reinstall_dangling_link_under_xdg_state_home():
     return _check_case('dangling link under a non-default XDG_STATE_HOME',
-                        link_cases._build_dangling_link, 'broken', state_home_kind='moved',
-                        other_release_idx=3)
+                        _at_selected_place(link_cases._build_dangling_link), 'broken',
+                        state_home_kind='moved', other_release_idx=3)
 
 
 def test_reinstall_link_at_default_place_with_moved_xdg_state_home():
     return _check_case('valid link at the default place, XDG_STATE_HOME elsewhere without one',
-                        _build_valid_link_at_default_place, 'absent', state_home_kind='moved',
-                        other_release_idx=2, nixos_release_idx=1)
+                        link_cases._build_valid_at_default_only, 'valid',
+                        state_home_kind='moved', other_release_idx=2, nixos_release_idx=1,
+                        expected_place='default')
 
 
 def test_reinstall_link_with_empty_xdg_state_home():
     return _check_case('valid link at the default place, XDG_STATE_HOME set to the empty string',
-                        link_cases._build_link_with_python, 'valid', state_home_kind='empty')
+                        _at_selected_place(link_cases._build_link_with_python), 'valid',
+                        state_home_kind='empty')
+
+
+def test_reinstall_links_at_both_places():
+    return _check_case('XDG_STATE_HOME elsewhere, valid links with different targets at both '
+                        'places', link_cases._build_valid_at_both_places, 'valid',
+                        state_home_kind='moved', other_release_idx=4)
+
+
+def test_reinstall_dangling_at_xdg_valid_at_default():
+    return _check_case('XDG_STATE_HOME elsewhere, dangling link there and a valid one at the '
+                        'default place', link_cases._build_dangling_at_xdg_valid_at_default,
+                        'broken', state_home_kind='moved', other_release_idx=1,
+                        nixos_release_idx=1)
+
+
+def test_reinstall_hand_made_link():
+    return _check_case('XDG_STATE_HOME elsewhere, hand-made link there to the default place',
+                        link_cases._build_hand_made_link_to_default, 'valid',
+                        state_home_kind='moved', other_release_idx=3)
+
+
+def test_reinstall_no_link_at_either_place():
+    return _check_case('XDG_STATE_HOME elsewhere, no link at either place',
+                        link_cases._build_nothing, 'absent', state_home_kind='moved',
+                        other_release_idx=2)
+
+
+def test_reinstall_relative_xdg_ignored():
+    return _check_case('relative XDG_STATE_HOME with a valid link under it, nothing at the '
+                        'default place', link_cases._build_valid_at_ignored_place_only,
+                        'absent', state_home_kind='relative', expected_place='default')
+
+
+def test_reinstall_relative_xdg_ignored_dangling_default():
+    return _check_case('relative XDG_STATE_HOME with a valid link under it, dangling link at '
+                        'the default place',
+                        link_cases._build_valid_at_ignored_place_dangling_at_default,
+                        'broken', state_home_kind='relative', other_release_idx=1,
+                        expected_place='default')
+
+
+def test_reinstall_xdg_equal_to_default():
+    return _check_case('XDG_STATE_HOME set to the default folder with trailing slashes, '
+                        'valid link there', link_cases._build_valid_at_default_only, 'valid',
+                        state_home_kind='default-slashes', other_release_idx=3,
+                        expected_place='default')
 
 
 def main() -> int:
@@ -289,6 +353,13 @@ def main() -> int:
         test_reinstall_dangling_link_under_xdg_state_home,
         test_reinstall_link_at_default_place_with_moved_xdg_state_home,
         test_reinstall_link_with_empty_xdg_state_home,
+        test_reinstall_links_at_both_places,
+        test_reinstall_dangling_at_xdg_valid_at_default,
+        test_reinstall_hand_made_link,
+        test_reinstall_no_link_at_either_place,
+        test_reinstall_relative_xdg_ignored,
+        test_reinstall_relative_xdg_ignored_dangling_default,
+        test_reinstall_xdg_equal_to_default,
     ]
     results_lst = []
     for test_fn in test_fns:

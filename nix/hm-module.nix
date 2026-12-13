@@ -10,9 +10,11 @@
 # runtime package from Nix garbage collection, and updates the link target
 # on every generation switch (including rollbacks).
 #
-# NOTE: The launcher scripts honor XDG_STATE_HOME when resolving this link,
-# but this module currently places it at the default location. If you set a
-# non-default XDG_STATE_HOME, adjust accordingly (and report the use case).
+# NOTE: The launcher scripts look at $XDG_STATE_HOME/toshy/runtime first
+# (when XDG_STATE_HOME is set to an absolute path other than ~/.local/state)
+# and at the default location second; the first place that has anything
+# there (even a dangling link) is used. So the link placed here is found
+# unless something sits at the XDG place, which then wins.
 
 { config, lib, ... }:
 
