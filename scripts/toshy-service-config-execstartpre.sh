@@ -5,7 +5,7 @@
 
 # shellcheck disable=SC2034
 for _ in {1..10}; do
-    if systemctl --quiet is-active graphical-session.target; then
+    if systemctl --user --quiet is-active graphical-session.target; then
         break
     elif [ -f "${XDG_RUNTIME_DIR}/toshy-service-config.start" ]; then
         break
