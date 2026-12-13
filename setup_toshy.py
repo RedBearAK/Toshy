@@ -4676,21 +4676,6 @@ class PythonVenvQuirksHandler():
     """Object to contain methods for prepping specific distro variants that
         need some extra work while installing the Python virtual environment"""
 
-    def update_C_INCLUDE_PATH(self):
-        # Needed to make a symlink to get `xkbcommon` to install in the venv:
-        # sudo ln -s /usr/include/libxkbcommon/xkbcommon /usr/include/
-
-        # As an alternative without `sudo`, update C_INCLUDE_PATH so that the
-        # `xkbcommon.h` include file can be found during build process.
-        # And the `wayland-client-core.h` include file for `pywayland` build.
-        include_path = "/usr/include/libxkbcommon:/usr/include/wayland"
-        if 'C_INCLUDE_PATH' in os.environ:
-            os.environ['C_INCLUDE_PATH'] = f"{include_path}:{os.environ['C_INCLUDE_PATH']}"
-        else:
-            os.environ['C_INCLUDE_PATH'] = include_path
-
-        print(f"C_INCLUDE_PATH updated: {os.environ['C_INCLUDE_PATH']}")
-
     def get_glib_version(self):
         """
         Get installed GLib version via pkg-config.
@@ -4795,14 +4780,12 @@ class PythonVenvQuirksHandler():
         print('Handling Python virtual environment quirks in Leap...')
         if is_Leap_16_or_later():
             # Leap 16 and later: the system Python is current, use it as on Tumbleweed.
-            self.update_C_INCLUDE_PATH()
             return
         # Change the Python interpreter path to use current release version from pkg list
         # if distro is openSUSE Leap type (instead of using old 3.6 Python version).
         if shutil.which(f'python{cnfg.curr_py_rel_ver_str}'):
             cnfg.py_interp_path = shutil.which(f'python{cnfg.curr_py_rel_ver_str}')
             cnfg.py_interp_ver_str = cnfg.curr_py_rel_ver_str
-            self.update_C_INCLUDE_PATH()
         else:
             print(  f'Current stable Python release version '
                     f'({cnfg.curr_py_rel_ver_str}) not found. ')
@@ -4833,10 +4816,6 @@ class PythonVenvQuirksHandler():
             global pip_pkgs
             pip_pkgs = [pkg if pkg != "pygobject" else "pygobject<=3.44.1" for pkg in pip_pkgs]
             print('  PyGObject pinned to <=3.44.1 for compatibility with distro')
-
-    def handle_venv_quirks_Tumbleweed(self):
-        print('Handling Python virtual environment quirks in Tumbleweed...')
-        self.update_C_INCLUDE_PATH()
 
 
 # This FAILED to solve the issue of venv breaking when system Python version changes. Unused.
@@ -4920,7 +4899,6 @@ def setup_python_vir_env():
         is_CentOS_7_or_8        = env_ctx.DISTRO_ID == 'centos' and env_ctx.distro_mjr_ver in ['7', '8']
         is_Leap_based           = env_ctx.DISTRO_ID in distro_groups_map['leap-based']
         is_RHEL_based           = env_ctx.DISTRO_ID in distro_groups_map['rhel-based']
-        is_Tumbleweed_based     = env_ctx.DISTRO_ID in distro_groups_map['tumbleweed-based']
 
         # Order of elifs is very delicate unless conditions are 100% mutually exclusive,
         # but the venv quirks handlers are set up to be independent (unlike distro quirks).
@@ -4937,9 +4915,6 @@ def setup_python_vir_env():
 
         elif is_RHEL_based and not is_CentOS_7_or_8:
             venv_quirks_handler.handle_venv_quirks_RHEL()
-
-        elif is_Tumbleweed_based:
-            venv_quirks_handler.handle_venv_quirks_Tumbleweed()
 
         # Pin PyGObject if GLib is too old (< 2.80) for PyGObject >= 3.51.0
         # Some distros also might have venv quirks handlers that pin PyGObject if
@@ -4972,6 +4947,39 @@ def setup_python_vir_env():
     show_task_completed_msg()
 
 
+# Headers that some distros keep in a subfolder of '/usr/include' instead of in it directly
+# (openSUSE Leap and Tumbleweed, and the MicroOS family that shares Tumbleweed's packages).
+# The pip builds of 'xkbcommon' and 'pywayland' include them as '<xkbcommon/xkbcommon.h>' and
+# '<wayland-client-core.h>', so the subfolder must be on C_INCLUDE_PATH there.
+# Each entry: (subfolder of the include root, header path the build includes).
+moved_header_dirs_lst = [
+    ('libxkbcommon',    os.path.join('xkbcommon', 'xkbcommon.h')),
+    ('wayland',         'wayland-client-core.h'),
+]
+
+
+def add_moved_header_dirs_to_C_INCLUDE_PATH(include_root: str = '/usr/include'):
+    """Put on C_INCLUDE_PATH each subfolder from 'moved_header_dirs_lst' that holds its header
+    while the include root itself does not, so the pip builds find it. Decided from the files
+    on this system, not from the distro ID. An existing C_INCLUDE_PATH value is kept, after
+    the added folders; a folder already on it is not added again."""
+    added_dirs = []
+    for sub_dir, header in moved_header_dirs_lst:
+        moved_dir = os.path.join(include_root, sub_dir)
+        if (os.path.isfile(os.path.join(moved_dir, header))
+                and not os.path.isfile(os.path.join(include_root, header))):
+            added_dirs.append(moved_dir)
+
+    existing_value = os.environ.get('C_INCLUDE_PATH', '')
+    existing_dirs = existing_value.split(':') if existing_value else []
+    added_dirs = [d for d in added_dirs if d not in existing_dirs]
+    if not added_dirs:
+        return
+
+    os.environ['C_INCLUDE_PATH'] = ':'.join(added_dirs + existing_dirs)
+    print(f"C_INCLUDE_PATH updated: {os.environ['C_INCLUDE_PATH']!a}")
+
+
 def install_pip_packages():
     """Install `pip` packages in the prepped Python virtual environment"""
     print(f'\n\n§  Installing/upgrading Python venv packages...\n{cnfg.separator}')
@@ -5002,6 +5010,9 @@ def install_pip_packages():
 
     print(f"Setting LDFLAGS to: -L{lib_path}")
     os.environ['LDFLAGS'] = f"-L{lib_path}"
+
+    # Also when the venv already exists (a reinstall), so it is not left to the venv quirks
+    add_moved_header_dirs_to_C_INCLUDE_PATH()
 
     # Bypass the install of 'dbus-python' pip package if option passed to 'install' command.
     # Diminishes peripheral app functionality and disables some Wayland methods, but
