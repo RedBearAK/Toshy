@@ -108,6 +108,64 @@ command (the first flake-based rebuild enables flakes on the command line;
 afterward the setting is baked in), log out and back in, and finish with
 `install-user-files` from the same clone.
 
+## Nix on a non-NixOS distro
+
+On another distro with Nix and standalone Home Manager (for example an
+image-based Fedora with a read-only `/usr`), the NixOS module does not apply.
+The installer's `nix-install` command takes its place and installs the user
+files in the same run. The order is fixed:
+
+1. **Runtime layer** (Home Manager module, as in the Setup section above):
+   enable `services.toshy` in your Home Manager configuration and apply it,
+   which links the runtime at `~/.local/state/toshy/runtime`.
+2. **System and user-files layers** (`nix-install`, once): the system steps
+   of `install` (the uinput module and its load-at-boot file, the libinput
+   quirk, the udev rules and your user in the "input" group, and on some
+   distros the "systemd-journal" group, with sudo/doas/run0), then the user files as `install-user-files` installs
+   them, then the closing message of `install`. On Fedora atomic and bootc
+   images, where the "input" group lives only in `/usr/lib/group`, it copies
+   the group into `/etc/group` first.
+
+```
+git clone https://github.com/RedBearAK/toshy.git
+cd toshy
+home-manager switch
+./setup_toshy.py nix-install
+```
+
+`nix-install` uses only the runtime link the Home Manager module creates. It
+looks for it under `${XDG_STATE_HOME:-~/.local/state}`, as Toshy's launchers
+do, and the module writes it under `~/.local/state`. With a non-default
+`XDG_STATE_HOME`, make the hand-made link from the `XDG_STATE_HOME` entry
+under "Known weak points" below first; `nix-install` then finds the link
+there. Without that link, run `nix-install` from a session where
+`XDG_STATE_HOME` is unset or set to `~/.local/state`. The command refuses
+when `TOSHY_RUNTIME_DIR` is set to a path that does not resolve to the same
+place as the link.
+
+The refusals (NixOS, the `TOSHY_RUNTIME_DIR` variable, a missing or broken
+runtime link, a venv in `~/.config/toshy/.venv`) and the questions about the
+user files (desktop checks, and the `--barebones-config` question over an
+existing config) come before the admin question, and a run that stops there
+changes nothing. A user
+without sudo/doas/run0 rights is stopped at the admin question or at
+elevation, still before any change. For a venv in the config folder, the
+refusal prints a `mv` command that moves it out of the folder. Reboot when
+the installer's closing message says to, so that the "input" group
+membership takes effect.
+
+This route installs no native packages and creates no venv. The installer
+replaces PATH with the system folders when it starts, so its steps do not see
+your Nix profile: the libinput quirk check needs `libinput` with its `quirks`
+helper (`libinput-utils` on Fedora) in the image itself. Without it, the
+first run still writes the quirk file but reports the step as failed; a
+later run reports the quirk as already installed. The command
+needs a `python3` from the distro; the runtime's own Python works too
+(`~/.local/state/toshy/runtime/bin/python ./setup_toshy.py nix-install`).
+
+While a runtime link exists at `${XDG_STATE_HOME:-~/.local/state}/toshy/runtime`,
+the `install` command refuses before asking anything.
+
 ## Upgrading
 
 The flake pins Toshy in `flake.lock` at the revision it first fetched, and
