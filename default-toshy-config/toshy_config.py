@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '20261201'
+__version__ = '20261213'
 ###############################################################################
 ############################   Welcome to Toshy!   ############################
 ###
@@ -210,6 +210,9 @@ icons_dir = os.path.join(home_dir, '.local', 'share', 'icons')
 config_globals = inspect.stack()[1][0].f_globals
 current_folder_path = os.path.dirname(os.path.abspath(config_globals["__config__"]))
 sys.path.insert(0, current_folder_path)
+
+from toshy_common.stdio_fence import harden_stdio
+harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
 
 # Local imports after path has been set
 from toshy_common.env_context           import detect_environment

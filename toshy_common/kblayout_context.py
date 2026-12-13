@@ -29,7 +29,7 @@ when returning to a recently seen layout; a locale or compose-file change shifts
 that key, so it self-heals on the next switch with no watcher machinery.
 """
 
-__version__ = '20260616'
+__version__ = '20261213'
 
 import os
 import sys
@@ -311,6 +311,8 @@ def main():
 
 
 if __name__ == '__main__':
+    from toshy_common.stdio_fence import harden_stdio
+    harden_stdio()  # first, before any output: no message can raise UnicodeEncodeError
     main()
 
 

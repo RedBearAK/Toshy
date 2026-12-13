@@ -36,6 +36,8 @@ from subprocess import DEVNULL, PIPE
 # from typing import Dict, List, Tuple, Optional
 
 # local imports
+from toshy_common.stdio_fence import harden_stdio
+harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
 from toshy_common import logger
 from toshy_common.env_context import EnvironmentContext, detect_environment
 from toshy_common.logger import debug, error, warn, info
@@ -8228,3 +8230,5 @@ if __name__ == '__main__':
 
     # main() will parse the CLI arguments and dispatch the install sequence if appropriate
     main()
+
+# End of file #

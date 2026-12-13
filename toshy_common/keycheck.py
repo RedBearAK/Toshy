@@ -58,6 +58,9 @@ def _bootstrap_package_on_path():
 
 _bootstrap_package_on_path()
 
+from toshy_common.stdio_fence import harden_stdio
+harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
+
 from toshy_common.keycheck_rgx import (
     _rgx_in_key,
     _rgx_kbtype,
@@ -68,7 +71,7 @@ from toshy_common.keycheck_rgx import (
 )
 
 
-__version__ = '20261129'
+__version__ = '20261213'
 
 
 # ANSI bits (kept minimal; disabled when stdout is not a tty or NO_COLOR set)

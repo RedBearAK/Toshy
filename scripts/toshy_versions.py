@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261129'
+__version__ = '20261213'
 
 
 # Script to get and print out the versions of various Toshy components. 
@@ -31,6 +31,9 @@ run_tmp_dir             = os.environ.get('XDG_RUNTIME_DIR') or '/tmp'
 
 sys.path.insert(0, toshy_dir_path)
 sys.path.insert(0, toshy_common_dir_path)
+
+from toshy_common.stdio_fence import harden_stdio
+harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
 # print(sys.path)
 
 

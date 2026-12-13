@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261212'
+__version__ = '20261213'
 
 import os
 import re
@@ -1003,6 +1003,8 @@ def detect_environment() -> "EnvironmentContext":
 
 
 if __name__ == "__main__":
+    from toshy_common.stdio_fence import harden_stdio
+    harden_stdio()  # first, before any output: no message can raise UnicodeEncodeError
     env_ctx = detect_environment()
     print('')
     debug(  f'Toshy env_context module sees this environment:'
@@ -1016,3 +1018,5 @@ if __name__ == "__main__":
             f'\n\t\t WINDOW_MGR      = \'{env_ctx.WINDOW_MGR}\''
             # f'\n\t\t WDW_MGR_VER     = \'{env_ctx.WDW_MGR_VER}\''
             f'\n', ctx="EV")
+
+# End of file #

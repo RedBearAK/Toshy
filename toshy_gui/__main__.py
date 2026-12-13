@@ -9,6 +9,8 @@ Usage:
 """
 
 import argparse
+from toshy_common.stdio_fence import harden_stdio
+harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
 from toshy_common.logger import debug
 
 
@@ -44,3 +46,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# End of file #

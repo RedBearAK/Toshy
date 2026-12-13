@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-__version__ = '20260715'
+__version__ = '20261213'
 
 # Preferences app for Toshy, using tkinter GUI and "Sun Valley" theme
 TOSHY_PART      = 'gui'   # CUSTOMIZE TO SPECIFIC TOSHY COMPONENT! (gui, tray, config)
@@ -17,6 +17,8 @@ import subprocess
 from subprocess import DEVNULL
 
 # Initialize Toshy runtime before other imports
+from toshy_common.stdio_fence import harden_stdio
+harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
 from toshy_common.runtime_utils import initialize_toshy_runtime
 runtime = initialize_toshy_runtime()
 
@@ -750,3 +752,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# End of file #

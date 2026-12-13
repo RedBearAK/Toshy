@@ -10,7 +10,7 @@ menu, pass a scheme name to run one directly, or --all for every scheme
 Adding a future detection scheme means one entry in _SCHEMES_LST here
 plus a run_report() function in the feature package's __main__.
 """
-__version__ = '20261201'
+__version__ = '20261213'
 
 import os
 import sys
@@ -104,6 +104,8 @@ def main() -> int:
 
 
 if __name__ == '__main__':
+    from toshy_common.stdio_fence import harden_stdio
+    harden_stdio()  # first, before any output: no message can raise UnicodeEncodeError
     sys.exit(main())
 
 # End of file #

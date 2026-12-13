@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261211'
+__version__ = '20261213'
 
 # Reference for generating the protocol modules with pywayland scanner:
 # https://github.com/flacjacket/pywayland/issues/8#issuecomment-987040284
@@ -50,6 +50,9 @@ current_folder_path = os.path.abspath(os.path.dirname(__file__))
 
 sys.path.insert(0, current_folder_path)
 sys.path.insert(0, parent_folder_path)
+
+from toshy_common.stdio_fence import harden_stdio
+harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
 
 existing_path = os.environ.get('PYTHONPATH', '')
 os.environ['PYTHONPATH'] = f'{parent_folder_path}:{current_folder_path}:{existing_path}'
@@ -421,3 +424,5 @@ if __name__ == "__main__":
     main()
     # After main() is done:
     clean_shutdown()
+
+# End of file #

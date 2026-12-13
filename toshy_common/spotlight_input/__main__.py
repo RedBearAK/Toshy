@@ -7,7 +7,7 @@ CLI diagnostic for Spotlight/input-switching shortcut discovery:
 (the same report is part of 'toshy-detector-check').
 Shows slot resolution and the literal keymaps for BOTH arrangements.
 """
-__version__ = '20261201'
+__version__ = '20261213'
 
 import os
 import sys
@@ -96,6 +96,8 @@ def main() -> int:
 
 
 if __name__ == '__main__':
+    from toshy_common.stdio_fence import harden_stdio
+    harden_stdio()  # first, before any output: no message can raise UnicodeEncodeError
     sys.exit(main())
 
 # End of file #
