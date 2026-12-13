@@ -59,6 +59,7 @@ class _RecordingCosmicManager:
     def __init__(self, destroy_log):
         self.destroy_log = destroy_log
         self.requested = []
+        self.dispatcher = {}
 
     def get_cosmic_toplevel(self, foreign_handle):
         self.requested.append(foreign_handle.label)
@@ -76,12 +77,13 @@ class _StubInterface:
 class _StubRegistry:
     """Records each bind and returns a stub proxy with a dispatcher table."""
 
-    def __init__(self):
+    def __init__(self, bound_objects=None):
         self.binds = []
+        self.bound_objects = bound_objects or {}
 
     def bind(self, id_, interface, version):
         self.binds.append((interface.name, version))
-        return _StubHandle(f'{interface.name} v{version}')
+        return self.bound_objects.get(interface.name) or _StubHandle(f'{interface.name} v{version}')
 
 
 class _StubDisplay:
@@ -271,8 +273,124 @@ def test_bind_version_clamp() -> bool:
     return _finish('test_bind_version_clamp', results_lst)
 
 
+def _cosmic_order_run(service, info_version, list_first):
+    """Bind the two COSMIC globals. With 'list_first', the stub display's roundtrip after the list's
+    bind delivers three windows before the info global is handled: the order in which the info
+    global is announced after the list's windows, which is the one that failed on main. (With real
+    libwayland, globals that arrive in one burst are all dispatched before any window event, so the
+    list merely coming first does not produce it.) Otherwise the info global is bound first and
+    the three windows come with the list's bind. A fourth window comes after both globals. Returns
+    the client, the manager and the window handles."""
+    destroyed = []
+    client = service.WaylandClient()
+    client.display = _StubDisplay()
+    manager = _RecordingCosmicManager(destroyed)
+    registry = _StubRegistry({'zcosmic_toplevel_info_v1': manager})
+    early = [_RecordingHandle(label, destroyed) for label in ('whiskey', 'xray', 'yankee')]
+
+    def announce(foreign, app_id):
+        client.handle_toplevel_event_v2(None, foreign)
+        client.handle_app_id_change(foreign, app_id)
+        client.handle_title_change(foreign, f'{app_id} window')
+
+    def bind_list():
+        client.handle_registry_global(registry, 3, 'ext_foreign_toplevel_list_v1', 1)
+
+    def bind_info():
+        client.handle_registry_global(registry, 8, 'zcosmic_toplevel_info_v1', info_version)
+
+    announce_early = lambda: [announce(foreign, f'{foreign.label}app') for foreign in early]
+    if list_first:
+        client.display.pending = [announce_early]     # delivered by the roundtrip after the list's bind
+        bind_list()
+        bind_info()
+    else:
+        bind_info()
+        client.display.pending = [announce_early]
+        bind_list()
+    zulu = _RecordingHandle('zulu', destroyed)
+    announce(zulu, 'zuluapp')
+    return client, manager, early + [zulu]
+
+
+def test_cosmic_global_order() -> bool:
+    service = _fresh(COSMIC_PATH, 'toshy_cosmic_dbus_service_order_test')
+    service.ZcosmicToplevelInfoV1 = _StubInterface('zcosmic_toplevel_info_v1', 2)
+    service.ExtForeignToplevelListV1 = _StubInterface('ext_foreign_toplevel_list_v1', 1)
+    results_lst = []
+    for list_first in (True, False):
+        order = 'info global after the windows' if list_first else 'info global first'
+        client, manager, windows = _cosmic_order_run(service, 2, list_first)
+        attached = all(client.wdw_handles_dct[foreign]['cosmic_handle'] is not None for foreign in windows)
+        client.handle_state_change(client.wdw_handles_dct[windows[1]]['cosmic_handle'], ACTIVATED_STATE)
+        xray_active = _answer(service, client)
+        client.handle_state_change(client.wdw_handles_dct[windows[3]]['cosmic_handle'], ACTIVATED_STATE)
+        zulu_active = _answer(service, client)
+        results_lst += [
+            _report(f'version 2, {order}: each window gets one COSMIC handle',
+                    attached and sorted(manager.requested) == ['whiskey', 'xray', 'yankee', 'zulu']
+                    and len(client.cosmic_to_foreign_map) == 4),
+            _report(f'version 2, {order}: an early window activated is reported',
+                    xray_active == {'app_id': 'xrayapp', 'title': 'xrayapp window'}),
+            _report(f'version 2, {order}: a later window activated is reported',
+                    zulu_active == {'app_id': 'zuluapp', 'title': 'zuluapp window'}),
+        ]
+        client, manager, windows = _cosmic_order_run(service, 1, list_first)
+        victor = _RecordingHandle('victor', [])
+        client.handle_toplevel_event_v1(manager, victor)
+        client.handle_app_id_change(victor, 'victorweb')
+        client.handle_title_change(victor, 'Victor page')
+        client.handle_state_change(victor, ACTIVATED_STATE)
+        victor_active = _answer(service, client)
+        client.handle_window_closed(windows[2])
+        results_lst += [
+            _report(f'version 1, {order}: no COSMIC handle is requested (no such request there)',
+                    manager.requested == [] and client.cosmic_to_foreign_map == {}),
+            _report(f'version 1, {order}: the toplevel listener is on the info manager',
+                    manager.dispatcher.get('toplevel') == client.handle_toplevel_event_v1),
+            _report(f'version 1, {order}: a version 1 window activated is reported',
+                    victor_active == {'app_id': 'victorweb', 'title': 'Victor page'}),
+            _report(f'version 1, {order}: a list window closing is removed and nothing else',
+                    windows[2] not in client.wdw_handles_dct and len(client.wdw_handles_dct) == 4),
+        ]
+    no_manager = service.WaylandClient()
+    state_error = ''
+    try:
+        no_manager.handle_state_change(_StubHandle('stray'), ACTIVATED_STATE)
+    except Exception as stray_err:
+        state_error = f'{type(stray_err).__name__}: {stray_err}'
+    results_lst += [
+        _report('a state event before any info manager is bound raises nothing and changes nothing',
+                state_error == '' and no_manager.active_foreign_handle is None),
+        _report('nothing is logged as an error', service.error.messages == []),
+    ]
+    return _finish('test_cosmic_global_order', results_lst)
+
+
+def test_cosmic_info_bound_twice() -> bool:
+    service = _fresh(COSMIC_PATH, 'toshy_cosmic_dbus_service_rebind_test')
+    service.ZcosmicToplevelInfoV1 = _StubInterface('zcosmic_toplevel_info_v1', 2)
+    service.ExtForeignToplevelListV1 = _StubInterface('ext_foreign_toplevel_list_v1', 1)
+    client, manager, windows = _cosmic_order_run(service, 2, True)
+    handles_before = {foreign: client.wdw_handles_dct[foreign]['cosmic_handle'] for foreign in windows}
+    requested_before = sorted(manager.requested)
+    # A compositor announcing the info global again (or a second instance of it)
+    client.handle_registry_global(_StubRegistry({'zcosmic_toplevel_info_v1': manager}),
+                                  15, 'zcosmic_toplevel_info_v1', 2)
+    results_lst = [
+        _report('each window had one COSMIC handle before', requested_before == ['whiskey', 'xray', 'yankee', 'zulu']),
+        _report('the info global bound again requests no second COSMIC handle', sorted(manager.requested) == requested_before),
+        _report('each window keeps its COSMIC handle and the map keeps one entry per window',
+                all(client.wdw_handles_dct[foreign]['cosmic_handle'] is handles_before[foreign] for foreign in windows)
+                and len(client.cosmic_to_foreign_map) == len(windows)),
+        _report('nothing is logged as an error', service.error.messages == []),
+    ]
+    return _finish('test_cosmic_info_bound_twice', results_lst)
+
+
 def main():
-    tests = [test_wlroots_destroy_on_closed, test_cosmic_destroy_on_closed, test_bind_version_clamp]
+    tests = [test_wlroots_destroy_on_closed, test_cosmic_destroy_on_closed, test_bind_version_clamp,
+             test_cosmic_global_order, test_cosmic_info_bound_twice]
     passed = 0
     for test in tests:
         print(f'{test.__name__}:')
