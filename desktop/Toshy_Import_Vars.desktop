@@ -4,7 +4,13 @@ Name=Toshy Import Vars
 GenericName=Toshy Import Vars
 # Give systemd user services access to environment variables like:
 # XDG_SESSION_TYPE XDG_SESSION_DESKTOP XDG_CURRENT_DESKTOP
-Exec=/bin/sh -c 'exec env sleep 3 && systemctl --user import-environment KDE_SESSION_VERSION XDG_SESSION_TYPE XDG_SESSION_DESKTOP XDG_CURRENT_DESKTOP DESKTOP_SESSION DISPLAY WAYLAND_DISPLAY'
+# No 'exec' before 'sleep': it replaced the shell, so the import after '&&' never ran.
+# Double quotes only, as the spec requires, and no '$' (issue 936). 'X-systemd-skip=true'
+# keeps systemd's autostart generator from making a unit of this entry: such a unit runs
+# with the user manager's own environment, so importing from it changes nothing. Desktops
+# that start autostart entries themselves run it with the session's environment.
+Exec=/bin/sh -c "sleep 3 && systemctl --user import-environment KDE_SESSION_VERSION XDG_SESSION_TYPE XDG_SESSION_DESKTOP XDG_CURRENT_DESKTOP DESKTOP_SESSION DISPLAY WAYLAND_DISPLAY"
+X-systemd-skip=true
 Terminal=false
 NoDisplay=false
 # Icon must be copied to ~/.local/share/icons
