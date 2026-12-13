@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261211'
+__version__ = '20261213'
 
 # Reference for generating the protocol modules with pywayland scanner:
 # https://github.com/flacjacket/pywayland/issues/8#issuecomment-987040284
@@ -157,6 +157,15 @@ STATE_MAP = {
 }
 
 
+def destroy_handle(handle, window_info):
+    """Send 'destroy' for a closed window's handle. A failure is logged, never raised."""
+    try:
+        handle.destroy()
+    except Exception as destroy_err:
+        error(f"{LOG_PFX}: Could not destroy a handle of the closed window with app_id "
+              f"{window_info.get('app_id')!a} and title {window_info.get('title')!a}: {destroy_err!a}")
+
+
 class WaylandClient:
     def __init__(self):
         self.display                            = None
@@ -255,6 +264,15 @@ class WaylandClient:
     def handle_toplevel_event_v1(self,
                                 toplevel_manager: ZcosmicToplevelInfoV1Proxy,
                                 toplevel_handle: ZcosmicToplevelHandleV1):
+        # On version 1 the COSMIC handle is the window's key; its entry exists from the start, so
+        # an event for a handle without an entry is one queued behind 'closed'
+        self.wdw_handles_dct[toplevel_handle] = {
+            'cosmic_handle':    None,
+            'app_id':           None,
+            'title':            None,
+            'state':            None,
+            'ready':            False,
+        }
         toplevel_handle.dispatcher['app_id']    = self.handle_app_id_change
         toplevel_handle.dispatcher['title']     = self.handle_title_change
         toplevel_handle.dispatcher['closed']    = self.handle_window_closed
@@ -262,7 +280,7 @@ class WaylandClient:
 
     def handle_app_id_change(self, handle, app_id):
         if handle not in self.wdw_handles_dct:
-            self.wdw_handles_dct[handle] = {}
+            return      # a closed window (an event queued behind 'closed'): nothing to update
         app_id = text_or_placeholder(app_id, ERR_NO_COSMIC_APP_CLASS)
         self.wdw_handles_dct[handle]['app_id'] = app_id
         # Deal with possible out-of-order Wayland events
@@ -271,7 +289,7 @@ class WaylandClient:
 
     def handle_title_change(self, handle, title):
         if handle not in self.wdw_handles_dct:
-            self.wdw_handles_dct[handle] = {}
+            return      # a closed window (an event queued behind 'closed'): nothing to update
         title = text_or_placeholder(title, ERR_NO_COSMIC_WDW_TITLE)
         self.wdw_handles_dct[handle]['title'] = title
         # Deal with possible out-of-order Wayland events
@@ -287,23 +305,22 @@ class WaylandClient:
             self.active_app_class       = ERR_NO_COSMIC_APP_CLASS
             self.active_wdw_title       = ERR_NO_COSMIC_WDW_TITLE
 
-        if self.cosmic_protocol_ver >= 2:
-            # Using list() as a wrapper creates a copy of dictionary.items() (which 
-            # produces a dynamic "view object") to iterate over without risking an 
-            # iteration error from modifying the dictionary underlying the items() 
-            # view object.
-            for cosmic_handle, foreign_handle in list(self.cosmic_to_foreign_map.items()):
-                if foreign_handle is handle:
-                    del self.cosmic_to_foreign_map[cosmic_handle]
-                    break
-            if handle and handle in self.wdw_handles_dct:
-                del self.wdw_handles_dct[handle]
-                print(f"Window has been closed:\n  {handle}")
+        # The window's entry: keyed by the foreign handle on version 2 and up (it holds the COSMIC
+        # extension handle), by the COSMIC handle itself on version 1
+        window_info = self.wdw_handles_dct.pop(handle, None)
+        if window_info is None:
+            return      # closed a second time, or never tracked: nothing to remove or destroy
+        print(f"Window has been closed:\n  {handle}")
 
-        elif self.cosmic_protocol_ver == 1:
-            if handle and handle in self.wdw_handles_dct:
-                del self.wdw_handles_dct[handle]
-                print(f"Window has been closed:\n  {handle}")
+        cosmic_handle = window_info.get('cosmic_handle')
+        if cosmic_handle is not None:
+            self.cosmic_to_foreign_map.pop(cosmic_handle, None)
+
+        # The protocols ask the client to destroy the handles after 'closed', so the compositor
+        # can free them: the COSMIC extension handle first, then the handle it extends
+        for closed_handle in (cosmic_handle, handle):
+            if closed_handle is not None:
+                destroy_handle(closed_handle, window_info)
 
     def handle_state_change(self, handle, states_bytes):
         """Track active window app class and title based on state changes."""

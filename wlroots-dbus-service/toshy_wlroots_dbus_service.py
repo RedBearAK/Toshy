@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261211'
+__version__ = '20261213'
 
 # Reference for generating the protocol modules with pywayland scanner:
 # https://github.com/flacjacket/pywayland/issues/8#issuecomment-987040284
@@ -166,6 +166,15 @@ def check_interface_availability():
     return interface_is_available  # Continue calling this function if the interface is available
 
 
+def destroy_handle(handle, window_info):
+    """Send 'destroy' for a closed window's handle. A failure is logged, never raised."""
+    try:
+        handle.destroy()
+    except Exception as destroy_err:
+        error(f"{LOG_PFX}: Could not destroy the handle of the closed window with app_id "
+              f"{window_info.get('app_id')!a} and title {window_info.get('title')!a}: {destroy_err!a}")
+
+
 class WaylandClient:
     def __init__(self):
         self.display            = None
@@ -221,7 +230,7 @@ class WaylandClient:
 
     def handle_app_id_change(self, handle, app_id):
         if handle not in self.wdw_handles_dct:
-            self.wdw_handles_dct[handle] = {}
+            return      # a closed window (an event queued behind 'closed'): nothing to update
         app_id = text_or_placeholder(app_id, ERR_NO_WLR_APP_CLASS)
         self.wdw_handles_dct[handle]['app_id'] = app_id
         # Don't rely only on state handler to set active window info in asynchronous event situations
@@ -231,7 +240,7 @@ class WaylandClient:
 
     def handle_title_change(self, handle, title):
         if handle not in self.wdw_handles_dct:
-            self.wdw_handles_dct[handle] = {}
+            return      # a closed window (an event queued behind 'closed'): nothing to update
         title = text_or_placeholder(title, ERR_NO_WLR_WDW_TITLE)
         self.wdw_handles_dct[handle]['title'] = title
         # Don't rely only on state handler to set active window info in asynchronous event situations
@@ -240,31 +249,32 @@ class WaylandClient:
             self.active_wdw_title = title
 
     def handle_window_closed(self, handle):
-        if handle in self.wdw_handles_dct:
-            del self.wdw_handles_dct[handle]
+        window_info = self.wdw_handles_dct.pop(handle, None)
         # A closed window must not stay the answer until another window is activated
         if handle == self.active_handle:
             self.active_handle      = None
             self.active_app_class   = ERR_NO_WLR_APP_CLASS
             self.active_wdw_title   = ERR_NO_WLR_WDW_TITLE
-        # print(f"Window {handle} has been closed.")
+        # The protocol asks the client to destroy the handle after 'closed', so the compositor
+        # can free it. A handle closed a second time (already destroyed) is left alone.
+        if window_info is not None:
+            destroy_handle(handle, window_info)
 
     def handle_state_change(self, handle, states_bytes):
         states = []
         if isinstance(states_bytes, bytes):
             states = list(states_bytes)
         if ZwlrForeignToplevelHandleV1.state.activated.value in states:
+            # A closed or unknown window gets the placeholders and does not become the active handle
+            window_info = self.wdw_handles_dct.get(handle)
+            if window_info is None:
+                self.active_handle      = None
+                self.active_app_class   = ERR_NO_WLR_APP_CLASS
+                self.active_wdw_title   = ERR_NO_WLR_WDW_TITLE
+                return
             self.active_handle = handle
-            try:
-                self.active_app_class = self.wdw_handles_dct[handle]['app_id']
-            except KeyError as key_err:
-                # error(f"Problem accessing app_id:\n\t{key_err}")
-                self.active_app_class = 'KeyErr_accessing_app_id'
-            try:
-                self.active_wdw_title = self.wdw_handles_dct[handle]['title']
-            except KeyError as key_err:
-                # error(f"Problem accessing title:\n\t{key_err}")
-                self.active_wdw_title = 'KeyErr_accessing_wdw_title'
+            self.active_app_class = text_or_placeholder(window_info.get('app_id'), ERR_NO_WLR_APP_CLASS)
+            self.active_wdw_title = text_or_placeholder(window_info.get('title'), ERR_NO_WLR_WDW_TITLE)
             # print()
             # print(f"Active app class: '{self.active_app_class}'")
             # print(f"Active window title: '{self.active_wdw_title}'")
