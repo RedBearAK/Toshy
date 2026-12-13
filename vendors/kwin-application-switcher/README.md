@@ -36,6 +36,8 @@ cd kwin-application-switcher
 ./install.sh
 ```
 
+The files KWin loads (`metadata.json` and `contents/`) live in the `package` folder, and `install.sh` hands only that folder to `kpackagetool`, so the rest of the repo is not installed. Run `install.sh` and `uninstall.sh` from the repo root.
+
 ## Usage
 
 ### Tips

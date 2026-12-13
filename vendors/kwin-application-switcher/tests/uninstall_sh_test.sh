@@ -112,6 +112,22 @@ output_has "${unloaded_text}" || problems+=("no unloaded line")
 report plasmaFive "${problems[@]}"
 
 
+# rootMetadataIgnored: the script name comes from package/metadata.json; a
+# metadata.json in the repo root (the old layout) is not read
+make_sandbox rootMetadataIgnored
+cp "${repo_path}/package/metadata.json" "${repo_copy}/"
+rm "${repo_copy}/package/metadata.json"
+unload_output="(true,)"
+add_stub kpackagetool6; add_stub gdbus
+run_script 6
+problems=()
+output_has "No suitable metadata file found in './package'" || problems+=("no missing-metadata line")
+[ "$(call_line "${any_unload}")" -eq 0 ] || problems+=("unloadScript was called")
+[ "$(call_line "--remove")" -eq 0 ] || problems+=("kpackagetool6 --remove was called")
+[ "${status}" -ne 0 ] || problems+=("exit status 0")
+report rootMetadataIgnored "${problems[@]}"
+
+
 finish
 
 # End of File #

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261201'                        # CLI option "--version" will print this out.
+__version__ = '20261211'                        # CLI option "--version" will print this out.
 
 import os
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'     # prevent this script from creating cache files
@@ -6555,7 +6555,7 @@ def install_app_switcher_kwin_script():
     print(f'Installing "Application Switcher" KWin script...')
 
     # Vendored copy is the default source. Synced by 'scripts/sync_vendors.sh'
-    # from the 'kde6_kde5_merged' branch of the repo below.
+    # from the 'main' branch of the repo below.
     switcher_dir_name   = 'kwin-application-switcher'
     vendored_dir_path   = os.path.join(this_file_dir, 'vendors', switcher_dir_name)
     vendored_script     = os.path.join(vendored_dir_path, 'install.sh')
@@ -6571,11 +6571,11 @@ def install_app_switcher_kwin_script():
     # Fallback: vendored copy absent (unusual checkout). Clone from upstream.
     warn(f'Vendored copy of {switcher_title} not found. Falling back to cloning.')
 
-    # TODO: Revert to nclarius repo if/when this branch is merged.
-    # Patched branch that merges API variations for KDE 5 and 6:
-    # 'https://github.com/RedBearAK/kwin-application-switcher/tree/kde6_kde5_merged'
-    # (includes the fixes from 'grouping_fix' branch)
-    switcher_branch     = 'kde6_kde5_merged'
+    # TODO: Revert to nclarius repo if/when these changes are merged there.
+    # The 'main' branch of this fork carries the merged API variations for KDE 5 and 6
+    # (formerly the 'kde6_kde5_merged' branch, with the fixes from 'grouping_fix'):
+    # 'https://github.com/RedBearAK/kwin-application-switcher/tree/main'
+    switcher_branch     = 'main'
     switcher_repo       = 'https://github.com/RedBearAK/kwin-application-switcher.git'
 
     switcher_dir_path   = os.path.join(this_file_dir, switcher_dir_name)

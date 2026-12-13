@@ -8,7 +8,7 @@
 
 tests_path=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo_path=$(dirname "${tests_path}")
-main_js="${repo_path}/contents/code/main.js"
+main_js="${repo_path}/package/contents/code/main.js"
 
 failed=()
 

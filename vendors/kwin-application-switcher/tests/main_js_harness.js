@@ -1,4 +1,4 @@
-// Mock harness for contents/code/main.js of kwin-application-switcher.
+// Mock harness for package/contents/code/main.js of kwin-application-switcher.
 // Usage: node main_js_harness.js <path to main.js>
 "use strict";
 const fs = require("fs");
