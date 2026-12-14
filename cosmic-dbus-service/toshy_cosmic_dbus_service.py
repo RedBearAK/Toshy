@@ -159,6 +159,15 @@ STATE_MAP = {
 }
 
 
+def destroy_handle(handle, window_info):
+    """Send 'destroy' for a closed window's handle. A failure is logged, never raised."""
+    try:
+        handle.destroy()
+    except Exception as destroy_err:
+        error(f"{LOG_PFX}: Could not destroy a handle of the closed window with app_id "
+              f"{window_info.get('app_id')!a} and title {window_info.get('title')!a}: {destroy_err!a}")
+
+
 class WaylandClient:
     def __init__(self):
         self.display                            = None
@@ -201,62 +210,89 @@ class WaylandClient:
 
     def handle_registry_global(self, registry, id_, interface_name, version):
         # COSMIC is using their own namespace instead of 'zwlr_foreign_toplevel_manager_v1'
+        # Each global is bound at no more than the version the generated module implements: a newer
+        # compositor would otherwise send events the module has no entry for
         if interface_name == 'zcosmic_toplevel_info_v1':
+            version = min(version, ZcosmicToplevelInfoV1.version)
             self.cosmic_protocol_ver = version
             self.cosmic_toplvl_mgr = registry.bind(id_, ZcosmicToplevelInfoV1, version)
             if version == 1:
                 # Generated protocol modules are no longer compatible with this version
                 self.cosmic_toplvl_mgr.dispatcher["toplevel"] = self.handle_toplevel_event_v1
             elif version >= 2:
-                # This updated version of the protocol will be handled when the 
-                # 'ext_foreign_toplevel_list_v1' event appears and gets processed. 
-                pass
+                # Windows come from 'ext_foreign_toplevel_list_v1'. That global may have been bound
+                # first, and the roundtrip below may already have announced windows, which are
+                # tracked without a COSMIC handle until now: request theirs.
+                for foreign_toplvl_handle in list(self.wdw_handles_dct):
+                    self.attach_cosmic_handle(foreign_toplvl_handle)
         if interface_name == 'ext_foreign_toplevel_list_v1':
             print(f"Subscribing to 'toplevel' events from foreign toplevel manager...")
-            self.foreign_toplvl_mgr = registry.bind(id_, ExtForeignToplevelListV1, version)
+            self.foreign_toplvl_mgr = registry.bind(id_, ExtForeignToplevelListV1,
+                                                    min(version, ExtForeignToplevelListV1.version))
             self.foreign_toplvl_mgr.dispatcher['toplevel'] = self.handle_toplevel_event_v2
         self.display.roundtrip()
 
     def handle_toplevel_event_v2(self,
                 foreign_toplvl_mgr: ExtForeignToplevelListV1Proxy,
                 foreign_toplvl_handle: ExtForeignToplevelHandleV1):
-        """Request a new v2 cosmic toplevel handle for a foreign toplevel handle."""
+        """Track a window announced by the foreign toplevel list, and request its COSMIC handle."""
+
+        # The foreign handle is the window's key. Its entry and listeners do not depend on the
+        # COSMIC info manager, which may not be bound yet (the globals can come in either order).
+        self.wdw_handles_dct[foreign_toplvl_handle] = {
+            'cosmic_handle':    None,
+            'app_id':           None,
+            'title':            None,
+            'state':            None,
+            'ready':            False,  # Mark as false until all properties are received
+        }
+
+        # Event listeners for the foreign toplevel handle
+        # (cosmic toplevel handle will never emit these events now, they are deprecated since v2)
+        foreign_toplvl_handle.dispatcher['title']       = self.handle_title_change
+        foreign_toplvl_handle.dispatcher['app_id']      = self.handle_app_id_change
+        foreign_toplvl_handle.dispatcher['closed']      = self.handle_window_closed
+
+        self.attach_cosmic_handle(foreign_toplvl_handle)
+
+    def attach_cosmic_handle(self, foreign_toplvl_handle):
+        """Request the COSMIC handle (which has the state events) for a tracked foreign handle, once
+        the info manager is bound at version 2 or later. Does nothing before that, on version 1 (no
+        such request there), for an unknown window, or for one that already has its handle."""
+        if self.cosmic_toplvl_mgr is None or self.cosmic_protocol_ver is None or self.cosmic_protocol_ver < 2:
+            return
+        window_info = self.wdw_handles_dct.get(foreign_toplvl_handle)
+        if window_info is None or window_info.get('cosmic_handle') is not None:
+            return
         try:
-            cosmic_toplvl_handle: ZcosmicToplevelHandleV1 = None
-            cosmic_toplvl_handle = self.cosmic_toplvl_mgr.get_cosmic_toplevel(foreign_toplvl_handle)
+            cosmic_toplvl_handle: ZcosmicToplevelHandleV1 = (
+                self.cosmic_toplvl_mgr.get_cosmic_toplevel(foreign_toplvl_handle))
+        except Exception as request_err:
+            error(f"{LOG_PFX}: Could not request the COSMIC handle for the window with app_id "
+                  f"{window_info.get('app_id')!a}: {request_err!a}")
+            return
+        window_info['cosmic_handle'] = cosmic_toplvl_handle
 
-            # Ensure the dictionary entry is initialized with the foreign handle as the primary key
-            if foreign_toplvl_handle not in self.wdw_handles_dct:
-                self.wdw_handles_dct[foreign_toplvl_handle] = {
-                    'cosmic_handle':    cosmic_toplvl_handle,
-                    'app_id':           None,
-                    'title':            None,
-                    'state':            None,
-                    'ready':            False,  # Mark as false until all properties are received
-                }
+        # Store a reverse mapping from COSMIC handle to foreign handle
+        # (We are dealing with two different handles for each toplevel window.)
+        self.cosmic_to_foreign_map[cosmic_toplvl_handle] = foreign_toplvl_handle
 
-            # Store a reverse mapping from COSMIC handle to foreign handle
-            # (We are dealing with two different handles for each toplevel window.)
-            self.cosmic_to_foreign_map[cosmic_toplvl_handle] = foreign_toplvl_handle
-
-            # Event listeners for the foreign toplevel handle
-            # (cosmic toplevel handle will never emit these events now, they are deprecated since v2)
-            foreign_toplvl_handle.dispatcher['title']       = self.handle_title_change
-            foreign_toplvl_handle.dispatcher['app_id']      = self.handle_app_id_change
-            foreign_toplvl_handle.dispatcher['closed']      = self.handle_window_closed
-
-            # Event listeners for v2 cosmic toplevel handle
-            # (foreign toplevel handle does not have the state events)
-            cosmic_toplvl_handle.dispatcher['state']        = self.handle_state_change
-
-            # self.display.roundtrip()      # Not sure if this is necessary or helpful here
-
-        except KeyError as e:
-            print(f"Error sending get_cosmic_toplevel request: {e}")
+        # Event listeners for v2 cosmic toplevel handle
+        # (foreign toplevel handle does not have the state events)
+        cosmic_toplvl_handle.dispatcher['state']        = self.handle_state_change
 
     def handle_toplevel_event_v1(self,
                                 toplevel_manager: ZcosmicToplevelInfoV1Proxy,
                                 toplevel_handle: ZcosmicToplevelHandleV1):
+        # On version 1 the COSMIC handle is the window's key; its entry exists from the start, so
+        # an event for a handle without an entry is one queued behind 'closed'
+        self.wdw_handles_dct[toplevel_handle] = {
+            'cosmic_handle':    None,
+            'app_id':           None,
+            'title':            None,
+            'state':            None,
+            'ready':            False,
+        }
         toplevel_handle.dispatcher['app_id']    = self.handle_app_id_change
         toplevel_handle.dispatcher['title']     = self.handle_title_change
         toplevel_handle.dispatcher['closed']    = self.handle_window_closed
@@ -264,7 +300,7 @@ class WaylandClient:
 
     def handle_app_id_change(self, handle, app_id):
         if handle not in self.wdw_handles_dct:
-            self.wdw_handles_dct[handle] = {}
+            return      # a closed window (an event queued behind 'closed'): nothing to update
         app_id = text_or_placeholder(app_id, ERR_NO_COSMIC_APP_CLASS)
         self.wdw_handles_dct[handle]['app_id'] = app_id
         # Deal with possible out-of-order Wayland events
@@ -273,7 +309,7 @@ class WaylandClient:
 
     def handle_title_change(self, handle, title):
         if handle not in self.wdw_handles_dct:
-            self.wdw_handles_dct[handle] = {}
+            return      # a closed window (an event queued behind 'closed'): nothing to update
         title = text_or_placeholder(title, ERR_NO_COSMIC_WDW_TITLE)
         self.wdw_handles_dct[handle]['title'] = title
         # Deal with possible out-of-order Wayland events
@@ -289,23 +325,22 @@ class WaylandClient:
             self.active_app_class       = ERR_NO_COSMIC_APP_CLASS
             self.active_wdw_title       = ERR_NO_COSMIC_WDW_TITLE
 
-        if self.cosmic_protocol_ver >= 2:
-            # Using list() as a wrapper creates a copy of dictionary.items() (which 
-            # produces a dynamic "view object") to iterate over without risking an 
-            # iteration error from modifying the dictionary underlying the items() 
-            # view object.
-            for cosmic_handle, foreign_handle in list(self.cosmic_to_foreign_map.items()):
-                if foreign_handle is handle:
-                    del self.cosmic_to_foreign_map[cosmic_handle]
-                    break
-            if handle and handle in self.wdw_handles_dct:
-                del self.wdw_handles_dct[handle]
-                print(f"Window has been closed:\n  {handle}")
+        # The window's entry: keyed by the foreign handle on version 2 and up (it holds the COSMIC
+        # extension handle), by the COSMIC handle itself on version 1
+        window_info = self.wdw_handles_dct.pop(handle, None)
+        if window_info is None:
+            return      # closed a second time, or never tracked: nothing to remove or destroy
+        print(f"Window has been closed:\n  {handle}")
 
-        elif self.cosmic_protocol_ver == 1:
-            if handle and handle in self.wdw_handles_dct:
-                del self.wdw_handles_dct[handle]
-                print(f"Window has been closed:\n  {handle}")
+        cosmic_handle = window_info.get('cosmic_handle')
+        if cosmic_handle is not None:
+            self.cosmic_to_foreign_map.pop(cosmic_handle, None)
+
+        # The protocols ask the client to destroy the handles after 'closed', so the compositor
+        # can free them: the COSMIC extension handle first, then the handle it extends
+        for closed_handle in (cosmic_handle, handle):
+            if closed_handle is not None:
+                destroy_handle(closed_handle, window_info)
 
     def handle_state_change(self, handle, states_bytes):
         """Track active window app class and title based on state changes."""
@@ -334,7 +369,9 @@ class WaylandClient:
         # the COSMIC handle maps to on version 2 and up (None if unknown), the handle itself on version 1
         window_handle = None
 
-        if self.cosmic_protocol_ver >= 2:
+        if self.cosmic_protocol_ver is None:
+            return      # no info manager bound yet, so no COSMIC handle can have sent this
+        elif self.cosmic_protocol_ver >= 2:
             window_handle = self.cosmic_to_foreign_map.get(handle)
         elif self.cosmic_protocol_ver == 1:
             window_handle = handle
