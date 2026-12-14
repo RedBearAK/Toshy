@@ -17,12 +17,11 @@ interpreter that runs the step and checks that it does not run.
 Runnable standalone (accumulates a score in main) and collectable by pytest (bool-returning
 test functions).
 """
-__version__ = '20261213'
+__version__ = '20261214'
 
 import io
 import os
 import sys
-import time
 import stat
 import types
 import shutil
@@ -912,76 +911,61 @@ def test_interrupted_install_states_are_repaired():
     return True
 
 
-def _wait_then(condition_fn, action_fn, stop_event, give_up_secs=60):
-    """A thread body: poll 'condition_fn' until it holds (or 'stop_event' is set, or
-    'give_up_secs' pass), then run 'action_fn' once. Returns a list that gets True when it ran."""
-    done = []
-
-    def body():
-        deadline = time.monotonic() + give_up_secs
-        while not stop_event.is_set() and time.monotonic() < deadline:
-            try:
-                if condition_fn():
-                    action_fn()
-                    done.append(True)
-                    return
-            except OSError:
-                pass
-    return body, done
-
-
 def test_swap_while_the_step_works():
-    """The top folder's name is swapped for a link to the victim while the step is copying into
-    the folder it pinned (a thread waits for '.site.new' to appear): the step finishes in the
-    folder it pinned, wherever that now is, and the victim is unchanged. The same swap while
-    the removal empties the folder ends in a refusal, the victim unchanged."""
+    """Driven through the pass hook, so the swap lands at the same point on every run: the top
+    folder's name is swapped for a link to the victim while the install has filled '.site.new'
+    in the folder it pinned and has not yet renamed it into place (the step waits at its pass
+    report over libexec): the step finishes in the folder it pinned, wherever that now is, and
+    the victim is unchanged. The same swap while the removal is emptying 'site' (at the report
+    of its first emptied folder inside it, entries still left) ends in a refusal, the victim
+    unchanged and the moved folder emptied."""
     work_dir = tempfile.mkdtemp(prefix='toshy-polo-step-test-')
     try:
-        with _time_limit(300, 'swap while the step works'):
+        with _time_limit(120, "the install with the swap: the step's pass reports and its exit"):
             scene = _Scene(work_dir)
-            # Enough files that the copy takes a while
-            for folder_num in range(3):
+            # Several folders of different sizes in the site, so the removal has work left after
+            # its first pass report inside it
+            for folder_num, file_count in enumerate((40, 7, 23)):
                 bulk = os.path.join(scene.stage, 'lib', NAME, 'site', f'bulk{folder_num}')
                 os.makedirs(bulk)
-                for file_num in range(800):
+                for file_num in range(file_count):
                     with open(os.path.join(bulk, f'f{file_num}.py'), 'w') as file:
                         file.write('x = 1\n')
             assert scene.install().returncode == 0
             lib_top = scene.top('lib')
             moved = lib_top + '.moved'
-            stop_event = threading.Event()
+            swaps = []
 
-            def swap():
+            def swap(where):
                 os.rename(lib_top, moved)
                 os.symlink(scene.victim, lib_top)
-            body, done = _wait_then(lambda: '.site.new' in os.listdir(lib_top), swap, stop_event)
-            thread = threading.Thread(target=body, daemon=True)
-            identities = (_identity(scene.top('libexec')), _identity(lib_top))
-            thread.start()
-            try:
-                result = scene.install(*identities, timeout=120)
-            finally:
-                stop_event.set()
-                thread.join(30)
-            assert done, 'the swap did not happen during the copy'
+                swaps.append(where)
+
+            def on_install_pass(where):
+                if not swaps and '.site.new' in os.listdir(lib_top):
+                    swap(where)
+            args = ['install', scene.prefix, scene.stage, str(os.getuid()),
+                    _identity(scene.top('libexec')), _identity(lib_top)]
+            result = _step_with_pass_hook(args, on_install_pass, timeout=60)
+            assert len(swaps) == 1, ('the swap did not happen while .site.new was filled', swaps)
             assert result.returncode == 0, result.stderr
             assert scene.victim_unchanged()
             os.unlink(lib_top)
             os.rename(moved, lib_top)
             assert scene.installed_matches()
 
-            # The removal: the swap once the step has begun to empty the folder
-            identities = (_identity(scene.top('libexec')), _identity(lib_top))
-            stop_event = threading.Event()
-            body, done = _wait_then(lambda: 'site' not in os.listdir(lib_top), swap, stop_event)
-            thread = threading.Thread(target=body, daemon=True)
-            thread.start()
-            try:
-                result = scene.remove(*identities)
-            finally:
-                stop_event.set()
-                thread.join(30)
-            assert done, 'the swap did not happen during the removal'
+        with _time_limit(120, "the removal with the swap: the step's pass reports and its exit"):
+            swaps.clear()
+            site_left = []
+
+            def on_remove_pass(where):
+                if not swaps and where.startswith(lib_top + '/site/'):
+                    site_left.extend(os.listdir(os.path.join(lib_top, 'site')))
+                    swap(where)
+            args = ['remove', scene.prefix, _identity(scene.top('libexec')), _identity(lib_top)]
+            result = _step_with_pass_hook(args, on_remove_pass, timeout=60)
+            assert len(swaps) == 1, ("the swap did not happen while 'site' was being emptied", swaps)
+            assert site_left, ('nothing was left in site at the swap', swaps)
             _refused(result, lib_top, 'was replaced while it was being removed')
             assert scene.victim_unchanged()
             assert os.listdir(moved) == []
