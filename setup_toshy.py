@@ -19,7 +19,6 @@ import signal
 import string
 import hashlib
 import importlib.util
-import sqlite3
 import zipfile
 import argparse
 import builtins
@@ -1561,7 +1560,8 @@ pkg_groups_map = {
         'zenity',
     ],
 
-    # 'libwayland-devel' and 'wayland-protocols-devel' names are predicted, not verified.
+    # Names checked against the ALT p11 package index. 'libwayland-client-devel' pulls in
+    # 'wayland-devel' (the scanner). ALT ships Python's 'sqlite3' module separately.
     'alt-based': [
         'evtest',
         'gcc',
@@ -1573,14 +1573,15 @@ pkg_groups_map = {
         'libdbus-devel',
         'libinput-tools',
         'libnotify',
-        'libwayland-devel',             # UNTESTED but should prevent a build problem
+        'libsystemd-devel',
+        'libwayland-client-devel',
         'libxkbcommon-devel',
         'python3-dev',
         'python3-module-dbus',
         'python3-module-pip',
+        'python3-modules-sqlite3',
         'python3-modules-tkinter',
-        'systemd-devel',
-        'wayland-protocols-devel',      # UNTESTED but should fix a build problem
+        'wayland-protocols',
         'xset',
         'zenity',
     ],
@@ -1607,7 +1608,10 @@ pkg_groups_map = {
         'zenity',
     ],
 
+    # NOTE: 'bash' is not part of Chimera's base install ('base-full' does not pull it in).
+    # Toshy's scripts need bash, see the Alpine note above.
     'chimera-based': [
+        'bash',
         'cairo-devel',
         'clang',
         'cmake',
@@ -1736,6 +1740,8 @@ pkg_groups_map = {
     ],
 
     # TODO: update Leap Python package versions as it makes newer Python available
+    # NOTE: These 'python311' names are for Leap 15.x. On Leap 16 and later the Leap quirks
+    # handler swaps them for the system 'python3' names (see is_Leap_16_or_later()).
     'leap-based': [
         'cairo-devel',
         'dbus-1-devel',
@@ -1958,7 +1964,10 @@ pkg_groups_map = {
         'zenity',
     ],
 
+    # NOTE: Void's 'base-system' pulls in 'bash', but the official container images and
+    # other minimal installs do not have it. Toshy's scripts need bash, see the Alpine note.
     'void-based': [
+        'bash',
         'cairo-devel',
         'curl',
         'dbus-devel',
@@ -2206,6 +2215,19 @@ def is_dnf_repo_enabled(repo_name):
     except subprocess.CalledProcessError as proc_err:
         error(f"There was a problem checking if {repo_name} repo is enabled:\n{proc_err}")
         safe_shutdown(1)
+
+
+def is_Leap_16_or_later():
+    """True on openSUSE Leap 16 and later. Leap 15.x has Python 3.6 as its system 'python3', so
+    Toshy uses the separate 'python311' packages there; Leap 16.0 has Python 3.13 as its system
+    'python3' and no 'python311' packages. The major version is compared as a number; a version
+    that is not a number is treated as Leap 15.x, as before."""
+    if env_ctx.DISTRO_ID not in distro_groups_map['leap-based']:
+        return False
+    try:
+        return int(env_ctx.distro_mjr_ver) >= 16
+    except (TypeError, ValueError):
+        return False
 
 
 class DistroQuirksHandler:
@@ -2788,6 +2810,28 @@ class DistroQuirksHandler:
             cnfg.pkgs_for_distro += ['kwin-addons']
 
     @staticmethod
+    def handle_quirks_Leap():
+        print('Doing prep/checks for Leap-based distros...')
+
+        # Make sure we only handle these quirks in the correct distros
+        if env_ctx.DISTRO_ID not in distro_groups_map['leap-based']:
+            error('Leap quirks handler called, but this is not Leap-based?')
+            safe_shutdown(1)
+
+        if is_Leap_16_or_later():
+            # The Leap package list names the 'python311' packages that Leap 15.x needs.
+            # Leap 16 and later use the system 'python3' packages instead.
+            leap_15_py_prefix = 'python311'
+            print(f"Leap 16 or later: using the system 'python3' packages "
+                    f"instead of the '{leap_15_py_prefix}' ones.")
+            cnfg.pkgs_for_distro = [
+                'python3' + pkg[len(leap_15_py_prefix):]
+                if pkg == leap_15_py_prefix or pkg.startswith(leap_15_py_prefix + '-')
+                else pkg
+                for pkg in cnfg.pkgs_for_distro
+            ]
+
+    @staticmethod
     def handle_quirks_RHEL_8_and_9():
         print('Doing prep/checks for RHEL 8/9 type distro...')
 
@@ -3251,6 +3295,8 @@ class PackageInstallDispatcher:
         """utility function that gets dispatched for distros that use Zypper package manager"""
         native_pkg_installer.check_for_pkg_mgr_cmd('zypper')
         call_attn_to_pwd_prompt_if_needed()
+        if env_ctx.DISTRO_ID in distro_groups_map['leap-based']:
+            DistroQuirksHandler.handle_quirks_Leap()
         cmd_lst = [cnfg.priv_elev_cmd, 'zypper', '--non-interactive', 'install']
         native_pkg_installer.install_pkg_list(cmd_lst, cnfg.pkgs_for_distro)
 
@@ -4695,21 +4741,6 @@ class PythonVenvQuirksHandler():
     """Object to contain methods for prepping specific distro variants that
         need some extra work while installing the Python virtual environment"""
 
-    def update_C_INCLUDE_PATH(self):
-        # Needed to make a symlink to get `xkbcommon` to install in the venv:
-        # sudo ln -s /usr/include/libxkbcommon/xkbcommon /usr/include/
-
-        # As an alternative without `sudo`, update C_INCLUDE_PATH so that the
-        # `xkbcommon.h` include file can be found during build process.
-        # And the `wayland-client-core.h` include file for `pywayland` build.
-        include_path = "/usr/include/libxkbcommon:/usr/include/wayland"
-        if 'C_INCLUDE_PATH' in os.environ:
-            os.environ['C_INCLUDE_PATH'] = f"{include_path}:{os.environ['C_INCLUDE_PATH']}"
-        else:
-            os.environ['C_INCLUDE_PATH'] = include_path
-
-        print(f"C_INCLUDE_PATH updated: {os.environ['C_INCLUDE_PATH']}")
-
     def get_glib_version(self):
         """
         Get installed GLib version via pkg-config.
@@ -4812,12 +4843,14 @@ class PythonVenvQuirksHandler():
 
     def handle_venv_quirks_Leap(self):
         print('Handling Python virtual environment quirks in Leap...')
+        if is_Leap_16_or_later():
+            # Leap 16 and later: the system Python is current, use it as on Tumbleweed.
+            return
         # Change the Python interpreter path to use current release version from pkg list
         # if distro is openSUSE Leap type (instead of using old 3.6 Python version).
         if shutil.which(f'python{cnfg.curr_py_rel_ver_str}'):
             cnfg.py_interp_path = shutil.which(f'python{cnfg.curr_py_rel_ver_str}')
             cnfg.py_interp_ver_str = cnfg.curr_py_rel_ver_str
-            self.update_C_INCLUDE_PATH()
         else:
             print(  f'Current stable Python release version '
                     f'({cnfg.curr_py_rel_ver_str}) not found. ')
@@ -4848,10 +4881,6 @@ class PythonVenvQuirksHandler():
             global pip_pkgs
             pip_pkgs = [pkg if pkg != "pygobject" else "pygobject<=3.44.1" for pkg in pip_pkgs]
             print('  PyGObject pinned to <=3.44.1 for compatibility with distro')
-
-    def handle_venv_quirks_Tumbleweed(self):
-        print('Handling Python virtual environment quirks in Tumbleweed...')
-        self.update_C_INCLUDE_PATH()
 
 
 # This FAILED to solve the issue of venv breaking when system Python version changes. Unused.
@@ -4935,7 +4964,6 @@ def setup_python_vir_env():
         is_CentOS_7_or_8        = env_ctx.DISTRO_ID == 'centos' and env_ctx.distro_mjr_ver in ['7', '8']
         is_Leap_based           = env_ctx.DISTRO_ID in distro_groups_map['leap-based']
         is_RHEL_based           = env_ctx.DISTRO_ID in distro_groups_map['rhel-based']
-        is_Tumbleweed_based     = env_ctx.DISTRO_ID in distro_groups_map['tumbleweed-based']
 
         # Order of elifs is very delicate unless conditions are 100% mutually exclusive,
         # but the venv quirks handlers are set up to be independent (unlike distro quirks).
@@ -4952,9 +4980,6 @@ def setup_python_vir_env():
 
         elif is_RHEL_based and not is_CentOS_7_or_8:
             venv_quirks_handler.handle_venv_quirks_RHEL()
-
-        elif is_Tumbleweed_based:
-            venv_quirks_handler.handle_venv_quirks_Tumbleweed()
 
         # Pin PyGObject if GLib is too old (< 2.80) for PyGObject >= 3.51.0
         # Some distros also might have venv quirks handlers that pin PyGObject if
@@ -4987,6 +5012,39 @@ def setup_python_vir_env():
     show_task_completed_msg()
 
 
+# Headers that some distros keep in a subfolder of '/usr/include' instead of in it directly
+# (openSUSE Leap and Tumbleweed, and the MicroOS family that shares Tumbleweed's packages).
+# The pip builds of 'xkbcommon' and 'pywayland' include them as '<xkbcommon/xkbcommon.h>' and
+# '<wayland-client-core.h>', so the subfolder must be on C_INCLUDE_PATH there.
+# Each entry: (subfolder of the include root, header path the build includes).
+moved_header_dirs_lst = [
+    ('libxkbcommon',    os.path.join('xkbcommon', 'xkbcommon.h')),
+    ('wayland',         'wayland-client-core.h'),
+]
+
+
+def add_moved_header_dirs_to_C_INCLUDE_PATH(include_root: str = '/usr/include'):
+    """Put on C_INCLUDE_PATH each subfolder from 'moved_header_dirs_lst' that holds its header
+    while the include root itself does not, so the pip builds find it. Decided from the files
+    on this system, not from the distro ID. An existing C_INCLUDE_PATH value is kept, after
+    the added folders; a folder already on it is not added again."""
+    added_dirs = []
+    for sub_dir, header in moved_header_dirs_lst:
+        moved_dir = os.path.join(include_root, sub_dir)
+        if (os.path.isfile(os.path.join(moved_dir, header))
+                and not os.path.isfile(os.path.join(include_root, header))):
+            added_dirs.append(moved_dir)
+
+    existing_value = os.environ.get('C_INCLUDE_PATH', '')
+    existing_dirs = existing_value.split(':') if existing_value else []
+    added_dirs = [d for d in added_dirs if d not in existing_dirs]
+    if not added_dirs:
+        return
+
+    os.environ['C_INCLUDE_PATH'] = ':'.join(added_dirs + existing_dirs)
+    print(f"C_INCLUDE_PATH updated: {os.environ['C_INCLUDE_PATH']!a}")
+
+
 def install_pip_packages():
     """Install `pip` packages in the prepped Python virtual environment"""
     print(f'\n\n§  Installing/upgrading Python venv packages...\n{cnfg.separator}')
@@ -5017,6 +5075,9 @@ def install_pip_packages():
 
     print(f"Setting LDFLAGS to: -L{lib_path}")
     os.environ['LDFLAGS'] = f"-L{lib_path}"
+
+    # Also when the venv already exists (a reinstall), so it is not left to the venv quirks
+    add_moved_header_dirs_to_C_INCLUDE_PATH()
 
     # Bypass the install of 'dbus-python' pip package if option passed to 'install' command.
     # Diminishes peripheral app functionality and disables some Wayland methods, but
@@ -6375,6 +6436,23 @@ def setup_kwin_dbus_script():
     show_task_completed_msg(skipped_count)
 
 
+def import_sqlite3_module():
+    """Import Python's 'sqlite3' module for the steps that read the preferences database.
+    ALT Linux ships the module in a separate package ('python3-modules-sqlite3'), which its
+    native package list installs, so an import at the top of this file would stop the installer
+    on a stock ALT system before it could install that package. Returns the module, or None
+    after an error message naming what is missing."""
+    try:
+        import sqlite3
+        return sqlite3
+    except ImportError as import_err:
+        error(f"Python's 'sqlite3' module is not available, so the Toshy preferences database "
+                f"cannot be read:\n\t{import_err}")
+        error("Install the distro package that provides it (on ALT Linux: "
+                "'python3-modules-sqlite3'). Toshy itself needs it to keep its preferences.")
+        return None
+
+
 def ensure_XDG_autostart_dir_exists():
     """Utility function to make sure XDG autostart directory exists"""
     # autostart_dir_path      = os.path.join(home_dir, '.config', 'autostart')
@@ -6450,7 +6528,13 @@ def autostart_config_nonsystemd():
     autostart_preference        = True  # Default to autostarting the config process
 
     # Check if the database file exists
+    sqlite3 = None
     if os.path.isfile(prefs_db_file_path):
+        sqlite3 = import_sqlite3_module()
+        if sqlite3 is None:
+            print("Defaulting to enabling config autostart for non-systemd systems.")
+
+    if sqlite3 is not None:
         try:
             sql_query = ("SELECT value FROM config_preferences "
                             "WHERE name = 'autostart_config_nonsystemd'")
@@ -6505,7 +6589,13 @@ def autostart_tray_icon():
     autostart_preference        = True  # Default to autostarting tray icon
 
     # Check if the database file exists
+    sqlite3 = None
     if os.path.isfile(prefs_db_file_path):
+        sqlite3 = import_sqlite3_module()
+        if sqlite3 is None:
+            print("Defaulting to enabling autostart of tray icon.")
+
+    if sqlite3 is not None:
         try:
             sql_query = "SELECT value FROM config_preferences WHERE name = 'autoload_tray_icon'"
 
