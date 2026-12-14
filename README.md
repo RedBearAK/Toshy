@@ -392,7 +392,7 @@ This will just show what the installer will see as the environment when you try 
 ./setup_toshy.py apply-tweaks
 ```
 
-Just applies the "desktop tweaks" for the environment, does not do the full install. Might be handy if you have a system with multiple desktop environments. If the Polo window information helper is installed, this also adds it to Polo's trusted components.  
+Just applies the "desktop tweaks" for the environment, does not do the full install. Might be handy if you have a system with multiple desktop environments. If the Polo window information helper is installed, this also checks it: a helper that matches this Toshy version and passes its self-check is added to Polo's trusted components for your user, while for one that differs or fails its check, your autostart entry and trusted entry for it are removed (its files stay).  
 
 ```sh
 ./setup_toshy.py remove-tweaks
