@@ -5,7 +5,7 @@ Prints the selected backend and active layout, then watches for changes until
 interrupted. Unchanged from the former single-module form.
 """
 
-__version__ = '20260608'
+__version__ = '20261213'
 
 import signal
 import threading
@@ -57,6 +57,8 @@ def main():
 
 
 if __name__ == '__main__':
+    from toshy_common.stdio_fence import harden_stdio
+    harden_stdio()  # first, before any output: no message can raise UnicodeEncodeError
     main()
 
 

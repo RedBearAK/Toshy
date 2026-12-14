@@ -46,6 +46,9 @@ current_folder_path = os.path.abspath(os.path.dirname(__file__))
 sys.path.insert(0, current_folder_path)
 sys.path.insert(0, parent_folder_path)
 
+from toshy_common.stdio_fence import harden_stdio
+harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
+
 existing_path = os.environ.get('PYTHONPATH', '')
 os.environ['PYTHONPATH'] = f'{parent_folder_path}:{current_folder_path}:{existing_path}'
 

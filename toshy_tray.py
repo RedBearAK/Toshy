@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-__version__ = '20261201'
+__version__ = '20261213'
 
 # Indicator tray icon menu app for Toshy, using pygobject/gi
 TOSHY_PART      = 'tray'   # CUSTOMIZE TO SPECIFIC TOSHY COMPONENT! (gui, tray, config)
@@ -18,6 +18,8 @@ import subprocess
 
 from subprocess import DEVNULL, PIPE
 
+from toshy_common.stdio_fence import harden_stdio
+harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
 from toshy_common.overlay_context import (
     OverlayFlag,
     OVL_METADATA,

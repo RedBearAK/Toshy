@@ -30,6 +30,9 @@ home_local_bin          = os.path.join(home_dir, '.local', 'bin')
 
 sys.path.insert(0, toshy_dir_path)
 sys.path.insert(0, toshy_common_dir_path)
+
+from toshy_common.stdio_fence import harden_stdio
+harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
 # print(sys.path)
 
 

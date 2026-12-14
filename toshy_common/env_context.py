@@ -1104,6 +1104,8 @@ def detect_environment() -> "EnvironmentContext":
 
 
 if __name__ == "__main__":
+    from toshy_common.stdio_fence import harden_stdio
+    harden_stdio()  # first, before any output: no message can raise UnicodeEncodeError
     env_ctx = detect_environment()
     print('')
     debug(  f'Toshy env_context module sees this environment:'

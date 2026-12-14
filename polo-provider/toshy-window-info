@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-__version__ = '20261130'
+__version__ = '20261213'
 
 # toshy-window-info: tells Toshy which window has focus on the Polo compositor.
 #
@@ -62,6 +62,21 @@ UNAVAILABLE_HINTS = {
 
 def say(message):
     print(f'{PROGRAM}: {message}', file=sys.stderr, flush=True)
+
+
+# A copy of harden_stdio() from 'toshy_common/stdio_fence.py', which this program may not import (it loads
+# only root-owned code): a path or value with bytes that are not valid UTF-8 prints as '\udcff' instead of
+# raising UnicodeEncodeError. The Pythons that Polo runs on all have reconfigure() (3.7 and later).
+def harden_stdio():
+    for name in ('stdout', 'stderr'):
+        stream = getattr(sys, name, None)
+        if stream is None or stream is not getattr(sys, f'__{name}__', None) or not hasattr(stream, 'reconfigure'):
+            continue
+        if stream.errors not in ('backslashreplace', 'replace', 'ignore', 'namereplace', 'xmlcharrefreplace'):
+            try:
+                stream.reconfigure(errors='backslashreplace')
+            except (AttributeError, OSError, ValueError):
+                pass
 
 
 def site_folder_for(script_path):
@@ -582,6 +597,7 @@ def main(argv):
 
 
 if __name__ == '__main__':
+    harden_stdio()
     exit_status = main(sys.argv)
     # Skip the interpreter's finalizers: at exit, cffi may free pywayland's wl_display before the proxies that
     # point into it, which ended an idle untrusted instance with SIGSEGV instead of status 0 after SIGTERM.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-__version__ = '20261201'
+__version__ = '20261213'
 
 # Preferences app for Toshy, using GTK-4 and Adwaita
 TOSHY_PART      = 'gui-gtk4'  # Different from tkinter version to avoid lockfile conflicts
@@ -10,6 +10,9 @@ APP_VERSION     = __version__
 # Basic imports for accessibility check
 import os
 import subprocess
+
+from toshy_common.stdio_fence import harden_stdio
+harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
 
 gtk4_config = os.path.expanduser("~/.config/gtk-4.0/settings.ini")
 if os.path.exists(gtk4_config):
@@ -309,3 +312,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# End of file #

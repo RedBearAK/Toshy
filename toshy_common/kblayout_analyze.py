@@ -49,7 +49,7 @@ A combination that exists on only one side is exactly how a level-count
 mismatch surfaces, so that case needs no special handling.
 """
 
-__version__ = '20260703'
+__version__ = '20261213'
 
 import os
 import sys
@@ -815,6 +815,8 @@ def main():
 
 
 if __name__ == '__main__':
+    from toshy_common.stdio_fence import harden_stdio
+    harden_stdio()  # first, before any output: no message can raise UnicodeEncodeError
     main()
 
 

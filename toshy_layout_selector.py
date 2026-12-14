@@ -11,6 +11,8 @@ import xml.etree.ElementTree as ET
 
 from tkinter import font
 from tkinter import messagebox as MBX
+from toshy_common.stdio_fence import harden_stdio
+harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
 from toshy_common.settings_class import Settings, debug
 
 
@@ -333,3 +335,5 @@ if __name__ == '__main__':
     parse_xkb_layouts_and_variants_from_xml(cnxn, cur)
     app = LayoutSelector(cnxn, cur)
     app.mainloop()
+
+# End of file #

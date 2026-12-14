@@ -7,7 +7,7 @@ Input Leap and Barrier. Detects which software is running, whether this
 machine is the server, and watches the server's log file for screen
 enter/leave events so the keymapper can stand down when focus is elsewhere.
 """
-__version__ = '20261029'
+__version__ = '20261213'
 
 # NOTE: This new context module for monitoring keyboard-mouse sharing software was
 # originally produced by Claude 3.7 Sonnet, based on the window_context module in
@@ -1320,6 +1320,8 @@ class SharedDeviceContext:
 
 # For testing the module directly
 if __name__ == "__main__":
+    from toshy_common.stdio_fence import harden_stdio
+    harden_stdio()  # first, before any output: no message can raise UnicodeEncodeError
     context = SharedDeviceContext()
     context.start_monitoring()
 

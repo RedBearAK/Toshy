@@ -52,6 +52,9 @@ def _bootstrap_package_on_path():
 
 _bootstrap_package_on_path()
 
+from toshy_common.stdio_fence import harden_stdio
+harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
+
 from toshy_common.runtime_utils import initialize_toshy_runtime
 
 runtime = initialize_toshy_runtime()
@@ -77,7 +80,7 @@ from toshy_common.terminal_menu.tmenu_model import (
 from toshy_common.terminal_menu.tmenu_render import MIN_ROWS, render_frame
 
 
-__version__ = '20261201'
+__version__ = '20261213'
 
 # Icon base names, matching the tray app (files live in local-share-icons).
 _ICON_ACTIVE        = 'toshy_app_icon_rainbow'

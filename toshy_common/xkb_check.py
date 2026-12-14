@@ -16,7 +16,7 @@ Can be used as a library from the config file:
 Or run standalone via the 'toshy-xkb-check' command for a detailed report.
 """
 
-__version__ = '20261201'
+__version__ = '20261213'
 
 import os
 import shutil
@@ -341,6 +341,8 @@ class XKBOptionsCheck:
 
 
 if __name__ == "__main__":
+    from toshy_common.stdio_fence import harden_stdio
+    harden_stdio()  # first, before any output: no message can raise UnicodeEncodeError
     checker = XKBOptionsCheck()
     checker.check_for_issues()
     checker.print_report()
