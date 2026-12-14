@@ -31,9 +31,6 @@ class Keystate:
     exerted_on_output: bool     = False
     # If this keystate was spent by executing a combo
     spent: bool                 = False
-    # Track if any other key was pressed while this multikey was held
-    # Used for event-based tap-vs-hold decision making
-    other_key_pressed_while_held: bool  = False
 
     def copy(self):
         return replace(self)

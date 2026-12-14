@@ -74,6 +74,8 @@ def check_is_config_good(filename):
 
 
 def main():
+    logger.harden_stdio()   # first, before any output: no message can raise UnicodeEncodeError
+
     # Parse args
     import argparse
 
