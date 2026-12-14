@@ -295,6 +295,9 @@ def test_results_from_real_errors():
     assert not connect.timed_out and 'Could not connect' in connect.error_text
     deadline = gei._result_from_run(None, b'', b'deadline passed', 10, 15.0)
     assert deadline.timed_out
+    # gdbus that cannot start is not a timeout, even when starting took long
+    no_start = gei._result_from_run(None, b'', b"[Errno 13] Permission denied: '/usr/bin/gdbus'", 10, 12.0)
+    assert not no_start.timed_out and 'Permission denied' in no_start.error_text
     garbled = gei._result_from_run(0, b"('unterminated,)\n", b'', 10, 0.1)
     assert not garbled.ok and 'could not read the answer' in garbled.error_text
     return True

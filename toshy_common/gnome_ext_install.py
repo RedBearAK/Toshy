@@ -353,8 +353,9 @@ def _result_from_run(returncode, stdout: 'bytes', stderr: 'bytes', timeout_s, el
     if message.startswith('GDBus.Error:'):
         error_name, _, rest = message[len('GDBus.Error:'):].partition(':')
         message = rest.strip() or error_name
-    timed_out = (returncode is None or message == 'Timeout was reached'
-                    or (not error_name and elapsed_s >= timeout_s))
+    deadline_passed = returncode is None and err_text == 'deadline passed'
+    timed_out = (deadline_passed or message == 'Timeout was reached'
+                    or (returncode is not None and not error_name and elapsed_s >= timeout_s))
     return CallResult(timed_out=timed_out, error_name=error_name, error_text=message)
 
 
