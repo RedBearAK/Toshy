@@ -59,6 +59,9 @@ _active_keymaps = None
 _output = Output()
 _key_states: Dict[Key, Keystate] = {}
 _sticky = {}
+# The physical keys (inkeys) that hold the bind in `_sticky`: another key
+# with the same identity, pressed during the bind, is an ordinary modifier
+_sticky_holders = set()
 
 
 
@@ -324,6 +327,7 @@ def reset_transform():
     global _output
     global _key_states
     global _sticky
+    global _sticky_holders
     global _repeat_cache
     global _modifiers_changed_since_cache
     global _awaiting_first_repeat_key
@@ -349,6 +353,7 @@ def reset_transform():
     _output                             = Output()
     _key_states                         = {}
     _sticky                             = {}
+    _sticky_holders                     = set()
     _repeat_cache                       = None
     _modifiers_changed_since_cache      = False
     _awaiting_first_repeat_key          = None
@@ -407,6 +412,18 @@ def is_sticky(key):
     return False
 
 
+def is_bind_holder(keystate: Keystate):
+    """
+    Whether this physical key holds the bind. A second physical key with
+    the holder's identity (a key modmapped to it, or a multipurpose key
+    that resolved to it) pressed during the bind does not.
+    """
+    if not is_sticky(keystate.key):
+        return False
+    # No physical key was found when the bind engaged: the identity decides
+    return not _sticky_holders or keystate.inkey in _sticky_holders
+
+
 def update_pressed_states(keystate: Keystate):
     # release
     if keystate.action == Action.RELEASE:
@@ -457,7 +474,7 @@ def resume_keys():
         # now, it would modify that key's repeats. It joins the modifiers the
         # held combo restores when it ends.
         if (_held_combo_ctx is not None and ks.spent
-                and not ks.exerted_on_output and ks.key not in _sticky
+                and not ks.exerted_on_output and not is_bind_holder(ks)
                 and Modifier.is_key_modifier(ks.key)):
             ks.suspended = False
             if ks.key not in _held_combo_ctx.released_input_mods:
@@ -469,7 +486,7 @@ def resume_keys():
         # sticky keys (input side) remain silently held
         # and are only lifted when they are lifted from the input
         ks.suspended = False
-        if ks.key in _sticky:
+        if is_bind_holder(ks):
             continue
 
         if not ks.exerted_on_output:
@@ -1003,12 +1020,28 @@ def on_mod_key(keystate: Keystate, ctx):
 
     # Changing Action.is_released() to use a property decorator, for consistentcy.
     elif action.is_released:
-        if is_sticky(key):
+        if is_bind_holder(keystate) and len(_sticky_holders) > 1:
+            # Two physical keys of the holder's identity were held when the
+            # bind engaged: it lasts until the last of them is released
+            _sticky_holders.discard(keystate.inkey)
+            debug(f"BIND {key} still held by another key")
+            hold_output = not keystate.exerted_on_output
+        elif is_bind_holder(keystate):
             outkey = _sticky[key]
             debug(f"lift of BIND {key} => {outkey}")
             _output.send_key_action(outkey, Action.RELEASE)
             del _sticky[key]
-            hold_output = not keystate.exerted_on_output
+            _sticky_holders.clear()
+            # Another key of the holder's identity may have lifted it already
+            hold_output = not (keystate.exerted_on_output and _output.is_mod_pressed(key))
+            # Fence: the bind is over, so the output holds the holder's key
+            # only for another pressed key of that identity. With none, the
+            # holder's release lifts it, whatever put it there.
+            if hold_output and _output.is_mod_pressed(key) and not any(
+                    ks is not keystate and ks.key == key and ks.key_is_pressed
+                    and ks.exerted_on_output for ks in _key_states.values()):
+                debug(f"lift of {key} with the bind's end: no pressed key holds it")
+                hold_output = False
         elif keystate.spent:
             # if we are being released (after spent) before we can be resumed
             # then our press (as far as output is concerned) should be silent
@@ -1031,6 +1064,23 @@ def on_mod_key(keystate: Keystate, ctx):
                         f"{suspend_timeout}s")
             suspend_or_resuspend_keys(  suspend_timeout,
                                         is_override=rule is not None)
+
+    # The suspend window a modifier's press opened ends when the last pressed
+    # modifier is released, by whichever branch above. A bind holder's or a
+    # spent modifier's release does not resume, and the window's timer would
+    # outlive the gesture: the next modifier press, perhaps in another
+    # application, would join the old window under its timeout instead of
+    # opening its own. No modifier is left pressed, so nothing goes out here.
+    if action.is_released and is_suspended() and none_pressed():
+        debug("end of the suspend window: the last modifier was released")
+        resume_keys()
+
+    # A modifier bound away from the output (sticky) produces no output
+    # events of its own until the bind ends: a repeat sent here would put it
+    # on the output beside its bound key, where nothing lifts it again.
+    # Another physical key with its identity is an ordinary modifier.
+    if is_bind_holder(keystate) and not action.is_released:
+        hold_output = True
 
     if not hold_output:
         if action.is_repeat:
@@ -1190,7 +1240,7 @@ def transform_key(key, action: Action, ctx: KeyContext):
         # consumed (spent), but with any pressed since, held suspended
         for ks in _key_states.values():
             if (ks.suspended and not ks.spent and not ks.exerted_on_output
-                    and ks.key_is_pressed and ks.key not in _sticky):
+                    and ks.key_is_pressed and not is_bind_holder(ks)):
                 ks.suspended = False
                 ks.exerted_on_output = True
                 _output.send_key_action(ks.key, Action.PRESS)
@@ -1270,21 +1320,30 @@ def simple_sticky(combo: Combo, output_combo: Combo):
     # an output-side modifier identity (post-modmap) — e.g. a multipurpose key that
     # resolved to RIGHT_CTRL, whose keystate is still filed under its physical key.
     # Match on keystate.key, not the dict key, same as teardown_held_combo() does.
-    keystate = next(
-        (ks for ks in _key_states.values() if ks.key == inkey),
-        None
-    )
+    # Every physical key with that identity held now is a holder: a key
+    # modmapped to Right Ctrl held beside the real Right Ctrl. One pressed
+    # later is not: it is the user's own modifier press.
+    global _sticky_holders
+    holders = [ks for ks in _key_states.values()
+                if ks.key == inkey and ks.key_is_pressed]
+    _sticky_holders = {ks.inkey for ks in holders}
 
-    if keystate is not None and keystate.exerted_on_output:
+    if any(ks.exerted_on_output for ks in holders):
         key_in_output = any([inkey in mod.keys for mod in outmods])
         if not key_in_output:
             # we are replacing the input key with the bound outkey, so if
-            # the input key is exerted on the output we should lift it
-            _output.send_key_action(inkey, Action.RELEASE)
+            # the input key is exerted on the output we should lift it.
+            # A combo sent earlier in the same command list may have lifted
+            # it already and queued it to be pressed again at the list's
+            # end: it leaves that queue too, or it comes back on the output
+            # with nothing left to release it.
+            if not _output.withdraw_suspended_mod(inkey) or _output.is_mod_pressed(inkey):
+                _output.send_key_action(inkey, Action.RELEASE)
             # its release later will still need to result in us lifting
             # the sticky out key from output, but that is currently handled
-            # by `_sticky` in `on_key`
-            keystate.exerted_on_output = False
+            # by `_sticky` in `on_mod_key`
+            for ks in holders:
+                ks.exerted_on_output = False
 
     stuck = {inkey: outkey}
     debug("BIND:", stuck)

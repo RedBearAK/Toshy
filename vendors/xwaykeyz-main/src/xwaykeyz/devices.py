@@ -213,10 +213,13 @@ class DeviceGrabError(IOError):
 
 
 class DeviceRegistry:
-    def __init__(self, loop, input_cb, filterer):
+    def __init__(self, loop, input_cb, filterer, release_cb=None):
         self._devices: List[InputDevice] = []
         self._loop: AbstractEventLoop = loop
         self._input_cb = input_cb
+        # Called with a device that is removed or ungrabbed while running:
+        # releases the keys it holds down, whose releases will not reach us
+        self._release_cb = release_cb
         self._filter: DeviceFilter = filterer
         # Keys the kernel reported held on each device at the moment we
         # grabbed it, by device path. Their press reached the desktop and
@@ -527,12 +530,19 @@ class DeviceRegistry:
         error(f"Device grab was tried {tries} times and failed. Maybe, another instance is running?")
         error(f"Continuing without device: '{device.name}' ({device.path})")
 
-    def ungrab(self, device: InputDevice):
+    def ungrab(self, device: InputDevice, release_keys=True):
         info(f"Ungrabbing: '{device.name}' (removed)", ctx="-K")
         self._held_at_grab.pop(device.path, None)
         self._loop.remove_reader(device)
         if device in self._devices:
             self._devices.remove(device)
+        if release_keys and self._release_cb is not None:
+            try:
+                self._release_cb(device)
+            except Exception as exc:
+                # The device must still be let go of
+                error(f"{exc.__class__.__name__} releasing the keys held on "
+                        f"'{device.name}': {exc}")
         try:
             device.ungrab()
         except OSError:
@@ -553,9 +563,11 @@ class DeviceRegistry:
                 pass
 
     def ungrab_all(self):
+        # At exit: the transform's shutdown has already lifted every key
+        # from the output, which is closed now
         for device in list(self._devices):
             try:
-                self.ungrab(device)
+                self.ungrab(device, release_keys=False)
             except OSError:
                 pass
 
