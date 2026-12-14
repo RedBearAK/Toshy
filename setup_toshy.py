@@ -2111,7 +2111,6 @@ pip_pkgs   = [
     "anyascii",                 # Transliterate Unicode to ASCII for non-US layout output fallback
     "appdirs",                  # Get appropriate platform-specific directories for app data/config
     "evdev",                    # Interface with Linux input system for keyboard/mouse event handling
-    "hyprpy",                   # Python binding for Hyprland Wayland compositor
     "i3ipc",                    # Interface with i3/sway window managers via their IPC protocol
     "inotify-simple",           # Monitor filesystem events
     "ordered-set",              # Set implementation that preserves insertion order (for key combos)

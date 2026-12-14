@@ -49,7 +49,6 @@ xkbcommon<1.1
 anyascii
 appdirs
 evdev
-hyprpy
 i3ipc
 inotify-simple
 ordered-set

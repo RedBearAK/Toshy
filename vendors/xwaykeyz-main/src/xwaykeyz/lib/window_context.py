@@ -6,14 +6,13 @@ except ModuleNotFoundError:
     dbus = None
 import re
 import json
+import errno
 import time
 import i3ipc
-import shutil
 import socket
-import subprocess
 
+from codecs import register_error      # a fixed handler name; no codec lookups here
 from random import randint
-from subprocess import PIPE
 from i3ipc import Con
 
 # Removing the typing import to avoid trouble with Python 3.15+
@@ -611,18 +610,60 @@ class Wl_sway_WindowContext(WindowContextProviderInterface):
         return self.get_active_wdw_ctx_sway_ipc()
 
 
+class _HyprlandNotAnswering(Exception):
+    """A Hyprland command socket exists but takes no connection, or no reply, in time."""
+    def __init__(self, detail):
+        super().__init__(detail)
+        self.detail = detail
+
+
 class Wl_Hyprland_WindowContext(WindowContextProviderInterface):
-    """Window context provider object for Wayland+Hyprland environments"""
+    """
+    Window context provider object for Wayland+Hyprland environments.
+
+    Asks Hyprland's command socket for the active window, the way hyprctl
+    does, with a new connection for each query (Hyprland closes it after one
+    reply). Nothing is opened at start-up, so the keymapper starts even when
+    the socket is not there yet, and finds it once it appears. The reply is
+    untrusted bytes: decoded leniently, and anything that is not a JSON
+    object of a sane size is an error, never a guess that no window has focus.
+    Values from outside (paths built from the environment, OS errors, the
+    reply) reach log lines only through ascii().
+    """
+
+    # Hyprland before 0.40 kept its sockets here; newer ones use $XDG_RUNTIME_DIR/hypr
+    _LEGACY_SOCKET_BASE = '/tmp/hypr'
+    # Seconds a whole query (connect, send, read) may take. A healthy query takes
+    # about 0.3 ms against a stand-in server; Hyprland answers from its event loop
+    # between frames, so 200 ms leaves a busy compositor a dozen 60 Hz frames.
+    _IPC_TIMEOUT_SECONDS = 0.2
+    # Seconds after Hyprland did not answer (a query timed out, or its socket
+    # refused the connection or had a full connection queue) during which the
+    # provider answers with the error context at once, without touching the
+    # socket. A hung compositor then costs one timeout per back-off period, not
+    # one per key press. (A missing socket file costs about 60 microseconds per
+    # query and needs no back-off.)
+    _IPC_BACKOFF_SECONDS = 3.0
+    # Longest reply used, in bytes; a longer one is unusable, like one that is
+    # not JSON. A native Wayland title fits in one wire message of a few
+    # kilobytes; only XWayland clients can set longer ones. A query with a reply
+    # at this limit took a few milliseconds at most against a stand-in server,
+    # where the earlier 4 MiB bound allowed tens of milliseconds per key press.
+    _MAX_IPC_REPLY_BYTES = 256 * 1024
+    # Answer while Hyprland reports no focused window ('{}')
+    _NO_WINDOW = {"wm_class": "hypr_no_window", "wm_name": "hypr_no_window", "wndw_ctxt_error": False}
 
     def __init__(self):
-        from hyprpy import Hyprland
-        self.hypr_inst      = Hyprland()
-
         self.first_run      = True
         self.sock           = None
-        self.hyprctl_cmd    = shutil.which('hyprctl')
         self.wm_class       = None
         self.wm_name        = None
+        # Kind of the problem last logged, None while queries work
+        self.problem_kind   = None
+        # time.monotonic() before which no query is tried after a timeout
+        self.backoff_until  = 0.0
+        # Monotonic time by which the query in progress must be done
+        self.query_deadline = 0.0
 
     @classmethod
     def get_supported_environments(cls):
@@ -632,122 +673,174 @@ class Wl_Hyprland_WindowContext(WindowContextProviderInterface):
             ('wayland', 'hypr')
         ]
 
-    def get_active_wdw_ctx_hyprpy(self):
-        try:
-            window_info         = self.hypr_inst.get_active_window()
-            debug(f"CTX_HYPR: Using 'hyprpy' for window context.", ctx='CX')
-            self.wm_class       = window_info.wm_class
-            self.wm_name        = window_info.title
-            return {"wm_class": self.wm_class, "wm_name": self.wm_name, "wndw_ctxt_error": False}
-        except Exception as e:
-            if "validation errors for WindowData" in str(e):
-                debug('No active window found or incomplete window data.')
-                return  {"wm_class": "hyprpy_no_window", "wm_name": "hyprpy_no_window", "wndw_ctxt_error": False}
-            else:
-                error(f"ERROR: Problem getting active window context using 'hyprpy'.\n\t{e}")
-                return self.get_active_wdw_ctx_hypr_ipc()
+    def _back_off(self, detail):
+        """Hyprland is not answering: answer with the error context, without trying the socket, for a while."""
+        self.backoff_until = time.monotonic() + self._IPC_BACKOFF_SECONDS
+        return self._report_problem('not answering',
+            f'{detail}; trying again every {self._IPC_BACKOFF_SECONDS:.0f} s until it answers.')
 
-    def _open_socket(self):
-        """Utility function to open Hyprland IPC socket"""
-        try:
-            HIS = os.environ['HYPRLAND_INSTANCE_SIGNATURE']
-        except KeyError as key_err:
-            raise EnvironmentError('HYPRLAND_INSTANCE_SIGNATURE is not set. KeyError resulted.')
-        if HIS is None:
-            raise EnvironmentError('HYPRLAND_INSTANCE_SIGNATURE is not set.')
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.connect(f"/tmp/hypr/{HIS}/.socket.sock")
+    def _report_problem(self, kind, detail):
+        """Log a problem when its kind differs from the last one logged, not on every query."""
+        if kind != self.problem_kind:
+            error(f'CTX_HYPR: No window context from Hyprland, keys pass through unmapped '
+                    f'until this is resolved.\n\t{detail}')
+            # Recorded only once the line is out: a log call that raised is tried again
+            self.problem_kind = kind
+        return NO_CONTEXT_WAS_ERROR
 
-    # Bound on the reply read from the IPC socket (a window title can be very long)
-    _MAX_IPC_REPLY_BYTES = 4 * 1024 * 1024
+    def _set_remaining_timeout(self, sock):
+        """Give the socket what is left of the query's time; raise socket.timeout when none is."""
+        remaining = self.query_deadline - time.monotonic()
+        if remaining <= 0:
+            raise socket.timeout('the query ran out of time')
+        sock.settimeout(remaining)
+
+    def _socket_paths(self, signature):
+        """
+        Command socket paths to try, in order: the runtime folder Hyprland 0.40
+        and newer use (hyprctl's own default when XDG_RUNTIME_DIR is unset),
+        then the old '/tmp/hypr' folder.
+        """
+        runtime_dir = os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}'
+        return [
+            os.path.join(runtime_dir, 'hypr', signature, '.socket.sock'),
+            os.path.join(self._LEGACY_SOCKET_BASE, signature, '.socket.sock'),
+        ]
+
+    def _open_socket(self, signature):
+        """
+        Return a new socket connected to the first command socket path that
+        accepts, and that path. Raises _HyprlandNotAnswering when a socket
+        file exists but refuses the connection, has a full connection queue
+        or does not connect in time (and none accepts); OSError naming every
+        path tried otherwise ('found' only when no socket file exists at all).
+        """
+        missing = []
+        failures = []
+        not_answering = None
+        limit_ms = f'{self._IPC_TIMEOUT_SECONDS * 1000:.0f} ms'
+        for path in self._socket_paths(signature):
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                self._set_remaining_timeout(sock)
+                sock.connect(path)
+                return sock, path
+            except socket.timeout:
+                sock.close()
+                raise _HyprlandNotAnswering(
+                    f'Hyprland is not answering on {path!a} (no connection within {limit_ms})')
+            except OSError as conn_err:
+                sock.close()
+                if conn_err.errno in (errno.ENOENT, errno.ENOTDIR):
+                    missing.append(path)
+                elif conn_err.errno in (errno.ECONNREFUSED, errno.EAGAIN, errno.EWOULDBLOCK):
+                    if not_answering is None:
+                        cause = ('connection refused' if conn_err.errno == errno.ECONNREFUSED
+                                 else 'its connection queue is full')
+                        not_answering = f'Hyprland is not answering on {path!a} ({cause})'
+                else:
+                    failures.append(f'{path!a} ({(conn_err.strerror or str(conn_err))!a})')
+        if not_answering:
+            raise _HyprlandNotAnswering(not_answering)
+        if failures:
+            failures += [f'{path!a} (no such file)' for path in missing]
+            raise OSError('No Hyprland command socket accepted a connection, tried: ' + ', '.join(failures))
+        raise OSError('No Hyprland command socket found, looked for: '
+                      + ', '.join(f'{path!a}' for path in missing))
 
     def _recv_ipc_reply(self):
         """
         Read the whole reply, not just the first 1024 bytes, which could end
-        inside a title or inside a multi-byte character. Hyprland closes the
-        connection after replying, so read until EOF; but stop as soon as the
-        data so far is a complete JSON document, so a server that keeps the
-        connection open cannot block the query once the reply is in.
+        inside a title or inside a multi-byte character: read until the end
+        of the stream, as hyprctl does. Hyprland closes the connection once
+        the reply is written (0.40 to current releases); a server that keeps
+        it open runs into the query's deadline. Reads at most one byte more
+        than _MAX_IPC_REPLY_BYTES, so a longer reply is known by its length.
         """
         chunks = []
         size = 0
-        while size < self._MAX_IPC_REPLY_BYTES:
-            chunk = self.sock.recv(min(65536, self._MAX_IPC_REPLY_BYTES - size))
+        while size <= self._MAX_IPC_REPLY_BYTES:
+            self._set_remaining_timeout(self.sock)
+            chunk = self.sock.recv(min(65536, self._MAX_IPC_REPLY_BYTES + 1 - size))
             if not chunk:
                 break
             chunks.append(chunk)
             size += len(chunk)
-            if chunk.rstrip().endswith(b'}'):
-                try:
-                    json.loads(b''.join(chunks).decode('utf-8', 'replace'))
-                    break
-                except ValueError:
-                    pass    # incomplete so far, keep reading
         return b''.join(chunks)
 
     def get_active_wdw_ctx_hypr_ipc(self):
-        """Get Hyprland window context using IPC socket (faster than shell commands)."""
-        try:
-            if self.first_run or self.sock is None:
-                try:
-                    self._open_socket()
-                    debug(f'CTX_HYPR: Using IPC socket for window context.', ctx='CX')
-                except (socket.error, OSError, EnvironmentError) as conn_err:
-                    error(f'ERROR: Problem opening Hyprland IPC socket.\n\t{conn_err}')
-                    return self.get_active_wdw_ctx_hypr_shell() # Fallback to shell method
-                self.first_run = False
+        """Get Hyprland window context using the IPC command socket."""
+        signature = os.environ.get('HYPRLAND_INSTANCE_SIGNATURE')
+        if not signature:
+            # Never pick an instance folder by guessing: it could be another
+            # session's or an old one, which would give wrong window info.
+            return self._report_problem('signature',
+                "'HYPRLAND_INSTANCE_SIGNATURE' is not set in the keymapper's environment.")
+        if time.monotonic() < self.backoff_until:
+            return NO_CONTEXT_WAS_ERROR     # logged when the back-off started
 
-            command = "-j activewindow"  # Replace with the actual command
-            self.sock.sendall(command.encode("utf-8"))
+        self.query_deadline = time.monotonic() + self._IPC_TIMEOUT_SECONDS
+        try:
+            self.sock, path = self._open_socket(signature)
+        except _HyprlandNotAnswering as not_answering:
+            return self._back_off(not_answering.detail)
+        except OSError as conn_err:
+            # The message is built by _open_socket with ascii() paths, or an OS error
+            return self._report_problem('socket', f'{conn_err}' if conn_err.errno is None
+                                        else f'{conn_err!a}')
+
+        try:
+            # Flags go before the slash, as hyprctl sends them
+            self._set_remaining_timeout(self.sock)
+            self.sock.sendall(b'j/activewindow')
             response: bytes     = self._recv_ipc_reply()
-            wdw_info_str        = response.decode('utf-8', 'replace')
+        except socket.timeout:
+            return self._back_off(f'Hyprland IPC socket {path!a} did not answer in time '
+                                  f'(limit {self._IPC_TIMEOUT_SECONDS * 1000:.0f} ms)')
+        except OSError as ctx_err:
+            return self._report_problem('transfer',
+                f'Hyprland IPC socket {path!a} failed during the query: {ctx_err!a}')
+        finally:
+            # Hyprland closes its end after one reply: never reuse this socket
+            self.sock.close()
+            self.sock = None
 
-            # Check if the response is empty or not valid JSON
-            if not wdw_info_str.strip():
-                debug('No active window found or empty response from Hyprland IPC.')
-                return {"wm_class": "hypr_no_window", "wm_name": "hypr_no_window", "wndw_ctxt_error": False}
-
-            window_info: dict   = json.loads(wdw_info_str) # Type hint for VSCode "get()" highlight
-            self.wm_class       = window_info.get("class", "hypr-context-error")
-            self.wm_name        = window_info.get("title", "hypr-context-error")
-            return {"wm_class": self.wm_class, "wm_name": self.wm_name, "wndw_ctxt_error": False}
-
-        except json.JSONDecodeError as json_err:
-            debug(f'No active window found or empty response from Hyprland IPC.\n\t{json_err}')
-            return {"wm_class": "hyprIPC_no_window", "wm_name": "hyprIPC_no_window", "wndw_ctxt_error": False}
-        except (socket.error, OSError) as ctx_err:
-            error(f'ERROR: Problem getting window context via Hyprland IPC socket:\n\t{ctx_err}')
-            # Close the socket
-            if self.sock:
-                self.sock.close()
-                self.sock = None  # Mark it as None so it will be re-opened on the next run
-            return NO_CONTEXT_WAS_ERROR
-
-    def get_active_wdw_ctx_hypr_shell(self):
-        """Get Hyprland window context using shell commands (will perform poorly)."""
-        if not self.hyprctl_cmd:
-            error(f'ERROR: Hyprland context fallback failed: "hyprctl" not found.')
-            return NO_CONTEXT_WAS_ERROR
+        if len(response) > self._MAX_IPC_REPLY_BYTES:
+            return self._report_problem('reply size',
+                f'Hyprland IPC socket {path!a} sent a reply of more than '
+                f'{self._MAX_IPC_REPLY_BYTES} bytes, the limit; it is not used.')
+        wdw_info_str            = response.decode('utf-8', 'replace')
         try:
-            cmd_lst = [self.hyprctl_cmd, '-j', 'activewindow']
-            result = subprocess.run(cmd_lst, stdout=PIPE, stderr=PIPE, text=True, check=True)
-            wdw_info_str        = result.stdout
-            window_info: dict   = json.loads(wdw_info_str) # Type hint for VSCode "get()" highlight
-            self.wm_class       = window_info.get("class", "hypr-context-error")
-            self.wm_name        = window_info.get("title", "hypr-context-error")
-            debug(f'CTX_HYPR: Using shell command (hyprctl) for window context (FALLBACK!).', ctx='CX')
-            return {"wm_class": self.wm_class, "wm_name": self.wm_name, "wndw_ctxt_error": False}
-        except json.JSONDecodeError as json_err:
-            debug(f'No active window found or empty response from "hyprctl".\n\t{json_err}')
-            return {"wm_class": "hyprctl_no_window", "wm_name": "hyprctl_no_window", "wndw_ctxt_error": False}
-        except subprocess.CalledProcessError as proc_err:
-            error(f"ERROR: Problem getting window context with hyprctl:\n\t{proc_err}")
-            return NO_CONTEXT_WAS_ERROR
+            window_info         = json.loads(wdw_info_str)
+        except (ValueError, RecursionError):
+            # RecursionError: nested deeper than the parser's recursion limit
+            window_info         = None
+        if not isinstance(window_info, dict):
+            # Empty, cut off, not JSON ('unknown request' from a Hyprland that
+            # rejects the request), too deeply nested, or JSON that is not an object
+            shown = wdw_info_str if len(wdw_info_str) <= 80 else wdw_info_str[:80] + '...'
+            return self._report_problem('reply',
+                f'Hyprland IPC socket {path!a} sent a reply that is not a usable JSON object '
+                f'({len(response)} bytes): {shown!a}')
+
+        if self.problem_kind is not None:
+            info(f'CTX_HYPR: Window context from Hyprland IPC socket {path!a} works again.')
+            self.problem_kind = None
+        if self.first_run:
+            debug(f'CTX_HYPR: Using IPC socket {path!a} for window context.', ctx='CX')
+            self.first_run = False
+
+        if "class" not in window_info:
+            # '{}' is Hyprland's answer when no window has focus
+            debug('CTX_HYPR: No active window reported by Hyprland IPC.', ctx='CX')
+            return self._NO_WINDOW
+        self.wm_class           = window_info.get("class")
+        self.wm_name            = window_info.get("title", "hypr-context-error")
+        return {"wm_class": self.wm_class, "wm_name": self.wm_name, "wndw_ctxt_error": False}
 
     def get_window_context(self):
         """Return window context to KeyContext"""
-        # return self.get_active_wdw_ctx_hypr_ipc()
-        return self.get_active_wdw_ctx_hyprpy()
+        return self.get_active_wdw_ctx_hypr_ipc()
 
 
 class Wl_KWin_WindowContext(WindowContextProviderInterface):
@@ -987,9 +1080,10 @@ class Wl_GNOME_WindowContext(WindowContextProviderInterface):
         self.last_good_ext_uuid = None
 
         if self.dbus_err_cnt >= self.max_dbus_err_cnt:
+            # Start a new round; the next failure (count zero) shows the error.
+            # Showing it here as well printed the block twice in a row.
             self.dbus_err_cnt = 0
             self.max_dbus_err_cnt = randint(12, 17)
-            self.show_error_all_exts_failed()
         elif self.dbus_err_cnt == 0:
             self.dbus_err_cnt += 1
             self.show_error_all_exts_failed()
@@ -1083,16 +1177,27 @@ class Wl_GNOME_WindowContext(WindowContextProviderInterface):
 # decodes UTF8_STRING strictly (raising on invalid bytes) and returns raw
 # bytes for any other type, COMPOUND_TEXT included.
 
-# Compound text is ISO 2022: GL is ASCII, GR starts as the ISO 8859-1 right
-# half and escape sequences designate other sets into GR. These are the GR
-# designations X libraries emit, mapped to the Python codec that decodes
-# ASCII plus that right half. Any other designation into GR (ESC ) F, ESC $ - F,
-# or a final byte not listed here) sets GR back to ISO 8859-1.
+# Compound text is ISO 2022: GL starts as ASCII, GR as the ISO 8859-1 right
+# half, and escape sequences designate other sets into GL or GR (GL sets
+# further below). These are the GR designations X libraries emit, mapped to the Python codec that decodes
+# ASCII plus that right half. Any other designation into GR (ESC $ - F, or a
+# final byte not listed here) sets GR back to ISO 8859-1.
 _COMPOUND_TEXT_96_SETS = {
     b'A': 'iso8859-1',      b'B': 'iso8859-2',      b'C': 'iso8859-3',
     b'D': 'iso8859-4',      b'F': 'iso8859-7',      b'G': 'iso8859-6',
     b'H': 'iso8859-8',      b'L': 'iso8859-5',      b'M': 'iso8859-9',
     b'b': 'iso8859-15',
+}
+# JIS X 0201 katakana (ESC ) I) has no Python codec of its own: in GR, bytes
+# 0xA1 to 0xDF are the halfwidth katakana U+FF61 to U+FF9F, and the other bytes
+# above 0x7F are not in the set. Decoded through this table.
+_JISX0201_KATAKANA = 'jisx0201-katakana'
+_JISX0201_KATAKANA_TABLE = {
+    byte: chr(0xFF61 + byte - 0xA1) if 0xA1 <= byte <= 0xDF else '\ufffd'
+    for byte in range(0x80, 0x100)
+}
+_COMPOUND_TEXT_94_SETS = {
+    b'I': _JISX0201_KATAKANA,
 }
 _COMPOUND_TEXT_94N_SETS = {
     b'A': 'gb2312',         # GB 2312 in GR is EUC-CN
@@ -1100,84 +1205,399 @@ _COMPOUND_TEXT_94N_SETS = {
     b'C': 'euc_kr',         # KS C 5601 in GR
 }
 # The intermediate bytes of a designation into GR mapped to its table above;
-# ESC ) F (94 characters) and ESC $ - F (96^N) have no table
+# ESC $ - F (96^N) has no table
 _COMPOUND_TEXT_GR_SETS = {
+    b')':   _COMPOUND_TEXT_94_SETS,
     b'-':   _COMPOUND_TEXT_96_SETS,
     b'$)':  _COMPOUND_TEXT_94N_SETS,
 }
-# Any designation into GR: optional $, then ) or -, more intermediates, final byte
-_COMPOUND_TEXT_GR_DESIGNATION = re.compile(rb'\x1b\$?[)-][\x20-\x2f]*[\x30-\x7e]')
-# Longest extended segment encoding name looked up as a Python codec
-_COMPOUND_TEXT_MAX_SEGMENT_NAME = 64
-# An escape sequence (ESC, intermediate bytes, final byte) or a CSI direction sequence
-_COMPOUND_TEXT_CONTROL = re.compile(rb'\x1b[\x20-\x2f]*[\x30-\x7e]|\x9b[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]')
+# Sets designated into GL. libX11 (1.8) emits ESC ( B for ASCII, ESC ( J for
+# JIS X 0201 Roman (for U+203E, with ESC ( B before any ASCII after it) and
+# ESC $ ( A, B and C for GB 2312, JIS X 0208 and KS C 5601, as xterm and
+# xmessage titles show, in UTF-8 locales too. Neither it nor the Compound
+# Text standard uses the short forms ESC $ @, A, B, and libX11 does not read
+# them as designations either (it returns them unchanged, ESC included): they
+# stay unknown sequences, dropped. A 94x94 set in GL takes bytes 0x21 to 0x7E in
+# pairs, decoded as its GR form with the high bit set; JIS X 0201 Roman is
+# ASCII but for 0x5C (yen sign) and 0x7E (overline); JIS X 0201 katakana
+# (ESC ( I) has its halfwidth katakana at 0x21 to 0x5F. Any other 94-set
+# (ESC ( F) reads as ASCII, as libX11 reads it, and any other 94x94 set
+# (ESC $ ( F) gives one U+FFFD per byte pair: its characters are not known.
+_JISX0201_ROMAN = 'jisx0201-roman'
+_JISX0201_ROMAN_TABLE = str.maketrans({'\\': '\u00a5', '~': '\u203e'})
+_JISX0201_KATAKANA_GL_TABLE = {
+    code: chr(0xFF61 + code - 0x21) if code <= 0x5F else '\ufffd'
+    for code in range(0x21, 0x7F)
+}
+_COMPOUND_TEXT_GL_94_SETS = {
+    b'B':   None,               # ASCII, the initial set
+    b'J':   _JISX0201_ROMAN,
+    b'I':   _JISX0201_KATAKANA,
+}
+_COMPOUND_TEXT_GL_UNKNOWN_94N = 'unknown-94x94'
+# ESC ( F or ESC $ ( F, with at most one more intermediate (ESC ( SP F, a
+# DRCS set, is an unknown set like any other final byte)
+_COMPOUND_TEXT_GL_DESIGNATION = re.compile(rb'\x1b\$?\([\x20-\x2f]?[\x30-\x7e]')
+# Splits text into runs of GL graphic bytes and the bytes between them
+# (controls, space, DEL, GR bytes), the GL runs at odd indexes
+_COMPOUND_TEXT_GL_GRAPHIC_SPLIT = re.compile(rb'([\x21-\x7e]+)')
+# Any byte that is not GL graphic
+_COMPOUND_TEXT_NOT_GL_GRAPHIC = re.compile(rb'[^\x21-\x7e]')
+# GL bytes to their GR form
+_COMPOUND_TEXT_GL_TO_GR = bytes.maketrans(bytes(range(0x21, 0x7F)), bytes(range(0xA1, 0xFF)))
+# Error handler for 94x94 pairs moved to GR: one U+FFFD for each undefined
+# pair, the next pair starting two bytes on (the codecs' own 'replace' steps
+# one byte, which pairs the second byte with the next pair's first)
+_COMPOUND_TEXT_PAIR_ERRORS = 'xwaykeyz-compound-text-pair'
+
+
+def _compound_text_pair_replace(err):
+    return '\ufffd', err.start + 2 - err.start % 2
+
+
+register_error(_COMPOUND_TEXT_PAIR_ERRORS, _compound_text_pair_replace)
+
+# An escape sequence (ESC, intermediate bytes, final byte) or a CSI sequence
+# (CSI, parameter bytes, intermediate bytes, final byte). Compound text's own
+# sequences have at most two intermediates (ESC $ ( F, ESC % / F) and its CSI
+# direction sequences at most one parameter byte (CSI 1 ], CSI 2 ], CSI ]);
+# the bounds leave room for a third intermediate (ESC ( SP F, a DRCS set) and
+# for ECMA-48 parameter lists. A longer run is not a control sequence: its
+# bytes are text. The bounds also keep an unfinished sequence at the cut below
+# short (_COMPOUND_TEXT_MAX_UNFINISHED bytes at most).
+_COMPOUND_TEXT_ESC_MAX_INTERMEDIATES = 3
+_COMPOUND_TEXT_CSI_MAX_PARAMETERS = 16
+_COMPOUND_TEXT_CSI_MAX_INTERMEDIATES = 3
+_COMPOUND_TEXT_ESC_BODY = rb'\x1b[\x20-\x2f]{0,%d}' % _COMPOUND_TEXT_ESC_MAX_INTERMEDIATES
+_COMPOUND_TEXT_CSI_BODY = rb'\x9b[\x30-\x3f]{0,%d}[\x20-\x2f]{0,%d}' % (
+    _COMPOUND_TEXT_CSI_MAX_PARAMETERS, _COMPOUND_TEXT_CSI_MAX_INTERMEDIATES)
+# Any designation into GR: optional $, then ) or -, more intermediates, final
+# byte (matched only against whole sequences of _COMPOUND_TEXT_CONTROL below,
+# which bounds the intermediates as a whole)
+_COMPOUND_TEXT_GR_DESIGNATION = re.compile(
+    rb'\x1b\$?[)-][\x20-\x2f]{0,%d}[\x30-\x7e]' % (_COMPOUND_TEXT_ESC_MAX_INTERMEDIATES - 1))
+# An extended segment's encoding name is looked up in the map below only if it
+# is ASCII letters, digits and '-_.:' (as registered X charset names such as
+# 'ISO8859-15' or 'JISX0208.1983-0' are). Anything else is an unknown encoding.
+_COMPOUND_TEXT_SEGMENT_NAME = re.compile(rb'[A-Za-z0-9][A-Za-z0-9_.:-]*')
+# The complete list of encodings an extended segment may name (case folded),
+# mapped to their Python codec: the X charset registry names, and the Python
+# names of text codecs a title could name (Japanese, Chinese and Korean
+# multi-byte encodings, UTF-16 and UTF-32, Windows code pages, KOI8-T, the
+# ISO 8859 parts with a hyphen). Any other name is an unknown charset, its
+# data read as ISO 8859-1. A name from the window never reaches Python's codec
+# registry, which holds slow pure-Python codecs (punycode, idna) too; only the
+# fixed codec names of this map do, inside bytes.decode(). Every entry is
+# held by tests/test_window_context_decoding.py to a decoder implemented in C,
+# a worst-case decode of the limit well under the per-title bound, and the cut
+# property; an entry added here is checked by the same tests.
+_COMPOUND_TEXT_X_CHARSETS = {
+    **{f'iso8859-{part}': f'iso8859-{part}' for part in range(1, 17) if part != 12},
+    **{f'iso-8859-{part}': f'iso8859-{part}' for part in range(1, 17) if part != 12},
+    'koi8-r':           'koi8-r',
+    'koi8-u':           'koi8-u',
+    'koi8-t':           'koi8-t',
+    'big5-0':           'big5',
+    'big5':             'big5',
+    'big5hkscs-0':      'big5hkscs',
+    'big5hkscs':        'big5hkscs',
+    'gbk-0':            'gbk',
+    'gbk':              'gbk',
+    'gb18030-0':        'gb18030',
+    'gb18030':          'gb18030',
+    'gb2312':           'gb2312',
+    'tis620-0':         'tis-620',
+    'tis-620':          'tis-620',
+    'utf-8':            'utf-8',
+    'utf8':             'utf-8',
+    'utf-16':           'utf-16',
+    'utf-16be':         'utf-16-be',
+    'utf-16le':         'utf-16-le',
+    'utf-32':           'utf-32',
+    'utf-32be':         'utf-32-be',
+    'utf-32le':         'utf-32-le',
+    'shift_jis':        'shift_jis',
+    'shift-jis':        'shift_jis',
+    'sjis':             'shift_jis',
+    'cp932':            'cp932',
+    'euc-jp':           'euc_jp',
+    'euc_jp':           'euc_jp',
+    'iso-2022-jp':      'iso2022_jp',
+    'euc-kr':           'euc_kr',
+    'euc_kr':           'euc_kr',
+    'cp949':            'cp949',
+    'cp950':            'cp950',
+    **{f'microsoft-cp{page}': f'cp{page}' for page in range(1250, 1259)},
+    **{f'cp{page}': f'cp{page}' for page in range(1250, 1259)},
+    **{f'windows-{page}': f'cp{page}' for page in range(1250, 1259)},
+}
+_COMPOUND_TEXT_CONTROL = re.compile(
+    _COMPOUND_TEXT_ESC_BODY + rb'[\x30-\x7e]|' + _COMPOUND_TEXT_CSI_BODY + rb'[\x40-\x7e]')
+# Longest compound text value decoded, in bytes; the rest is dropped. The cost
+# is linear but high, Python work per escape sequence and per extended
+# segment: crafted values at this size measured about 4 ms of CPU time for
+# dense designations into GR (a worst-case segment of any encoding in the map
+# above under 1 ms), and at most about 8 ms for the worst shape, runs that
+# mix a 94x94 set in GL with GR bytes after every designation; 256 kB took up
+# to 0.8 s. A query decodes at most nine values, each up to this size: the
+# title and the two WM_CLASS parts of the window found, both WM_CLASS parts
+# of each of up to _MAX_FOCUS_PROXY_STEPS FocusProxy windows (a part that
+# decodes to 'FocusProxy' can hold escapes around the name), and the class
+# of each of up to _MAX_EMPTY_CLASS_WINDOWS windows whose class decodes to
+# nothing (the walk in Xorg_WindowContext._find_actual_window). Crafted with
+# all nine at full size, such a query measured about 55 ms of CPU time. Real
+# titles are far shorter and decode well under a millisecond.
+_COMPOUND_TEXT_MAX_BYTES = 4096
+# A control sequence cut off by that limit before its final byte, at the end of
+# the last run of GR text: a proper prefix of a sequence the pattern above
+# accepts. Dropped, as the full value may complete it.
+_COMPOUND_TEXT_CUT_CONTROL = re.compile(
+    rb'(?:' + _COMPOUND_TEXT_ESC_BODY + rb'|' + _COMPOUND_TEXT_CSI_BODY + rb')\Z')
+# Most bytes such an unfinished sequence can hold
+_COMPOUND_TEXT_MAX_UNFINISHED = 1 + _COMPOUND_TEXT_CSI_MAX_PARAMETERS + _COMPOUND_TEXT_CSI_MAX_INTERMEDIATES
+
+
+def _compound_text_segment_codec(name: bytes):
+    """The Python codec for an extended segment's encoding name, or None."""
+    if not _COMPOUND_TEXT_SEGMENT_NAME.fullmatch(name):
+        return None
+    return _COMPOUND_TEXT_X_CHARSETS.get(name.decode('ascii').lower())
 
 
 def _decode_compound_text_segment(header_and_data: bytes):
     """
     Decode the part of an extended segment (ESC % / F M L ...) after its two
     length bytes: the encoding name, STX, then the data. The data is decoded
-    by the named encoding if Python has a text codec of that name, otherwise
+    by the named encoding if it is in _COMPOUND_TEXT_X_CHARSETS, otherwise
     as ISO 8859-1. Without an STX the segment is all header and gives ''.
     """
     stx = header_and_data.find(b'\x02')
     if stx < 0:
         return ''
-    name = header_and_data[:stx]
     segment_data = header_and_data[stx + 1:]
-    if 0 < len(name) <= _COMPOUND_TEXT_MAX_SEGMENT_NAME and name.isascii():
+    codec = _compound_text_segment_codec(header_and_data[:stx])
+    if codec:
         try:
-            return segment_data.decode(name.decode('ascii'), 'replace')
+            return segment_data.decode(codec, 'replace')
         except (LookupError, UnicodeError, ValueError):
             pass
     return segment_data.decode('iso8859-1')
 
 
+def _decode_compound_text_gr(data: bytes, gr_encoding):
+    """Decode bytes between control sequences with the set designated into GR."""
+    if gr_encoding == _JISX0201_KATAKANA:
+        return data.decode('iso8859-1').translate(_JISX0201_KATAKANA_TABLE)
+    return data.decode(gr_encoding, 'replace')
+
+
+def _decode_compound_text_gl_pairs(run: bytes, gl_set):
+    """Decode a run of GL graphic bytes in a 94x94 set: pairs of bytes, a lone
+    last byte giving one U+FFFD."""
+    if gl_set == _COMPOUND_TEXT_GL_UNKNOWN_94N:
+        text = '\ufffd' * (len(run) // 2)
+    else:
+        text = run[:len(run) & ~1].translate(_COMPOUND_TEXT_GL_TO_GR).decode(gl_set, _COMPOUND_TEXT_PAIR_ERRORS)
+    return text + '\ufffd' if len(run) & 1 else text
+
+
+def _decode_compound_text_gl_pair_runs(runs, gl_set):
+    """_decode_compound_text_gl_pairs for many runs, with one decode: two NULs
+    between the runs keep each run's pairs aligned. No pair decodes to a NUL,
+    and the error handler resumes two bytes on, so the NULs always come
+    through (the codecs' own 'replace' can take them into a cut KS C 5601
+    make-up sequence)."""
+    if gl_set == _COMPOUND_TEXT_GL_UNKNOWN_94N:
+        texts = ['\ufffd' * (len(run) // 2) for run in runs]
+    else:
+        evens = b'\0\0'.join([run[:len(run) & ~1] for run in runs])
+        texts = evens.translate(_COMPOUND_TEXT_GL_TO_GR).decode(
+            gl_set, _COMPOUND_TEXT_PAIR_ERRORS).split('\0\0')
+    return [text + '\ufffd' if len(run) & 1 else text for text, run in zip(texts, runs)]
+
+
+# The codecs of the 94x94 sets, multi-byte in GR
+_COMPOUND_TEXT_94N_CODECS = frozenset(_COMPOUND_TEXT_94N_SETS.values())
+# Parts of a run (GL runs and the bytes between) up to which they are decoded
+# one by one; past it, with one decode for each kind
+_COMPOUND_TEXT_FEW_PARTS = 9
+
+
+def _decode_compound_text_run(data: bytes, gl_set, gr_encoding):
+    """Decode bytes between control sequences with the sets in GL and GR."""
+    if gl_set is None:
+        return _decode_compound_text_gr(data, gr_encoding)
+    if gl_set == _JISX0201_ROMAN:
+        # Only GL bytes change: the GR sets decode their bytes to ASCII only
+        # in euc_jp's three-byte JIS X 0212 form (0x8F 0xA2 0xB7 is a tilde,
+        # then read as an overline here); libX11 1.8 was not seen to write it
+        return _decode_compound_text_gr(data, gr_encoding).translate(_JISX0201_ROMAN_TABLE)
+    if gl_set == _JISX0201_KATAKANA:
+        return _decode_compound_text_gr(data, gr_encoding).translate(_JISX0201_KATAKANA_GL_TABLE)
+    # A 94x94 set: runs of GL graphic bytes go in pairs; space, controls and
+    # GR bytes between them end a pair (a lone byte gives one U+FFFD) and
+    # decode as they would otherwise
+    if not _COMPOUND_TEXT_NOT_GL_GRAPHIC.search(data):
+        return _decode_compound_text_gl_pairs(data, gl_set)
+    parts = _COMPOUND_TEXT_GL_GRAPHIC_SPLIT.split(data)
+    if len(parts) <= _COMPOUND_TEXT_FEW_PARTS:
+        return ''.join([_decode_compound_text_gl_pairs(part, gl_set) if index & 1
+                        else _decode_compound_text_gr(part, gr_encoding)
+                        for index, part in enumerate(parts) if part])
+    if gr_encoding in _COMPOUND_TEXT_94N_CODECS:
+        # a multi-byte GR set: a NUL after a lone or cut character would
+        # change how it decodes, so the parts between GL runs go one by one
+        between = [_decode_compound_text_gr(part, gr_encoding) for part in parts[0::2]]
+    else:
+        # A single-byte GR set decodes each byte on its own, and the text
+        # holds no NUL (the caller splits there): a NUL joins the parts
+        # between the GL runs for one GR decode
+        between = _decode_compound_text_gr(b'\0'.join(parts[0::2]), gr_encoding).split('\0')
+    texts = [''] * len(parts)
+    texts[0::2] = between
+    texts[1::2] = _decode_compound_text_gl_pair_runs(parts[1::2], gl_set)
+    return ''.join(texts)
+
+
 def _decode_compound_text(data: bytes):
     """
-    Best-effort COMPOUND_TEXT decoder that never raises. GR starts as ISO
-    8859-1; the ISO 8859 and EUC-style sets listed above are decoded when
-    designated into GR, and any other designation into GR sets it back to
-    ISO 8859-1. UTF-8 segments (ESC % G ... ESC % @) are decoded as UTF-8.
-    Extended segments (ESC % / F M L name STX data) are cut to their declared
-    length (or the end of the data), their header is dropped, and their data
-    is decoded by the named encoding if Python knows it, else as ISO 8859-1.
-    Designations into GL (ESC ( F, ESC $ ( F, ESC $ F) and all other escape
-    and CSI sequences are dropped, so GL bytes always read as ASCII.
+    Best-effort COMPOUND_TEXT decoder that never raises. GL starts as ASCII
+    and GR as ISO 8859-1; the sets listed above are decoded when designated
+    into GL or GR, any other designation into GR sets it back to ISO 8859-1,
+    and the sets stay across UTF-8 and extended segments. A NUL starts both
+    afresh, as libX11 splits a value at each NUL first: in text, in a UTF-8
+    segment (which ends there) and in an extended segment's length or name
+    (which end there), but not in an extended segment's declared data, which
+    libX11 does not read and UTF-16 or UTF-32 fills with NUL bytes. UTF-8
+    segments (ESC % G ... ESC % @) are decoded as UTF-8. Extended segments (ESC % / F M L name STX data) are cut to their
+    declared length (or the end of the data), their header is dropped, and
+    their data is decoded by the named encoding if it is known, else as ISO
+    8859-1. All other escape and CSI sequences are dropped.
+    Only the first _COMPOUND_TEXT_MAX_BYTES bytes are decoded (see
+    _decode_compound_text_limited).
     """
+    return _decode_compound_text_limited(data)[0]
+
+
+def _decode_compound_text_limited(data: bytes, cut=False):
+    """
+    _decode_compound_text, returning (text, cut): cut is True when the value
+    was longer than _COMPOUND_TEXT_MAX_BYTES and only that many bytes were
+    decoded, or when the caller says `data` is already the start of a longer
+    value (a bounded property read). The cut is handled where the parser meets it: a UTF-8 or extended
+    segment cut in the middle decodes what it has (a character cut in two gives
+    at most one U+FFFD), and only where the parser is looking for a control
+    sequence, in the last run of GR text, is a control sequence cut before its
+    final byte dropped.
+    """
+    if len(data) > _COMPOUND_TEXT_MAX_BYTES:
+        cut = True
+        data = data[:_COMPOUND_TEXT_MAX_BYTES]
     if b'\x1b' not in data and b'\x9b' not in data:
-        return data.decode('iso8859-1')
+        return data.decode('iso8859-1'), cut
+    # libX11 splits a value at each NUL before decoding and decodes each part
+    # from the initial state. Here a NUL does the same, in text, in a UTF-8
+    # segment (which ends there) and in an extended segment's header, but not
+    # in an extended segment's declared data: libX11 does not read those
+    # segments at all, the length is authoritative, and UTF-16 or UTF-32 data
+    # holds NUL bytes.
+    #
+    # Each search is bounded by where the parser goes next, so the work stays
+    # linear: next_nul is the first NUL at or after pos (len(data) if none),
+    # found again only once pos has passed it, and the searches for a UTF-8
+    # segment's end or an extended segment's STX stop at it.
     pieces          = []
+    next_nul        = data.find(b'\0')
+    if next_nul < 0:
+        next_nul = len(data)
+    gl_set          = None
     gr_encoding     = 'iso8859-1'
     pos             = 0
     while pos < len(data):
+        if next_nul < pos:
+            next_nul = data.find(b'\0', pos)
+            if next_nul < 0:
+                next_nul = len(data)
         match = _COMPOUND_TEXT_CONTROL.search(data, pos)
         end = match.start() if match else len(data)
-        pieces.append(data[pos:end].decode(gr_encoding, 'replace'))
+        if cut and not match:
+            cut_control = _COMPOUND_TEXT_CUT_CONTROL.search(data, pos)
+            if cut_control:
+                end = cut_control.start()
+        if next_nul < end:
+            # Both sets start afresh at the NUL, and no designation follows
+            # within this run: the rest of it is ASCII and ISO 8859-1
+            pieces.append(_decode_compound_text_run(data[pos:next_nul], gl_set, gr_encoding))
+            pieces.append(data[next_nul:end].decode('iso8859-1'))
+            gl_set, gr_encoding = None, 'iso8859-1'
+        elif end == pos:
+            pass    # an empty run: nothing to decode
+        elif gl_set is None:
+            pieces.append(_decode_compound_text_gr(data[pos:end], gr_encoding))
+        else:
+            pieces.append(_decode_compound_text_run(data[pos:end], gl_set, gr_encoding))
         if not match:
             break
         pos = match.end()
         sequence = match.group()
         if sequence == b'\x1b%G':
-            # UTF-8 segment runs to ESC % @ (or to the end); its bytes may include 0x9B
-            utf8_end = data.find(b'\x1b%@', pos)
+            # UTF-8 segment runs to ESC % @ (or to the end); its bytes may include
+            # 0x9B. A NUL before ESC % @ ends it there, and both sets start afresh.
+            if next_nul < pos:
+                next_nul = data.find(b'\0', pos)
+                if next_nul < 0:
+                    next_nul = len(data)
+            utf8_end = data.find(b'\x1b%@', pos, next_nul)
+            if utf8_end < 0 and next_nul < len(data):
+                pieces.append(data[pos:next_nul].decode('utf-8', 'replace') + '\0')
+                gl_set, gr_encoding = None, 'iso8859-1'
+                pos = next_nul + 1
+                continue
             if utf8_end < 0:
                 utf8_end = len(data)
+                if cut:
+                    # the end sequence itself cut off: ESC or ESC %
+                    if data.endswith(b'\x1b%'):
+                        utf8_end -= 2
+                    elif data.endswith(b'\x1b'):
+                        utf8_end -= 1
+                    utf8_end = max(utf8_end, pos)
             pieces.append(data[pos:utf8_end].decode('utf-8', 'replace'))
             pos = utf8_end + 3
         elif sequence[:3] == b'\x1b%/':
             # Extended segment: two length bytes (7 bits each, high bit set), then
             # that many bytes of name, STX and data. A length past the end is cut.
-            if pos + 2 > len(data):
+            # A NUL in the length bytes or the name ends the segment there.
+            if next_nul < pos:
+                next_nul = data.find(b'\0', pos)
+                if next_nul < 0:
+                    next_nul = len(data)
+            header_nul = next_nul < min(pos + 2, len(data))
+            if not header_nul and pos + 2 > len(data):
                 break
-            length = ((data[pos] & 0x7f) << 7) | (data[pos + 1] & 0x7f)
-            segment_end = min(pos + 2 + length, len(data))
+            if not header_nul:
+                length = ((data[pos] & 0x7f) << 7) | (data[pos + 1] & 0x7f)
+                segment_end = min(pos + 2 + length, len(data))
+                # the name ends at STX; a NUL before it, within the segment, ends the segment
+                header_nul = (next_nul < segment_end
+                              and data.find(b'\x02', pos + 2, next_nul) < 0)
+            if header_nul:
+                pieces.append('\0')
+                gl_set, gr_encoding = None, 'iso8859-1'
+                pos = next_nul + 1
+                continue
             pieces.append(_decode_compound_text_segment(data[pos + 2:segment_end]))
             pos = segment_end
+        elif sequence[1:2] in (b'(', b'$') and _COMPOUND_TEXT_GL_DESIGNATION.fullmatch(sequence):
+            if sequence[1:2] == b'$':
+                gl_set = (_COMPOUND_TEXT_94N_SETS.get(sequence[-1:], _COMPOUND_TEXT_GL_UNKNOWN_94N)
+                          if len(sequence) == 4 else _COMPOUND_TEXT_GL_UNKNOWN_94N)
+            else:
+                gl_set = _COMPOUND_TEXT_GL_94_SETS.get(sequence[-1:]) if len(sequence) == 3 else None
         elif _COMPOUND_TEXT_GR_DESIGNATION.fullmatch(sequence):
             sets = _COMPOUND_TEXT_GR_SETS.get(sequence[1:-1], {})
             gr_encoding = sets.get(sequence[-1:], 'iso8859-1')
-    return ''.join(pieces)
+    return ''.join(pieces), cut
 
 
 def _parse_wm_class(text):
@@ -1199,11 +1619,33 @@ def _parse_wm_class(text):
 class Xorg_WindowContext(WindowContextProviderInterface):
     """Window context provider object for X11/Xorg environments"""
 
-    # Property length to ask for in the first request, in 32-bit units. A longer
-    # value takes a second request (python-xlib's default asks for only 40 bytes).
-    _TEXT_PROPERTY_SIZEHINT = 256
+    # Most bytes read of a title (_NET_WM_NAME, WM_NAME) or WM_CLASS. Each is
+    # read with one GetProperty request for that many bytes (in the protocol's
+    # 4-byte units); the reply's bytes_after tells how much more the property
+    # holds, without fetching it. A value up to this size is read whole, and
+    # decoded as a whole: compound text then has its own, smaller decoding
+    # limit (_COMPOUND_TEXT_MAX_BYTES). A longer value is cut here and logged.
+    # Real titles reach several kB (a CJK dialog title of 12 kB was seen).
+    _PROPERTY_READ_MAX_BYTES = 65536
     # Bound on the remembered (window, message) pairs for once-per-window logging
     _MAX_LOGGED_WINDOW_NOTES = 256
+    # Most parent steps the walk from the focused window to the window with the
+    # context takes (see _find_actual_window). A focused child window without a
+    # class or title sits a few levels under its top-level window (toolkits
+    # that give every widget its own X window nest them); past this many steps
+    # the window is not identified, as when the walk reaches the root.
+    _MAX_WINDOW_WALK_STEPS = 16
+    # Of those, most steps up from a window whose class says FocusProxy, each
+    # of which decodes that window's class. Java's focus proxy is a direct
+    # child of the frame it serves, one step.
+    _MAX_FOCUS_PROXY_STEPS = 2
+    # Of those, most windows the walk goes past whose WM_CLASS is set and not
+    # empty but decodes to nothing (only control sequences; no toolkit sets
+    # one). Each costs a decode of up to _COMPOUND_TEXT_MAX_BYTES, so without
+    # this bound a chain of them costs up to _MAX_WINDOW_WALK_STEPS decodes.
+    # A window without the property, or with an empty one, costs nothing and
+    # does not count.
+    _MAX_EMPTY_CLASS_WINDOWS = 2
 
     def __init__(self):
         self._display = None
@@ -1264,7 +1706,7 @@ class Xorg_WindowContext(WindowContextProviderInterface):
                 if wm_name is None:
                     self._log_once_per_window(window,
                         'Xlib _NET_WM_NAME query returned NoneType, falling back to WM_NAME')
-                    wm_name = self._read_text_property(window, self.Xatom.WM_NAME)
+                    wm_name = self._read_text_property(window, self.Xatom.WM_NAME, 'WM_NAME')
                     if wm_name is None:
                         self._log_once_per_window(window,
                             'Xlib WM_NAME query returned no text, falling back to error string')
@@ -1302,57 +1744,214 @@ class Xorg_WindowContext(WindowContextProviderInterface):
         """
         Return (window, _NET_WM_NAME text, WM_CLASS pair) for the window that
         has the context, walking up from `window`, or (None, None, None).
+
+        The walk goes to the parent while a window has neither a class nor a
+        title, or its class says FocusProxy: Java's AWT gives the focus to a
+        child window of that class, which is not the application window.
+        https://github.com/JetBrains/jdk8u_jdk/blob/master/src/solaris/classes/sun/awt/X11/XFocusProxyWindow.java#L35
+        The walk is bounded by _MAX_WINDOW_WALK_STEPS, _MAX_FOCUS_PROXY_STEPS
+        and _MAX_EMPTY_CLASS_WINDOWS and stops at a window it has seen before; then, as at the root, no
+        window is identified, and that is logged once for the focused window.
+        Only the class is decoded on the way; the title only for the window returned.
         """
-        if not isinstance(window, self.Window):
-            return None, None, None
-
-        try:
-            # use _NET_WM_NAME string instead of WM_NAME to bypass (COMPOUND_TEXT) encoding problems
-            wmname = self._read_text_property(window, self._display.get_atom("_NET_WM_NAME"))
-            wmclass = _parse_wm_class(self._read_text_property(window, self.Xatom.WM_CLASS))
-
-            # workaround for Java app
-            # https://github.com/JetBrains/jdk8u_jdk/blob/master/src/solaris/classes/sun/awt/X11/XFocusProxyWindow.java#L35
-            if (wmclass is None and wmname is None) or "FocusProxy" in (wmclass or ""):
-                parent_window = window.query_tree().parent
-                if parent_window:
-                    return self._find_actual_window(parent_window)
+        focused = window
+        seen = set()
+        proxy_steps = 0
+        empty_class_windows = 0
+        for steps in range(self._MAX_WINDOW_WALK_STEPS + 1):
+            if not isinstance(window, self.Window):
                 return None, None, None
-        except self.XError as xerror:
-            error(xerror)
-            return None, None, None  # or do some appropriate handling here
+            if window.id in seen:
+                self._log_once_per_window(focused,
+                    f'The walk up from the focused window came back to window '
+                    f'{window.id:#x}; no window context')
+                return None, None, None
+            seen.add(window.id)
+            try:
+                wmclass, class_decodes_to_nothing = self._read_wm_class_noting_empty(window)
+                focus_proxy = wmclass is not None and "FocusProxy" in wmclass
+                if not focus_proxy:
+                    # use _NET_WM_NAME string instead of WM_NAME to bypass (COMPOUND_TEXT) encoding problems
+                    title = self._read_property_bytes(window, self._display.get_atom("_NET_WM_NAME"),
+                                                      '_NET_WM_NAME')
+                    if wmclass is not None or title is not None:
+                        return window, self._decode_property(window, '_NET_WM_NAME', title), wmclass
+                if class_decodes_to_nothing:
+                    empty_class_windows += 1
+                    if empty_class_windows > self._MAX_EMPTY_CLASS_WINDOWS:
+                        self._log_once_per_window(focused,
+                            f'More than {self._MAX_EMPTY_CLASS_WINDOWS} windows whose class decodes to '
+                            f'nothing from the focused window up; no window context')
+                        return None, None, None
+                if steps == self._MAX_WINDOW_WALK_STEPS:
+                    self._log_once_per_window(focused,
+                        f'No window with a class or title within {self._MAX_WINDOW_WALK_STEPS} '
+                        f'parent windows of the focused window; no window context')
+                    return None, None, None
+                if focus_proxy:
+                    if proxy_steps == self._MAX_FOCUS_PROXY_STEPS:
+                        self._log_once_per_window(focused,
+                            f'More than {self._MAX_FOCUS_PROXY_STEPS} nested FocusProxy windows '
+                            f'from the focused window up; no window context')
+                        return None, None, None
+                    proxy_steps += 1
+                parent_window = window.query_tree().parent
+            except self.XError as xerror:
+                # the window went away during the walk (or similar)
+                error(xerror)
+                return None, None, None
+            if not parent_window:
+                return None, None, None
+            window = parent_window
+        return None, None, None     # not reached: the loop returns at the last step
 
-        return window, wmname, wmclass
-
-    def _read_text_property(self, window, atom):
+    def _read_property_bytes(self, window, atom, name, max_bytes=None):
         """
-        Read a text property of any type and decode it to str, never raising on
-        the content. Returns None when the property is not set or not 8-bit.
+        Return (value, type atom, cut) of an 8-bit property, the value as bytes
+        (or str if python-xlib already decoded it), or None when it is not set
+        or not 8-bit. One GetProperty request reads at most max_bytes, by
+        default _PROPERTY_READ_MAX_BYTES (python-xlib's get_full_property
+        fetches the whole rest of the value in a second one); cut is True when
+        the property holds more, which is logged once per window and property
+        with its size, and the value is then its first max_bytes bytes.
         """
-        prop = window.get_full_property(atom, self.X.AnyPropertyType,
-                                        sizehint=self._TEXT_PROPERTY_SIZEHINT)
+        if max_bytes is None:
+            max_bytes = self._PROPERTY_READ_MAX_BYTES
+        prop = window.get_property(atom, self.X.AnyPropertyType, 0, -(-max_bytes // 4))
         if prop is None or prop.format != 8:
             return None
         data = prop.value
+        size = len(data) + prop.bytes_after
+        cut = size > max_bytes
+        if cut:
+            self._log_once_per_window(window,
+                f'{name} holds {size} bytes; only the first {max_bytes} are read',
+                key=('property cut', name))
         if isinstance(data, str):
-            return data
-        data = bytes(data)
-        prop_type = prop.property_type
+            return data[:max_bytes], prop.property_type, cut
+        return bytes(data[:max_bytes]), prop.property_type, cut
+
+    def _decode_text(self, window, name, data, prop_type, cut=False):
+        """
+        Decode property bytes of any type to str, never raising on the content.
+        cut says `data` is the start of a longer value (a bounded read): a
+        character or control sequence it cuts off is decoded as a cut one:
+        UTF-8 gives one U+FFFD for it, and other types are guessed as UTF-8,
+        with one U+FFFD for a character cut at the end.
+        """
         if prop_type == self._display.get_atom('UTF8_STRING'):
             return data.decode('utf-8', 'replace')
         if prop_type == self.Xatom.STRING:
             return data.decode('iso8859-1')
-        if prop_type == self._display.get_atom('COMPOUND_TEXT'):
-            return _decode_compound_text(data)
-        # Any other type (TEXT, an arbitrary atom): UTF-8 if it is valid UTF-8
-        try:
-            return data.decode('utf-8')
-        except UnicodeDecodeError:
-            return _decode_compound_text(data)
+        if prop_type != self._display.get_atom('COMPOUND_TEXT'):
+            # Any other type (TEXT, an arbitrary atom): UTF-8 if it is valid UTF-8
+            try:
+                return data.decode('utf-8')
+            except UnicodeDecodeError as err:
+                # Valid up to a character the read cut off: one U+FFFD for it,
+                # as UTF8_STRING gives, not a reading as compound text
+                if cut and err.reason == 'unexpected end of data' and err.end == len(data):
+                    return data[:err.start].decode('utf-8') + '\ufffd'
+        text, _ = _decode_compound_text_limited(data, cut)
+        if len(data) > _COMPOUND_TEXT_MAX_BYTES:
+            # (a part of a value the read cut has no known size)
+            self._log_once_per_window(window,
+                f'{name} holds {"more than " if cut else ""}{len(data)} bytes of compound text; '
+                f'only the first {_COMPOUND_TEXT_MAX_BYTES} are decoded',
+                key=('compound text cut', name))
+        return text
 
-    def _log_once_per_window(self, window, message):
-        """Log a message the first time it applies to a window, not on every key press."""
-        note = (window.id, message)
+    def _decode_property(self, window, name, prop):
+        """Decode what _read_property_bytes returned to str; None stays None."""
+        if prop is None:
+            return None
+        data, prop_type, cut = prop
+        if isinstance(data, str):
+            return data
+        return self._decode_text(window, name, data, prop_type, cut)
+
+    def _read_text_property(self, window, atom, name):
+        """
+        Read a text property of any type and decode it to str, never raising on
+        the content. Returns None when the property is not set or not 8-bit.
+        """
+        return self._decode_property(window, name, self._read_property_bytes(window, atom, name))
+
+    def _read_wm_class(self, window):
+        """See _read_wm_class_noting_empty, which returns this and more."""
+        return self._read_wm_class_noting_empty(window)[0]
+
+    def _read_wm_class_noting_empty(self, window):
+        """
+        Return (pair, decodes_to_nothing): pair is WM_CLASS as described
+        below, and decodes_to_nothing is True when the property is set and not
+        empty but gives None (the walk counts such windows).
+
+        The pair: WM_CLASS as an (instance, class) pair, or None if it is not set
+        or holds no text. The two parts are split at their NUL bytes before
+        decoding (see below), so each is decoded and limited on its own and a
+        long instance part can never be taken for the class. A single string
+        without a separator is used as both instance and class.
+
+        None means what it meant when the whole value was decoded first and
+        then split (_parse_wm_class): the value is empty, or holds no NUL and
+        decodes to ''. A value with a NUL gives a pair, even of empty parts,
+        as its decoded text held the NUL. The walk in _find_actual_window
+        goes to the parent only for None (and no title). The control sequence
+        limits differ from main here: a value that is only an over-long
+        sequence decoded to '' on main (None) and is now kept as text (a pair).
+
+        Each part starts in the initial state: a GR designation does not carry
+        over a NUL, and for TEXT and other types each part is tested for valid
+        UTF-8 on its own.
+
+        At most _PROPERTY_READ_MAX_BYTES are read. Past that, a class part
+        whose NUL is not within the read, or an instance part that runs past
+        it, leaves the class unknown: ''. Keymap conditions are regular
+        expressions on the class, so a prefix could match a condition the
+        real class does not.
+        """
+        prop = self._read_property_bytes(window, self.Xatom.WM_CLASS, 'WM_CLASS')
+        if prop is None:
+            return None, False
+        data, prop_type, cut = prop
+        if isinstance(data, str):
+            return _parse_wm_class(data), False
+        if not data:
+            return None, False
+        # Split the raw bytes, never the decoded text. ICCCM types WM_CLASS as
+        # STRING, and python-xlib reads it only as STRING and splits the raw
+        # value on NUL; the same rule is used here for the other types, which
+        # no reference defines. A NUL inside compound text segment data
+        # therefore ends the part.
+        first_nul = data.find(b'\0')
+        if first_nul < 0 and cut:
+            # The instance part runs past the bytes read (it is cut, and
+            # logged): the class after it is not known
+            return (self._decode_text(window, 'WM_CLASS instance', data, prop_type, cut), ''), False
+        if first_nul < 0:
+            only = self._decode_text(window, 'WM_CLASS', data, prop_type)
+            if not only:
+                return None, True
+            return (only, only), False
+        if first_nul == len(data) - 1 and not cut:
+            only = self._decode_text(window, 'WM_CLASS', data[:first_nul], prop_type)
+            return (only, only), False
+        second_nul = data.find(b'\0', first_nul + 1)
+        instance = self._decode_text(window, 'WM_CLASS instance', data[:first_nul], prop_type)
+        if second_nul < 0 and cut:
+            # The class part runs past the bytes read: it is not known. Keymap
+            # conditions are regular expressions on the class, so a prefix
+            # could match a condition the real class does not.
+            return (instance, ''), False
+        class_end = second_nul if second_nul >= 0 else len(data)
+        wm_class = self._decode_text(window, 'WM_CLASS class', data[first_nul + 1:class_end], prop_type)
+        return (instance, wm_class), False
+
+    def _log_once_per_window(self, window, message, key=None):
+        """Log a message the first time it applies to a window, not on every key
+        press. With a key, messages that share it count as the same note."""
+        note = (window.id, message if key is None else key)
         if note in self._logged_window_notes:
             return
         if len(self._logged_window_notes) >= self._MAX_LOGGED_WINDOW_NOTES:

@@ -2,7 +2,8 @@ import time
 import inspect
 
 from evdev import ecodes, InputEvent
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Dict, List
 
 from . import pointer_monitor
 from .config_api import (
@@ -56,7 +57,7 @@ def boot_config():
 
 _active_keymaps = None
 _output = Output()
-_key_states: dict[Key, Keystate] = {}
+_key_states: Dict[Key, Keystate] = {}
 _sticky = {}
 
 
@@ -305,6 +306,11 @@ def teardown_held_combo():
         ctx.pressed_output_mods,
         mods_to_restore,
     )
+    # The restored modifiers are on the output again: their releases (and a
+    # bind that lifts them) must know it
+    for ks in _key_states.values():
+        if ks.key_is_pressed and ks.key in mods_to_restore:
+            ks.exerted_on_output = True
 
     duration = time.time() - ctx.setup_time
     debug(
@@ -324,6 +330,15 @@ def reset_transform():
     global _first_repeat_processed
     global _held_combo_ctx
     global _multitap_states
+    global _suspend_timer
+    global _pending_multi
+    # No timer from before the reset may fire into the new state
+    if _suspend_timer is not None:
+        _suspend_timer.cancel()
+        _suspend_timer = None
+    if _pending_multi is not None:
+        _pending_multi.timer.cancel()
+        _pending_multi = None
     # Cancel in-flight multi-tap sequences so no finalize timer fires into
     # the freshly reset state.
     for multitap_state in _multitap_states.values():
@@ -343,14 +358,34 @@ def reset_transform():
 
 
 def shutdown():
+    global _suspend_timer
+    global _pending_multi
     teardown_held_combo()
+    # A multipurpose key still waiting is dropped, undecided: nothing of it
+    # went out. The modifiers whose releases it held back are still on the
+    # output (or never went out), and the output's shutdown below lifts them.
+    if _pending_multi is not None:
+        _pending_multi.timer.cancel()
+        _pending_multi = None
+        debug("shutdown: dropped the waiting multipurpose key")
+    # No suspend window outlives the shutdown (suspended keys never went out)
+    if _suspend_timer is not None:
+        _suspend_timer.cancel()
+        _suspend_timer = None
+        pointer_monitor.unlisten()
     _output.shutdown()
 
 # ============================================================ #
 
 
 def none_pressed():
-    return len(_key_states) == 0
+    """No modifier is held. A multipurpose key held as a key that is not a
+    modifier is recorded in _key_states (for its release) where a plain key
+    is not; it does not count, as a plain key does not."""
+    for ks in _key_states.values():
+        if Modifier.is_key_modifier(ks.key):
+            return False
+    return True
 
 
 def get_pressed_mods():
@@ -396,21 +431,20 @@ def update_pressed_states(keystate: Keystate):
 # as part of a combo)
 _suspend_timer = None
 _last_suspend_timeout = 0
-_last_suspend_kind = None       # "suspend" or "multipurpose" while a window is active
 
 
 def resume_keys():
     global _last_suspend_timeout
-    global _last_suspend_kind
     global _suspend_timer
     if not is_suspended():
         return
 
     _suspend_timer.cancel()
     _last_suspend_timeout = 0
-    _last_suspend_kind = None
     _suspend_timer = None
-    pointer_monitor.unlisten()
+    # A multipurpose key still waiting keeps the pointer window open
+    if _pending_multi is None:
+        pointer_monitor.unlisten()
 
     # keys = get_suspended_mods()
     states: list[Keystate] = [x for x in _key_states.values() if x.suspended]
@@ -418,6 +452,17 @@ def resume_keys():
         debug("resuming keys:", [x.key for x in states])
 
     for ks in states:
+        # A modifier the held combo consumed (spent, never on the output)
+        # stays off the output while the combo's key is held down: pressed
+        # now, it would modify that key's repeats. It joins the modifiers the
+        # held combo restores when it ends.
+        if (_held_combo_ctx is not None and ks.spent
+                and not ks.exerted_on_output and ks.key not in _sticky
+                and Modifier.is_key_modifier(ks.key)):
+            ks.suspended = False
+            if ks.key not in _held_combo_ctx.released_input_mods:
+                _held_combo_ctx.released_input_mods.append(ks.key)
+            continue
         # spent keys that are held long enough to resume
         # no longer count as spent
         ks.spent = False
@@ -426,34 +471,6 @@ def resume_keys():
         ks.suspended = False
         if ks.key in _sticky:
             continue
-
-        # if some other key PRESS is waking us up then we must be a modifier (we
-        # know because if we were waking ourself it would happen in on_key)
-        # but if a key RELEASE is waking us then we still might be momentary -
-        # IF we were still the last key that was pressed
-
-        # EVENT-BASED LOGIC: Use the flag instead of complicated heuristics
-        if ks.is_multi:
-            # Check if another key was pressed while this multikey was held
-            if ks.other_key_pressed_while_held:
-                # Another key was pressed → resolve as modifier
-                ks.resolve_as_modifier()
-            else:
-                # Timeout reached but no other key pressed
-                # Treat as modifier (timeout fallback behavior)
-                # This handles the case where user just holds the key down
-                other_mods = [e.key for e in states if e.key != ks.key]
-                special_shift_case = (
-                    len(other_mods) == 1
-                    and other_mods[0] in Modifier.SHIFT.keys
-                    and ks.multikey in Modifier.SHIFT.keys
-                    and _last_key == ks.key
-                )
-                if not special_shift_case:
-                    ks.resolve_as_modifier()
-                else:
-                    # Special case: keep as momentary
-                    pass
 
         if not ks.exerted_on_output:
             ks.exerted_on_output = True
@@ -484,37 +501,31 @@ def _resolve_timeout(ctx, key):
     return (_TIMEOUTS[key], None)
 
 
-def resuspend_keys(timeout, is_override=False, kind="suspend"):
-    # Floor: a multi timeout of 1s should not be overruled by a shorter
-    # timeout. An explicit per-condition override is authoritative in both
-    # directions, but only against a window of its own kind. A "suspend"
-    # override must never collapse a multipurpose-originated window, or fast
-    # rollover typing with multipurpose keys would resolve them as holds
-    # instead of taps in apps that carry a short suspend override.
+def resuspend_keys(timeout, is_override=False):
+    # Floor: an open window is not shortened by a shorter timeout, unless an
+    # explicit per-condition override sets it (authoritative both ways).
     if is_suspended():
-        override_wins = is_override and kind == _last_suspend_kind
-        if not override_wins and timeout < _last_suspend_timeout:
+        if not is_override and timeout < _last_suspend_timeout:
             return
     _suspend_timer.cancel()
     debug("resuspending keys")
-    suspend_keys(timeout, kind)
+    suspend_keys(timeout)
 
 
 def pressed_mods_not_exerted_on_output():
     return [key for key in get_pressed_mods() if not _output.is_mod_pressed(key)]
 
 
-def suspend_or_resuspend_keys(timeout, is_override=False, kind="suspend"):
+def suspend_or_resuspend_keys(timeout, is_override=False):
     if is_suspended():
-        resuspend_keys(timeout, is_override, kind)
+        resuspend_keys(timeout, is_override)
     else:
-        suspend_keys(timeout, kind)
+        suspend_keys(timeout)
 
 
-def suspend_keys(timeout, kind="suspend"):
+def suspend_keys(timeout):
     global _suspend_timer
     global _last_suspend_timeout
-    global _last_suspend_kind
 
     debug("suspending keys:", pressed_mods_not_exerted_on_output())
 
@@ -526,10 +537,9 @@ def suspend_keys(timeout, kind="suspend"):
     loop = get_or_create_event_loop()
 
     _last_suspend_timeout = timeout
-    _last_suspend_kind = kind
     _suspend_timer = loop.call_later(timeout, resume_keys)
 
-    pointer_monitor.listen(loop, resume_keys)
+    pointer_monitor.listen(loop, _on_pointer_use)
 
     # Motionless-click rescue: if the pointer was used just before this
     # modifier press, treat it as pointer-combo intent and resume now,
@@ -537,6 +547,151 @@ def suspend_keys(timeout, kind="suspend"):
     if pointer_monitor.recent_activity_within():
         debug("resume because of recent pointer activity before mod press")
         resume_keys()
+
+
+def _on_pointer_use():
+    """Pointer use while keys are suspended or a multipurpose key is waiting:
+    the user is clicking or scrolling with the held keys, so a waiting
+    multipurpose key is a hold, and the suspended keys go out."""
+    _decide_pending_multi(as_hold=True, cause="pointer use")
+    resume_keys()
+
+
+# ─── MULTIPURPOSE KEYS: TAP OR HOLD ─────────────────────────────────────────────
+
+# A pressed multipurpose key waits in front of the pipeline until it is
+# decided. on_key(), on_mod_key(), the suspend machinery and transform_key()
+# never see it undecided. While it waits:
+#   - its own repeats are dropped;
+#   - a modifier's release is held back in its queue (whether the decided
+#     identity goes out before or after that release changes what was typed);
+#   - other keys' releases and repeats pass at once (a plain key held down
+#     longer on the output could autorepeat).
+# Its own release decides tap; another key's press, its timer, pointer use and
+# shutdown decide hold. Deciding feeds its press through on_key() as a live
+# event of its identity would go, then the held-back releases in their order,
+# then (for a tap) its release. From there it is a plain key or modifier.
+
+
+@dataclass
+class PendingMulti:
+    """A multipurpose key waiting for its tap-or-hold decision."""
+    keystate:   Keystate
+    ctx:        KeyContext
+    timer:      object = None     # the loop's TimerHandle
+    # held-back modifier releases, in arrival order: (inkey, ctx)
+    queue:      list = field(default_factory=list)
+
+
+_pending_multi: "PendingMulti | None" = None
+
+
+def _start_pending_multi(keystate: Keystate, ctx: KeyContext):
+    """A multipurpose key's press: it waits, with its own timer."""
+    global _pending_multi
+    # A new press ends a held combo, as it does for any other key
+    if _held_combo_ctx is not None:
+        teardown_held_combo()
+    timeout, rule = _resolve_timeout(ctx, "multipurpose")
+    if rule is not None and logger.VERBOSE:
+        debug(f"## timeout override {rule.name!r}: multipurpose={timeout}s")
+    loop = get_or_create_event_loop()
+    record = PendingMulti(keystate, ctx)
+    record.timer = loop.call_at(loop.time() + timeout, _pending_multi_timeout)
+    _pending_multi = record
+    debug(f"Multipurpose key {keystate.inkey.name} waits for tap or hold, up to {timeout}s")
+    pointer_monitor.listen(loop, _on_pointer_use)
+    # Motionless-click rescue, as for a modifier press in suspend_keys()
+    if pointer_monitor.recent_activity_within():
+        debug("hold because of recent pointer activity before multipurpose press")
+        _on_pointer_use()
+
+
+def _pending_multi_timeout():
+    """Its timer: held long enough, the hold. The hold goes out now, as the
+    suspended keys do at the end of a suspend window. Every other way out
+    of the wait cancels this timer."""
+    _decide_pending_multi(as_hold=True, cause="timeout")
+    resume_keys()
+
+
+def _pending_multi_takes(key_code, action: Action, device):
+    """Front of on_event() while a multipurpose key waits. Returns True when
+    the event is used up here (dropped, decided on, or held back)."""
+    record = _pending_multi
+    if key_code == record.keystate.inkey:
+        if action.is_released:
+            debug()
+            debug(f"in {record.keystate.inkey} ({action})", ctx="II")
+            _decide_pending_multi(as_hold=False, cause="its release")
+        # its own repeats are dropped
+        return True
+    if action.just_pressed:
+        _decide_pending_multi(as_hold=True, cause=f"{Key(key_code).name} press")
+        return False
+    if action.is_released:
+        held_ks = _key_states.get(key_code)
+        if held_ks is not None and Modifier.is_key_modifier(held_ks.key):
+            if any(inkey == held_ks.inkey for inkey, _ in record.queue):
+                return True     # its release is already held back
+            debug()
+            debug(f"in {held_ks.inkey} ({action}): held back until "
+                    f"{record.keystate.inkey.name} is decided", ctx="II")
+            ctx = KeyContext.from_cache(device, _last_press_ctx_data)
+            record.queue.append((held_ks.inkey, ctx))
+            return True
+    return False
+
+
+def _decide_pending_multi(as_hold, cause):
+    """Decide the waiting multipurpose key, if any: set its identity, feed its
+    press through on_key(), then the held-back releases in order, and for a
+    tap its own release last. The caller handles the deciding event itself
+    (another key's press, the end of the suspend window)."""
+    global _pending_multi
+    record = _pending_multi
+    if record is None:
+        return
+    _pending_multi = None
+    record.timer.cancel()
+    if not is_suspended():
+        pointer_monitor.unlisten()
+
+    keystate = record.keystate
+    if as_hold:
+        keystate.resolve_as_modifier()
+    else:
+        keystate.resolve_as_momentary()
+    mod_name = Modifier.get_modifier_name(keystate.key)
+    mod_suffix = f" ({mod_name} mod)" if mod_name else ""
+    kind = "hold" if as_hold else "tap"
+    debug(f"Resolved multi-key {keystate.inkey.name} as "
+            f"{keystate.key.name}{mod_suffix} ({kind}, {cause})")
+
+    # Whatever a keymap command run by the press raises (the dispatcher
+    # reports it), the held-back releases and the tap's release still go
+    # through, so no modifier is left held for good
+    try:
+        on_key(keystate, record.ctx)
+    finally:
+        if as_hold and keystate.inkey not in _key_states:
+            # A hold identity that is not a modifier: on_mod_key() did not
+            # record it, so record it here, already out, for its own release
+            keystate.exerted_on_output = True
+            _key_states[keystate.inkey] = keystate
+        try:
+            for inkey, ctx in record.queue:
+                if inkey not in _key_states:
+                    continue
+                held_ks = find_keystate_or_new(inkey=inkey, action=Action.RELEASE)
+                debug(f"in {inkey} ({Action.RELEASE}), held back", ctx="II")
+                on_key(held_ks, ctx)
+        finally:
+            if not as_hold:
+                keystate.prior = keystate.copy()
+                delattr(keystate.prior, "prior")
+                keystate.action = Action.RELEASE
+                on_key(keystate, record.ctx)
 
 
 # ─── DUMP DIAGNOSTICS ────────────────────────────────────────────────────────
@@ -553,6 +708,8 @@ def dump_diagnostics():
     print(_key_states)
     print("_sticky:")
     print(_sticky)
+    print("_pending_multi:")
+    print(_pending_multi)
     _output.diag()
     print("")
 
@@ -560,7 +717,7 @@ def dump_diagnostics():
 # ─── COMBO CONTEXT LOGGING ────────────────────────────────────────────────────────
 
 
-def log_combo_context(combo, ctx: KeyContext, keymap: Keymap, _active_keymaps: list[Keymap]):
+def log_combo_context(combo, ctx: KeyContext, keymap: Keymap, _active_keymaps: List[Keymap]):
     """Log context around usage of combo"""
     import textwrap
 
@@ -658,6 +815,8 @@ def find_keystate_or_new(inkey, action):
 #   - forward non key events
 #   - modmapping
 #   - multi-mapping
+#   - a pressed multipurpose key waits here until it is decided as its tap
+#     or its hold identity (see _pending_multi_takes)
 # - on_key
 #   - on_mod_key
 #   - suspend/resume, etc
@@ -688,11 +847,11 @@ def on_event(event: InputEvent, device):
         # ordering matters: is_suspended() is the cheapest test and almost
         # always False, and this branch runs on every motion event from
         # every grabbed pointer device.
-        if (is_suspended()
+        if ((is_suspended() or _pending_multi is not None)
                 and event.type == ecodes.EV_REL
                 and event.code in pointer_monitor.TRIGGER_REL_CODES):
             debug("resume because of wheel scroll on grabbed device")
-            resume_keys()
+            _on_pointer_use()
         _output.send_event(event)
         return
 
@@ -707,6 +866,11 @@ def on_event(event: InputEvent, device):
 
     # Get action for knowing about repeats, press/release
     action = Action(event.value)
+
+    # A multipurpose key waiting for its tap-or-hold decision sees every key
+    # event first (see _pending_multi_takes)
+    if _pending_multi is not None and _pending_multi_takes(event.code, action, device):
+        return
 
     # EXPERIMENTAL: Pass through "repeat" key events without further processing, blindly.
     # Drastically decreases CPU usage when holding a non-modifier key down (e.g., gaming).
@@ -754,6 +918,13 @@ def on_event(event: InputEvent, device):
     if not keystate.key:
         apply_modmap(keystate, ctx)
         apply_multi_modmap(keystate, ctx)
+        if keystate.is_multi:
+            if action.just_pressed:
+                _start_pending_multi(keystate, ctx)
+                return
+            # A repeat or release with no press seen (held since before
+            # the device was grabbed): the tap identity, as it comes
+            keystate.resolve_as_momentary()
 
     on_key(keystate, ctx)
 
@@ -825,43 +996,9 @@ def on_mod_key(keystate: Keystate, ctx):
         if logger.VERBOSE:
             debug(f"Modifier state changed: {key} {action}")
 
-    # ──────────────────────────────────────────────────────────────────────────
-    # MULTIPURPOSE-KEY HANDLING IN THE MODIFIER PATH
-    #
-    # A multipurpose key whose *tap* identity is itself a modifier (a piercing
-    # Super-tap, e.g. tap = LEFT_META / hold = RIGHT_CTRL) is dispatched to this
-    # function by on_key, because on_key checks `is_key_modifier(key)` BEFORE the
-    # is_multi branch and the tap identity satisfies it. Such keys therefore never
-    # reach the multipurpose suspend/resolve branches in on_key, and on_mod_key
-    # must carry the multipurpose semantics itself:
-    #
-    #   1. (press) Force suspension for any multi-key, not just the first key in a
-    #      chord, so each multi-key gets its own tap-vs-hold resolve cycle.
-    #   2. (press) Arm the multipurpose timeout, not the suspend timeout, so the
-    #      window has a real duration to distinguish a quick tap from a held mod.
-    #   3. (release) Resolve tap-vs-hold here, before resume, mirroring the
-    #      multi-key release branch in on_key.
-    #
-    # The root cause is that the dispatch in on_key keys off "is this a modifier"
-    # rather than "is this a multipurpose tap identity" — information that does not
-    # currently exist at the dispatch point. The cleaner long-term fix is to make
-    # that provenance explicit at dispatch and route all multi-keys to a single set
-    # of branches regardless of tap identity; until then, the tap-vs-hold release
-    # decision below is intentionally kept in sync with on_key's `is_multi`
-    # release branch (resolve_as_modifier / resolve_as_momentary on the
-    # other_key_pressed_while_held flag).
-    # ──────────────────────────────────────────────────────────────────────────
-
     # Changing is_pressed to use a property decorator, for consistentcy.
     if action.is_pressed:
         if none_pressed():
-            should_suspend = True
-
-        # (1) Multi-keys must suspend regardless of chord position. The
-        # none_pressed() gate above only catches the first key down; without this,
-        # a second piercing key arriving mid-chord skips suspension entirely and
-        # leaks its tap (Super) identity onto the output.
-        if keystate.is_multi:
             should_suspend = True
 
     # Changing Action.is_released() to use a property decorator, for consistentcy.
@@ -877,28 +1014,6 @@ def on_mod_key(keystate: Keystate, ctx):
             # then our press (as far as output is concerned) should be silent
             debug("silent lift of spent mod", key)
             hold_output = not keystate.exerted_on_output
-
-        # (3) Multipurpose release resolution. Resolve the identity BEFORE
-        # resume_keys() so the press and the release agree on which key is
-        # emitted. If we let resume_keys() decide via its timeout-fallback, it
-        # always picks the hold identity, producing a hold-identity press paired
-        # with a tap-identity release on a quick tap — a stuck-modifier hazard.
-        # The fall-through at the bottom of this function emits the release of the
-        # now-resolved identity (no transform_key call needed, unlike on_key).
-        elif keystate.is_multi:
-            debug("Multipurpose key (mod-tap) released before timeout expired", key)
-            if keystate.other_key_pressed_while_held:
-                # Used in a chord → resolve as the hold modifier.
-                mod_name = Modifier.get_modifier_name(keystate.multikey)
-                mod_suffix = f" ({mod_name} mod)" if mod_name else ""
-                debug(f"Resolved multi-key {keystate.inkey.name} as {keystate.multikey.name}{mod_suffix} (hold)")
-                keystate.resolve_as_modifier()
-            else:
-                # Quick lone release, nothing else pressed → resolve as the tap.
-                debug(f"Resolved multi-key {keystate.inkey.name} as {keystate.key.name} (tap)")
-                keystate.resolve_as_momentary()
-            resume_keys()
-
         else:
             debug("resume because of mod release")
             resume_keys()
@@ -910,25 +1025,20 @@ def on_mod_key(keystate: Keystate, ctx):
         hold_output = True
         # Changed just_pressed to use property decorator, for consistency.
         if action.just_pressed:
-            # (2) Select the multipurpose timeout for multi-keys so the suspend
-            # window has a real duration (normally ~1s). The suspend timeout is
-            # often 0, which collapses the window to a single loop tick and makes
-            # the timer-fallback resolve every key as a hold before its release
-            # can arrive. Ordinary modifiers keep the suspend timeout unchanged.
-            timeout_key = "multipurpose" if keystate.is_multi else "suspend"
-            suspend_timeout, rule = _resolve_timeout(ctx, timeout_key)
+            suspend_timeout, rule = _resolve_timeout(ctx, "suspend")
             if rule is not None and logger.VERBOSE:
-                debug(f"## timeout override {rule.name!r}: {timeout_key}="
+                debug(f"## timeout override {rule.name!r}: suspend="
                         f"{suspend_timeout}s")
             suspend_or_resuspend_keys(  suspend_timeout,
-                                        is_override=rule is not None,
-                                        kind=timeout_key)
+                                        is_override=rule is not None)
 
     if not hold_output:
         if action.is_repeat:
             _output.send_key_action_fast(key, action)
         else:
             _output.send_key_action(key, action)
+        if action.just_pressed:
+            keystate.exerted_on_output = True
         # Changing Action.is_released() to use a property decorator, for consistentcy.
         if action.is_released:
             keystate.exerted_on_output = False
@@ -1033,72 +1143,15 @@ def on_key(keystate: Keystate, ctx):
     mod_suffix = f" ({mod_name} mod)" if mod_name else ""
     debug("on_key", f"{key}{mod_suffix}", action)
 
-    # ──────────────────────────────────────────────────────────────────────────
-    # EVENT-BASED MULTIKEY DETECTION
-    # When ANY key is pressed, check if we have suspended multikeys
-    # and resolve them immediately as modifiers
-    # ──────────────────────────────────────────────────────────────────────────
-    # Changed just_pressed to use property decorator, for consistency.
-    if action.just_pressed and not keystate.is_multi:
-        for ks in _key_states.values():
-            # Changing Keystate.is_pressed() to use a property decorator, for consistentcy.
-            if ks.is_multi and ks.suspended and ks.key_is_pressed:
-                # debug(f"Resolving {ks.key} as modifier due to {key} press")
-
-                mod_name = Modifier.get_modifier_name(ks.multikey)
-                mod_suffix = f" ({mod_name} mod)" if mod_name else ""
-                debug(f"Resolving {ks.inkey.name} as {ks.multikey.name}{mod_suffix} due to {key} press")
-
-                ks.resolve_as_modifier()
-                ks.suspended = False
-                ks.other_key_pressed_while_held = True
-                if not ks.exerted_on_output:
-                    _output.send_key_action(ks.key, Action.PRESS)
-                    ks.exerted_on_output = True
-
     # Continue with normal processing...
     if Modifier.is_key_modifier(key):
         on_mod_key(keystate, ctx)
 
-    # Changed just_pressed to use property decorator, for consistency.
-    elif keystate.is_multi and action.just_pressed:
-        # debug("multi pressed", key)
-        keystate.suspended = True
-        keystate.other_key_pressed_while_held = False  # Initialize flag
-        update_pressed_states(keystate)
-        multi_timeout, rule = _resolve_timeout(ctx, "multipurpose")
-        if rule is not None and logger.VERBOSE:
-            debug(f"## timeout override {rule.name!r}: multipurpose="
-                    f"{multi_timeout}s")
-        suspend_keys(multi_timeout, kind="multipurpose")
-
-    elif keystate.is_multi and action.is_repeat and keystate.suspended:
-        pass
-        # do nothing
-
-    # regular key releases, not modifiers (though possibly a multi-mod)
+    # regular key releases, not modifiers
     # Changing Action.is_released() to use a property decorator, for consistentcy.
     elif action.is_released:
         if _output.is_key_pressed(key):
             _output.send_key_action_fast(key, action)
-        if keystate.is_multi:
-            # debug("multi released early", key)
-            debug("Multipurpose key released before timeout expired", key)
-            # EVENT-BASED DECISION: Check the flag instead of _last_key
-            if keystate.other_key_pressed_while_held:
-                # Another key was pressed while held → this was used as modifier
-                mod_name = Modifier.get_modifier_name(keystate.multikey)
-                mod_suffix = f" ({mod_name} mod)" if mod_name else ""
-                debug(f"Resolved multi-key {keystate.inkey.name} as {keystate.multikey.name}{mod_suffix} (hold)")
-                keystate.resolve_as_modifier()
-            else:
-                # No other key pressed while held → this was a tap
-                debug(f"Resolved multi-key {keystate.inkey.name} as {keystate.key.name} (tap)")
-                keystate.resolve_as_momentary()
-            resume_keys()
-            transform_key(key, action, ctx)
-            # update_pressed_states(keystate)
-        # Moved this out of "if keystate.is_multi" block to ensure always resetting keystate
         update_pressed_states(keystate)
     else:
         # not a modifier or a multi-key, so pass straight to transform
@@ -1133,6 +1186,14 @@ def transform_key(key, action: Action, ctx: KeyContext):
 
     if _active_keymaps is escape_next_key:
         debug(f"Escape key: {combo} => {key}")
+        # The escaped key goes out without the modifiers the escape combo
+        # consumed (spent), but with any pressed since, held suspended
+        for ks in _key_states.values():
+            if (ks.suspended and not ks.spent and not ks.exerted_on_output
+                    and ks.key_is_pressed and ks.key not in _sticky):
+                ks.suspended = False
+                ks.exerted_on_output = True
+                _output.send_key_action(ks.key, Action.PRESS)
         _output.send_key_action_fast(key, action)
         _active_keymaps = None
         return
@@ -1468,8 +1529,7 @@ def handle_commands(commands, key, action, ctx, input_combo=None):
     if is_suspended():
         suspend_timeout, rule = _resolve_timeout(ctx, "suspend")
         resuspend_keys( suspend_timeout,
-                        is_override=rule is not None,
-                        kind="suspend")
+                        is_override=rule is not None)
 
     with _output.suspend_when_lifting():
         # Execute commands
