@@ -1,4 +1,7 @@
-# Toshy on NixOS (EXPERIMENTAL)
+# Toshy with Nix: NixOS and other distros (EXPERIMENTAL)
+
+This folder holds the Nix support for Toshy: the NixOS setup below, and Nix
+with Home Manager on another distro (see "Nix on a non-NixOS distro").
 
 Status: **experimental and untested on real NixOS hardware.** The Nix
 expressions in this folder are structurally complete but were written without
@@ -13,7 +16,7 @@ in this folder.
 
 ## How the pieces fit together
 
-Toshy on NixOS is split into three layers, each with a different owner:
+On NixOS, Toshy is split into three layers, each with a different owner:
 
 1. **System layer** (NixOS module): udev rules, the uinput kernel module, and
    "input" group membership. Owned by your NixOS configuration.
@@ -196,7 +199,12 @@ git checkout <revision>
 ```
 
 (Older Nix versions spell the first command
-`nix flake lock --update-input toshy ~/.config/home-manager`.)
+`nix flake lock --update-input toshy --refresh ~/.config/home-manager`.)
+
+`nix-install` needs sudo/doas/run0 rights for your user. Without them, run
+`./setup_toshy.py install-user-files` from that checkout instead: it updates
+only the user files, and the udev rules and the "input" group membership then
+need an admin.
 
 While the runtime link exists, `toshy-reinstall` does not run the bootstrap:
 it stops before any download or question and prints these steps, along with

@@ -930,7 +930,7 @@ def test_restored_db_copy_removed():
                 installer.cnfg = types.SimpleNamespace(
                     separator='-' * 8, toshy_dir_path=toshy_dir, db_file_name=db_name,
                     db_file_path=os.path.join(toshy_dir, db_name), backup_succeeded=True,
-                    barebones_config=False, existing_cfg_slices=None,
+                    barebones_config=False, existing_cfg_slices=None, existing_cfg_data=None,
                     keymapper_tmp_path=os.path.join(source_dir, 'keymapper-tmp'),
                     config_backup_dir_path='/backups/toshy_stamp\udcfd',
                     db_copy_made_this_run=db_text is not None and 'earlier' not in case)

@@ -159,9 +159,6 @@ trash_dir               = os.path.join(home_dir, '.local', 'share', 'Trash')
 this_file_path          = os.path.realpath(__file__)
 this_file_dir           = os.path.dirname(this_file_path)
 this_file_name          = os.path.basename(__file__)
-# The running script as a shell-quoted absolute path, for command lines meant to be copied
-# (the user's shell may be in another folder, for example after bootstrap).
-this_file_cmd           = shlex.quote(this_file_path)
 if trash_dir in this_file_path or '/trash/' in this_file_path.lower():
     print()
     error(f"Path to this file:\n\t{this_file_path}")
@@ -266,6 +263,10 @@ class InstallerSettings:
         self.db_copy_made_this_run  = False     # backup_toshy_config() copied the db this run
         self.existing_cfg_data      = None
         self.existing_cfg_slices    = None
+        # The command that is running and the options the user gave it, for advice that
+        # tells the user to run a command again (set in main()).
+        self.command_name           = None
+        self.given_options          = []
         self.venv_path              = os.path.join(self.toshy_dir_path, '.venv')
         # This was changed to a property method that re-evaluates on each access:
         # self.venv_cmd_lst           = [self.py_interp_path, '-m', 'venv', self.venv_path]
@@ -1244,10 +1245,20 @@ def ask_admin_capability():
         return
 
     # The answer was "no" from here on down.
-    if cnfg.prep_only or cnfg.nix_install:
-        prep_cmd_name = 'nix-install' if cnfg.nix_install else 'prep-only'
+    if cnfg.nix_install:
+        # Not "a user with access": the system steps set up the group for the user who runs
+        # it, and the user files go into that user's home, so an admin cannot run it for them.
         print()
-        error(f'The "{prep_cmd_name}" command performs privileged system setup, so it')
+        error('The "nix-install" command sets up udev rules and the "input" group for the user')
+        error('who runs it, which needs "sudo/doas/run0" rights for that user. Nothing was')
+        error('changed. Without those rights, this installs only the user files:')
+        print(f"\n    {this_file_word()} install-user-files{given_options_text('install-user-files')}\n")
+        error('The udev rules and the "input" group membership then need an admin.')
+        safe_shutdown(1)
+
+    if cnfg.prep_only:
+        print()
+        error('The "prep-only" command performs privileged system setup, so it')
         error('can only be used by a user with "sudo/doas/run0" access.')
         safe_shutdown(1)
 
@@ -2214,7 +2225,8 @@ def exit_with_nixos_guidance():
         'runtime linked at:  ~/.local/state/toshy/runtime\n'
         '\n'
         'Once the runtime and system pieces are in place, set up all of the\n'
-        f'user-level files with:  ./{this_file_name} install-user-files\n'
+        f"user-level files with:  {this_file_word()} install-user-files"
+        f"{given_options_text('install-user-files')}\n"
     )
     safe_shutdown(1)
 
@@ -4160,8 +4172,7 @@ def warn_if_missing_input_group():
         error("Group 'input' does not exist on this system.")
         error("System-level setup (udev rules, groups) must be handled externally.")
         if env_ctx.DISTRO_ID != 'nixos':
-            error("With Nix on a distro other than NixOS, this command sets them up:")
-            print(f"    {this_file_cmd} nix-install")
+            nix_install_hint()
         return True
     if cnfg.user_name not in input_grp.gr_mem:
         error(f"User '{cnfg.user_name}' does not appear to be in the 'input' group")
@@ -4169,8 +4180,7 @@ def warn_if_missing_input_group():
         error("Toshy will not function until group membership and udev rules are")
         error("in place, managed externally (e.g. in the NixOS system config).")
         if env_ctx.DISTRO_ID != 'nixos':
-            error("With Nix on a distro other than NixOS, this command sets them up:")
-            print(f"    {this_file_cmd} nix-install")
+            nix_install_hint()
         return True
     return False
 
@@ -4429,6 +4439,100 @@ def clone_keymapper_ref(keymapper_ref):
         safe_shutdown(1)
 
 
+def config_text_position(config_text, text_index):
+    """Line and column (both counted from 1, the column in characters) of a character in a
+    config text from read_config_source(), whose line ends are already '\\n', so lines are
+    counted as Python source counts them (LF, CRLF and CR)."""
+    line_number = config_text.count('\n', 0, text_index) + 1
+    column_number = text_index - (config_text.rfind('\n', 0, text_index) + 1) + 1
+    return f'line {line_number}, column {column_number}'
+
+
+def read_config_source(file_path):
+    """Read an existing Toshy config for carrying its customizations over, without
+    interpreting its encoding. The keymapper compiles the file's bytes as UTF-8, joined to a
+    header line of its own ('cli.py', eval_config()), so a coding line has no effect, and
+    nothing decided here can make a file load that did not. The bytes are decoded as UTF-8
+    with 'surrogateescape', which keeps each byte that is not valid UTF-8 as a surrogate
+    (U+DC80 to U+DCFF) for write_config_text() to write back unchanged; a null byte is kept
+    as it is. Line ends become '\\n' (CRLF and CR included), as reading in text mode does. A
+    leading UTF-8 byte order mark is dropped, since the keymapper cannot load a file that
+    starts with one.
+    Returns (text, read_problem, mark_dropped): text is None only when the file cannot be
+    read at all, and read_problem then says why."""
+    try:
+        with open(file_path, 'rb') as file:
+            source_bytes = file.read()
+    except OSError as read_err:
+        return None, f'It could not be read: {read_err}', False
+    source_text = source_bytes.decode('utf-8', 'surrogateescape')
+    mark_dropped = source_text.startswith('\ufeff')
+    if mark_dropped:
+        source_text = source_text[1:]
+    return source_text.replace('\r\n', '\n').replace('\r', '\n'), None, mark_dropped
+
+
+# Characters the keymapper cannot compile, in a config text from read_config_source(): bytes
+# that are not valid UTF-8 (kept as surrogates) and null bytes.
+# Characters in a config text from read_config_source() that the keymapper may not compile:
+# (description, pattern, what the keymapper does with them). Measured through the keymapper's
+# header-and-compile shape on Python 3.10 to 3.14: a byte that is not valid UTF-8 compiles in
+# a comment before 3.14 and nowhere from 3.14 on; a null byte compiles nowhere.
+CONFIG_BYTE_KINDS = (
+    ('bytes that are not valid UTF-8', re.compile('[\udc80-\udcff]'),
+        ['The keymapper refuses such a config on Python 3.14 and later, and on earlier',
+         'versions unless the bytes are only in comments; fixing them is the remedy',
+         'either way.']),
+    ('null bytes', re.compile('\0'),
+        ['The keymapper refuses a config with a null byte anywhere in it; fixing them is',
+         'the remedy.']),
+)
+
+
+def config_byte_report(config_text):
+    """Message lines about the bytes of an old config that the keymapper may not compile:
+    each kind of CONFIG_BYTE_KINDS once, with its first position. Empty when the text holds
+    neither. carried_byte_report() says, after the merge, whether any reached the new config."""
+    report_lines = []
+    for kind_text, kind_rgx, _ in CONFIG_BYTE_KINDS:
+        first_match = kind_rgx.search(config_text)
+        if first_match is None:
+            continue
+        byte_value = ord(first_match.group()) & 0xff
+        report_lines.append(f'It holds {kind_text}; the first is at')
+        report_lines.append(f'{config_text_position(config_text, first_match.start())} '
+                            f'(byte 0x{byte_value:02x}).')
+    return report_lines
+
+
+def carried_byte_report(config_text, existing_slices, written_names):
+    """Message lines, for each kind of CONFIG_BYTE_KINDS in the old config text, on whether
+    the customizations written into the new config (written_names, as merge_slices() reports
+    them) hold such bytes, and on customizations that hold some but had no place in the new
+    config. Empty when the old text holds neither kind."""
+    report_lines = []
+    for kind_text, kind_rgx, refusal_lines in CONFIG_BYTE_KINDS:
+        if kind_rgx.search(config_text) is None:
+            continue
+        holding_names = [slice_name for slice_name, slice_text in (existing_slices or {}).items()
+                         if kind_rgx.search(slice_text)]
+        written_holding = sorted(name for name in holding_names if name in written_names)
+        dropped_holding = sorted(name for name in holding_names if name not in written_names)
+        if written_holding:
+            names_text = ', '.join(message_path(name) for name in written_holding)
+            report_lines.append(f'Customizations carried into the new config hold {kind_text}')
+            report_lines.append(f'({names_text}).')
+            report_lines.extend(refusal_lines)
+        else:
+            report_lines.append(f'No customization carried into the new config holds {kind_text},')
+            report_lines.append('so the ones in the old config need no action.')
+        if dropped_holding:
+            names_text = ', '.join(message_path(name) for name in dropped_holding)
+            report_lines.append(f'The customizations {names_text} hold some too, but the new config')
+            report_lines.append('has no place for them, so they were not carried over.')
+    return report_lines
+
+
 def is_barebones_config_file() -> bool:
     """
     Determines whether the existing Toshy configuration file is of the
@@ -4441,11 +4545,9 @@ def is_barebones_config_file() -> bool:
     cfg_file_path               = os.path.join(cnfg.toshy_dir_path, cfg_file_name)
 
     if os.path.isfile(cfg_file_path):
-        try:
-            with open(cfg_file_path, 'r', encoding='UTF-8') as file:
-                cnfg.existing_cfg_data = file.read()
-        except (FileNotFoundError, PermissionError, OSError) as file_err:
-            print(f'Problem reading config file: {file_err}')
+        cnfg.existing_cfg_data, read_problem, _ = read_config_source(cfg_file_path)
+        if cnfg.existing_cfg_data is None:
+            print(f'Problem reading config file {message_path(cfg_file_path)}: {read_problem}')
             return False
 
         pattern = r'###  SLICE_MARK_(?:START|END): (\w+)  ###.*'
@@ -4553,17 +4655,18 @@ def ask_barebones_question_early():
     meets an existing config that is not a barebones config, before the admin question instead of
     after the system steps. A "YES" is latched, so backup_toshy_config() does not ask again; "N"
     exits here, before anything is changed. Asks nothing in the cases where extract_slices()
-    would not ask (no flag, no readable config, a barebones config, mismatched slice markers)."""
+    would not ask (no flag, a config that cannot be read at all, a barebones config,
+    mismatched slice markers)."""
     if not cnfg.barebones_config:
         return
     cfg_file_path = os.path.join(cnfg.toshy_dir_path, 'toshy_config.py')
     if not os.path.isfile(cfg_file_path):
         return
-    try:
-        with open(cfg_file_path, 'r', encoding='UTF-8') as file:
-            cfg_data = file.read()
-    except (OSError, ValueError):
-        return      # backup_toshy_config() reports an unreadable config as before
+    cfg_data, _, _ = read_config_source(cfg_file_path)
+    if cfg_data is None:
+        # Cannot be read at all: backup_toshy_config() says so and carries nothing over, and
+        # extract_slices() is not reached to ask either.
+        return
     slice_names = re.findall(r'###  SLICE_MARK_START: (\w+)  ###.*', cfg_data)
     if any('barebones' in slice_name for slice_name in slice_names):
         return      # a barebones config: extract_slices() keeps its type without asking
@@ -4573,8 +4676,16 @@ def ask_barebones_question_early():
         return      # mismatched markers: backup_toshy_config() reports them as before
 
 
-def merge_slices(data: str, slices) -> str:
-    """Utility function to merge stored slices into new config file data"""
+def write_config_text(file_path, config_text):
+    """Write a config file as UTF-8. 'surrogateescape' writes back the bytes of an old config
+    that is not UTF-8 (kept as surrogates by read_config_source()) as they were."""
+    with open(file_path, 'w', encoding='UTF-8', errors='surrogateescape') as file:
+        file.write(config_text)
+
+
+def merge_slices(data: str, slices, used_names=None) -> str:
+    """Utility function to merge stored slices into new config file data. The names of the
+    slices taken from 'slices' are appended to 'used_names' when it is a list."""
     pattern_start   = r'###  SLICE_MARK_START: (\w+)  ###.*'
     pattern_end     = r'###  SLICE_MARK_END: (\w+)  ###.*'
     matches_start   = list(re.finditer(pattern_start, data))
@@ -4590,6 +4701,8 @@ def merge_slices(data: str, slices) -> str:
         # add the part of the data before the slice, and the slice itself
         data_slices.extend([data[previous_end:slice_start],
                             slices.get(slice_name, data[slice_start:slice_end])])
+        if used_names is not None and slice_name in slices:
+            used_names.append(slice_name)
         previous_end = slice_end
     # add the part of the data after the last slice
     data_slices.append(data[previous_end:])
@@ -4613,14 +4726,14 @@ def backup_toshy_config():
         cfg_file_name           = 'toshy_config.py'
         cfg_file_path           = os.path.join(cnfg.toshy_dir_path, cfg_file_name)
 
+        cfg_was_read, read_problem, mark_dropped = False, None, False
         if os.path.isfile(cfg_file_path):
-            try:
-                with open(cfg_file_path, 'r', encoding='UTF-8') as file:
-                    cnfg.existing_cfg_data = file.read()
+            # Any report about the file is printed after the backup below, which keeps the
+            # file as it is.
+            cfg_was_read = True
+            cnfg.existing_cfg_data, read_problem, mark_dropped = read_config_source(cfg_file_path)
+            if cnfg.existing_cfg_data is not None:
                 print(f'Prepared existing config file data for merging into new config.')
-            except (FileNotFoundError, PermissionError, OSError) as file_err:
-                cnfg.existing_cfg_data = None
-                error(f'Problem reading existing config file contents.\n\t{file_err}')
             if cnfg.existing_cfg_data is not None:
                 try:
                     cnfg.existing_cfg_slices = extract_slices(cnfg.existing_cfg_data)
@@ -4656,6 +4769,24 @@ def backup_toshy_config():
             safe_shutdown(1)
         print(f"Backup completed to '{toshy_cfg_bkup_timestamp_dir}'")
         cnfg.config_backup_dir_path = toshy_cfg_bkup_timestamp_dir
+        if cfg_was_read and cnfg.existing_cfg_data is None:
+            error(f'Problem reading the existing config file {message_path(cfg_file_path)}:')
+            error(f'\t{read_problem}')
+            error('Its customizations are not carried over to the new config file. The file is')
+            error(f'kept unchanged in the backup: {message_path(toshy_cfg_bkup_timestamp_dir)}')
+        elif cfg_was_read:
+            mark_lines = (['It started with a UTF-8 byte order mark, which the keymapper cannot',
+                            'load; the mark was dropped.'] if mark_dropped else [])
+            byte_lines = config_byte_report(cnfg.existing_cfg_data)
+            if byte_lines:
+                warn(f'The existing config file {message_path(cfg_file_path)}:')
+                for report_line in byte_lines + mark_lines:
+                    warn(f'\t{report_line}')
+                warn(f'The original is kept in the backup: {message_path(toshy_cfg_bkup_timestamp_dir)}')
+            elif mark_lines:
+                print(f'The existing config file {message_path(cfg_file_path)}:')
+                for report_line in mark_lines:
+                    print(f'\t{report_line}')
         cnfg.backup_succeeded = True
     show_task_completed_msg()
 
@@ -4808,6 +4939,7 @@ def install_toshy_files():
 
     # Apply user customizations to the new config file.
     new_cfg_file = os.path.join(cnfg.toshy_dir_path, 'toshy_config.py')
+    merged_names, written_names = [], []
     if cnfg.existing_cfg_slices is not None:
         try:
             with open(new_cfg_file, 'r', encoding='UTF-8') as file:
@@ -4817,18 +4949,32 @@ def install_toshy_files():
             safe_shutdown(1)
         merged_cfg_data = None
         try:
-            merged_cfg_data = merge_slices(new_cfg_data, cnfg.existing_cfg_slices)
+            merged_cfg_data = merge_slices(new_cfg_data, cnfg.existing_cfg_slices, merged_names)
         except ValueError as value_err:
             error(f'Problem when merging user customizations with new config file:\n\t{value_err}')
         if merged_cfg_data is not None:
             try:
-                with open(new_cfg_file, 'w', encoding='UTF-8') as file:
-                    file.write(merged_cfg_data)
+                write_config_text(new_cfg_file, merged_cfg_data)
             except (FileNotFoundError, PermissionError, OSError) as file_err:
                 error(f'Problem writing to new config file:\n\t{file_err}')
                 safe_shutdown(1)
             print(f"Existing user customizations applied to the new config file.")
+            written_names = merged_names
+    report_carried_bytes(written_names)
     show_task_completed_msg()
+
+
+def report_carried_bytes(written_names):
+    """Warn, after the new config is written, whether the customizations written into it
+    (written_names) hold bytes of the old config that the keymapper may not compile."""
+    if cnfg.existing_cfg_data is None:
+        return
+    report_lines = carried_byte_report(
+        cnfg.existing_cfg_data, cnfg.existing_cfg_slices, written_names)
+    if report_lines:
+        warn('About the customizations of the existing config file:')
+        for report_line in report_lines:
+            warn(f'\t{report_line}')
 
 
 class PythonVenvQuirksHandler():
@@ -7868,22 +8014,23 @@ def run_install_sequence(cnfg: InstallerSettings):
             if env_ctx.DISTRO_ID == 'nixos':
                 exit_with_nixos_guidance()
             print()
-            error(f"ERROR: Found a Toshy runtime link at {message_path(link_path)}.")
+            error(f"ERROR: Found a Toshy runtime {runtime_link_kind(link_path)} at "
+                    f"{message_path(link_path)}.")
             error("The 'install' command sets Toshy up with a Python venv, which is not used")
-            error('while that link exists. Nothing was changed.')
+            error('while it exists. Nothing was changed.')
             print()
             print(
                 'To stay on the Nix runtime, run (needs sudo/doas/run0 rights):\n'
-                f'\n    {this_file_cmd} nix-install\n'
+                f"\n    {this_file_word()} nix-install{given_options_text('nix-install')}\n"
                 '\n'
                 'Without those rights, this installs only the user files for that runtime;\n'
                 'the udev rules and the "input" group membership need an admin:\n'
-                f'\n    {this_file_cmd} install-user-files\n'
+                f"\n    {this_file_word()} install-user-files{given_options_text('install-user-files')}\n"
                 '\n'
                 'To use the normal install instead, disable "services.toshy" in Home Manager\n'
-                "and run 'home-manager switch' so the link is removed (or remove the link),\n"
+                "and run 'home-manager switch' so the link is removed (or remove it yourself),\n"
                 'then run:\n'
-                f'\n    {this_file_cmd} install\n'
+                f"\n    {this_file_word()} install{given_options_text('install')}\n"
             )
             safe_shutdown(1)
 
@@ -8075,7 +8222,7 @@ def run_user_files_sequence(cnfg: InstallerSettings):
             'the keymapper and all Python dependencies, and this command would\n'
             'not update any of that, leaving new user files coupled to a stale\n'
             'runtime. Run the full install instead:\n'
-            f'\n    ./{this_file_name} install\n'
+            f"\n    {this_file_word()} install{given_options_text('install')}\n"
         )
         safe_shutdown(1)
 
@@ -8090,7 +8237,8 @@ def run_user_files_sequence(cnfg: InstallerSettings):
         runtime_link_path, runtime_link_status = runtime_link_state()
         if runtime_link_status != 'absent':
             runtime_dir_path = runtime_link_path
-            runtime_src_desc = f"runtime link: {message_path(runtime_link_path)}"
+            runtime_src_desc = (f'runtime {runtime_link_kind(runtime_link_path)}: '
+                                f"{message_path(runtime_link_path)}")
 
     if not runtime_dir_path:
         print()
@@ -8108,7 +8256,7 @@ def run_user_files_sequence(cnfg: InstallerSettings):
             'not work. Set that up first, then run this command again.\n'
             '\n'
             'On other distros, this is probably not the command you want:\n'
-            f'\n    ./{this_file_name} install\n'
+            f"\n    {this_file_word()} install{given_options_text('install')}\n"
         )
         safe_shutdown(1)
 
@@ -8175,6 +8323,115 @@ def run_user_files_sequence(cnfg: InstallerSettings):
         print(f'You MUST install GNOME EXTENSIONS if using Wayland+GNOME! See Toshy README.')
 
     safe_shutdown(0)
+
+
+# Options that "install", "install-user-files" and "nix-install" all take, so that advice
+# naming one of these commands after another can carry them over.
+SHARED_INSTALL_OPTIONS = ('--barebones-config', '--fancy-pants')
+
+
+def given_cli_options(args):
+    """The options the user gave on the command line, as (option, value or None) pairs in the
+    order of the install command's options. Leaves out the options that only 'bootstrap.sh'
+    passes ('--admin-capable', '--skip-update-check')."""
+    given_options = []
+    if getattr(args, 'override_distro', None):
+        given_options.append(('--override-distro', args.override_distro))
+    for dest_name, option_name in ( ('barebones_config',    '--barebones-config'),
+                                    ('skip_native',         '--skip-native'),
+                                    ('no_dbus_python',      '--no-dbus-python')):
+        if getattr(args, dest_name, False):
+            given_options.append((option_name, None))
+    dev_keymapper = getattr(args, 'dev_keymapper', False)
+    if dev_keymapper:
+        given_options.append(('--dev-keymapper', None if dev_keymapper is True else dev_keymapper))
+    if getattr(args, 'fancy_pants', False):
+        given_options.append(('--fancy-pants', None))
+    if getattr(args, 'polo_window_info', None):
+        given_options.append(('--polo-window-info', args.polo_window_info))
+    return given_options
+
+
+def shell_word(word_text):
+    """A word for a command line that the user pastes: shlex.quote() when every character is
+    printable and the output streams can encode it as it is; otherwise (a newline, a TAB, an
+    escape or another control character, or a byte that is not valid in the locale's
+    encoding, which Python keeps as a surrogate) the $'...' quoting of its bytes, with each
+    byte that is not printable ASCII written as three-digit octal \\ooo, so the word pastes
+    exactly, survives a terminal, and printing it cannot raise. Octal, not \\xHH: FreeBSD sh
+    lets \\x take in the hex digits that follow. bash, zsh, dash 0.5.13, busybox ash and
+    FreeBSD sh read the form; dash before 0.5.13 (Debian 13 has 0.5.12) does not, and takes
+    the word literally with a leading '$', so the command fails without running anything
+    else."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            word_text.encode(getattr(stream, 'encoding', None) or 'ascii')
+        except (UnicodeEncodeError, LookupError):
+            break
+    else:
+        if word_text.isprintable():
+            return shlex.quote(word_text)
+    escaped_text = ''.join(chr(word_byte) if 0x20 <= word_byte < 0x7f and word_byte not in b"'\\"
+                           else f'\\{word_byte:03o}' for word_byte in os.fsencode(word_text))
+    return f"$'{escaped_text}'"
+
+
+def this_file_word():
+    """The running script's absolute path as one shell word, for command lines meant to be
+    copied (the user's shell may be in another folder, for example after bootstrap). Built
+    at print time by shell_word(), for the streams in use then."""
+    return shell_word(this_file_path)
+
+
+def given_options_text(command_name):
+    """The options the user gave, as text to append to a command line in advice that names
+    'command_name': all of them when it is the command that is running, else only the
+    SHARED_INSTALL_OPTIONS. An option with a value is one word, '--option=value', so a value
+    that starts with a dash pastes as a value. Empty, or starting with a space."""
+    option_words = []
+    for option_name, option_value in cnfg.given_options:
+        if command_name != cnfg.command_name and option_name not in SHARED_INSTALL_OPTIONS:
+            continue
+        if option_value is None:
+            option_words.append(option_name)
+        else:
+            option_words.append(f'{option_name}={option_value}')
+    return ''.join(f' {shell_word(option_word)}' for option_word in option_words)
+
+
+def nix_install_hint():
+    """Print the advice of the "input" group warning of "install-user-files" on a distro other
+    than NixOS: "nix-install" sets up the udev rules and the group, but it uses only the
+    runtime link. Names it as it would run in the state found here, or says what it needs."""
+    nix_install_cmd = f"{this_file_word()} nix-install{given_options_text('nix-install')}"
+    link_path, link_state = runtime_link_state()
+    if link_state == 'absent':
+        error("With Nix on a distro other than NixOS, 'nix-install' sets them up once the")
+        error("runtime link from the Home Manager module exists. No runtime link was found")
+        error(f'at {runtime_link_places_text()}.')
+        return
+    if link_state == 'broken':
+        error("With Nix on a distro other than NixOS, 'nix-install' sets them up once the")
+        error(f"runtime {runtime_link_kind(link_path)} {message_path(link_path)} leads to a usable")
+        error(f"{message_path(os.path.join(link_path, 'bin', 'python'))}.")
+        return
+    env_runtime_dir = os.environ.get('TOSHY_RUNTIME_DIR')
+    if env_runtime_dir and os.path.realpath(env_runtime_dir) != os.path.realpath(link_path):
+        # "nix-install" refuses while this variable leads elsewhere than the link.
+        nix_install_cmd = f'env -u TOSHY_RUNTIME_DIR {nix_install_cmd}'
+    error("With Nix on a distro other than NixOS, this command sets them up. Run it as")
+    error('your own user; it needs sudo/doas/run0 rights for that user:')
+    print(f'    {nix_install_cmd}')
+
+
+def runtime_link_kind(link_path):
+    """What is at a runtime link place, for messages: 'link' for a symbolic link (dangling or
+    not), 'folder' for a real folder, 'file' for anything else."""
+    if os.path.islink(link_path):
+        return 'link'
+    if os.path.isdir(link_path):
+        return 'folder'
+    return 'file'
 
 
 def runtime_link_places():
@@ -8262,7 +8519,8 @@ def run_nix_install_sequence(cnfg: InstallerSettings):
             'from the NixOS module in this repo ("nix/nixos-module.nix"), and the\n'
             'runtime from the Home Manager module. Once both are applied, set up\n'
             'the user-level files with:\n'
-            f"\n    bash {shlex.quote(os.path.join(this_file_dir, 'nix', 'install-user-files.sh'))}\n"
+            f"\n    bash {shell_word(os.path.join(this_file_dir, 'nix', 'install-user-files.sh'))}"
+            f"{given_options_text('install-user-files')}\n"
             '\nSee "nix/README.md" for the full setup.\n'
         )
         safe_shutdown(1)
@@ -8276,13 +8534,14 @@ def run_nix_install_sequence(cnfg: InstallerSettings):
         if link_state == 'absent':
             error(f'This command uses only the runtime link at {runtime_link_places_text()}.')
         else:
-            error(f"This command uses only the runtime link {message_path(link_path)}.")
+            error(f"This command uses only the runtime {runtime_link_kind(link_path)} "
+                    f"{message_path(link_path)}.")
         error('Nothing was changed.')
         print()
         print(
             "(Toshy's launchers and 'source toshy-venv' export this variable.)\n"
             'Run this command without it:\n'
-            f'\n    env -u TOSHY_RUNTIME_DIR {this_file_cmd} nix-install\n'
+            f"\n    env -u TOSHY_RUNTIME_DIR {this_file_word()} nix-install{given_options_text('nix-install')}\n"
         )
         safe_shutdown(1)
 
@@ -8295,19 +8554,20 @@ def run_nix_install_sequence(cnfg: InstallerSettings):
             'Enable "services.toshy" in your Home Manager configuration (see\n'
             '"nix/README.md"), then run:\n'
             '\n    home-manager switch'
-            f'\n    {this_file_cmd} nix-install\n'
+            f"\n    {this_file_word()} nix-install{given_options_text('nix-install')}\n"
         )
         safe_shutdown(1)
 
     if link_state == 'broken':
         print()
-        error(f"ERROR: The runtime link {message_path(link_path)} has no usable")
+        error(f"ERROR: The runtime {runtime_link_kind(link_path)} {message_path(link_path)} "
+                "has no usable")
         error(f"{message_path(os.path.join(link_path, 'bin', 'python'))}. Nothing was changed.")
         print()
         print(
             'Apply your Home Manager configuration again, then run this command again:\n'
             '\n    home-manager switch'
-            f'\n    {this_file_cmd} nix-install\n'
+            f"\n    {this_file_word()} nix-install{given_options_text('nix-install')}\n"
         )
         safe_shutdown(1)
 
@@ -8323,7 +8583,7 @@ def run_nix_install_sequence(cnfg: InstallerSettings):
             'over. Nothing was changed. Move the venv out of the config folder, then run\n'
             'this command again:\n'
             f'\n    mv {shlex.quote(venv_dir_path)} {shlex.quote(venv_moved_path)}'
-            f'\n    {this_file_cmd} nix-install\n'
+            f"\n    {this_file_word()} nix-install{given_options_text('nix-install')}\n"
         )
         safe_shutdown(1)
 
@@ -8514,6 +8774,9 @@ def main():
 
 
     args = parser.parse_args()
+
+    cnfg.command_name   = args.command
+    cnfg.given_options  = given_cli_options(args)
 
     # show help output if no command given
     if args.command is None:
