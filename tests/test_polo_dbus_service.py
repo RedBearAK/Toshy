@@ -13,7 +13,7 @@ not imported (it connects to D-Bus and renames its process when it runs).
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (test functions assert, and return True for the standalone score).
 """
-__version__ = '20261129'
+__version__ = '20261213'
 
 import os
 import sys
@@ -51,12 +51,35 @@ def _report(label_str: str, ok: bool) -> bool:
 # The reader requires that the provider pid runs a program named 'toshy-window-info', so the
 # states below name a long-lived stand-in process with that name in its command line.
 STAND_IN_ARGS = [sys.executable, '-c', 'import time; time.sleep(600)', 'stand-in/toshy-window-info']
+STAND_IN_READY_SECS = 30
 _stand_in_procs = []
+
+# The command line check as the reader does it, kept before any test replaces it in the module
+_runs_provider = polo_state.pid_runs_provider
+
+
+def _start_stand_in(args: 'list[str]') -> 'subprocess.Popen':
+    """Start a stand-in and wait until its '/proc/<pid>/cmdline' names the provider. Popen can
+    return before the new program's command line is in place (it still shows the parent's, or
+    nothing), and a reader asked in that window rightly answers that the pid is not the provider."""
+    stand_in = subprocess.Popen(args)
+    deadline = time.monotonic() + STAND_IN_READY_SECS
+    while not _runs_provider(stand_in.pid):
+        exit_status = stand_in.poll()
+        if exit_status is not None or time.monotonic() > deadline:
+            stand_in.kill()
+            stand_in.wait()
+            ending = 'still running' if exit_status is None else f'exited with status {exit_status}'
+            raise AssertionError(f"stand-in pid {stand_in.pid} did not show '{polo_state.PROVIDER_NAME}' "
+                                 f"in '/proc/{stand_in.pid}/cmdline' within {STAND_IN_READY_SECS} s "
+                                 f"({ending})")
+        time.sleep(0.005)
+    return stand_in
 
 
 def _stand_in_pid() -> int:
     if not _stand_in_procs:
-        stand_in = subprocess.Popen(STAND_IN_ARGS)
+        stand_in = _start_stand_in(STAND_IN_ARGS)
         _stand_in_procs.append(stand_in)
         atexit.register(lambda: (stand_in.kill(), stand_in.wait()))
     return _stand_in_procs[0].pid
@@ -304,7 +327,7 @@ def test_dead_provider_pid() -> bool:
     # A provider that dies while its file stays unchanged is noticed without a re-read
     with tempfile.TemporaryDirectory() as folder:
         reader, path, log = _reader(folder)
-        child = subprocess.Popen(STAND_IN_ARGS[:2] + ['import time; time.sleep(30)'] + STAND_IN_ARGS[3:])
+        child = _start_stand_in(STAND_IN_ARGS[:2] + ['import time; time.sleep(30)'] + STAND_IN_ARGS[3:])
         try:
             _write_atomic(path, _state(provider_pid=child.pid))
             first = reader.get_active_window()
