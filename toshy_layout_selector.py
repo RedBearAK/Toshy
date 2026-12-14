@@ -64,13 +64,6 @@ def print_all_records_from_database(cur: sqlite3.Cursor):
 
 
 def setup_layout_database():
-    run_tmp_dir = os.environ.get('XDG_RUNTIME_DIR', '/tmp')
-    db_file_path = os.path.join(run_tmp_dir, 'toshy_layout_info.sqlite')
-
-    if os.path.exists(db_file_path):
-        os.remove(db_file_path)     # FOR DEBUGGING, probably can remove this later
-
-    # cnxn = sqlite3.connect(db_file_path)
     cnxn = sqlite3.connect(':memory:')
     cur = cnxn.cursor()
 
