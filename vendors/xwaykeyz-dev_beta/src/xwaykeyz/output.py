@@ -352,6 +352,16 @@ class Output:
     def __reexert(self, key):
         self.send_key_action(key, PRESS)
 
+    def withdraw_suspended_mod(self, key):
+        """
+        Take `key` out of the modifiers waiting to be pressed again when the
+        command sequence ends (a key that something else has taken off the
+        output for good, such as a bind holder). Returns whether it was queued.
+        """
+        queued = key in self._suspended_mod_keys
+        self._suspended_mod_keys = [k for k in self._suspended_mod_keys if k != key]
+        return queued
+
     # the function that calls this is re-entrant so we need to make sure
     # we can suspend/resume to multiple depths without losing track of
     # where we are, though this SHOULD be more of a theoretical concern
