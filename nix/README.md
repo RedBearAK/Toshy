@@ -139,7 +139,10 @@ files in the same run. The order is fixed:
    distros the "systemd-journal" group, with sudo/doas/run0), then the user files as `install-user-files` installs
    them, then the closing message of `install`. On Fedora atomic and bootc
    images, where the "input" group lives only in `/usr/lib/group`, it copies
-   the group into `/etc/group` first.
+   the group's entry into `/etc/group` first, as the system's own `getent`
+   reports it (so a Nix-built Python gives the same result as the system's).
+   It then checks with `getent` and `id` that your user is really in the
+   group, and stops if not.
 
 ```
 git clone https://github.com/RedBearAK/toshy.git
