@@ -477,7 +477,7 @@ You will find these distro groupings in the Wiki article:
     - **Cinnamon 6.0 or later** - _[uses custom shell extension]_
     - **COSMIC desktop environment** - _[uses D-Bus service]_
     - **GNOME 3.38, and 40 or later** - _[needs shell extension, see [**Requirements**](#requirements)]_
-    - **Hyprland** - _[currently uses `hyprpy` Python module]_
+    - **Hyprland** - _[via its IPC command socket]_
     - **MATE on Polo** - _[uses a small root-owned helper trusted by Polo, set up by the installer]_
     - **MiracleWM** - _[via `wlroots` method]_
     - **Niri** - _[via `wlroots` method]_
