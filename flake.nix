@@ -7,7 +7,8 @@
 #                                                 keymapper from the "main" copy)
 #   - packages.<system>.toshy-runtime-dev-beta   (same, "dev_beta" vendored copy)
 #   - nixosModules.toshy                         (udev rules, uinput, group)
-#   - homeManagerModules.toshy                   (runtime link in the state dir)
+#   - homeModules.toshy                          (runtime link in the state dir;
+#                                                 also as homeManagerModules)
 #
 # The user-level files (config, launchers, services) are NOT installed by this
 # flake. After applying the modules, run from a checkout of this repo:
@@ -47,7 +48,7 @@
         default = toshy;
       };
 
-      homeManagerModules = rec {
+      homeModules = rec {
         toshy = { pkgs, lib, ... }: {
           imports = [ ./nix/hm-module.nix ];
           # Default runtime is the "main" vendored keymapper variant. Override
@@ -57,6 +58,11 @@
         };
         default = toshy;
       };
+
+      # The older name, kept so that existing configs that import
+      # homeManagerModules.toshy keep working. 'nix flake check' on this
+      # flake warns about it as an unknown output.
+      homeManagerModules = self.homeModules;
     };
 }
 

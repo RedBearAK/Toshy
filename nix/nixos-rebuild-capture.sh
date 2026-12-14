@@ -5,14 +5,16 @@
 # rebuild: runs 'nixos-rebuild switch' with the experimental features
 # enabled on the command line (required until one rebuild has succeeded,
 # harmless afterward), shows the output live, keeps a full log, and on
-# failure offers to upload the log to a public paste service and print
-# the short URL, for machines where the clipboard is not available.
+# failure offers to send the log straight to a listener on another
+# machine (for example the VM host, running 'nc -l 9999 > received.log'),
+# or to a public paste service that returns a short URL, for machines
+# where the clipboard is not available.
 #
 # Run from anywhere (typically the extracted Toshy zip/clone):
 #     bash ./nix/nixos-rebuild-capture.sh
 
 # shellcheck disable=SC2034
-SCRIPT_VERSION='20260730'
+SCRIPT_VERSION='20261213'
 
 if [[ $EUID -eq 0 ]]; then
     echo "ERROR: Run this as your normal user; it uses sudo where needed."

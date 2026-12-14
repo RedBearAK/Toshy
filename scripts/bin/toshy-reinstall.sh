@@ -204,14 +204,41 @@ if [[ "$result" != "y" && "$result" != "Y" ]]; then
     exit 0
 fi
 
+# Succeeds unless 'nix --version' (given as the argument) is the reference Nix,
+# in the plain form 'nix (Nix) X.Y.Z', at 2.19 or later, where the
+# 'nix flake update <input>' spelling exists and the older spelling only
+# repeats a real failure. Anything else (Nix before 2.19, a pre-release
+# suffix, another implementation, output that does not parse) keeps the retry.
+old_lock_spelling_may_help() {
+    local version_text="$1"
+    local version_re='^nix \(Nix\) ([0-9]{1,6})\.([0-9]{1,6})\.[0-9]{1,6}$'
+    if [[ "$version_text" == *$'\n'* ]] || ! [[ "$version_text" =~ $version_re ]]; then
+        return 0
+    fi
+    local version_major="${BASH_REMATCH[1]}"
+    local version_minor="${BASH_REMATCH[2]}"
+    if (( 10#$version_major > 2 || (10#$version_major == 2 && 10#$version_minor >= 19) )); then
+        return 1
+    fi
+    return 0
+}
+
 echo
 echo "Advancing the 'toshy' flake input to the current branch tip..."
 # --refresh bypasses Nix's fetch cache (roughly a one-hour TTL on branch
 # name resolution), so this always gets the true current branch tip.
 if ! sudo nix "${nix_xf[@]}" flake update toshy --flake /etc/nixos --refresh; then
-    # Older Nix used a different spelling for updating a single input.
-    echo "Retrying with older 'nix flake lock' syntax..."
-    if ! sudo nix "${nix_xf[@]}" flake lock --update-input toshy /etc/nixos --refresh; then
+    # Ask the nix that ran the update (root's PATH may lead to another nix than the
+    # user's). '-n': sudo never prompts here; if it would, the version is unknown and the
+    # retry happens.
+    if old_lock_spelling_may_help "$(sudo -n nix --version 2>/dev/null)"; then
+        # Nix before 2.19 used a different spelling for updating a single input.
+        echo "Retrying with older 'nix flake lock' syntax..."
+        if ! sudo nix "${nix_xf[@]}" flake lock --update-input toshy /etc/nixos --refresh; then
+            echo "ERROR: Could not update the flake input. Fix the errors above and retry."
+            exit 1
+        fi
+    else
         echo "ERROR: Could not update the flake input. Fix the errors above and retry."
         exit 1
     fi

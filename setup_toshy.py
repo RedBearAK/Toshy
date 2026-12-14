@@ -2123,7 +2123,9 @@ pip_pkgs   = [
     "python-xlib==0.31",        # Python interface to X11 library for X11 session support
 
     # NOTE: Capped at the newest tested release. The 0.4.19 scanner changed its output format, and
-    # the generated protocol modules shipped in 'polo-provider/' are tied to the library version.
+    # the generated protocol modules Toshy ships ('wlroots-dbus-service/protocols',
+    # 'cosmic-dbus-service/protocols', 'polo-provider/protocols_scanner_*') are tied to the
+    # library version.
     # Raise the cap only after testing a new release with the shipped modules. No lower bound on
     # purpose: old interpreters must still be able to install whatever release they can get.
     # Keep in step with 'pywaylandMaxVersion' in 'nix/toshy-runtime.nix' (the Nix runtime's guard).
