@@ -205,12 +205,9 @@ is_local_bin_in_current_path() {
     return 1
 }
 
-# Function to add path to a specified file
+# Function to add path to a specified file (fails when the file cannot be written)
 add_path_to_file() {
     local file="$1"
-    
-    # Create file if it doesn't exist
-    [ ! -f "${file}" ] && touch "${file}"
 
     # Special handling for fish shell
     if [[ "${file}" == *"fish"* ]]; then
@@ -220,7 +217,7 @@ add_path_to_file() {
             echo "if test -d \"\$HOME/.local/bin\""
             echo "    fish_add_path \$HOME/.local/bin"
             echo "end"
-        } >> "${file}"
+        } 2>/dev/null >> "${file}"
     else
         {
             echo ""
@@ -228,7 +225,7 @@ add_path_to_file() {
             echo "if [ -d \"\${HOME}/.local/bin\" ] && [[ \":\${PATH}:\" != *\":\${HOME}/.local/bin:\"* ]]; then"
             echo "    PATH=\"\${HOME}/.local/bin:\${PATH}\""
             echo "fi"
-        } >> "${file}"
+        } 2>/dev/null >> "${file}"
     fi
 }
 
@@ -286,12 +283,23 @@ setup_path() {
             return 0
             ;;
         * )
-            # Add to all files that need it
+            # Add to all files that need it. When every one took the block, the shell
+            # files are all configured now and the second section below has nothing to do.
+            local added_count=0
+            local failed_count=0
             for file in "${files_needing_path[@]}"; do
-                add_path_to_file "${file}"
+                if add_path_to_file "${file}"; then
+                    added_count=$((added_count + 1))
+                else
+                    failed_count=$((failed_count + 1))
+                    echo "Could not add ~/.local/bin to PATH in '${file}' (not writable?)"
+                fi
             done
-            echo "Added ~/.local/bin to PATH in ${#files_needing_path[@]} shell file(s)"
-            echo "Restart your terminal or source your shell RC file to refresh commands"
+            if [ "${added_count}" -gt 0 ]; then
+                echo "Added ~/.local/bin to PATH in ${added_count} shell file(s)"
+                echo "Restart your terminal or source your shell RC file to refresh commands"
+            fi
+            [ "${failed_count}" -eq 0 ] && PATH_CONFIRMED_GOOD="yes"
             ;;
     esac
 }
@@ -324,29 +332,22 @@ path_contains_local_bin() {
     file_has_local_bin_entry "${file}" ""
 }
 
-check_rc_files() {
-    local rc_files=(".bashrc" ".zshrc" ".config/fish/config.fish")
-    for rc in "${rc_files[@]}"; do
-        if [ -f "${HOME}/${rc}" ] && grep -q "PATH.*/.local/bin" "${HOME}/${rc}"; then
-            echo "Note: Found ~/.local/bin PATH modification in ~/${rc}"
-            echo "      Consider removing it to avoid duplicate PATH entries"
-        fi
-    done
-}
-
 # Function to add path to a specified file
 add_path_to_file() {
     local file="$1"
     local file_name
     file_name="$(basename "$file")"
 
-    {
+    if {
         echo -e "\n# Add ~/.local/bin to PATH if not already present"
         echo "if [ -d \"\${HOME}/.local/bin\" ] && [[ \":\${PATH}:\" != *\":\${HOME}/.local/bin:\"* ]]; then"
         echo "    ${PATH_LINE}"
         echo "fi"
-    } >> "${file}"
-    echo "Added PATH modification to ~/${file_name}"
+    } 2>/dev/null >> "${file}"; then
+        echo "Added PATH modification to ~/${file_name}"
+    else
+        echo "Could not add ~/.local/bin to PATH in ~/${file_name} (not writable?)"
+    fi
 }
 
 # Handle .profile
@@ -384,7 +385,5 @@ if ! path_contains_local_bin "${BASH_PROFILE}"; then
             ;;
     esac
 fi
-
-check_rc_files
 
 exit 0
