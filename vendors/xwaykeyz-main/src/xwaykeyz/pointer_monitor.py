@@ -39,7 +39,8 @@ Passive watching is epoll-driven: readers sit in the event loop and the
 kernel wakes them only when real events arrive, so an idle pointer costs
 nothing. Each wakeup stamps the activity time and drains the device.
 While a suspend window is active (_window_active, set by listen() and
-cleared by unlisten() from suspend_keys()/resume_keys() in transform.py)
+cleared by unlisten() from resume_keys() and the multipurpose decision in
+transform.py)
 the same reader additionally triggers an immediate resume on any pointer
 activity. Because the passive reader continuously consumes events, the
 fds never back up and no stale event from before the window can trigger
@@ -323,9 +324,10 @@ def _on_readable(device: InputDevice):
             debug(f"{PTR_LOG_PFX}: trigger event (type {event.type}, "
                     f"code {event.code}) on '{device.name}', resuming suspended keys",
                     ctx=PTR_DBG_CTX)
-            # resume_keys() in transform.py calls unlisten(), clearing the
-            # window flags. In passive mode the reader stays registered for
-            # continued stamping; in window-only mode unlisten() removes it.
+            # The callback (transform.py) ends the window through
+            # unlisten(), clearing the window flags. In passive mode the
+            # reader stays registered for continued stamping; in window-only
+            # mode unlisten() removes it.
             # Returning is fine either way — remaining buffered events are
             # consumed on the next wakeup (passive) or after the next
             # listen() drain (window-only).
@@ -361,8 +363,9 @@ def start_passive_watch(loop):
 def recent_activity_within(window=_POINTER_RECENCY_WINDOW):
     """True if pointer activity was recorded within the given look-back
     (default _POINTER_RECENCY_WINDOW seconds). Consulted by suspend_keys()
-    at modifier-press time to proactively resume when the pointer was just
-    used, rescuing a motionless click that is about to follow."""
+    at modifier-press time (and at a multipurpose key's press) to
+    proactively resume when the pointer was just used, rescuing a
+    motionless click that is about to follow."""
     if not _passive_active:
         return False
     if _last_activity_time == 0.0:
@@ -373,7 +376,8 @@ def recent_activity_within(window=_POINTER_RECENCY_WINDOW):
 def listen(loop, resume_callback):
     """Open the suspend window: from now until unlisten(), pointer
     activity resumes suspended modifiers immediately. Called from
-    suspend_keys() in transform.py. Idempotent while the window is
+    suspend_keys() in transform.py, and when a multipurpose key starts
+    waiting for its tap-or-hold decision. Idempotent while the window is
     already open (the resuspend path calls suspend_keys() again).
 
     Passive mode: readers are already registered from start_passive_watch,
@@ -410,8 +414,8 @@ def listen(loop, resume_callback):
 
 
 def unlisten():
-    """Close the suspend window. Called from resume_keys() in
-    transform.py, the single teardown path for all resume causes (timer
+    """Close the suspend window. Called from transform.py when neither a
+    suspend window nor a waiting multipurpose key needs it any more (timer
     expiry, key events, pointer activity).
 
     Passive mode: readers stay registered for continued recency stamping;
