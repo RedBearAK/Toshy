@@ -7363,7 +7363,13 @@ def uninstall_toshy():
     # Steps that need elevation come last, so a failed elevation cannot stop the steps above.
     # One elevation serves both when both answers are yes.
     polo_folders_to_remove = polo_ask_remove_helper_folders()
-    response_rm_udev_rules = input('Remove the Toshy "udev/uinput" rules file? [y/N]: ')
+    if env_ctx.DISTRO_ID == 'nixos':
+        # The NixOS module owns the rules file, in a read-only store path.
+        print('On NixOS the Toshy "udev" rules come from the NixOS module and go away when '
+                '"services.toshy" is disabled and the system is rebuilt.')
+        response_rm_udev_rules = 'n'
+    else:
+        response_rm_udev_rules = input('Remove the Toshy "udev/uinput" rules file? [y/N]: ')
     if polo_folders_to_remove or response_rm_udev_rules.lower() == 'y':
         elevate_privileges()
     if polo_folders_to_remove:
