@@ -6,9 +6,13 @@
 #
 # Resolution order:
 #   1. TOSHY_RUNTIME_DIR environment variable (per-invocation override)
-#   2. Runtime link:  ${XDG_STATE_HOME:-~/.local/state}/toshy/runtime
+#   2. Runtime link:  $XDG_STATE_HOME/toshy/runtime, then
+#                     ~/.local/state/toshy/runtime
 #      (symlink or directory; maintained by external packaging, e.g. a
-#      Nix home-manager module pointing at a Python env store path)
+#      Nix home-manager module pointing at a Python env store path, which
+#      writes it at the second place). The first place is looked at only
+#      when XDG_STATE_HOME is an absolute path other than ~/.local/state.
+#      The first place where anything exists is the link.
 #   3. Default venv:  ~/.config/toshy/.venv
 #
 # If the env var is set or the runtime link exists, it MUST be valid
@@ -28,7 +32,7 @@
 # Deliberately not named SCRIPT_VERSION: this file is sourced, and
 # assigning SCRIPT_VERSION here would clobber the caller's variable.
 # shellcheck disable=SC2034
-TOSHY_RUNTIME_ENV_VERSION='20260727'
+TOSHY_RUNTIME_ENV_VERSION='20261213'
 
 
 # Guard: this file must be sourced, not executed.
@@ -37,16 +41,46 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     exit 1
 fi
 
-_toshy_state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/toshy"
-_toshy_runtime_link="${_toshy_state_dir}/runtime"
+# Same places, in the same order, as runtime_link_places() in setup_toshy.py.
+_toshy_default_link="$HOME/.local/state/toshy/runtime"
+_toshy_xdg_link=''
+if [[ "${XDG_STATE_HOME:-}" == /* ]]; then
+    _toshy_state_home="${XDG_STATE_HOME}"
+    # Drop trailing slashes as Python's rstrip('/') does, in time linear in the length
+    # (removing one slash per pass is quadratic). The regex runs under LC_ALL=C, where
+    # '.' and '[^/]' match every byte, also bytes that are not valid UTF-8.
+    _toshy_saved_lc_all="${LC_ALL-}"
+    _toshy_lc_all_set="${LC_ALL+set}"
+    LC_ALL=C
+    if [[ "${_toshy_state_home}" =~ ^(.*[^/])/+$ ]]; then
+        _toshy_state_home="${BASH_REMATCH[1]}"
+    elif [[ "${_toshy_state_home}" =~ ^/+$ ]]; then
+        _toshy_state_home=''
+    fi
+    if [[ -n "${_toshy_lc_all_set}" ]]; then
+        LC_ALL="${_toshy_saved_lc_all}"
+    else
+        unset LC_ALL
+    fi
+    if [[ "${_toshy_state_home}/toshy/runtime" != "${_toshy_default_link}" ]]; then
+        _toshy_xdg_link="${_toshy_state_home}/toshy/runtime"
+    fi
+fi
 _toshy_venv_dir="$HOME/.config/toshy/.venv"
+
+# Existence of the link in any form (even dangling) means an external
+# runtime was deliberately configured. It must validate below.
+_toshy_runtime_link=''
+if [[ -n "${_toshy_xdg_link}" ]] && [[ -L "${_toshy_xdg_link}" || -e "${_toshy_xdg_link}" ]]; then
+    _toshy_runtime_link="${_toshy_xdg_link}"
+elif [[ -L "${_toshy_default_link}" || -e "${_toshy_default_link}" ]]; then
+    _toshy_runtime_link="${_toshy_default_link}"
+fi
 
 if [[ -n "${TOSHY_RUNTIME_DIR:-}" ]]; then
     _toshy_runtime_dir="${TOSHY_RUNTIME_DIR}"
     _toshy_runtime_src="TOSHY_RUNTIME_DIR environment variable"
-elif [[ -L "${_toshy_runtime_link}" || -e "${_toshy_runtime_link}" ]]; then
-    # Existence of the link (even dangling) means an external runtime
-    # was deliberately configured. It must validate below.
+elif [[ -n "${_toshy_runtime_link}" ]]; then
     _toshy_runtime_dir="${_toshy_runtime_link}"
     _toshy_runtime_src="runtime link: ${_toshy_runtime_link}"
 else
@@ -87,7 +121,9 @@ export TOSHY_PYTHON="${_toshy_runtime_dir}/bin/python"
 # but drop this export if that inheritance seems too magical.
 export TOSHY_RUNTIME_DIR="${_toshy_runtime_dir}"
 
-unset _toshy_state_dir _toshy_runtime_link _toshy_venv_dir
+unset _toshy_default_link _toshy_xdg_link _toshy_state_home
+unset _toshy_saved_lc_all _toshy_lc_all_set
+unset _toshy_runtime_link _toshy_venv_dir
 unset _toshy_runtime_dir _toshy_runtime_src
 
 # End of file #

@@ -18,7 +18,7 @@
 # revision, preserving the runtime/user-files coupling.
 
 # shellcheck disable=SC2034
-SCRIPT_VERSION='20261212'
+SCRIPT_VERSION='20261213'
 
 echo        # blank line to separate from command
 
@@ -27,7 +27,43 @@ if [[ -r /etc/os-release ]]; then
     os_release_id="$(. /etc/os-release && echo "${ID:-}")"
 fi
 
-runtime_link="${XDG_STATE_HOME:-$HOME/.local/state}/toshy/runtime"
+# The places of the Home Manager runtime link, in the order of
+# runtime_link_places() in setup_toshy.py and toshy-runtime-env.sh:
+# '$XDG_STATE_HOME/toshy/runtime' when XDG_STATE_HOME is an absolute path
+# other than '~/.local/state', then '~/.local/state/toshy/runtime'. The
+# first place where anything exists (even a dangling link) is the link.
+runtime_link_places=()
+if [[ "${XDG_STATE_HOME:-}" == /* ]]; then
+    state_home="${XDG_STATE_HOME}"
+    # Drop trailing slashes as Python's rstrip('/') does, in time linear in the length
+    # (removing one slash per pass is quadratic). The regex runs under LC_ALL=C, where
+    # '.' and '[^/]' match every byte, also bytes that are not valid UTF-8.
+    saved_lc_all="${LC_ALL-}"
+    lc_all_set="${LC_ALL+set}"
+    LC_ALL=C
+    if [[ "$state_home" =~ ^(.*[^/])/+$ ]]; then
+        state_home="${BASH_REMATCH[1]}"
+    elif [[ "$state_home" =~ ^/+$ ]]; then
+        state_home=''
+    fi
+    if [[ -n "${lc_all_set}" ]]; then
+        LC_ALL="${saved_lc_all}"
+    else
+        unset LC_ALL
+    fi
+    if [[ "${state_home}/toshy/runtime" != "$HOME/.local/state/toshy/runtime" ]]; then
+        runtime_link_places+=("${state_home}/toshy/runtime")
+    fi
+fi
+runtime_link_places+=("$HOME/.local/state/toshy/runtime")
+
+runtime_link=''
+for link_place in "${runtime_link_places[@]}"; do
+    if [[ -L "$link_place" || -e "$link_place" ]]; then
+        runtime_link="$link_place"
+        break
+    fi
+done
 
 # ---------------------------------------------------------------------------
 # Nix route on a distro other than NixOS: stop before the bootstrap.
@@ -36,7 +72,7 @@ runtime_link="${XDG_STATE_HOME:-$HOME/.local/state}/toshy/runtime"
 # setup_toshy.py. TOSHY_RUNTIME_DIR is not read: the launchers and
 # 'source toshy-venv' export it, so it says nothing about the route.
 # ---------------------------------------------------------------------------
-if [[ "$os_release_id" != "nixos" ]] && [[ -L "$runtime_link" || -e "$runtime_link" ]]; then
+if [[ "$os_release_id" != "nixos" ]] && [[ -n "$runtime_link" ]]; then
     echo "ERROR: Found a Toshy runtime link at '${runtime_link}'"
     if [[ -L "$runtime_link" ]]; then
         echo "pointing to '$(readlink "$runtime_link")'."
@@ -124,8 +160,17 @@ if [[ ! -e "$system_flake" ]] || ! grep -q 'toshy' "$system_flake"; then
     exit 1
 fi
 
+if [[ -z "$runtime_link" ]]; then
+    echo "ERROR: No Toshy runtime link was found at:"
+    for link_place in "${runtime_link_places[@]}"; do
+        echo "    $link_place"
+    done
+    echo "Re-apply your NixOS / Home Manager configuration first."
+    exit 1
+fi
+
 if [[ ! -x "${runtime_link}/bin/python" ]]; then
-    echo "ERROR: The Toshy runtime link is missing or broken:"
+    echo "ERROR: The Toshy runtime link is broken:"
     echo "    $runtime_link"
     echo "Re-apply your NixOS / Home Manager configuration first."
     exit 1

@@ -2211,7 +2211,7 @@ def exit_with_nixos_guidance():
         'NixOS has no supported package manager logic, and system-level setup\n'
         '(udev rules, groups, uinput module) must be managed declaratively in\n'
         'the NixOS system configuration, along with a Nix-provided Python\n'
-        'runtime linked at:  ${XDG_STATE_HOME:-~/.local/state}/toshy/runtime\n'
+        'runtime linked at:  ~/.local/state/toshy/runtime\n'
         '\n'
         'Once the runtime and system pieces are in place, set up all of the\n'
         f'user-level files with:  ./{this_file_name} install-user-files\n'
@@ -7868,7 +7868,7 @@ def run_install_sequence(cnfg: InstallerSettings):
             if env_ctx.DISTRO_ID == 'nixos':
                 exit_with_nixos_guidance()
             print()
-            error(f"ERROR: Found a Toshy runtime link at '{link_path}'.")
+            error(f"ERROR: Found a Toshy runtime link at {message_path(link_path)}.")
             error("The 'install' command sets Toshy up with a Python venv, which is not used")
             error('while that link exists. Nothing was changed.')
             print()
@@ -8051,8 +8051,8 @@ def run_user_files_sequence(cnfg: InstallerSettings):
     Installs no native packages, creates no Python virtual environment, and
     makes no system-level changes (udev rules, groups, uinput module). Meant
     for systems where the Python runtime and system setup are managed
-    externally, such as NixOS with a Nix-provided runtime linked at:
-        ${XDG_STATE_HOME:-~/.local/state}/toshy/runtime
+    externally, such as NixOS with a Nix-provided runtime linked at one of
+    the places of runtime_link_places() (by default '~/.local/state/toshy/runtime').
     (Absent that link, launchers still expect the default venv location.)
     """
 
@@ -8087,12 +8087,10 @@ def run_user_files_sequence(cnfg: InstallerSettings):
     runtime_dir_path = os.environ.get('TOSHY_RUNTIME_DIR')
     runtime_src_desc = 'TOSHY_RUNTIME_DIR environment variable'
     if not runtime_dir_path:
-        state_dir_path      = os.environ.get('XDG_STATE_HOME') or os.path.join(
-                                home_dir, '.local', 'state')
-        runtime_link_path   = os.path.join(state_dir_path, 'toshy', 'runtime')
-        if os.path.lexists(runtime_link_path):
+        runtime_link_path, runtime_link_status = runtime_link_state()
+        if runtime_link_status != 'absent':
             runtime_dir_path = runtime_link_path
-            runtime_src_desc = f'runtime link: {runtime_link_path}'
+            runtime_src_desc = f"runtime link: {message_path(runtime_link_path)}"
 
     if not runtime_dir_path:
         print()
@@ -8102,7 +8100,8 @@ def run_user_files_sequence(cnfg: InstallerSettings):
             'This command installs only user-level files, and requires the\n'
             'runtime to already exist. It looked for the TOSHY_RUNTIME_DIR\n'
             'environment variable, then for a runtime link at:\n'
-            '\n    ${XDG_STATE_HOME:-~/.local/state}/toshy/runtime\n'
+            '\n' + ''.join(f'    {message_path(link_path)}\n'
+                            for link_path in runtime_link_places()) +
             '\n'
             'On NixOS, a missing link means the Nix flake / home-manager module\n'
             'that is responsible for creating it has not been applied, or did\n'
@@ -8118,7 +8117,7 @@ def run_user_files_sequence(cnfg: InstallerSettings):
         print()
         error(f'ERROR: The external runtime is configured but broken.')
         error(f'    Selected via: {runtime_src_desc}')
-        error(f'    Expected interpreter at: {runtime_python_path}')
+        error(f'    Expected interpreter at: {message_path(runtime_python_path)}')
         print()
         print(
             'This usually means a dangling symlink or a path that is not a\n'
@@ -8178,15 +8177,52 @@ def run_user_files_sequence(cnfg: InstallerSettings):
     safe_shutdown(0)
 
 
+def runtime_link_places():
+    """The places where the launcher seam ('scripts/toshy-runtime-env.sh') looks for the Home
+    Manager runtime link, in order: '$XDG_STATE_HOME/toshy/runtime' when XDG_STATE_HOME is
+    set to an absolute path other than '~/.local/state', then '~/.local/state/toshy/runtime',
+    where the Home Manager module writes the link. A relative or empty XDG_STATE_HOME is
+    ignored, as the XDG base directory spec says."""
+    default_link_path   = os.path.join(home_dir, '.local', 'state', 'toshy', 'runtime')
+    state_home          = os.environ.get('XDG_STATE_HOME', '')
+    if not state_home.startswith('/'):
+        return [default_link_path]
+    xdg_link_path       = os.path.join(state_home.rstrip('/') or '/', 'toshy', 'runtime')
+    if xdg_link_path == default_link_path:
+        return [default_link_path]
+    return [xdg_link_path, default_link_path]
+
+
+def message_path(path_text):
+    """A path for a message, in single quotes. A path that the output stream cannot encode
+    as it is (a byte that is not valid in the locale's encoding, which Python keeps as a
+    surrogate) is shown in Python's ascii() form instead, with such characters escaped,
+    so that printing it cannot raise."""
+    for stream in (sys.stdout, sys.stderr):
+        stream_encoding = getattr(stream, 'encoding', None) or 'ascii'
+        try:
+            path_text.encode(stream_encoding)
+        except (UnicodeEncodeError, LookupError):
+            return ascii(path_text)
+    return f"'{path_text}'"
+
+
+def runtime_link_places_text():
+    """The places of runtime_link_places() for a message, quoted and joined with 'or'."""
+    return ' or '.join(message_path(link_path) for link_path in runtime_link_places())
+
+
 def runtime_link_state():
     """The Home Manager runtime link, tested as the launcher seam tests it
-    ('scripts/toshy-runtime-env.sh'): present when anything exists at the path, even a
-    dangling link, and valid when '<link>/bin/python' is executable.
-    Returns (link_path, state) with state 'absent', 'broken' or 'valid'."""
-    state_dir_path  = os.environ.get('XDG_STATE_HOME') or os.path.join(home_dir, '.local', 'state')
-    link_path       = os.path.join(state_dir_path, 'toshy', 'runtime')
-    if not os.path.lexists(link_path):
-        return link_path, 'absent'
+    ('scripts/toshy-runtime-env.sh'): the first place of runtime_link_places() where anything
+    exists, even a dangling link, is the link; it is valid when '<link>/bin/python' is
+    executable. Returns (link_path, state) with state 'absent', 'broken' or 'valid'; when
+    absent, link_path is the first place looked at."""
+    link_places = runtime_link_places()
+    found_places = [link_path for link_path in link_places if os.path.lexists(link_path)]
+    if not found_places:
+        return link_places[0], 'absent'
+    link_path = found_places[0]
     if not os.access(os.path.join(link_path, 'bin', 'python'), os.X_OK):
         return link_path, 'broken'
     return link_path, 'valid'
@@ -8236,8 +8272,12 @@ def run_nix_install_sequence(cnfg: InstallerSettings):
     env_runtime_dir = os.environ.get('TOSHY_RUNTIME_DIR')
     if env_runtime_dir and os.path.realpath(env_runtime_dir) != os.path.realpath(link_path):
         print()
-        error(f"ERROR: TOSHY_RUNTIME_DIR is set in this shell to '{env_runtime_dir}'.")
-        error(f"This command uses only the runtime link '{link_path}'. Nothing was changed.")
+        error(f"ERROR: TOSHY_RUNTIME_DIR is set in this shell to {message_path(env_runtime_dir)}.")
+        if link_state == 'absent':
+            error(f'This command uses only the runtime link at {runtime_link_places_text()}.')
+        else:
+            error(f"This command uses only the runtime link {message_path(link_path)}.")
+        error('Nothing was changed.')
         print()
         print(
             "(Toshy's launchers and 'source toshy-venv' export this variable.)\n"
@@ -8247,20 +8287,10 @@ def run_nix_install_sequence(cnfg: InstallerSettings):
         safe_shutdown(1)
 
     if link_state == 'absent':
-        default_state_dir_path = os.path.join(home_dir, '.local', 'state')
-        xdg_state_home = os.environ.get('XDG_STATE_HOME')
         print()
-        error(f"ERROR: No Toshy runtime link at '{link_path}'. Nothing was changed.")
+        error(f'ERROR: No Toshy runtime link at {runtime_link_places_text()}.')
+        error('Nothing was changed.')
         print()
-        if xdg_state_home and os.path.realpath(xdg_state_home) != os.path.realpath(
-                                                                    default_state_dir_path):
-            print(
-                f"This path follows XDG_STATE_HOME ('{xdg_state_home}'). The Home Manager\n"
-                f"module writes the link under '{default_state_dir_path}'. Run nix-install\n"
-                'from a session where XDG_STATE_HOME is unset or set to that folder, since\n'
-                "Toshy's launchers follow the same variable.\n"
-            )
-            safe_shutdown(1)
         print(
             'Enable "services.toshy" in your Home Manager configuration (see\n'
             '"nix/README.md"), then run:\n'
@@ -8271,8 +8301,8 @@ def run_nix_install_sequence(cnfg: InstallerSettings):
 
     if link_state == 'broken':
         print()
-        error(f"ERROR: The runtime link '{link_path}' has no usable")
-        error(f"'{os.path.join(link_path, 'bin', 'python')}'. Nothing was changed.")
+        error(f"ERROR: The runtime link {message_path(link_path)} has no usable")
+        error(f"{message_path(os.path.join(link_path, 'bin', 'python'))}. Nothing was changed.")
         print()
         print(
             'Apply your Home Manager configuration again, then run this command again:\n'

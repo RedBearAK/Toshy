@@ -420,7 +420,7 @@ Invoking this command instead of doing the "install" command may require some ex
 ./setup_toshy.py nix-install
 ```
 
-For Nix on a distro other than NixOS. It needs the runtime link that the Toshy Home Manager module creates. In one run it sets up the system pieces (udev rules, `uinput` module, libinput quirk, `input` group, and on some distros the `systemd-journal` group) and the user files, without installing any native packages or a Python venv. While a runtime link exists at `${XDG_STATE_HOME:-~/.local/state}/toshy/runtime`, the `install` command refuses. See [`nix/README.md`](nix/README.md). (On NixOS itself, use the NixOS module and `install-user-files` instead.)  
+For Nix on a distro other than NixOS. It needs the runtime link that the Toshy Home Manager module creates. In one run it sets up the system pieces (udev rules, `uinput` module, libinput quirk, `input` group, and on some distros the `systemd-journal` group) and the user files, without installing any native packages or a Python venv. While a runtime link exists at `~/.local/state/toshy/runtime`, or at `$XDG_STATE_HOME/toshy/runtime` when `XDG_STATE_HOME` is an absolute path other than `~/.local/state`, the `install` command refuses. See [`nix/README.md`](nix/README.md). (On NixOS itself, use the NixOS module and `install-user-files` instead.)  
 
 ◊  
 
