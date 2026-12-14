@@ -117,23 +117,6 @@ let
   kmVersion =
     if kmVersionMatches == [ ] then "unknown" else builtins.head kmVersionMatches;
 
-  # ---- Packages not in nixpkgs ----
-
-  # Not in nixpkgs. Pure Python; xwaykeyz uses it for the Hyprland backend.
-  hyprpy = pyPkgs.buildPythonPackage rec {
-    pname = "hyprpy";
-    version = "0.1.10";
-    pyproject = true;
-    src = fetchPypi {
-      inherit pname version;
-      hash = "sha256-OX8iOglHMFAwq0LT1cE4nhpP9BxgWFcgc3potqSNIAg=";
-    };
-    build-system = [ pyPkgs.setuptools ];
-    dependencies = [ pyPkgs.pydantic ];
-    doCheck = false;
-    pythonImportsCheck = [ "hyprpy" ];
-  };
-
   # ---- The keymapper, built from the vendored source tree ----
 
   xwaykeyz = pyPkgs.buildPythonPackage {
@@ -152,8 +135,6 @@ let
       ordered-set
       pywayland
       python-xlib
-    ] ++ [
-      hyprpy
     ];
     # The keymapper's pyproject once pinned these two with compatible-release
     # pins (dbus-python ~=1.3.2, inotify-simple ~=1.3), which the newer
