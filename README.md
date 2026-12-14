@@ -606,6 +606,8 @@ If for any reason you need to fix the `PATH`, such as having deleted or modified
 ~/.config/toshy/scripts/toshy-bincommands-setup.sh
 ```
 
+A shell file with no Toshy block gets the block appended in place, so the file itself (owner, group, permissions, links) stays as it is; if the disk fills up partway, the part written is removed again and the file is named. A file with a block from an earlier version is rewritten and swapped in whole, which is done even when `~/.local/bin` is already on your `PATH`. If another program changes one of your shell files at the moment the script replaces it, the script keeps that program's version beside the file and names it, names the shell file in a "Needs a look" line, and exits with status 3 (the installer shows this as a warning and goes on). Compare the two files and keep what you need. Three moments are not covered when a file is replaced: a program that opened the file before and writes to it afterwards writes into the old file, which is gone; without an atomic exchange (`mv --exchange`, GNU coreutils 9.5 and later), a save by rename between the script's last check and its rename is not seen; where hard links cannot be made, neither kind of change is seen in that moment.
+
 These are the main commands for managing and checking the services:  
 
 ```

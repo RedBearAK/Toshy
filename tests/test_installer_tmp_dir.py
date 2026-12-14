@@ -585,84 +585,11 @@ def test_path_entries_compared_whole():
     return True
 
 
-def test_shell_file_entries_compared_whole():
-    """The bincommands script counts a shell file as configured only when a PATH line names
-    ~/.local/bin as a whole entry ('${HOME}/.local/bin' or the full path); '.local/bin-old',
-    '.local/bin.bak' and 'Xlocal/bin' do not count, so the block is added."""
-    cases = [
-        ('PATH="${HOME}/.local/bin:${PATH}"',               True),
-        ('export PATH=$PATH:{home}/.local/bin/',             True),
-        ("export PATH='{home}/.local/bin':$PATH",            True),
-        ('PATH="${HOME}/.local/bin-old:${PATH}"',           False),
-        ('PATH="{home}/Xlocal/bin:$PATH"',                  False),
-        ('export PATH=${HOME}/.local/bin.bak',              False),
-        ('export PATH=$PATH:${HOME}/.local/bin',            True),
-        ('PATH="${HOME}/.local/bin${PATH:+:${PATH}}"',      True),
-        ('PATH=$(echo {home}/.local/bin):$PATH',            True),
-        ('export PATH=$PATH:{home}/.local/binx',            False),
-        ('PATH="${HOME}/.local/bin:${PATH}"',               True),
-        ('export PATH=$PATH:${HOME}/.local/bin/',           True),
-        ('PATH={home}/.local/bin//:$PATH',                  True),
-        ('PATH=${HOME}/.local/bin/sub',                     False),
-        ('PATH=${HOME}/.local/bin/sub:$PATH',               False),
-        ('PATH="${HOME}/.local/bin${PATH+:$PATH}"',         True),
-        ('PATH="${HOME}/.local/bin$PATH"',                  False),
-        ('PATH="${HOME}/.local/bin${PATH:-x}"',             False),
-        ('PATH="${HOME}/.local/bin${PATH:+x}"',             False),
-        ('PATH=${HOME}/.local/bin+x:$PATH',                 False),
-        ('PATH=${HOME}/.local/bin # note',                  True),
-        ('PATH="${HOME}/.local/bin${PATH:+":$PATH"}"',      True),
-        ("PATH=\"${HOME}/.local/bin${PATH:+':'$PATH}\"",      True),
-        ('PATH="${HOME}/.local/bin${PATH+":$PATH"}"',       True),
-        ("PATH=${HOME}/.local/bin${PATH+':'\"$PATH\"}",       True),
-        ('PATH="${HOME}/.local/bin${PATH:+"x"}"',           False),
-        ('PATH="${HOME}/.local/bin${PATH:+"}"',             False),
-        ('PATH="${HOME}/.local/bin${PATH:+""}"',            False),
-    ]
-    for line_template, expect_configured in cases:
-        home = tempfile.mkdtemp(prefix='toshy-tmpdir-script-file-test-')
-        try:
-            line = line_template.replace('{home}', home)
-            for name in ['.profile', '.bash_profile', '.bashrc', '.zprofile']:
-                with open(os.path.join(home, name), 'w') as file:
-                    file.write(f'# shell file\n{line}\n')
-            result = _run_bincommands(home, 'fix', '')
-            assert result.returncode == 0, (line, result.stdout, result.stderr)
-            configured = 'PATH is already configured in shell files' in result.stdout
-            assert configured is expect_configured, (line, result.stdout)
-            with open(os.path.join(home, '.profile')) as file:
-                added = '# Add ~/.local/bin to PATH' in file.read()
-            assert added is not expect_configured, (line, result.stdout)
-        finally:
-            shutil.rmtree(home, ignore_errors=True)
-    return True
-
-
-SHELL_FILE_NAMES = ['.profile', '.bash_profile', '.bashrc', '.zprofile']
-ADDED_BLOCK_LINE = '# Add ~/.local/bin to PATH'
+SHELL_FILE_NAMES = ['.profile', '.bashrc', '.zprofile']
+ADDED_BLOCK_LINE = '# >>> Toshy: add ~/.local/bin to PATH >>>'
 # Generous for a loaded machine: the script takes well under a second for each check here,
 # and the slow forms these tests guard against took minutes
 SLOW_LIMIT_SECS = 30
-
-
-def _utf8_locale() -> 'str | None':
-    """A UTF-8 locale for the script's grep: C.UTF-8 when 'locale -a' lists it (or when
-    there is no 'locale' command, as on musl systems, where every locale name is UTF-8),
-    else the first UTF-8 locale listed, else None."""
-    try:
-        listed = subprocess.run(['locale', '-a'], capture_output=True, text=True,
-                                timeout=20).stdout.split()
-    except (OSError, subprocess.SubprocessError):
-        return 'C.UTF-8'
-    def is_utf8(name):
-        return name.lower().replace('-', '').endswith('.utf8')
-    for name in listed:
-        if is_utf8(name) and name.lower().startswith('c.'):
-            return name
-    for name in listed:
-        if is_utf8(name):
-            return name
-    return None
 
 
 def _added_blocks(home: str) -> 'dict[str, int]':
@@ -672,121 +599,6 @@ def _added_blocks(home: str) -> 'dict[str, int]':
         with open(path, errors='replace') as file:
             counts[name] = file.read().count(ADDED_BLOCK_LINE)
     return counts
-
-
-def _near_miss_line(home: str, size: int) -> str:
-    """One 'PATH=' line of about 'size' bytes made only of near misses of the entry
-    ('.local/bin-', 'binq', 'bin_', in the braced and the full form), with an irregular
-    entry every 97 pieces"""
-    pieces = ['PATH=${HOME}/.local/bin-', '${HOME}/.local/binq:', home + '/.local/bin_:',
-                '.local/bin-x ', 'PATH=' + home + '/.local/binq']
-    parts = ['export PATH=']
-    length = len(parts[0])
-    index = 0
-    while length < size:
-        piece = pieces[index % len(pieces)]
-        if index % 97 == 41:
-            piece = '${HOME}/.local/bin.bak:'
-        parts.append(piece)
-        length += len(piece)
-        index += 1
-    return ''.join(parts)
-
-
-def test_long_line_shell_file_check():
-    """A 4 MB single near-miss line in .profile is checked within the time limit under a
-    UTF-8 locale and counts as not configured; with a real entry at its end it counts as
-    configured. Runs the script with 'fix' twice: one block per file, none on the second."""
-    locale_name = _utf8_locale()
-    if locale_name is None:
-        print('SKIP test_long_line_shell_file_check: no UTF-8 locale in locale -a')
-        return True
-    locale_env = {'LANG': locale_name, 'LC_ALL': locale_name}
-    for real_entry_at_end in [False, True]:
-        home = tempfile.mkdtemp(prefix='toshy-tmpdir-long-line-test-')
-        try:
-            line = _near_miss_line(home, 4 * 1024 * 1024)
-            if real_entry_at_end:
-                line += ':${HOME}/.local/bin'
-            with open(os.path.join(home, '.profile'), 'w') as file:
-                file.write(f'# shell file\n{line}\n')
-            for run in ['first', 'second']:
-                try:
-                    result = _run_bincommands(home, 'fix', '', extra_env=locale_env,
-                                                timeout=SLOW_LIMIT_SECS)
-                except subprocess.TimeoutExpired:
-                    raise AssertionError(f'the script took over {SLOW_LIMIT_SECS} s on a '
-                                            f'4 MB line under {locale_name!r} ({run} run)')
-                assert result.returncode == 0, (run, result.stdout, result.stderr)
-                blocks = _added_blocks(home)
-                expected = 0 if real_entry_at_end else 1
-                assert blocks['.profile'] == expected, (real_entry_at_end, run, blocks)
-                for name in SHELL_FILE_NAMES[1:]:
-                    assert blocks[name] == 1, (real_entry_at_end, run, blocks)
-        finally:
-            shutil.rmtree(home, ignore_errors=True)
-    return True
-
-
-def test_full_path_with_regex_characters_in_home():
-    """With a HOME whose name holds every ERE metacharacter, a shell file line with the full
-    path counts as configured, and lines where a metacharacter would match something else
-    ('.' as any character, a group, a repeat) do not; checks ere_literal() in the script."""
-    home_name = r'meta.dir+(x)[y]{z}$w|q^r?s*t\u'
-    near_name = r'metaXdir+(x)[y]{z}$w|q^r?s*t\u'
-    parent = tempfile.mkdtemp(prefix='toshy-tmpdir-meta-home-test-')
-    try:
-        home = os.path.join(parent, home_name)
-        cases = [
-            ('export PATH=$PATH:{home}/.local/bin',             True),
-            ('PATH="{home}/.local/bin:$PATH"',                  True),
-            ('PATH="{near}/.local/bin:$PATH"',                  False),
-            ('PATH="{parent}/metaXdirx(x)[y]{{z}}$w|q^r?s*t\\u/.local/bin:$PATH"', False),
-            ('PATH="{parent}/meta.dirx/.local/bin:$PATH"',      False),
-        ]
-        for line_template, expect_configured in cases:
-            os.mkdir(home)
-            try:
-                line = line_template.format(home=home, near=os.path.join(parent, near_name),
-                                            parent=parent)
-                for name in SHELL_FILE_NAMES:
-                    with open(os.path.join(home, name), 'w') as file:
-                        file.write(f'# shell file\n{line}\n')
-                result = _run_bincommands(home, 'fix', '')
-                assert result.returncode == 0, (line, result.stdout, result.stderr)
-                configured = 'PATH is already configured in shell files' in result.stdout
-                assert configured is expect_configured, (line, result.stdout)
-                expected_blocks = 0 if expect_configured else 1
-                assert _added_blocks(home) == {name: expected_blocks
-                                                for name in SHELL_FILE_NAMES}, line
-            finally:
-                shutil.rmtree(home, ignore_errors=True)
-    finally:
-        shutil.rmtree(parent, ignore_errors=True)
-    return True
-
-
-def test_invalid_byte_before_entry():
-    """Under a UTF-8 locale, a PATH line with a byte that is not valid UTF-8 before the
-    entry still counts as configured (the script's grep runs under LC_ALL=C, where '.'
-    matches any byte)."""
-    locale_name = _utf8_locale()
-    if locale_name is None:
-        print('SKIP test_invalid_byte_before_entry: no UTF-8 locale in locale -a')
-        return True
-    home = tempfile.mkdtemp(prefix='toshy-tmpdir-invalid-byte-test-')
-    try:
-        for name in SHELL_FILE_NAMES:
-            with open(os.path.join(home, name), 'wb') as file:
-                file.write(b'# shell file\nPATH=\xff${HOME}/.local/bin:$PATH\n')
-        result = _run_bincommands(home, 'fix', '',
-                                    extra_env={'LANG': locale_name, 'LC_ALL': locale_name})
-        assert result.returncode == 0, (result.stdout, result.stderr)
-        assert 'PATH is already configured in shell files' in result.stdout, result.stdout
-        assert _added_blocks(home) == {name: 0 for name in SHELL_FILE_NAMES}, _added_blocks(home)
-    finally:
-        shutil.rmtree(home, ignore_errors=True)
-    return True
 
 
 def test_long_trailing_slash_run_in_path():
@@ -813,25 +625,6 @@ def test_long_trailing_slash_run_in_path():
                     assert not exists, (suffix, name)
                 else:
                     assert _added_blocks(home)[name] == 1, (suffix, name)
-        finally:
-            shutil.rmtree(home, ignore_errors=True)
-    return True
-
-
-def test_second_section_compares_whole():
-    """Run by hand and declining the first section's question, the second section asks for
-    '.profile' when it has only a '.local/bin-old' line, and not when it has the entry."""
-    for line, expect_asked in [('PATH="${HOME}/.local/bin-old:${PATH}"', True),
-                                ('export PATH=$PATH:${HOME}/.local/bin', False),
-                                ('PATH="${HOME}/.local/bin.bak:${PATH}"', True)]:
-        home = tempfile.mkdtemp(prefix='toshy-tmpdir-script-second-test-')
-        try:
-            with open(os.path.join(home, '.profile'), 'w') as file:
-                file.write(f'# shell file\n{line}\n')
-            result = _run_bincommands(home, None, 'n\nn\nn\nn\n')
-            assert result.returncode == 0, (line, result.stdout, result.stderr)
-            asked = 'Skipped modifying ~/.profile' in result.stdout
-            assert asked is expect_asked, (line, result.stdout)
         finally:
             shutil.rmtree(home, ignore_errors=True)
     return True
@@ -1190,12 +983,7 @@ def main():
         test_unwritable_shared_root_names_creation_failure,
         test_private_folder_parents,
         test_path_entries_compared_whole,
-        test_shell_file_entries_compared_whole,
-        test_second_section_compares_whole,
-        test_long_line_shell_file_check,
         test_long_trailing_slash_run_in_path,
-        test_invalid_byte_before_entry,
-        test_full_path_with_regex_characters_in_home,
         test_sigterm_removes_private_folder,
         test_restored_db_copy_removed,
         test_unremovable_db_copy_not_restored_later,
