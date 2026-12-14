@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""
+tests/test_setup_gnome_ext_step.py
+
+Tests for how 'setup_toshy.py' uses 'toshy_common/gnome_ext_install.py':
+
+- gnome_extensions_step() runs only on GNOME; with '--skip-gnome-extensions' it does not call the
+  D-Bus step (so no dialog and no request to extensions.gnome.org) and runs the old checks of the
+  installed extension folders instead, as it does when the step was skipped for a missing bus.
+- After the step ran, the "read this" prompt comes once, and only for what is still missing: a
+  window context extension on Wayland (not on X11), a tray icon extension anywhere.
+- The end-of-install reminder about GNOME extensions is left out once the step reported a window
+  context extension running.
+- The option is accepted by "install", "install-user-files" and "nix-install", sets the setting, and
+  is carried into rerun advice.
+
+'setup_toshy.py' is imported as a module the same way 'tests/test_installer_tmp_dir.py' does it: the
+logger is stubbed first, and the environment, print(), sys.path and sys.prefix are put back right
+after the import. Not run as root: importing the installer as root makes it exit at once.
+
+Runnable standalone (accumulates a score in main) and collectable by pytest (bool-returning test
+functions).
+"""
+__version__ = '20261214'
+
+import os
+import sys
+import types
+import builtins
+import argparse
+
+REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+sys.path.insert(0, REPO_DIR)
+sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
+
+_fake_logger = types.ModuleType('toshy_common.logger')
+_fake_logger.debug = lambda *args, **kwargs: None
+_fake_logger.error = lambda *args, **kwargs: None
+_fake_logger.warn = lambda *args, **kwargs: None
+_fake_logger.info = lambda *args, **kwargs: None
+_fake_logger.VERBOSE = False
+_fake_logger.FLUSH = False
+_saved_logger = sys.modules.get('toshy_common.logger')
+sys.modules['toshy_common.logger'] = _fake_logger
+
+_saved_environ = dict(os.environ)
+_saved_print = builtins.print
+_saved_sys_path = list(sys.path)
+_saved_sys_prefix = sys.prefix
+import setup_toshy as installer
+os.environ.clear()
+os.environ.update(_saved_environ)
+builtins.print = _saved_print
+sys.path[:] = _saved_sys_path
+sys.prefix = _saved_sys_prefix
+if _saved_logger is not None:
+    sys.modules['toshy_common.logger'] = _saved_logger
+
+
+_MISSING = object()
+
+
+def _fresh_settings():
+    """Give the installer a new InstallerSettings ('cnfg' is made only when it runs as a
+    program); returns what was there, for _restore_settings()."""
+    saved = getattr(installer, 'cnfg', _MISSING)
+    installer.cnfg = installer.InstallerSettings()
+    return saved
+
+
+def _restore_settings(saved):
+    if saved is _MISSING:
+        del installer.cnfg
+    else:
+        installer.cnfg = saved
+
+
+class _Patched:
+    """Replaces installer attributes and the desktop values for one test, records the calls of
+    the replaced functions, and puts everything back after."""
+
+    def __init__(self, desktop, session, report=None, skip=None):
+        self.desktop = desktop
+        self.session = session
+        self.report = report
+        self.skip = skip
+        self.calls = []
+        self.lines = []
+
+    def __enter__(self):
+        self.saved = {name: getattr(installer, name) for name in
+                        ('check_gnome_wayland_exts', 'check_gnome_indicator_ext', 'ask_for_attn_on_info')}
+        self.saved_step = installer.gnome_ext_install.install_gnome_extensions
+        self.saved_env = installer.env_ctx
+        self.saved_cnfg = _fresh_settings()
+        self.saved_print = installer.print      # the installer's own print(), a module global
+        installer.env_ctx = installer.env_ctx.replace(DESKTOP_ENV=self.desktop, SESSION_TYPE=self.session)
+        installer.cnfg.skip_gnome_exts = self.skip
+        installer.cnfg.gnome_wc_ext_active = None
+        for name in self.saved:
+            setattr(installer, name, self.recorder(name))
+
+        def fake_step(session_type, out=print, **kwargs):
+            self.calls.append(('install_gnome_extensions', session_type))
+            return self.report
+        installer.gnome_ext_install.install_gnome_extensions = fake_step
+        installer.print = lambda *args, **kwargs: self.lines.append(' '.join(str(arg) for arg in args))
+        return self
+
+    def recorder(self, name):
+        def record(*args, **kwargs):
+            self.calls.append((name,))
+        return record
+
+    def __exit__(self, *exc_info):
+        installer.print = self.saved_print
+        for name, value in self.saved.items():
+            setattr(installer, name, value)
+        installer.gnome_ext_install.install_gnome_extensions = self.saved_step
+        installer.env_ctx = self.saved_env
+        _restore_settings(self.saved_cnfg)
+        return False
+
+    def names(self):
+        return [call[0] for call in self.calls]
+
+
+def make_report(ran=True, window_context=True, tray=True):
+    report = installer.gnome_ext_install.StepReport()
+    report.ran = ran
+    report.window_context_active = window_context
+    report.tray_active = tray
+    return report
+
+
+def test_only_on_gnome():
+    for desktop in ('kde', 'cinnamon', 'budgie'):
+        with _Patched(desktop, 'wayland', make_report()) as patched:
+            installer.gnome_extensions_step()
+        assert patched.calls == [], (desktop, patched.calls)
+    return True
+
+
+def test_skip_option_and_unreachable_shell_use_old_checks():
+    cases = [
+        (True, None, 'wayland', ['check_gnome_wayland_exts', 'check_gnome_indicator_ext']),
+        (True, None, 'x11', ['check_gnome_indicator_ext']),
+        (None, make_report(ran=False), 'wayland',
+            ['install_gnome_extensions', 'check_gnome_wayland_exts', 'check_gnome_indicator_ext']),
+    ]
+    for skip, report, session, expected in cases:
+        with _Patched('gnome', session, report, skip=skip) as patched:
+            installer.gnome_extensions_step()
+            assert installer.cnfg.gnome_wc_ext_active is None
+        assert patched.names() == expected, (skip, session, patched.names())
+        if skip:
+            assert any("'--skip-gnome-extensions' was given" in line for line in patched.lines), patched.lines
+    return True
+
+
+def test_prompt_only_for_what_is_missing():
+    cases = [
+        ('wayland', make_report(), []),
+        ('wayland', make_report(window_context=False), ['ask_for_attn_on_info']),
+        ('x11', make_report(window_context=False), []),
+        ('wayland', make_report(window_context=False, tray=False), ['ask_for_attn_on_info']),
+        ('x11', make_report(tray=False), ['ask_for_attn_on_info']),
+    ]
+    for session, report, expected_after in cases:
+        with _Patched('gnome', session, report) as patched:
+            installer.gnome_extensions_step()
+            wc_flag = installer.cnfg.gnome_wc_ext_active
+        assert patched.names() == ['install_gnome_extensions'] + expected_after, (session, patched.names())
+        assert wc_flag is report.window_context_active
+        text = '\n'.join(patched.lines)
+        assert ('No window context extension is running' in text) == (session == 'wayland'
+                                                                        and not report.window_context_active)
+        assert ('No tray icon extension is running' in text) == (not report.tray_active)
+    return True
+
+
+def test_end_reminder_follows_the_step():
+    saved_env = installer.env_ctx
+    saved_cnfg = _fresh_settings()
+    try:
+        cases = [('gnome', 'wayland', True, None, False), ('gnome', 'wayland', False, None, True),
+                    ('gnome', 'wayland', None, None, True), ('gnome', 'x11', None, None, False),
+                    ('kde', 'wayland', None, None, False), ('gnome', 'wayland', True, True, True)]
+        for desktop, session, wc_flag, remind, expected in cases:
+            installer.env_ctx = saved_env.replace(DESKTOP_ENV=desktop, SESSION_TYPE=session)
+            installer.cnfg.gnome_wc_ext_active, installer.cnfg.remind_extensions = wc_flag, remind
+            assert installer.gnome_extensions_reminder_due() is expected, (desktop, session, wc_flag, remind)
+    finally:
+        installer.env_ctx = saved_env
+        _restore_settings(saved_cnfg)
+    source_text = open(installer.__file__).read()
+    assert source_text.count('if gnome_extensions_reminder_due():') == 2     # both end-of-run reminders
+    return True
+
+
+class _Stop(Exception):
+    pass
+
+
+def test_option_on_three_commands():
+    runners = {'install': 'run_install_sequence', 'install-user-files': 'run_user_files_sequence',
+                'nix-install': 'run_nix_install_sequence'}
+    saved = {name: getattr(installer, name) for name in runners.values()}
+    saved_argv = list(sys.argv)
+    saved_cnfg = _fresh_settings()
+    seen = []
+    try:
+        for name in runners.values():
+            def runner(cnfg, name=name):
+                seen.append((name, cnfg.skip_gnome_exts, list(cnfg.given_options)))
+                raise _Stop()
+            setattr(installer, name, runner)
+        for command in ('install', 'nix-install', 'install-user-files'):
+            for given in (['--skip-gnome-extensions'], []):
+                installer.cnfg.skip_gnome_exts = None
+                sys.argv = ['setup_toshy.py', command] + given
+                try:
+                    installer.main()
+                except _Stop:
+                    pass
+        assert [(name, flag) for name, flag, _opts in seen] == [
+            ('run_install_sequence', True), ('run_install_sequence', None),
+            ('run_nix_install_sequence', True), ('run_nix_install_sequence', None),
+            ('run_user_files_sequence', True), ('run_user_files_sequence', None)], seen
+        assert ('--skip-gnome-extensions', None) in seen[0][2] and seen[1][2] == []
+    finally:
+        for name, value in saved.items():
+            setattr(installer, name, value)
+        sys.argv = saved_argv
+        _restore_settings(saved_cnfg)
+    args = argparse.Namespace(skip_gnome_extensions=True, fancy_pants=True)
+    assert installer.given_cli_options(args) == [('--fancy-pants', None), ('--skip-gnome-extensions', None)]
+    assert '--skip-gnome-extensions' in installer.SHARED_INSTALL_OPTIONS
+    return True
+
+
+def main():
+    test_fns = [
+        test_only_on_gnome,
+        test_skip_option_and_unreachable_shell_use_old_checks,
+        test_prompt_only_for_what_is_missing,
+        test_end_reminder_follows_the_step,
+        test_option_on_three_commands,
+    ]
+    results_lst = []
+    for test_fn in test_fns:
+        try:
+            results_lst.append(bool(test_fn()))
+        except AssertionError as assert_err:
+            print(f'FAIL {test_fn.__name__}: {assert_err}')
+            results_lst.append(False)
+    passed_cnt = sum(1 for result in results_lst if result)
+    print(f'\nScore: {passed_cnt}/{len(results_lst)} test groups passed')
+    return 0 if passed_cnt == len(results_lst) else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
+
+# End of file #

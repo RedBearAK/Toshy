@@ -1,0 +1,760 @@
+#!/usr/bin/env python3
+"""
+tests/test_gnome_ext_install.py
+
+Tests for 'toshy_common/gnome_ext_install.py', the installer step that asks GNOME Shell over D-Bus
+(with 'gdbus') to install the window context extensions and a tray icon extension.
+
+- The GVariant text reader, on answers recorded from a real headless GNOME Shell 49.10 (version,
+  ListExtensions with a description holding quotes and a newline, an unknown extension, an enable
+  answer) and on hand-made shapes (type annotations, escapes, nested containers), and its refusals.
+- The step against a fake shell that answers each 'gdbus call' the way gdbus prints it (stdout for
+  an answer, the 'Error: GDBus.Error:<name>: <text>' line for an error, 'Error: Timeout was
+  reached' for a timeout): installed, cancelled, timeout, incompatible (pre-check and the shell's own
+  enable error with OUT_OF_DATE), already present and enabled, present and disabled (new and old
+  shells, and a shell without EnableExtension), no session bus, no 'gdbus', no 'unzip', a shell
+  without InstallRemoteExtension, mixed outcomes over the three extensions plus the tray extension.
+  The fake shell also records every call, so a test can say which dialogs were shown.
+- The extensions.gnome.org pre-check with a fake opener: compatible and not, 3.x keys, odd keys,
+  answers of the wrong type or shape, a body at the size limit and one byte past it, a slow body, a
+  redirect to another site, and request errors.
+- run_waiting() with a real child process: the status callback and the deadline.
+
+Runnable standalone (accumulates a score in main) and collectable by pytest (bool-returning test
+functions).
+"""
+__version__ = '20261214'
+
+import io
+import os
+import sys
+import json
+
+REPO_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+sys.path.insert(0, REPO_DIR)
+sys.dont_write_bytecode = True
+
+from toshy_common import gnome_ext_install as gei
+
+
+XREMAP = 'xremap@k0kubun.com'
+CALLS = 'window-calls-extended@hseliger.eu'
+FOCUSED = 'focused-window-dbus@flexagoon.com'
+TRAY = 'appindicatorsupport@rgcjonas.gmail.com'
+UBUNTU_TRAY = 'ubuntu-appindicators@ubuntu.com'
+TOPICONS = 'TopIcons@phocean.net'
+
+
+# Answers recorded from 'gdbus call' against a headless GNOME Shell 49.10 in a Fedora 43 container.
+REAL_VERSION_OUT = "(<'49.10'>,)\n"
+REAL_LIST_OUT = (
+    "({'probe-off@toshy.test': {'uuid': <'probe-off@toshy.test'>, 'name': <'Probe Off'>, "
+    "'description': <\"Probe it's \\\"quoted\\\" text\\nline two\">, 'shell-version': <[<'49'>]>, "
+    "'version': <3.0>, 'type': <2.0>, 'state': <6.0>, 'enabled': <false>, "
+    "'path': <'/home/tester/.local/share/gnome-shell/extensions/probe-off@toshy.test'>, 'error': <''>, "
+    "'hasPrefs': <false>, 'hasUpdate': <false>, 'canChange': <true>, 'sessionModes': <[<'user'>]>}, "
+    "'probe-on@toshy.test': {'uuid': <'probe-on@toshy.test'>, 'name': <'Probe On'>, "
+    "'shell-version': <[<'48'>, <'49'>]>, 'state': <1.0>, 'enabled': <true>}},)\n"
+)
+REAL_UNKNOWN_INFO_OUT = '(@a{sv} {},)\n'
+REAL_ENABLE_UNKNOWN_OUT = '(false,)\n'
+REAL_SERVICE_UNKNOWN_ERR = ('Error: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name '
+                            'org.gnome.Shell was not provided by any .service files\n')
+REAL_UNKNOWN_METHOD_ERR = ('Error: GDBus.Error:org.freedesktop.DBus.Error.UnknownMethod: No such method '
+                            '\u201cNoSuchMethod\u201d\n')
+REAL_NOT_ON_EGO_ERR = ('Error: GDBus.Error:org.gnome.Shell.Extensions.Error.InfoDownloadFailed: '
+                        'Unexpected response: Not Found\n')
+REAL_NO_UNZIP_ERR = ('Error: GDBus.Error:org.gnome.Shell.Extensions.Error.ExtractFailed: Failed to '
+                        'execute child process \u201cunzip\u201d (No such file or directory)\n')
+REAL_TIMEOUT_ERR = 'Error: Timeout was reached\n'
+
+
+# ---------------------------------------------------------------------------------------------
+# A fake GNOME Shell behind 'gdbus call'
+# ---------------------------------------------------------------------------------------------
+
+def gv_text(value) -> 'str':
+    """GVariant text the way gdbus prints it, for the shapes the shell sends (a{sv} values in
+    variants, doubles with a point, strings in single quotes unless they hold one)."""
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
+    if isinstance(value, float):
+        return repr(value)
+    if isinstance(value, int):
+        return repr(float(value))
+    if isinstance(value, str):
+        if "'" in value:
+            return '"' + value.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n') + '"'
+        return "'" + value.replace('\\', '\\\\').replace('\n', '\\n') + "'"
+    if isinstance(value, list):
+        return '[' + ', '.join(f'<{gv_text(item)}>' for item in value) + ']'
+    if isinstance(value, dict):
+        if not value:
+            return '@a{sv} {}'
+        return '{' + ', '.join(f'{gv_text(key)}: <{gv_text(item)}>' for key, item in value.items()) + '}'
+    raise TypeError(value)
+
+
+def info_dict(uuid, state, enabled=None, name=None, error='', extra=None):
+    info = {'uuid': uuid, 'name': name or uuid.split('@')[0].title(),
+            'description': "It's a \"test\" extension\nwith two lines", 'shell-version': ['48', '49'],
+            'state': float(state), 'error': error, 'type': 2.0}
+    if enabled is not None:
+        info['enabled'] = enabled
+    if extra:
+        info.update(extra)
+    return info
+
+
+class FakeShell:
+    """Answers gdbus command lists. 'installed' maps UUID -> info dict. 'install_plan' maps
+    UUID -> what the dialog ends in: 'successful', 'cancelled', 'timeout', 'deadline',
+    'unknown-method', ('error', text, state or None), ('successful-but', state), or
+    ('cancel-but-active',). 'enable_plan' maps UUID -> True (works), False (answers false),
+    'unknown-method' or 'timeout'."""
+
+    def __init__(self, installed=None, version='49.10', install_plan=None, enable_plan=None,
+                    version_error=None, list_error=None, status_ticks=(15, 30)):
+        self.installed = dict(installed or {})
+        self.version = version
+        self.install_plan = dict(install_plan or {})
+        self.enable_plan = dict(enable_plan or {})
+        self.version_error = version_error
+        self.list_error = list_error
+        self.status_ticks = status_ticks
+        self.calls = []
+        self.dialogs = []
+        self.waits = []
+
+    @staticmethod
+    def answer(text):
+        return 0, text.encode('utf-8'), b''
+
+    @staticmethod
+    def error(text):
+        return 1, b'', text.encode('utf-8')
+
+    def method_and_arg(self, cmd_lst):
+        assert cmd_lst[1:3] == ['call', '--session'], cmd_lst
+        assert '--timeout' in cmd_lst, cmd_lst
+        method = cmd_lst[cmd_lst.index('--method') + 1]
+        args = cmd_lst[cmd_lst.index('--method') + 2:]
+        arg = args[0].strip("'") if args else None
+        return method, arg, int(cmd_lst[cmd_lst.index('--timeout') + 1])
+
+    def quick(self, cmd_lst, deadline_s):
+        method, arg, timeout_s = self.method_and_arg(cmd_lst)
+        assert deadline_s > timeout_s, (deadline_s, timeout_s)
+        self.calls.append((method, arg))
+        short = method.rsplit('.', 1)[1]
+        if short == 'Get':
+            if self.version_error is not None:
+                return self.version_error
+            return self.answer(f"(<'{self.version}'>,)\n")
+        if short == 'ListExtensions':
+            if self.list_error is not None:
+                return self.list_error
+            if not self.installed:
+                return self.answer('(@a{sa{sv}} {},)\n')
+            body = ', '.join(f'{gv_text(uuid)}: {gv_text(info)}' for uuid, info in self.installed.items())
+            return self.answer('({' + body + '},)\n')
+        if short == 'GetExtensionInfo':
+            return self.answer(f'({gv_text(self.installed.get(arg, {}))},)\n')
+        if short == 'EnableExtension':
+            plan = self.enable_plan.get(arg, True)
+            if plan == 'unknown-method':
+                return self.error(REAL_UNKNOWN_METHOD_ERR)
+            if plan == 'timeout':
+                return self.error(REAL_TIMEOUT_ERR)
+            if plan is True and arg in self.installed:
+                self.installed[arg] = dict(self.installed[arg], state=1.0, enabled=True)
+                return self.answer('(true,)\n')
+            return self.answer('(false,)\n')
+        raise AssertionError(f'unexpected call {method}')
+
+    def waiting(self, cmd_lst, deadline_s, on_wait):
+        method, arg, timeout_s = self.method_and_arg(cmd_lst)
+        assert method == 'org.gnome.Shell.Extensions.InstallRemoteExtension', method
+        assert deadline_s > timeout_s, (deadline_s, timeout_s)
+        self.calls.append((method, arg))
+        self.dialogs.append(arg)
+        self.waits.append(timeout_s)
+        for tick in self.status_ticks:
+            on_wait(tick)
+        plan = self.install_plan.get(arg, 'successful')
+        if plan == 'successful':
+            self.installed[arg] = info_dict(arg, 1, True)
+            return self.answer("('successful',)\n")
+        if plan == 'cancelled':
+            return self.answer("('cancelled',)\n")
+        if plan == 'timeout':
+            return self.error(REAL_TIMEOUT_ERR)
+        if plan == 'deadline':
+            return None, b'', b'deadline passed'
+        if plan == 'unknown-method':
+            return self.error(REAL_UNKNOWN_METHOD_ERR)
+        if plan[0] == 'error':
+            if plan[2] is not None:
+                self.installed[arg] = info_dict(arg, plan[2], True)
+            return self.error(plan[1])
+        if plan[0] == 'successful-but':
+            self.installed[arg] = info_dict(arg, plan[1], True)
+            return self.answer("('successful',)\n")
+        if plan[0] == 'cancel-but-active':
+            self.installed[arg] = info_dict(arg, 1, True)
+            return self.answer("('cancelled',)\n")
+        raise AssertionError(plan)
+
+    def bus(self):
+        return gei.ShellExtensionsBus('/usr/bin/gdbus', quick_runner=self.quick, waiting_runner=self.waiting)
+
+
+def compat_all(verdicts=None):
+    """A pre-check that answers from a dict (default COMPATIBLE) and records what it was asked."""
+    asked = []
+
+    def checker(uuid, shell_version):
+        asked.append((uuid, shell_version))
+        return (verdicts or {}).get(uuid, (gei.COMPATIBLE, ''))
+    checker.asked = asked
+    return checker
+
+
+def run_step(shell, session_type='wayland', verdicts=None, which=None, wait_s=120):
+    lines = []
+    checker = compat_all(verdicts)
+    which = which or (lambda name: f'/usr/bin/{name}')
+    report = gei.install_gnome_extensions(session_type, out=lines.append, bus=shell.bus(),
+                                            wait_s=wait_s, compat_checker=checker, which=which)
+    return report, lines, checker
+
+
+def text_of(lines):
+    return '\n'.join(lines)
+
+
+# ---------------------------------------------------------------------------------------------
+# GVariant text
+# ---------------------------------------------------------------------------------------------
+
+def test_reader_on_real_answers():
+    assert gei.parse_gvariant_text(REAL_VERSION_OUT) == ('49.10',)
+    listing = gei.parse_gvariant_text(REAL_LIST_OUT)[0]
+    off = listing['probe-off@toshy.test']
+    assert off['description'] == 'Probe it\'s "quoted" text\nline two', off['description']
+    assert off['state'] == 6.0 and off['enabled'] is False and off['shell-version'] == ['49']
+    assert off['sessionModes'] == ['user'] and off['error'] == ''
+    assert listing['probe-on@toshy.test']['state'] == 1.0
+    assert gei.parse_gvariant_text(REAL_UNKNOWN_INFO_OUT) == ({},)
+    assert gei.parse_gvariant_text(REAL_ENABLE_UNKNOWN_OUT) == (False,)
+    return True
+
+
+def test_reader_on_other_shapes():
+    cases = [
+        ("(uint32 5, int64 -7, byte 0x1f, objectpath '/org/a', @as [], 2.5e-05)",
+            (5, -7, 31, '/org/a', [], 2.5e-05)),
+        ("({'nested': <{'deeper': <[<'x'>, <3.0>, <true>]>}>},)",
+            ({'nested': {'deeper': ['x', 3.0, True]}},)),
+        ("('tab\\there \\u00e9 \\U0001f600 back\\\\slash',)", ('tab\there \u00e9 \U0001f600 back\\slash',)),
+        ("(@ms nothing, just 'x', b'bytes', ())", (None, 'x', 'bytes', ())),
+        ("({'one', 1},)", (('one', 1),)),
+        ("[010, -0, 7]", [10, 0, 7]),
+    ]
+    for text, expected in cases:
+        got = gei.parse_gvariant_text(text)
+        assert got == expected, (text, got)
+    return True
+
+
+def test_reader_refuses_broken_text():
+    for broken in ["('open", "('a',) trailing", "{'a' 1}", "('a' 'b')", "<'a'", "(\\u12)", '', '(?)',
+                    "('bad \\uZZZZ escape',)", "('ends in \\"]:
+        try:
+            gei.parse_gvariant_text(broken)
+        except gei.GVariantTextError:
+            continue
+        raise AssertionError(f'accepted {broken!r}')
+    return True
+
+
+def test_results_from_real_errors():
+    service = gei._result_from_run(1, b'', REAL_SERVICE_UNKNOWN_ERR.encode(), 10, 0.01)
+    assert not service.ok and service.error_name == 'org.freedesktop.DBus.Error.ServiceUnknown'
+    assert not service.timed_out
+    method = gei._result_from_run(1, b'', REAL_UNKNOWN_METHOD_ERR.encode(), 10, 0.01)
+    assert method.unknown_method and 'NoSuchMethod' in method.error_text
+    ego = gei._result_from_run(1, b'', REAL_NOT_ON_EGO_ERR.encode(), 120, 0.8)
+    assert ego.error_text == 'Unexpected response: Not Found' and not ego.timed_out
+    timeout = gei._result_from_run(1, b'', REAL_TIMEOUT_ERR.encode(), 4, 4.0)
+    assert timeout.timed_out and not timeout.error_name
+    # A translated timeout line still counts, by the time it took; a quick unnamed error does not
+    translated = gei._result_from_run(1, b'', 'Fehler: Zeit\u00fcberschreitung\n'.encode(), 30, 30.2)
+    assert translated.timed_out
+    connect = gei._result_from_run(1, b'', b'Error connecting: Could not connect: No such file or directory\n', 10, 0.0)
+    assert not connect.timed_out and 'Could not connect' in connect.error_text
+    deadline = gei._result_from_run(None, b'', b'deadline passed', 10, 15.0)
+    assert deadline.timed_out
+    garbled = gei._result_from_run(0, b"('unterminated,)\n", b'', 10, 0.1)
+    assert not garbled.ok and 'could not read the answer' in garbled.error_text
+    return True
+
+
+def test_command_lines():
+    bus = gei.ShellExtensionsBus('/usr/bin/gdbus')
+    cmd_lst = bus.command('org.gnome.Shell.Extensions.InstallRemoteExtension', ["'xremap@k0kubun.com'"], 120)
+    assert cmd_lst == ['/usr/bin/gdbus', 'call', '--session', '--dest', 'org.gnome.Shell',
+                        '--object-path', '/org/gnome/Shell', '--timeout', '120',
+                        '--method', 'org.gnome.Shell.Extensions.InstallRemoteExtension',
+                        "'xremap@k0kubun.com'"], cmd_lst
+    for bad in ("it's", 'back\\slash'):
+        try:
+            gei._quoted_arg(bad)
+        except ValueError:
+            continue
+        raise AssertionError(f'quoted {bad!r}')
+    assert gei.gdbus_env()['LC_ALL'] == 'C'
+    return True
+
+
+# ---------------------------------------------------------------------------------------------
+# The step
+# ---------------------------------------------------------------------------------------------
+
+def test_fresh_installs_succeed():
+    # Nothing installed, on three shell versions; one shell also has an unrelated extension.
+    for version, installed in (('49.10', {}), ('46.2', {'other@toshy.test': info_dict('other@toshy.test', 1, True)}),
+                                ('3.38.4', {})):
+        shell = FakeShell(installed=installed, version=version)
+        report, lines, checker = run_step(shell)
+        assert report.ran and report.shell_version == version
+        assert shell.dialogs == [XREMAP, CALLS, FOCUSED, TRAY], shell.dialogs
+        assert shell.waits == [120, 120, 120, 120]
+        assert report.outcomes == {XREMAP: 'installed', CALLS: 'installed', FOCUSED: 'installed',
+                                    TRAY: 'installed'}, report.outcomes
+        assert report.window_context_active and report.tray_active
+        assert [uuid for uuid, _sv in checker.asked] == [XREMAP, CALLS, FOCUSED, TRAY]
+        assert all(sv == version for _uuid, sv in checker.asked)
+        text = text_of(lines)
+        assert 'Installed and enabled: \'Xremap\' (\'xremap@k0kubun.com\').' in text, text
+        assert "click Install to add it, or Cancel to skip it" in text
+        assert 'The wait ends when you click Install or Cancel, or after 120 s.' in text
+        assert "Still waiting for your answer in GNOME Shell's dialog for 'Xremap' (105 s left)" in text
+        assert "(90 s left)" in text
+        assert text.index('Asking extensions.gnome.org') < text.index('Asking GNOME Shell to install')
+        # every install was checked with GetExtensionInfo after the call
+        infos = [arg for method, arg in shell.calls if method.endswith('GetExtensionInfo')]
+        assert infos == [XREMAP, CALLS, FOCUSED, TRAY], infos
+    # The shell answers 'successful' but the extension is not running: not counted as installed
+    shell = FakeShell(install_plan={CALLS: ('successful-but', 3)})
+    report, lines, _checker = run_step(shell)
+    assert report.outcomes[CALLS] == 'not-running', report.outcomes
+    assert "GNOME Shell answered 'successful', but 'Window Calls Extended'" in text_of(lines)
+    assert report.window_context_active      # the other two run
+    return True
+
+
+def test_cancelled():
+    for plan, cancelled in (({XREMAP: 'cancelled'}, [XREMAP]),
+                            ({FOCUSED: 'cancelled', CALLS: 'cancelled'}, [CALLS, FOCUSED]),
+                            ({TRAY: 'cancelled'}, [TRAY])):
+        shell = FakeShell(install_plan=plan)
+        report, lines, _checker = run_step(shell)
+        assert shell.dialogs == [XREMAP, CALLS, FOCUSED, TRAY], shell.dialogs   # a cancel stops nothing
+        for uuid in cancelled:
+            assert report.outcomes[uuid] == 'cancelled', report.outcomes
+        assert 'was cancelled' in text_of(lines)
+    assert not report.tray_active and report.window_context_active
+    # All window context dialogs cancelled: none running
+    shell = FakeShell(install_plan={XREMAP: 'cancelled', CALLS: 'cancelled', FOCUSED: 'cancelled'})
+    report, _lines, _checker = run_step(shell)
+    assert not report.window_context_active and report.tray_active
+    # 'cancelled' but running after all (the state decides)
+    shell = FakeShell(install_plan={CALLS: ('cancel-but-active',)})
+    report, lines, _checker = run_step(shell)
+    assert report.outcomes[CALLS] == 'installed', report.outcomes
+    assert "answer was not 'successful', but 'Window Calls Extended'" in text_of(lines)
+    return True
+
+
+def test_timeout_stops_further_dialogs():
+    for plan, first_silent in (({XREMAP: 'timeout'}, XREMAP), ({CALLS: 'deadline'}, CALLS),
+                                ({FOCUSED: 'timeout', XREMAP: 'cancelled'}, FOCUSED)):
+        shell = FakeShell(install_plan=plan, status_ticks=(15, 30, 45, 119))
+        report, lines, _checker = run_step(shell)
+        order = [XREMAP, CALLS, FOCUSED, TRAY]
+        assert shell.dialogs == order[:order.index(first_silent) + 1], shell.dialogs
+        assert report.outcomes[first_silent] == 'no-answer', report.outcomes
+        for later in order[order.index(first_silent) + 1:]:
+            assert report.outcomes[later] == 'not-asked', report.outcomes
+        text = text_of(lines)
+        assert 'No answer within 120 s' in text and 'clicking Install there still installs it' in text
+        assert '(1 s left)' in text and '(75 s left)' in text
+        assert "got no answer." in text
+    return True
+
+
+def test_incompatible():
+    # The pre-check says no for one, for two, and for all four: no dialog for them
+    for verdicts in ({FOCUSED: (gei.NOT_COMPATIBLE, '')},
+                     {CALLS: (gei.NOT_COMPATIBLE, ''), FOCUSED: (gei.NOT_COMPATIBLE, '')},
+                     {XREMAP: (gei.NOT_COMPATIBLE, ''), CALLS: (gei.NOT_COMPATIBLE, ''),
+                      FOCUSED: (gei.NOT_COMPATIBLE, ''), TRAY: (gei.NOT_COMPATIBLE, '')}):
+        shell = FakeShell(version='3.36.9')
+        report, lines, _checker = run_step(shell, verdicts=verdicts)
+        for uuid in verdicts:
+            assert report.outcomes[uuid] == 'not-compatible', report.outcomes
+            assert uuid not in shell.dialogs, shell.dialogs
+        assert "supports GNOME Shell 3.36.9, so no dialog was shown for it." in text_of(lines)
+    assert not report.window_context_active and not report.tray_active
+    # Pre-check unknown: the dialog is shown, and the shell's own enable error with OUT_OF_DATE
+    # is reported as such
+    shell = FakeShell(version='52.0', install_plan={
+        FOCUSED: ('error', 'Error: GDBus.Error:org.gnome.Shell.Extensions.Error.EnableFailed: '
+                            'Cannot enable focused-window-dbus@flexagoon.com\n', 4)})
+    report, lines, _checker = run_step(shell, verdicts={FOCUSED: (gei.COMPAT_UNKNOWN, 'the answer is not JSON')})
+    text = text_of(lines)
+    assert FOCUSED in shell.dialogs
+    assert report.outcomes[FOCUSED] == 'out-of-date', report.outcomes
+    assert "Could not read whether 'Focused Window D-Bus' supports GNOME Shell 52.0: the answer is not JSON." in text
+    assert 'Cannot enable focused-window-dbus@flexagoon.com' in text
+    assert 'does not support GNOME Shell 52.0 yet' in text
+    return True
+
+
+def test_shell_errors():
+    shell = FakeShell(install_plan={XREMAP: ('error', REAL_NO_UNZIP_ERR, None),
+                                    CALLS: ('error', REAL_NOT_ON_EGO_ERR, None),
+                                    TRAY: ('error', 'Error: GDBus.Error:org.gnome.Shell.Extensions.Error.'
+                                                    'NotAllowed: Extension installation is not allowed\n', None)})
+    report, lines, _checker = run_step(shell)
+    assert report.outcomes == {XREMAP: 'failed', CALLS: 'failed', FOCUSED: 'installed', TRAY: 'failed'}
+    text = text_of(lines)
+    assert 'Failed to execute child process \u201cunzip\u201d' in text
+    assert 'Unexpected response: Not Found' in text
+    assert 'Extension installation is not allowed' in text
+    return True
+
+
+def test_already_present_and_enabled():
+    cases = [
+        # all three plus the tray, new-shell shape
+        ({XREMAP: info_dict(XREMAP, 1, True), CALLS: info_dict(CALLS, 1, True),
+          FOCUSED: info_dict(FOCUSED, 1, True), TRAY: info_dict(TRAY, 1, True)}, [], TRAY),
+        # one, old-shell shape (no 'enabled'), and Ubuntu's own tray extension
+        ({CALLS: info_dict(CALLS, 1), UBUNTU_TRAY: info_dict(UBUNTU_TRAY, 1, name='Ubuntu AppIndicators')},
+            [XREMAP, FOCUSED], UBUNTU_TRAY),
+        # a distro copy of the tray extension running beside a disabled user one
+        ({FOCUSED: info_dict(FOCUSED, 1, True), TRAY: info_dict(TRAY, 2, False),
+          UBUNTU_TRAY: info_dict(UBUNTU_TRAY, 1, True)}, [XREMAP, CALLS], UBUNTU_TRAY),
+    ]
+    for installed, expect_dialogs, tray_uuid in cases:
+        shell = FakeShell(installed=installed)
+        report, lines, checker = run_step(shell)
+        assert shell.dialogs == expect_dialogs, shell.dialogs
+        assert [uuid for uuid, _sv in checker.asked] == expect_dialogs, checker.asked
+        assert report.outcomes[tray_uuid] == 'active', report.outcomes
+        assert report.tray_active and report.window_context_active
+        assert TRAY not in shell.dialogs
+        assert not any(method.endswith('EnableExtension') for method, _arg in shell.calls)
+        assert 'is installed and enabled.' in text_of(lines)
+    # Nothing missing: no request to extensions.gnome.org at all
+    shell = FakeShell(installed=cases[0][0])
+    _report, lines, checker = run_step(shell)
+    assert checker.asked == [] and 'extensions.gnome.org' not in text_of(lines)
+    return True
+
+
+def test_present_but_disabled():
+    # 49's shape for never-enabled (INITIALIZED, enabled false), an old shell's DISABLED, and a
+    # tray extension switched off
+    shell = FakeShell(installed={XREMAP: info_dict(XREMAP, 6, False), CALLS: info_dict(CALLS, 2),
+                                 TOPICONS: info_dict(TOPICONS, 2, False, name='TopIcons Plus')})
+    report, lines, _checker = run_step(shell)
+    assert report.outcomes[XREMAP] == 'enabled' and report.outcomes[CALLS] == 'enabled', report.outcomes
+    assert report.outcomes[TOPICONS] == 'enabled', report.outcomes
+    assert shell.dialogs == [FOCUSED], shell.dialogs     # the present tray extension is enabled, not replaced
+    enabled = [arg for method, arg in shell.calls if method.endswith('EnableExtension')]
+    assert enabled == [XREMAP, CALLS, TOPICONS], enabled
+    text = text_of(lines)
+    assert "'TopIcons Plus' ('TopIcons@phocean.net') is installed but disabled." in text, text
+    assert "Enabled: 'Xremap' ('xremap@k0kubun.com')." in text
+    # A shell without EnableExtension (3.32), one that answers false, one that times out
+    shell = FakeShell(version='3.32.2', installed={XREMAP: info_dict(XREMAP, 2), CALLS: info_dict(CALLS, 2),
+                                                    FOCUSED: info_dict(FOCUSED, 2)},
+                        enable_plan={XREMAP: 'unknown-method', CALLS: False, FOCUSED: 'timeout'})
+    report, lines, _checker = run_step(shell)
+    assert report.outcomes[XREMAP] == 'disabled'
+    assert report.outcomes[CALLS] == 'not-running' and report.outcomes[FOCUSED] == 'not-running'
+    assert not report.window_context_active
+    text = text_of(lines)
+    assert 'no method to enable it from here' in text
+    assert 'It is not running (state: disabled).' in text
+    assert f'did not answer within {gei.QUICK_CALL_SECONDS} s' in text
+    # Switched on but broken: reported, not enabled again, not reinstalled
+    shell = FakeShell(installed={XREMAP: info_dict(XREMAP, 4, True), CALLS: info_dict(CALLS, 3, True, error='boom')})
+    report, lines, _checker = run_step(shell)
+    assert report.outcomes[XREMAP] == 'not-running' and report.outcomes[CALLS] == 'not-running'
+    assert XREMAP not in shell.dialogs and CALLS not in shell.dialogs
+    text = text_of(lines)
+    assert '(state: out of date)' in text and 'Extension Manager can update it' in text
+    assert '(state: error: boom)' in text
+    return True
+
+
+def test_no_session_bus_or_tools():
+    cases = [
+        (FakeShell(version_error=FakeShell.error(REAL_SERVICE_UNKNOWN_ERR)), 'GNOME Shell is not running on this session bus'),
+        (FakeShell(version_error=FakeShell.error('Error connecting: Could not connect: No such file or directory\n')),
+            'could not be reached on the session bus (Error connecting: Could not connect: No such file or directory)'),
+        (FakeShell(version_error=(None, b'', b'deadline passed')), 'no answer from the session bus'),
+        (FakeShell(version_error=FakeShell.answer('(<3.0>,)\n')), 'no version in its answer'),
+        (FakeShell(list_error=FakeShell.error(REAL_UNKNOWN_METHOD_ERR)), 'did not list its extensions'),
+    ]
+    for shell, reason in cases:
+        report, lines, checker = run_step(shell)
+        assert not report.ran and reason in report.skip_reason, (report.skip_reason, reason)
+        assert len(lines) == 1 and lines[0].startswith('Not asking GNOME Shell to install extensions: ')
+        assert shell.dialogs == [] and checker.asked == []
+    # No gdbus at all: nothing is run
+    lines = []
+    report = gei.install_gnome_extensions('wayland', out=lines.append, which=lambda name: None,
+                                            compat_checker=compat_all())
+    assert not report.ran and "'gdbus' command" in lines[0] and len(lines) == 1
+    return True
+
+
+def test_no_unzip():
+    shell = FakeShell(installed={CALLS: info_dict(CALLS, 2, False)})
+    report, lines, checker = run_step(shell, which=lambda name: None if name == 'unzip' else f'/usr/bin/{name}')
+    assert shell.dialogs == [] and checker.asked == []
+    assert report.outcomes[CALLS] == 'enabled'                      # enabling still works
+    assert report.outcomes[XREMAP] == 'not-asked' and report.outcomes[TRAY] == 'not-asked'
+    assert "The 'unzip' command was not found" in text_of(lines)
+    return True
+
+
+def test_shell_without_install_method():
+    shell = FakeShell(version='3.26.2', install_plan={XREMAP: 'unknown-method'})
+    report, lines, _checker = run_step(shell)
+    assert shell.dialogs == [XREMAP]
+    assert report.outcomes[XREMAP] == 'no-method'
+    assert report.outcomes[CALLS] == report.outcomes[FOCUSED] == report.outcomes[TRAY] == 'not-asked'
+    assert 'no method to install extensions from here' in text_of(lines)
+    return True
+
+
+def test_mixed_outcomes_with_tray():
+    shell = FakeShell(installed={CALLS: info_dict(CALLS, 6, False), ('zorin-appindicator@zorinos.com'):
+                                    info_dict('zorin-appindicator@zorinos.com', 2, False)},
+                        install_plan={XREMAP: 'cancelled'})
+    report, lines, _checker = run_step(shell, session_type='x11', verdicts={FOCUSED: (gei.NOT_COMPATIBLE, '')})
+    assert report.outcomes == {XREMAP: 'cancelled', CALLS: 'enabled', FOCUSED: 'not-compatible',
+                                'zorin-appindicator@zorinos.com': 'enabled'}, report.outcomes
+    assert shell.dialogs == [XREMAP]
+    assert report.window_context_active and report.tray_active
+    assert 'installed now so that a Wayland login works too' in text_of(lines)
+    # Installed one, out of date one, timeout on the tray
+    shell = FakeShell(installed={FOCUSED: info_dict(FOCUSED, 4, True)}, install_plan={TRAY: 'timeout'})
+    report, _lines, _checker = run_step(shell)
+    assert report.outcomes == {XREMAP: 'installed', CALLS: 'installed', FOCUSED: 'not-running',
+                                TRAY: 'no-answer'}, report.outcomes
+    assert report.window_context_active and not report.tray_active
+    return True
+
+
+# ---------------------------------------------------------------------------------------------
+# extensions.gnome.org pre-check
+# ---------------------------------------------------------------------------------------------
+
+class FakeResponse:
+
+    def __init__(self, body: 'bytes', url, clock=None, delay_per_read=0.0):
+        self.stream = io.BytesIO(body)
+        self.url = url
+        self.clock = clock
+        self.delay_per_read = delay_per_read
+        self.closed = False
+
+    def geturl(self):
+        return self.url
+
+    def read(self, size):
+        if self.clock is not None:
+            self.clock.now += self.delay_per_read
+        return self.stream.read(size)
+
+    def close(self):
+        self.closed = True
+
+
+def ego_body(uuid=XREMAP, version_map=None, extra=None):
+    answer = {'uuid': uuid, 'name': 'Xremap', 'pk': 5060, 'description': 'x',
+                'shell_version_map': version_map if version_map is not None else
+                {'3.36': {'pk': 1, 'version': 1}, '3.38': {'pk': 2, 'version': 2},
+                 '40.beta': {'pk': 3, 'version': 3}, '41': {'pk': 4, 'version': 4},
+                 '49': {'pk': 9, 'version': 16}, '45': {'pk': 5, 'version': 9}}}
+    answer.update(extra or {})
+    return json.dumps(answer).encode('utf-8')
+
+
+def checked(body, shell_version='49.10', uuid=XREMAP, url=None, clock=None, delay_per_read=0.0, raises=None):
+    seen = {}
+
+    def opener(request_url, timeout_s):
+        seen['url'] = request_url
+        seen['timeout'] = timeout_s
+        if raises is not None:
+            raise raises
+        seen['response'] = FakeResponse(body, url or request_url, clock, delay_per_read)
+        return seen['response']
+    verdict = gei.check_compatibility(uuid, shell_version, opener=opener)
+    if 'response' in seen:
+        assert seen['response'].closed
+    return verdict, seen
+
+
+def test_version_rules():
+    assert gei.version_parts('49.10') == ('49', '') == gei.version_parts('49.alpha') == gei.version_parts('49')
+    assert gei.version_parts('3.38.4') == ('3', '38') == gei.version_parts('3.38')
+    assert gei.version_parts('GNOME') is None and gei.version_parts('') is None and gei.version_parts('3') is None
+    version_map = {'3.36': {}, '40.beta': {}, '42': {}, 'odd': {}, '3.7.92': {}}
+    for shell_version, expected in (('40.0', True), ('42.9', True), ('41.1', False), ('3.36.9', True),
+                                    ('3.38.1', False), ('50.rc', False), ('3.7.91', True), ('junk', False)):
+        assert gei.map_supports(version_map, shell_version) is expected, shell_version
+    return True
+
+
+def test_precheck_answers():
+    verdict, seen = checked(ego_body())
+    assert verdict == (gei.COMPATIBLE, ''), verdict
+    assert seen['url'] == ('https://extensions.gnome.org/extension-info/'
+                            '?uuid=xremap%40k0kubun.com&shell_version=49.10'), seen['url']
+    assert seen['timeout'] == gei.EGO_DEADLINE_SECONDS
+    for shell_version, expected in (('52.0', gei.NOT_COMPATIBLE), ('3.38.4', gei.COMPATIBLE),
+                                    ('40.0', gei.COMPATIBLE), ('3.20.1', gei.NOT_COMPATIBLE)):
+        assert checked(ego_body(), shell_version)[0][0] == expected, shell_version
+    unknown_cases = [
+        (b'[1, 2, 3]', 'not a JSON object'),
+        (b'{"uuid": "xremap@k0kubun.com"', 'not JSON'),
+        (b'\xff\xfe junk', 'not JSON'),
+        (b'<html>404</html>', 'not JSON'),
+        (ego_body(version_map={}), "no 'shell_version_map'"),
+        (ego_body(extra={'shell_version_map': ['49']}), "no 'shell_version_map'"),
+        (ego_body(version_map={'49': 9, '48': {'pk': 1}}), 'not in the expected form'),
+        (ego_body(uuid='other@toshy.test'), 'about another extension'),
+        (b'null', 'not a JSON object'),
+    ]
+    for body, reason in unknown_cases:
+        verdict, _seen = checked(body)
+        assert verdict[0] == gei.COMPAT_UNKNOWN and reason in verdict[1], (body[:40], verdict)
+    return True
+
+
+def test_precheck_size_limit():
+    limit = gei.EGO_MAX_ANSWER_BYTES
+    body = ego_body()
+    at_limit = body[:-1] + b' ' * (limit - len(body)) + b'}'
+    assert len(at_limit) == limit
+    assert checked(at_limit)[0] == (gei.COMPATIBLE, '')
+    past_limit = body[:-1] + b' ' * (limit - len(body) + 1) + b'}'
+    assert len(past_limit) == limit + 1
+    verdict = checked(past_limit)[0]
+    assert verdict[0] == gei.COMPAT_UNKNOWN and 'larger than' in verdict[1], verdict
+    huge = b'{"uuid": "' + b'x' * (limit * 3) + b'"}'
+    assert checked(huge)[0][0] == gei.COMPAT_UNKNOWN
+    return True
+
+
+def test_precheck_network_shapes():
+    class Clock:
+        now = 1000.0
+    clock = Clock()
+    saved_time = gei.time
+
+    class FakeTime:
+        @staticmethod
+        def monotonic():
+            return clock.now
+    gei.time = FakeTime
+    try:
+        slow = checked(ego_body() + b' ' * (gei.EGO_READ_CHUNK_BYTES * 4), clock=clock,
+                        delay_per_read=gei.EGO_DEADLINE_SECONDS / 3.0)[0]
+    finally:
+        gei.time = saved_time
+    assert slow[0] == gei.COMPAT_UNKNOWN and 'no full answer within' in slow[1], slow
+    elsewhere = checked(ego_body(), url='https://example.org/extension-info/')[0]
+    assert elsewhere[0] == gei.COMPAT_UNKNOWN and 'another site' in elsewhere[1]
+    plain_http = checked(ego_body(), url='http://extensions.gnome.org/extension-info/')[0]
+    assert plain_http[0] == gei.COMPAT_UNKNOWN
+    import urllib.error
+    import socket
+    for error in (urllib.error.URLError('Name or service not known'), socket.timeout('timed out'),
+                  urllib.error.HTTPError('https://extensions.gnome.org/', 404, 'Not Found', {}, None),
+                  OSError('Network is unreachable')):
+        verdict = checked(b'', raises=error)[0]
+        assert verdict[0] == gei.COMPAT_UNKNOWN and 'the request failed' in verdict[1], verdict
+    return True
+
+
+# ---------------------------------------------------------------------------------------------
+# Real child processes
+# ---------------------------------------------------------------------------------------------
+
+def test_run_waiting_deadline_and_status():
+    ticks = []
+    child = [sys.executable, '-c', 'import time; time.sleep(5)']
+    returncode, _out, err = gei.run_waiting(child, 1.3, ticks.append, status_every_s=0.4)
+    assert returncode is None and err == b'deadline passed', (returncode, err)
+    assert len(ticks) >= 2, ticks
+    ticks = []
+    child = [sys.executable, '-c', 'import sys; print("(\'cancelled\',)"); sys.exit(0)']
+    returncode, out, _err = gei.run_waiting(child, 10, ticks.append, status_every_s=5)
+    assert returncode == 0 and out.strip() == b"('cancelled',)" and ticks == []
+    missing = gei.run_waiting(['/nonexistent/toshy-test-gdbus'], 5, ticks.append)
+    assert missing[0] is None and missing[2]
+    quick = gei.run_quick([sys.executable, '-c', 'import time; time.sleep(5)'], 0.5)
+    assert quick[0] is None
+    return True
+
+
+def main():
+    test_fns = [
+        test_reader_on_real_answers,
+        test_reader_on_other_shapes,
+        test_reader_refuses_broken_text,
+        test_results_from_real_errors,
+        test_command_lines,
+        test_fresh_installs_succeed,
+        test_cancelled,
+        test_timeout_stops_further_dialogs,
+        test_incompatible,
+        test_shell_errors,
+        test_already_present_and_enabled,
+        test_present_but_disabled,
+        test_no_session_bus_or_tools,
+        test_no_unzip,
+        test_shell_without_install_method,
+        test_mixed_outcomes_with_tray,
+        test_version_rules,
+        test_precheck_answers,
+        test_precheck_size_limit,
+        test_precheck_network_shapes,
+        test_run_waiting_deadline_and_status,
+    ]
+    results_lst = []
+    for test_fn in test_fns:
+        try:
+            results_lst.append(bool(test_fn()))
+        except AssertionError as assert_err:
+            print(f'FAIL {test_fn.__name__}: {assert_err}')
+            results_lst.append(False)
+    passed_cnt = sum(1 for result in results_lst if result)
+    print(f'\nScore: {passed_cnt}/{len(results_lst)} test groups passed')
+    return 0 if passed_cnt == len(results_lst) else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
+
+# End of file #

@@ -230,6 +230,16 @@ On some Wayland environments it takes extra steps to get the per-app or per-app-
 
 ### Managing shell extensions in GNOME
 
+The Toshy installer now does most of this for you. When you run it in a GNOME session (Wayland or X11), it asks GNOME Shell to install each of the three extensions above that has a release for your GNOME version, and the `AppIndicator and KStatusNotifierItem Support` extension for the tray icon (unless a tray icon extension is already installed). It uses the same D-Bus method that Extension Manager and the browser add-on use. For each extension GNOME Shell shows its own "Install Extension" dialog: click "Install" to add it, or "Cancel" to skip it. The installer waits up to two minutes for each dialog and says what it is waiting for. An extension installed this way works at once, with no logout. If the installer gets no answer from a dialog, it stops asking for the rest and carries on with the install.  
+
+Extensions that are already installed are not asked for again. If one is installed but disabled, the installer asks GNOME Shell to enable it. Before showing any dialog, the installer asks extensions.gnome.org which of the missing extensions have a release for your GNOME version (the same request GNOME Shell itself makes; it sends only the extension's UUID and the GNOME Shell version), so you don't get a dialog for an extension that could not run on your system.  
+
+GNOME Shell needs the `unzip` command to install extensions. If it is missing, install it and run the Toshy installer again.  
+
+To keep the installer from touching GNOME Shell extensions at all (no dialogs, no request to extensions.gnome.org), use the `--skip-gnome-extensions` option. Over ssh, on a TTY or in any other case where GNOME Shell cannot be reached on the D-Bus session bus, the installer skips this step with a one-line note and only checks for the extensions as before. For those cases there is also the `scripts/toshy-gnome-ext-installer.sh` script, which downloads the extensions itself; extensions installed that way start at your next login.  
+
+If you'd rather do it by hand:  
+
 It's very easy to search for and install GNOME Shell extensions now, if you install the "Extension Manager" Flatpak application from Flathub. No need to mess around with downloading a zip file from `extensions.gnome.org` and manually installing/enabling in the terminal, or trying to get the link between a native package and a browser extension working in a web browser. (Certain browsers and distros often make this a painful process.)  
 
 Many distro variants that come with GNOME may need the `AppIndicator and KStatusNotifierItem` extension (or some other extension that enables what GNOME calls "legacy" indicator tray icons) to make the tray icon appear in the top bar, and if you want to use Wayland you'll need one of the extensions from the list above. Ubuntu usually has that exact extension for tray icons already installed and enabled. You will only need the suggested extension (or something similar) if you see nothing in the tray for Toshy after installing and rebooting for the first time after the Toshy install. The Toshy icon will usually look like a rainbow-colored rounded square, with a slighly tilted Command-key "flower" symbol inside it.  
@@ -345,6 +355,12 @@ In theory, you could use this option to get Toshy working on a new distro type t
 If you go through this process I hope you'll keep track of exactly what packages you ended up needing to install, and take the time to submit an issue with the package list, distro details, and the native package command(s) you needed to use, so support for the the distro type can be added to the installer.  
 
 One pitfall that is hard to avoid in this process is installing packages that don't actually solve any issue, and then not removing them to verify whether they are truly dependencies. Be careful about that.  
+
+```sh
+./setup_toshy.py install --skip-gnome-extensions
+```
+
+On GNOME, the installer asks GNOME Shell to install the shell extensions Toshy uses, with a dialog for each one (see [**Managing shell extensions in GNOME**](#managing-shell-extensions-in-gnome)). This option turns that step off, including its request to extensions.gnome.org. The `install-user-files` and `nix-install` commands take it too.  
 
 Last, but definitely not least, the "extra" install option:  
 
