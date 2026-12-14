@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261212'
+__version__ = '20261213'
 
 import os
 import re
@@ -14,6 +14,133 @@ from toshy_common.logger import *
 
 logger.VERBOSE = True
 logger.FLUSH = True
+
+
+# Where the process list is read from. A module attribute so that tests can point it at a fake tree.
+PROC_ROOT = '/proc'
+
+# The problem with the process list that was logged last ('' while it can be read), so that a
+# process asking many times logs each problem once, and again only after it went away.
+_proc_problem_logged = ''
+
+
+def _note_proc_problem(problem):
+    """Log 'problem' (empty: none) when it differs from the one logged last."""
+    global _proc_problem_logged
+    if problem and problem != _proc_problem_logged:
+        error(f"ENV: {problem}.")
+        error("ENV: Process detection is degraded: every process counts as not running, so "
+                "window manager detection may be unreliable.")
+    _proc_problem_logged = problem
+
+
+def own_processes(proc_root=None):
+    """Return '(pid folder, name)' for each live process of this user, read from 'proc_root'
+    ('/proc' by default), or None when that folder cannot be listed or does not show this
+    process. "This user's" means the effective uid of the process (as 'pgrep -u' matches)
+    equals this process's real uid, so another user's compositor or a display manager's greeter
+    cannot decide this user's environment. With '/proc' mounted 'hidepid', the listing holds
+    only the processes this user may inspect: other users' processes and also this user's own
+    non-dumpable ones are left out (seen with 'hidepid=2' in a container), while this process
+    always sees itself, so the check for its own pid still passes. Zombies (state Z or X) and
+    processes that end or cannot be read during the scan are left out. The name is the
+    kernel's 'comm' (at most 15 characters), decoded leniently: a process can give itself any
+    bytes as a name."""
+    proc_root   = PROC_ROOT if proc_root is None else proc_root
+    try:
+        pid_names = [name for name in os.listdir(proc_root) if name.isdigit()]
+    except OSError as list_err:
+        _note_proc_problem(f"Cannot list the processes in {proc_root!a} "
+                            f"({list_err.strerror or type(list_err).__name__})")
+        return None
+    if str(os.getpid()) not in pid_names:
+        _note_proc_problem(f"{proc_root!a} does not show this process (pid {os.getpid()})")
+        return None
+    _note_proc_problem('')
+    my_uid      = os.getuid()
+    found       = []
+    for pid_name in pid_names:
+        pid_dir = os.path.join(proc_root, pid_name)
+        try:
+            with open(os.path.join(pid_dir, 'status'), 'rb') as status_file:
+                status_lines = status_file.read().split(b'\n')
+            with open(os.path.join(pid_dir, 'comm'), 'rb') as comm_file:
+                comm_bytes = comm_file.read()
+        except OSError:     # ended (FileNotFoundError, ProcessLookupError) or PermissionError
+            continue
+        fields = {}
+        for line in status_lines:
+            key, sep, value = line.partition(b':')
+            if sep:
+                fields[key.strip()] = value.split()
+        try:
+            effective_uid = int(fields[b'Uid'][1])
+        except (KeyError, IndexError, ValueError):
+            continue
+        if effective_uid != my_uid or fields.get(b'State', [b''])[:1] in ([b'Z'], [b'X']):
+            continue
+        name = comm_bytes.decode('utf-8', errors='replace')
+        found.append((pid_dir, name[:-1] if name.endswith('\n') else name))
+    return found
+
+
+class OwnProcessSnapshot:
+    """This user's live processes (see own_processes()) as listed at one moment, to answer
+    several names from one listing. Command lines are read only when a name longer than the
+    kernel keeps is asked for, and at most once per process. A snapshot is meant for one
+    detection run and is dropped after it, so a later run sees the processes of its time."""
+
+    def __init__(self, processes):
+        self.processes  = processes
+        self.cmdlines   = {}
+
+    @classmethod
+    def take(cls, proc_root=None):
+        """A new snapshot, or None when the process list cannot be read (logged)."""
+        processes = own_processes(proc_root)
+        return None if processes is None else cls(processes)
+
+    def has_name(self, names, ignore_case):
+        """True when a process has one of 'names' as its whole name, like 'pgrep -x' (with
+        'ignore_case', 'pgrep -x -i'), but compared as literal text."""
+        if ignore_case:
+            wanted = set(name.casefold() for name in names)
+            return any(proc_name.casefold() in wanted for _, proc_name in self.processes)
+        wanted = set(names)
+        return any(proc_name in wanted for _, proc_name in self.processes)
+
+    def cmdline_text(self, pid_dir):
+        """The process's arguments joined by spaces (as 'pgrep -f' sees them), '' when the
+        command line is empty or cannot be read; read once per process."""
+        if pid_dir not in self.cmdlines:
+            try:
+                with open(os.path.join(pid_dir, 'cmdline'), 'rb') as cmdline_file:
+                    cmdline_bytes = cmdline_file.read()
+            except OSError:
+                cmdline_bytes = b''
+            args = [arg.decode('utf-8', errors='replace') for arg in cmdline_bytes.split(b'\0')]
+            self.cmdlines[pid_dir] = ' '.join(args[:-1] if args and args[-1] == '' else args)
+        return self.cmdlines[pid_dir]
+
+    def has_program(self, program_name):
+        """True when a process has 'program_name' as a whole path component at the end of a
+        command line argument (the program path), as 'pgrep -f "(/|^)NAME($| )"' would, but as
+        literal text. For names longer than the 15 characters the kernel keeps as a name."""
+        program_rgx = re.compile(r'(?:/|^)' + re.escape(program_name) + r'(?:\Z| )')
+        return any(program_rgx.search(self.cmdline_text(pid_dir))
+                    for pid_dir, _ in self.processes)
+
+
+def own_process_named(names, ignore_case, proc_root=None):
+    """OwnProcessSnapshot.has_name() on a new snapshot; None when the list cannot be read."""
+    snapshot = OwnProcessSnapshot.take(proc_root)
+    return None if snapshot is None else snapshot.has_name(names, ignore_case)
+
+
+def own_process_with_program(program_name, proc_root=None):
+    """OwnProcessSnapshot.has_program() on a new snapshot; None when the list cannot be read."""
+    snapshot = OwnProcessSnapshot.take(proc_root)
+    return None if snapshot is None else snapshot.has_program(program_name)
 
 
 def _matches_whole_name(name_rgx, text):
@@ -56,6 +183,9 @@ class EnvironmentInfo:
         # self.de_minor_ver                   = None        # Just in case we need it later
 
         self.env_info_dct: "dict[str, str]"   = {}
+        # One snapshot of this user's processes for the length of a get_env_info() call
+        self._snapshot_in_use               = False
+        self._process_snapshot              = None
         self.release_files: "dict[str, str]"  = self.read_release_files()
 
     def get_env_info(self):
@@ -63,15 +193,22 @@ class EnvironmentInfo:
 
         # Call methods to harvest environment info and populate the instance variables.
         # As of 2026-03-11 there are eight different bits of primary info to generate.
-        self._get_distro_name()
-        self._get_distro_id()
-        self._get_distro_version()
-        self._get_variant_id()
-        self._get_session_type()
-        self._get_desktop_environment()
-        self._get_desktop_env_version()
-        self._get_window_manager()
-        # self.get_window_manager_version()                 # Just in case we need it later
+        # Every process check in this call answers from one listing of this user's processes,
+        # taken at the first check and dropped at the end, so the next call lists them anew.
+        self._snapshot_in_use = True
+        try:
+            self._get_distro_name()
+            self._get_distro_id()
+            self._get_distro_version()
+            self._get_variant_id()
+            self._get_session_type()
+            self._get_desktop_environment()
+            self._get_desktop_env_version()
+            self._get_window_manager()
+            # self.get_window_manager_version()             # Just in case we need it later
+        finally:
+            self._snapshot_in_use = False
+            self._process_snapshot = None
 
         # Every value leaves detection as a non-empty, stripped, lower-case string, so
         # consumers can compare it with lower-case words. This runs after all the steps
@@ -119,29 +256,35 @@ class EnvironmentInfo:
                     contents[path] = file.read().splitlines()
         return contents
 
+    def _own_process_snapshot(self):
+        """The process snapshot of the running get_env_info() call (taken at its first process
+        check), or a new one when no such call runs. None when the list cannot be read."""
+        if not self._snapshot_in_use:
+            return OwnProcessSnapshot.take()
+        if self._process_snapshot is None:
+            self._process_snapshot = OwnProcessSnapshot.take() or False     # False: unreadable
+        return self._process_snapshot or None
+
     def is_process_running(self, process_name):
         """
-        Utility function to check if a process with a specific name is running.
-        For names >15 chars, uses pgrep -f with careful pattern matching to avoid false positives.
+        Utility function to check if a process of this user with a specific name is running.
+        Processes of other users (another user's session, a display manager's greeter) do not
+        count. Names of up to 15 characters are compared with the kernel's process name, whole
+        and ignoring case; longer names, which the kernel cuts to 15 characters, are looked for
+        as the program at the end of a path in the command line.
 
         On NixOS, binaries are wrapped (e.g., gnome-shell → .gnome-shell-wrapped),
         and process names are truncated to 15 chars by the kernel (.gnome-shell-wr).
         This function handles both standard and NixOS wrapped process names using
         exact matching to avoid false positives.
+
+        During a get_env_info() call every check answers from the one listing that call takes
+        (see OwnProcessSnapshot); a check outside it lists the processes itself.
+
+        When the process list cannot be read (see own_processes(), which logs why), the answer
+        is unknown and is reported as False ("not running").
         """
         KERNEL_COMM_LEN = 15  # Linux kernel TASK_COMM_LEN is 16, but includes null terminator
-        use_pgrep_i = True
-
-        distros_without_pgrep_i = [
-            # Tuple format is (distro_id, major_version)
-            ('centos', '7'),    # CentOS 7.x pgrep doesn't support -i flag
-            # ('rhel', '7'),    # Add other distros as needed
-        ]
-
-        for distro_tup in distros_without_pgrep_i:
-            if distro_tup == (self.DISTRO_ID, self.distro_mjr_ver):
-                use_pgrep_i = False
-                break
 
         def _get_nixos_wrapped_name(name):
             """
@@ -160,57 +303,17 @@ class EnvironmentInfo:
             wrapped = f'.{name}-wrapped'
             return wrapped[:KERNEL_COMM_LEN]
 
-        def _build_pgrep_cmd(name, use_full_match=False):
-            """Build pgrep command with appropriate flags."""
-            if use_full_match:
-                # For long names, use -f with careful pattern matching
-                pattern = f'(/|^){name}($| )'
-                return ['pgrep', '-f', pattern]
-            # Standard exact match for short names
-            cmd = ['pgrep', '-x']
-            if use_pgrep_i:
-                cmd.append('-i')
-            cmd.append(name)
-            return cmd
-
-        pgrep_missing_warned = False
-
-        def _run_pgrep(cmd):
-            """Execute pgrep command and return True if process found."""
-            nonlocal pgrep_missing_warned
-            try:
-                result = subprocess.check_output(cmd)
-                return bool(result.strip())
-            except subprocess.CalledProcessError:
-                return False
-            except FileNotFoundError:
-                # 'pgrep' itself is missing from PATH (seen with externally
-                # managed runtimes on NixOS). Degrade to "process not found"
-                # instead of crashing, but say so loudly, once.
-                if not pgrep_missing_warned:
-                    pgrep_missing_warned = True
-                    error("The 'pgrep' command is missing from PATH. Process detection")
-                    error("is degraded; window manager detection may be unreliable.")
-                return False
-
         if len(process_name) <= KERNEL_COMM_LEN:
-            # Standard exact match for short names
-            cmd = _build_pgrep_cmd(process_name)
-            if _run_pgrep(cmd):
-                return True
-
-            # On NixOS, try the wrapped binary pattern with exact matching
+            names = [process_name]
+            # On NixOS, also the wrapped binary's name
             if self.DISTRO_ID == 'nixos':
-                wrapped_name = _get_nixos_wrapped_name(process_name)
-                cmd = _build_pgrep_cmd(wrapped_name)
-                if _run_pgrep(cmd):
-                    return True
+                names.append(_get_nixos_wrapped_name(process_name))
+            snapshot = self._own_process_snapshot()
+            return snapshot is not None and snapshot.has_name(names, ignore_case=True)
 
-            return False
-
-        # For long names (>15 chars), use -f with careful pattern matching
-        cmd = _build_pgrep_cmd(process_name, use_full_match=True)
-        return _run_pgrep(cmd)
+        # For long names (>15 chars), look at the command line
+        snapshot = self._own_process_snapshot()
+        return snapshot is not None and snapshot.has_program(process_name)
 
     def _safe_cmd_output(self, command_list, context="command"):
         """Run a command and return decoded stripped output, or None on failure.
@@ -615,16 +718,14 @@ class EnvironmentInfo:
             def check_process(names, desktop_env):
                 # nonlocal DESKTOP_ENV
                 for name in names:
-                    command = f"pgrep -x {name}"
-                    try:
-                        subprocess.check_output(command, shell=True)
+                    # This user's processes only, whole name, case as written
+                    snapshot = self._own_process_snapshot()
+                    if snapshot is not None and snapshot.has_name([name], ignore_case=False):
                         if self.DESKTOP_ENV != desktop_env:
                             error(  f"Desktop may be misidentified: '{self.DESKTOP_ENV}'\n"
                                     f"'{desktop_env}' was detected and will be used instead.")
                             self.DESKTOP_ENV = desktop_env
                         break  # Stop checking if any of the processes are found
-                    except subprocess.CalledProcessError:
-                        pass
 
             processes = {
                 'kde':          ['plasmashell', 'kwin_ft', 'kwin_wayland', 'kwin_x11', 'kwin'],
@@ -1016,3 +1117,5 @@ if __name__ == "__main__":
             f'\n\t\t WINDOW_MGR      = \'{env_ctx.WINDOW_MGR}\''
             # f'\n\t\t WDW_MGR_VER     = \'{env_ctx.WDW_MGR_VER}\''
             f'\n', ctx="EV")
+
+# End of file #

@@ -26,11 +26,19 @@ window manager found through the desktop's row of the window manager table, thro
 the whole table or through the LXQt session file is stored lower-cased, while the process check
 still gets the spelling it was given, and nothing found gives 'wm_unidentified_by_logic';
 those cases patch the process check and HOME (a temporary folder for the LXQt session file).
+The process lookup reads a fake '/proc' tree (the module's PROC_ROOT), which the other cases
+also use, holding only this test process: only this user's live processes count, names are
+compared whole (ignoring case for is_process_running(), as written for the desktop check),
+names of 14 and 15 characters by the kernel's name and a 16-character one by the command line,
+the NixOS wrapped name, and entries that vanish, cannot be read or are malformed are passed
+over; a '/proc' that cannot be listed or does not show this process is logged once per problem
+and every process counts as not running; another user's 'gnome-shell' (a greeter) does not
+decide the desktop.
 
 Runnable standalone (accumulates a score in main) and collectable by pytest (each test asserts and
 returns a bool).
 """
-__version__ = '20261212'
+__version__ = '20261213'
 
 import os
 import shutil
@@ -376,8 +384,8 @@ class _ListingGrepPopen:
 
 class _NothingRunningSubprocess:
     """Stand-in for the env_context module's 'subprocess' name: 'ps ax' gives a listing
-    (no display server unless a test sets another one) and every other command fails as
-    'pgrep' does when it finds no process, so the desktop process check finds nothing."""
+    (no display server unless a test sets another one) and every other command fails with
+    status 1, as a command that finds nothing does. Processes come from the fake '/proc'."""
 
     CalledProcessError = env_context.subprocess.CalledProcessError
     PIPE = env_context.subprocess.PIPE
@@ -400,11 +408,65 @@ class _RecordingTime:
         self.sleep_calls.append(seconds)
 
 
-class _PatchedModuleSubprocess:
-    """Replace the env_context module's 'subprocess', 'time' and 'error' names for a
-    'with' block, so nothing runs, nothing waits, and error log lines are recorded."""
+OWN_UID = os.getuid()
+OTHER_UID = OWN_UID + 4242
+
+
+def _write_bytes(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'wb') as out_file:
+        out_file.write(data)
+
+
+def _fake_process(proc_root, pid, name, uid=OWN_UID, cmdline=None, state='S (sleeping)',
+                  status_text=None, real_uid=None):
+    """One '<proc_root>/<pid>' folder with 'status', 'comm' and 'cmdline' as the kernel writes
+    them. 'name' may be bytes (written as is). 'cmdline' is a list of arguments; by default the
+    name as a program path. 'uid' is the effective (and saved and file system) uid; 'real_uid'
+    defaults to it."""
+    real_uid = uid if real_uid is None else real_uid
+    pid_dir = os.path.join(proc_root, str(pid))
+    name_bytes = name if isinstance(name, bytes) else name.encode()
+    if status_text is None:
+        status_text = (f"Name:\t{name_bytes.decode('utf-8', 'replace')}\nState:\t{state}\n"
+                       f"Tgid:\t{pid}\nUid:\t{real_uid}\t{uid}\t{uid}\t{uid}\nGid:\t100\t100\t100\t100\n")
+    _write_bytes(os.path.join(pid_dir, 'status'), status_text.encode())
+    _write_bytes(os.path.join(pid_dir, 'comm'), name_bytes[:15] + b'\n')
+    if cmdline is None:
+        cmdline = ['/usr/bin/' + name_bytes.decode('utf-8', 'replace'), '--session']
+    _write_bytes(os.path.join(pid_dir, 'cmdline'), b''.join(arg.encode() + b'\0' for arg in cmdline))
+    return pid_dir
+
+
+class _FakeProcRoot:
+    """A temporary '/proc' tree with this test process in it, set as the module's PROC_ROOT
+    for a 'with' block; the problem last logged is reset before and after."""
 
     def __enter__(self):
+        self.saved_root = env_context.PROC_ROOT
+        self.path = tempfile.mkdtemp(prefix='toshy_test_proc_')
+        _fake_process(self.path, os.getpid(), 'python3', cmdline=['python3', '-m', 'pytest'])
+        env_context.PROC_ROOT = self.path
+        env_context._proc_problem_logged = ''
+        return self
+
+    def __exit__(self, *exc_info):
+        env_context.PROC_ROOT = self.saved_root
+        env_context._proc_problem_logged = ''
+        for dir_path, dir_names, file_names in os.walk(self.path):
+            for name in dir_names + file_names:
+                os.chmod(os.path.join(dir_path, name), 0o700)
+        shutil.rmtree(self.path)
+        return False
+
+
+class _PatchedModuleSubprocess:
+    """Replace the env_context module's 'subprocess', 'time' and 'error' names for a
+    'with' block, so nothing runs, nothing waits, and error log lines are recorded. The
+    process list is a fake '/proc' holding only this test process."""
+
+    def __enter__(self):
+        self.fake_proc = _FakeProcRoot().__enter__()
         self.saved_subprocess = env_context.subprocess
         self.saved_time = env_context.time
         self.saved_error = env_context.error
@@ -412,13 +474,20 @@ class _PatchedModuleSubprocess:
         self.error_lines = []
         env_context.subprocess = _NothingRunningSubprocess
         env_context.time = self.recording_time
-        env_context.error = lambda message, *args, **kwargs: self.error_lines.append(message)
+        env_context.error = self.record_error
         return self
+
+    def record_error(self, message, *args, **kwargs):
+        """Record a log line; encode it strictly first, as a UTF-8 terminal or journal would,
+        so a lone surrogate from an outside string fails the test."""
+        message.encode('utf-8')
+        self.error_lines.append(message)
 
     def __exit__(self, *exc_info):
         env_context.subprocess = self.saved_subprocess
         env_context.time = self.saved_time
         env_context.error = self.saved_error
+        self.fake_proc.__exit__(*exc_info)
         return False
 
 
@@ -807,6 +876,211 @@ def test_window_manager_stored_lower_case() -> bool:
     return _finish('test_window_manager_stored_lower_case', results_lst)
 
 
+def test_own_process_lookup() -> bool:
+    print('test_own_process_lookup')
+    with _PatchedModuleSubprocess() as patched:
+        proc_root = patched.fake_proc.path
+        _fake_process(proc_root, 201, 'window-manager')                     # 14 characters
+        _fake_process(proc_root, 202, 'deepin-kwin_x11')                    # 15 characters
+        _fake_process(proc_root, 203, 'window-manager-x')                   # 16: name cut to 15
+        _fake_process(proc_root, 204, 'Hyprland')
+        _fake_process(proc_root, 205, 'marco', uid=OTHER_UID)               # another user only
+        _fake_process(proc_root, 206, 'labwc', uid=OTHER_UID)               # both users
+        _fake_process(proc_root, 207, 'labwc')
+        _fake_process(proc_root, 208, '.gnome-shell-wrapped')               # NixOS wrapper
+        _fake_process(proc_root, 209, 'wayfire', state='Z (zombie)')        # ended, not reaped
+        _fake_process(proc_root, 210, 'kworker/0:1', uid=0, cmdline=[])     # kernel thread
+        _fake_process(proc_root, 211, 'sleeper-with-long-name', cmdline=[])  # cleared cmdline
+        _fake_process(proc_root, 212, b'caf\xe9-wm')                         # not UTF-8
+        _fake_process(proc_root, 213, 'river', status_text='Name:\triver\nState:\tS\n')   # no Uid
+        _fake_process(proc_root, 214, 'niri', status_text='Uid:\tnot-a-number\n')
+        _fake_process(proc_root, 215, 'sway', status_text='Uid:\n')
+        _fake_process(proc_root, 216, 'treeland',
+                      cmdline=['/opt/my-window-manager-x', '--config', '/usr/bin/window-manager-xyz'])
+        os.makedirs(os.path.join(proc_root, '217'))                        # vanished: no files
+        _write_bytes(os.path.join(proc_root, '218'), b'')                   # not a folder
+        _fake_process(proc_root, 219, 'openbox')
+        _fake_process(proc_root, 220, 'kwin_wayland', uid=OTHER_UID, real_uid=OWN_UID)
+        _fake_process(proc_root, 221, 'wayfire-session', uid=OWN_UID, real_uid=OTHER_UID)
+        _fake_process(proc_root, 222, 'window-managerrrx')     # near miss of 'window.manager+x'
+        _fake_process(proc_root, 223, 'tiling.manager++')
+        closed_status = os.path.join(proc_root, '219', 'status')
+        os.chmod(closed_status, 0o000)
+        _write_bytes(os.path.join(proc_root, 'self', 'status'), b'Uid:\t0\t0\t0\t0\n')
+        status_readable = os.access(closed_status, os.R_OK)     # True when run as root
+
+        env_getter = EnvironmentInfo()
+        env_getter.DISTRO_ID = 'fedora'
+        running = env_getter.is_process_running
+        own_names = sorted(name for _, name in env_context.own_processes())
+        results_lst = [
+            _report('14- and 15-character names match the kernel name',
+                    running('window-manager') and running('deepin-kwin_x11')),
+            _report('a 16-character name matches by the program in the command line',
+                    running('window-manager-x')),
+            _report("a long name counts only as a whole last path component of an argument "
+                    "('my-window-manager-x' does; 'window-manager-xy', 'y-window-manager-x' do not)",
+                    env_context.own_process_with_program('my-window-manager-x') is True
+                    and env_context.own_process_with_program('window-manager-xy') is False
+                    and env_context.own_process_with_program('y-window-manager-x') is False),
+            _report("case is ignored ('hyprland' finds 'Hyprland')", running('hyprland')),
+            _report("the desktop check's exact case does not ('hyprland' for 'Hyprland')",
+                    env_context.own_process_named(['hyprland'], ignore_case=False) is False
+                    and env_context.own_process_named(['Hyprland'], ignore_case=False) is True),
+            _report("another user's 'marco' does not count", not running('marco')),
+            _report("'labwc' run by both users counts", running('labwc')),
+            _report("prefix and longer name do not match ('marc', 'labwcs', 'abwc')",
+                    not running('marc') and not running('labwcs') and not running('abwc')),
+            _report("NixOS wrapped name only on NixOS ('gnome-shell')", not running('gnome-shell')),
+            _report('a zombie does not count', not running('wayfire')),
+            _report("a root kernel thread does not count", not running('kworker/0:1')),
+            _report('a long-named process with an empty command line is not found (its kernel '
+                    'name is cut to 15 characters, so it cannot equal the long name)',
+                    not running('sleeper-with-long-name')),
+            _report('the effective uid decides, not the real one',
+                    not running('kwin_wayland') and running('wayfire-session')),
+            _report("a long name is matched as literal text ('window.manager+x' does not find "
+                    "'window-managerrrx'; 'tiling.manager++' finds itself)",
+                    not running('window.manager+x') and running('tiling.manager++')),
+            _report('a name that is not UTF-8 is decoded with a replacement character',
+                    'caf\ufffd-wm' in own_names),
+            _report("status files without a usable Uid line, a vanished folder, a file in place "
+                    "of a folder and the 'self' link are passed over",
+                    not running('river') and not running('niri') and not running('sway')
+                    and 'python3' in own_names),
+            _report('an unreadable status file is passed over',
+                    status_readable or not running('openbox')),
+            _report('nothing was logged', patched.error_lines == []),
+        ]
+        env_getter.DISTRO_ID = 'nixos'
+        results_lst.append(_report("NixOS: 'gnome-shell' finds '.gnome-shell-wr'",
+                                   running('gnome-shell')))
+    return _finish('test_own_process_lookup', results_lst)
+
+
+def test_process_list_unreadable() -> bool:
+    print('test_process_list_unreadable')
+    with _PatchedModuleSubprocess() as patched:
+        proc_root = patched.fake_proc.path
+        _fake_process(proc_root, 301, 'labwc')
+        env_getter = EnvironmentInfo()
+        env_getter.DISTRO_ID = 'alpine'
+        running = env_getter.is_process_running
+        found_before = running('labwc')
+
+        missing_root = os.path.join(proc_root, 'not-mounted')
+        env_context.PROC_ROOT = missing_root
+        missing_answers = [running('labwc'), running('window-manager-x'), running('labwc')]
+        missing_lines = list(patched.error_lines)
+
+        hiding_root = os.path.join(proc_root, 'hiding-\udce9')    # not UTF-8 on disk
+        _fake_process(hiding_root, 301, 'labwc')                # but not this process
+        env_context.PROC_ROOT = hiding_root
+        hidden_answers = [running('labwc'), running('sway'), running('labwc')]
+        hidden_lines = patched.error_lines[len(missing_lines):]
+
+        env_context.PROC_ROOT = proc_root
+        found_again = running('labwc')
+        relapse_root = os.path.join(proc_root, 'not-mounted-\udce9')     # not UTF-8 on disk
+        env_context.PROC_ROOT = relapse_root
+        running('labwc')
+        relapse_lines = patched.error_lines[len(missing_lines) + len(hidden_lines):]
+    results_lst = [
+        _report('found while the list can be read', found_before and found_again),
+        _report('a list that cannot be read answers not running',
+                missing_answers == [False] * 3 and hidden_answers == [False] * 3),
+        _report("one problem logged once, naming the folder (got "
+                f"{len(missing_lines)} lines)", len(missing_lines) == 2
+                and f"Cannot list the processes in '{missing_root}'" in missing_lines[0]),
+        _report("own pid not shown: logged once, naming the folder (escaped, as it is not "
+                "UTF-8) and the pid", len(hidden_lines) == 2 and f"{ascii(hiding_root)} does not "
+                f"show this process (pid {os.getpid()})" in hidden_lines[0]),
+        _report('the same problem after a recovery is logged again, with a path that is not '
+                'UTF-8 written escaped', len(relapse_lines) == 2
+                and ascii(relapse_root) in relapse_lines[0]),
+    ]
+    return _finish('test_process_list_unreadable', results_lst)
+
+
+class _CountingOs:
+    """Stand-in for the env_context module's 'os' name that counts listings of one folder."""
+
+    def __init__(self, counted_path):
+        self.counted_path = counted_path
+        self.listings = 0
+
+    def __getattr__(self, name):
+        return getattr(os, name)
+
+    def listdir(self, path='.'):
+        if path == self.counted_path:
+            self.listings += 1
+        return os.listdir(path)
+
+
+def test_one_process_listing_per_detection() -> bool:
+    print('test_one_process_listing_per_detection')
+    saved_os = env_context.os
+    with _PatchedEnviron(), _PatchedModuleSubprocess() as patched, _PatchedDetector(
+            read_release_files=_no_release_files, is_qtile_running=_not_running):
+        proc_root = patched.fake_proc.path
+        _fake_process(proc_root, 501, 'pipewire')
+        _fake_process(proc_root, 502, 'xdg-desktop-portal-gtk')
+        counting_os = _CountingOs(proc_root)
+        env_context.os = counting_os
+        try:
+            detector = EnvironmentInfo()
+            first_info = dict(detector.get_env_info())
+            first_listings = counting_os.listings
+            _fake_process(proc_root, 503, 'labwc')              # started between two runs
+            second_info = detector.get_env_info()
+            second_listings = counting_os.listings - first_listings
+            env_getter = EnvironmentInfo()
+            outside_answers = [env_getter.is_process_running('labwc'),
+                               env_getter.is_process_running('xdg-desktop-portal-gtk')]
+            outside_listings = counting_os.listings - first_listings - second_listings
+            snapshot = env_context.OwnProcessSnapshot.take()
+            found_first = snapshot.has_program('xdg-desktop-portal-gtk')
+            os.remove(os.path.join(proc_root, '502', 'cmdline'))
+            found_again = snapshot.has_program('xdg-desktop-portal-gtk')
+            found_fresh = env_context.own_process_with_program('xdg-desktop-portal-gtk')
+        finally:
+            env_context.os = saved_os
+    results_lst = [
+        _report(f"a detection where nothing matches lists the processes once (got "
+                f"{first_listings}; desktop {first_info['DESKTOP_ENV']!r}, "
+                f"wm {first_info['WINDOW_MGR']!r})",
+                first_listings == 1 and first_info['WINDOW_MGR'] == 'wm_unidentified_by_logic'),
+        _report(f"the next detection lists them again and sees 'labwc' started in between "
+                f"(got {second_listings} listing(s), wm {second_info['WINDOW_MGR']!r})",
+                second_listings == 1 and second_info['WINDOW_MGR'] == 'labwc'),
+        _report('a check outside a detection lists the processes itself each time',
+                outside_answers == [True, True] and outside_listings == 2),
+        _report('a snapshot reads a command line once and keeps it; a new snapshot reads anew',
+                found_first and found_again and found_fresh is False),
+        _report('nothing about the process list was logged',
+                not any('process' in line.casefold() for line in patched.error_lines)),
+    ]
+    return _finish('test_one_process_listing_per_detection', results_lst)
+
+
+def test_greeter_does_not_decide_desktop() -> bool:
+    print('test_greeter_does_not_decide_desktop')
+    results_lst = []
+    for case_name, uid, expected in [('greeter', OTHER_UID, 'none_detected'),
+                                     ('own session', OWN_UID, 'gnome')]:
+        with _PatchedEnviron(), _PatchedModuleSubprocess() as patched, _PatchedDetector(
+                read_release_files=_no_release_files, is_qtile_running=_not_running):
+            _fake_process(patched.fake_proc.path, 401, 'gnome-shell', uid=uid,
+                          cmdline=['/usr/bin/gnome-shell', '--mode=gdm'])
+            _fake_process(patched.fake_proc.path, 402, 'Sway')     # case differs from 'sway'
+            env_getter = EnvironmentInfo()
+            env_getter._get_desktop_environment()
+        results_lst.append(_report(f"{case_name}: 'gnome-shell' of uid {uid} gives "
+                                   f"{env_getter.DESKTOP_ENV!r}", env_getter.DESKTOP_ENV == expected))
+    return _finish('test_greeter_does_not_decide_desktop', results_lst)
+
+
 def main():
     results_lst = []
     for test_func in (test_object_carries_detector_values, test_fields_are_read_only,
@@ -822,7 +1096,10 @@ def main():
                       test_desktop_names_match_whole_names,
                       test_unmatched_desktop_kept_lower_case,
                       test_window_manager_stored_lower_case,
-                      test_window_manager_version_reserve):
+                      test_window_manager_version_reserve,
+                      test_own_process_lookup, test_process_list_unreadable,
+                      test_one_process_listing_per_detection,
+                      test_greeter_does_not_decide_desktop):
         try:
             results_lst.append(test_func())
         except AssertionError as assert_err:
