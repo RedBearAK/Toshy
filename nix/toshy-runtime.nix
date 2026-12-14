@@ -94,6 +94,17 @@ let
 
   kmSrcPath = "${toshySrc}/vendors/xwaykeyz-${keymapperBranch}";
 
+  # The Toshy revision this runtime is built from, written to the file named
+  # by sourceRevisionFile: the full commit hash of a flake source that has
+  # one, "unknown" when Nix gives the source none (a dirty tree, a path
+  # input). Only toshy-reinstall reads it, to check that the runtime matches
+  # the revision it installs the user files from. toshy-reinstall also looks
+  # for the sourceRevisionFile line below, exactly as written, in the locked
+  # revision's copy of this file to learn whether that revision writes the
+  # file: keep the line as it is.
+  sourceRevision = toshySrc.rev or "unknown";
+  sourceRevisionFile = "share/toshy/source-revision";
+
   # The vendored keymapper's hatchling "dynamic" version reads a plain file,
   # so the same file can be parsed here (no VCS metadata needed).
   kmVersionLines = lib.splitString "\n"
@@ -235,7 +246,8 @@ runCommand "toshy-runtime-${keymapperBranch}-${kmVersion}"
     };
   }
   ''
-    mkdir -p $out/bin
+    mkdir -p $out/bin "$(dirname "$out/${sourceRevisionFile}")"
+    printf '%s' ${lib.escapeShellArg sourceRevision} > "$out/${sourceRevisionFile}"
     for exe_path in ${pythonEnv}/bin/*; do
         exe_name=$(basename "$exe_path")
         makeWrapper "$exe_path" "$out/bin/$exe_name" \
