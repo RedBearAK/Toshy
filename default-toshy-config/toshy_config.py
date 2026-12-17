@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '20261213'
+__version__ = '20261217'
 ###############################################################################
 ############################   Welcome to Toshy!   ############################
 ###
@@ -756,6 +756,7 @@ filemanagers = [
     "dde-file-manager",
     "dolphin",
     "io.elementary.files",
+    "io.github.redbearak.Findolph",
     "krusader",
     "nautilus",
     "nemo",
@@ -785,6 +786,7 @@ dialogs_Escape_lod = [
     {clas: "^epiphany$|^org.gnome.Epiphany$", name: "^Preferences$"},
     {clas: "^gnome-text-editor$|^org.gnome.TextEditor$", name: "^Preferences$"},
     {clas: "^io.github.celluloid_player.Celluloid$", name: "^Preferences$"},
+    {clas: "^io.github.redbearak.Findolph$", name: "^Configure.*Findolph"},
     {clas: "^konsole$|^org.kde.konsole$", name: "^Configure.*Konsole$|^Edit Profile.*Konsole$"},
     {clas: "^krusader$|^org.kde.krusader$", name: "^Properties.*Krusader$"},
     {clas: "^.*nautilus$", name: "^.*Properties$|^Preferences$|^Create Archive$|^Rename.*Files$"},
@@ -4385,6 +4387,33 @@ keymap("Overrides for Dolphin - Finder Mods", {
 ###########################  DOLPHIN KEYMAPS - END  ###########################
 
 
+# Keybindings overrides for Findolph (fork of Dolphin with Finder habits built in)
+# (overrides some bindings from general file manager code block below)
+# Findolph renames with Enter by itself (one selected item), opens with Ctrl+O, and uses
+# Space for Quick Look and Shift+Space for Selection Mode, so Enter is never turned into F2.
+hmp_is_findolph                 = matchProps(clas="^io.github.redbearak.Findolph$")
+keymap("Overrides for Findolph - Finder Mods", {
+    # Enter is always sent as Enter. The state toggle is kept only so that Cmd+Left/Right
+    # become Home/End while a name is being edited (see the general keymap below).
+    C("Enter"):                 iEF2(C("Enter"), C("Enter")),   # Rename (native), Enter is always Enter
+    C("RC-Down"):               iEF2(C("C-o"), True),           # Open folder/file (native Open action)
+    C("RC-o"):                  iEF2(C("C-o"), True),           # Open folder/file (native Open action)
+    C("RC-r"):                  C("F5"),                        # Refresh folder view with Cmd+R (like browsers)
+    C("RC-KEY_2"):              C("C-KEY_3"),                   # View as List (Details)
+    C("RC-KEY_3"):              C("C-KEY_4"),                   # View as Columns
+    C("RC-KEY_4"):              C("C-KEY_2"),                   # View as Compact (no Gallery view to map to)
+    ##########################################################################################
+    ### "Open in new window" (or new tab) requires manually setting custom shortcut of Ctrl+Shift+o
+    ### in Findolph's keyboard shortcuts. There is no default shortcut set for this function.
+    ##########################################################################################
+    C("RC-Super-o"):            C("Shift-C-o"),                 # Open in new window (or new tab, user's choice, see above)
+    C("RC-comma"):              C("Shift-C-comma"),             # Open preferences dialog
+}, when = lambda ctx:
+    cnfg.screen_has_focus and
+    ctx_ovl_finder_mods and
+    hmp_is_findolph(ctx) )
+
+
 # Keybindings overrides for elementary OS Files (Pantheon)
 # (overrides some bindings from general file manager code block below)
 hmp_is_elementary_files         = matchProps(clas="^io.elementary.files$")
@@ -4571,6 +4600,7 @@ keymap("XDG file dialogs", {
 ##  COSMIC Files            (Pop!_OS COSMIC desktop environment file manager)
 ##  DDE File Manager        (Deepin Linux file manager)
 ##  Dolphin                 (KDE file manager)
+##  Findolph                (Fork of Dolphin with Finder habits built in)
 ##  Krusader                (Alternative/old KDE file manager)
 ##  Nautilus                (GNOME file manager, may be named "Files")
 ##  Nemo                    (Cinnamon file manager, fork of Nautilus, may be named "Files")
