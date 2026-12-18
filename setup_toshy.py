@@ -266,6 +266,12 @@ class InstallerSettings:
         self.db_copy_made_this_run  = False     # backup_toshy_config() copied the db this run
         self.existing_cfg_data      = None
         self.existing_cfg_slices    = None
+        # The existing config file as a symbolic link, if it was one (backup_toshy_config()):
+        # its target, and 'read', 'dangling' or 'unread'. carried_cfg_names: the names of the
+        # customizations written into the new config (install_toshy_files()).
+        self.linked_cfg_target      = None
+        self.linked_cfg_state       = None
+        self.carried_cfg_names      = None
         # The command that is running and the options the user gave it, for advice that
         # tells the user to run a command again (set in main()).
         self.command_name           = None
@@ -5214,6 +5220,17 @@ def backup_toshy_config():
         cfg_file_path           = os.path.join(cnfg.toshy_dir_path, cfg_file_name)
 
         cfg_was_read, read_problem, mark_dropped = False, None, False
+        # Kept in a local name: the settings are only written to for a link (tests build
+        # settings objects with only the fields they use).
+        cfg_is_link = os.path.islink(cfg_file_path)
+        if cfg_is_link:
+            # Read through the link like a file (below), and backed up with the content it
+            # leads to; the user is told after the backup and again at the end.
+            cnfg.linked_cfg_state = 'unread'
+            try:
+                cnfg.linked_cfg_target = os.readlink(cfg_file_path)
+            except OSError:
+                cnfg.linked_cfg_target = None
         if os.path.isfile(cfg_file_path):
             # Any report about the file is printed after the backup below, which keeps the
             # file as it is.
@@ -5247,7 +5264,8 @@ def backup_toshy_config():
             def ignore_venv(dirname, filenames):
                 return ['.venv'] if '.venv' in filenames else []
             # Copy files recursively from source to destination
-            shutil.copytree(cnfg.toshy_dir_path, toshy_cfg_bkup_timestamp_dir, ignore=ignore_venv)
+            shutil.copytree(cnfg.toshy_dir_path, toshy_cfg_bkup_timestamp_dir, ignore=ignore_venv,
+                            copy_function=copy_for_backup)
         except shutil.Error as copy_error:
             print(f"Failed to copy directory: {copy_error}")
             safe_shutdown(1)
@@ -5274,8 +5292,88 @@ def backup_toshy_config():
                 print(f'The existing config file {message_path(cfg_file_path)}:')
                 for report_line in mark_lines:
                     print(f'\t{report_line}')
+        if cfg_is_link:
+            if not os.path.exists(cfg_file_path):
+                cnfg.linked_cfg_state = 'dangling'
+            elif cnfg.existing_cfg_data is not None:
+                cnfg.linked_cfg_state = 'read'
+            for notice_line in linked_cfg_notice_lines(after_install=False):
+                warn(notice_line)
         cnfg.backup_succeeded = True
     show_task_completed_msg()
+
+
+def copy_for_backup(src_path, dst_path):
+    """The copy function of the config folder backup: shutil.copy2(), which copies what a
+    symbolic link leads to, except for a link whose target does not exist, which is copied
+    as a link with the same target instead of stopping the backup."""
+    if os.path.islink(src_path) and not os.path.exists(src_path):
+        os.symlink(os.readlink(src_path), dst_path)
+        return dst_path
+    return shutil.copy2(src_path, dst_path)
+
+
+def linked_cfg_notice_lines(after_install):
+    """The lines that tell the user the existing config file was a symbolic link (see
+    backup_toshy_config()): after the backup (after_install False) and in the closing output
+    (True). Empty when it was not a link."""
+    link_state = getattr(cnfg, 'linked_cfg_state', None)
+    if link_state is None:
+        return []
+    cfg_file_path = os.path.join(cnfg.toshy_dir_path, 'toshy_config.py')
+    link_target = cnfg.linked_cfg_target
+    target_text = (message_path(link_target) if link_target is not None
+                    else 'a target that could not be read')
+    if after_install:
+        # The file's name only, to keep the closing lines short; the full path was given
+        # after the backup.
+        notice_lines = ["The config file 'toshy_config.py' was a symbolic link to",
+                        f'    {target_text}.']
+        if link_state == 'dangling':
+            notice_lines += ['That target did not exist, so no customizations were carried over.',
+                             'The installer put an ordinary file with the new config in its place.']
+        elif link_state == 'unread':
+            notice_lines += ['Its content could not be read, so no customizations were carried',
+                             'over. The installer put an ordinary file with the new config in its',
+                             "place and did not change the link's target."]
+        elif cnfg.carried_cfg_names:
+            notice_lines += ['The installer put an ordinary file in its place, with the marked',
+                             'customizations carried over as usual, and did not change the',
+                             "link's target."]
+        else:
+            notice_lines += ['The installer put an ordinary file with the new config in its place',
+                             '(no marked customizations were carried over) and did not change the',
+                             "link's target."]
+        notice_lines += ['A dotfiles manager such as Home Manager may refuse to replace that file',
+                         'on its next run until it is moved away or the manager is told to',
+                         'overwrite it.']
+        return notice_lines
+    notice_lines = [f'The config file {message_path(cfg_file_path)} is a symbolic link to',
+                    f'    {target_text}.']
+    if link_state == 'dangling':
+        notice_lines += ['That target does not exist, so there are no customizations to carry',
+                         'over; the backup keeps the link as it is. The install puts an ordinary',
+                         'file with the new config in place of the link.']
+    elif link_state == 'unread':
+        notice_lines += ['Its content could not be read, so its customizations are not carried',
+                         'over. The install puts an ordinary file with the new config in place',
+                         "of the link and does not change the link's target."]
+    else:
+        notice_lines += ['Its content was read and is kept in the backup. The install puts an',
+                         'ordinary file in place of the link, with the marked customizations',
+                         "carried over as usual, and does not change the link's target."]
+    notice_lines += ['A dotfiles manager such as Home Manager may refuse to replace the new',
+                     'file on its next run until it is moved away or the manager is told to',
+                     'overwrite it.']
+    return notice_lines
+
+
+def show_linked_cfg_file_reminder(lb):
+    """The end-of-install lines for a config file that was a symbolic link, if it was one."""
+    notice_lines = linked_cfg_notice_lines(after_install=True)
+    for line_index, notice_line in enumerate(notice_lines):
+        prefix = 'ALERT: ' if line_index == 0 else ''
+        print(f'{lb}  >>  {prefix}{notice_line}')
 
 
 def _pasteable_path(path: str) -> str:
@@ -5447,6 +5545,7 @@ def install_toshy_files():
                 safe_shutdown(1)
             print(f"Existing user customizations applied to the new config file.")
             written_names = merged_names
+    cnfg.carried_cfg_names = written_names
     report_carried_bytes(written_names)
     show_task_completed_msg()
 
@@ -10177,6 +10276,7 @@ def finish_install_with_reboot_check():
             print(f'{lb}  >>  ALERT: Polo starts the window information helper at login. Log out')
             print(f'{lb}  >>  and back in (or reboot) for app-specific shortcuts to work.')
         show_rc_files_reminder(lb)
+        show_linked_cfg_file_reminder(lb)
         print(cnfg.separator)
         print(cnfg.separator)
         print()
@@ -10201,6 +10301,7 @@ def finish_install_with_reboot_check():
         print(f'{lb}  Report issues on the GitHub repo.')
         print(f'{lb}  https://github.com/RedBearAK/toshy/issues/')
         show_rc_files_reminder(lb)
+        show_linked_cfg_file_reminder(lb)
         print(cnfg.separator)
         print(cnfg.separator)
         print()
@@ -10248,6 +10349,13 @@ def run_install_sequence(cnfg: InstallerSettings):
                 f"\n    {this_file_word()} install{given_options_text('install')}\n"
             )
             safe_shutdown(1)
+
+        if config_folder_state(cnfg.toshy_dir_path)[0] not in ('absent', 'folder'):
+            # As above: on NixOS the guidance for NixOS comes first.
+            get_environment_info()
+            if env_ctx.DISTRO_ID == 'nixos':
+                exit_with_nixos_guidance()
+            refuse_unless_real_config_folder()
 
     ask_admin_capability()
 
@@ -10427,6 +10535,8 @@ def run_user_files_sequence(cnfg: InstallerSettings):
     # backup/install below: install_toshy_files() removes the whole config
     # folder, and backups deliberately exclude the venv. Without a stash this
     # command would delete the venv and leave nothing to recreate it.
+    # The folder itself is checked first, since this gate looks inside it.
+    refuse_unless_real_config_folder()
     venv_dir_path = os.path.join(cnfg.toshy_dir_path, '.venv')
     if os.path.isdir(venv_dir_path):
         print()
@@ -10529,6 +10639,7 @@ def run_user_files_sequence(cnfg: InstallerSettings):
     elif cnfg.autostart_tray_icon:
         print(f'{lb}  Tray icon will appear at the next login. (Or run "toshy-tray" now.)')
     show_rc_files_reminder(lb)
+    show_linked_cfg_file_reminder(lb)
     print(cnfg.separator)
     print(cnfg.separator)
     print()
@@ -10713,6 +10824,64 @@ def free_sibling_path(path):
     return candidate
 
 
+def config_folder_state(folder_path):
+    """What is at the place of the Toshy config folder: ('absent', None) when nothing is
+    there, ('folder', None) for a real folder, ('link', target) for a symbolic link of any
+    kind (to a folder, to a file, or dangling), with the target as the link holds it, and
+    ('other', None) for anything else (a plain file, a device, a socket)."""
+    if os.path.islink(folder_path):
+        try:
+            return 'link', os.readlink(folder_path)
+        except OSError:
+            return 'link', None
+    if not os.path.lexists(folder_path):
+        return 'absent', None
+    if os.path.isdir(folder_path):
+        return 'folder', None
+    return 'other', None
+
+
+def refuse_unless_real_config_folder():
+    """Gate of "install", "install-user-files" and "nix-install", run before anything is
+    changed: the install removes the config folder and copies a new one in its place
+    (install_toshy_files()), which cannot work through a symbolic link or over a file. Exits
+    with a message when something other than a real folder is at that place; returns when
+    there is a real folder or nothing."""
+    folder_path = cnfg.toshy_dir_path
+    folder_state, link_target = config_folder_state(folder_path)
+    if folder_state in ('absent', 'folder'):
+        return
+    print()
+    if folder_state == 'link':
+        if link_target is None:
+            error(f'ERROR: The Toshy config folder {message_path(folder_path)} is a symbolic link.')
+        elif os.path.exists(folder_path):
+            error(f'ERROR: The Toshy config folder {message_path(folder_path)} is a symbolic link')
+            error(f'to {message_path(link_target)}.')
+        else:
+            error(f'ERROR: The Toshy config folder {message_path(folder_path)} is a symbolic link')
+            error(f'to {message_path(link_target)}, which does not exist.')
+    else:
+        error(f'ERROR: {message_path(folder_path)}, the place of the Toshy config folder,')
+        error('is not a folder.')
+    error('Nothing was changed.')
+    print()
+    if folder_state == 'link':
+        remedy_text = ('Put a real folder in place of the link (a copy of the folder it leads\n'
+                        'to keeps your settings), then run this command again.')
+    else:
+        remedy_text = 'Move it away, then run this command again.'
+    print(
+        'The installer replaces this folder on every install (after a backup), so it\n'
+        'cannot install through a link or over a file.\n'
+        '\n' + remedy_text + '\n'
+        '\n'
+        'With a dotfiles manager (Home Manager, stow, chezmoi), keep your own files\n'
+        'outside this folder, or link single files into it instead of the whole folder.\n'
+    )
+    safe_shutdown(1)
+
+
 def run_nix_install_sequence(cnfg: InstallerSettings):
     """Install Toshy with Nix on a distro other than NixOS, in one run: the system steps of
     "install" (uinput module, libinput quirk, udev rules, "input" group membership), then the
@@ -10787,6 +10956,9 @@ def run_nix_install_sequence(cnfg: InstallerSettings):
             f"\n    {this_file_word()} nix-install{given_options_text('nix-install')}\n"
         )
         safe_shutdown(1)
+
+    # Before the venv gate, which looks inside the folder.
+    refuse_unless_real_config_folder()
 
     venv_dir_path = os.path.join(cnfg.toshy_dir_path, '.venv')
     if os.path.isdir(venv_dir_path):
