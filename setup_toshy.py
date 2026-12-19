@@ -1143,11 +1143,11 @@ def check_gnome_indicator_ext():
 
 
 def gnome_extensions_step():
-    """On GNOME, ask GNOME Shell over D-Bus to install the window context extensions and a tray
-    icon extension that are missing, and to enable installed ones that are disabled, then warn
-    about what is still not running. Skipped with '--skip-gnome-extensions'. When GNOME Shell
-    cannot be reached (no 'gdbus', no session bus), the checks of the installed extension folders
-    run instead, as before."""
+    """On GNOME, ask GNOME Shell over D-Bus to enable installed extensions that are disabled, and
+    to install one window context extension when none runs and a tray icon extension when none
+    is installed, then warn about what is still not running. Skipped with
+    '--skip-gnome-extensions'. When GNOME Shell cannot be reached (no 'gdbus', no session bus),
+    the checks of the installed extension folders run instead, as before."""
     if env_ctx.DESKTOP_ENV != 'gnome':
         return
 

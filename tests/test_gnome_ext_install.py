@@ -328,21 +328,23 @@ def test_command_lines():
 # ---------------------------------------------------------------------------------------------
 
 def test_fresh_installs_succeed():
-    # Nothing installed, on three shell versions; one shell also has an unrelated extension.
+    # Nothing installed, on three shell versions; one shell also has an unrelated extension. The
+    # first window context extension runs after its dialog, so the other two are not asked for.
     for version, installed in (('49.10', {}), ('46.2', {'other@toshy.test': info_dict('other@toshy.test', 1, True)}),
                                 ('3.38.4', {})):
         shell = FakeShell(installed=installed, version=version)
         report, lines, checker = run_step(shell)
         assert report.ran and report.shell_version == version
-        assert shell.dialogs == [XREMAP, CALLS, FOCUSED, TRAY], shell.dialogs
-        assert shell.waits == [120, 120, 120, 120]
-        assert report.outcomes == {XREMAP: 'installed', CALLS: 'installed', FOCUSED: 'installed',
-                                    TRAY: 'installed'}, report.outcomes
+        assert shell.dialogs == [XREMAP, TRAY], shell.dialogs
+        assert shell.waits == [120, 120]
+        assert report.outcomes == {XREMAP: 'installed', TRAY: 'installed'}, report.outcomes
         assert report.window_context_active and report.tray_active
-        assert [uuid for uuid, _sv in checker.asked] == [XREMAP, CALLS, FOCUSED, TRAY]
+        assert [uuid for uuid, _sv in checker.asked] == [XREMAP, TRAY]
         assert all(sv == version for _uuid, sv in checker.asked)
         text = text_of(lines)
         assert 'Installed and enabled: \'Xremap\' (\'xremap@k0kubun.com\').' in text, text
+        assert ("Not asking for 'Window Calls Extended', 'Focused Window D-Bus': 'Xremap' is running, "
+                "and Toshy needs only one window context extension.") in text, text
         assert "click Install to add it, or Cancel to skip it" in text
         assert 'The wait ends when you click Install or Cancel, or after 120 s.' in text
         assert "Still waiting for your answer in GNOME Shell's dialog for 'Xremap' (105 s left)" in text
@@ -350,77 +352,101 @@ def test_fresh_installs_succeed():
         assert text.index('Asking extensions.gnome.org') < text.index('Asking GNOME Shell to install')
         # every install was checked with GetExtensionInfo after the call
         infos = [arg for method, arg in shell.calls if method.endswith('GetExtensionInfo')]
-        assert infos == [XREMAP, CALLS, FOCUSED, TRAY], infos
-    # The shell answers 'successful' but the extension is not running: not counted as installed
-    shell = FakeShell(install_plan={CALLS: ('successful-but', 3)})
+        assert infos == [XREMAP, TRAY], infos
+    # The shell answers 'successful' but the extension is not running: not counted as installed,
+    # so the next one is offered
+    shell = FakeShell(install_plan={XREMAP: ('successful-but', 3)})
     report, lines, _checker = run_step(shell)
-    assert report.outcomes[CALLS] == 'not-running', report.outcomes
-    assert "GNOME Shell answered 'successful', but 'Window Calls Extended'" in text_of(lines)
-    assert report.window_context_active      # the other two run
+    assert report.outcomes == {XREMAP: 'not-running', CALLS: 'installed', TRAY: 'installed'}, report.outcomes
+    assert shell.dialogs == [XREMAP, CALLS, TRAY], shell.dialogs
+    assert "GNOME Shell answered 'successful', but 'Xremap'" in text_of(lines)
+    assert report.window_context_active
     return True
 
 
 def test_cancelled():
-    for plan, cancelled in (({XREMAP: 'cancelled'}, [XREMAP]),
-                            ({FOCUSED: 'cancelled', CALLS: 'cancelled'}, [CALLS, FOCUSED]),
-                            ({TRAY: 'cancelled'}, [TRAY])):
+    # A cancel moves on to the next window context extension; the first one that runs ends it
+    cases = [
+        ({XREMAP: 'cancelled'}, [XREMAP, CALLS, TRAY], [XREMAP], CALLS),
+        ({CALLS: 'cancelled', XREMAP: 'cancelled'}, [XREMAP, CALLS, FOCUSED, TRAY], [XREMAP, CALLS], FOCUSED),
+        ({TRAY: 'cancelled', CALLS: 'cancelled'}, [XREMAP, TRAY], [TRAY], XREMAP),
+    ]
+    for plan, dialogs, cancelled, installed in cases:
         shell = FakeShell(install_plan=plan)
         report, lines, _checker = run_step(shell)
-        assert shell.dialogs == [XREMAP, CALLS, FOCUSED, TRAY], shell.dialogs   # a cancel stops nothing
+        assert shell.dialogs == dialogs, shell.dialogs
         for uuid in cancelled:
             assert report.outcomes[uuid] == 'cancelled', report.outcomes
+        assert report.outcomes[installed] == 'installed', report.outcomes
         assert 'was cancelled' in text_of(lines)
     assert not report.tray_active and report.window_context_active
     # All window context dialogs cancelled: none running
     shell = FakeShell(install_plan={XREMAP: 'cancelled', CALLS: 'cancelled', FOCUSED: 'cancelled'})
-    report, _lines, _checker = run_step(shell)
-    assert not report.window_context_active and report.tray_active
-    # 'cancelled' but running after all (the state decides)
-    shell = FakeShell(install_plan={CALLS: ('cancel-but-active',)})
     report, lines, _checker = run_step(shell)
-    assert report.outcomes[CALLS] == 'installed', report.outcomes
-    assert "answer was not 'successful', but 'Window Calls Extended'" in text_of(lines)
+    assert shell.dialogs == [XREMAP, CALLS, FOCUSED, TRAY], shell.dialogs
+    assert not report.window_context_active and report.tray_active
+    assert 'Toshy needs only one' not in text_of(lines)
+    # 'cancelled' but running after all (the state decides), and that ends the asking
+    shell = FakeShell(install_plan={XREMAP: ('cancel-but-active',)})
+    report, lines, _checker = run_step(shell)
+    assert report.outcomes == {XREMAP: 'installed', TRAY: 'installed'}, report.outcomes
+    assert "answer was not 'successful', but 'Xremap'" in text_of(lines)
     return True
 
 
 def test_timeout_stops_further_dialogs():
-    for plan, first_silent in (({XREMAP: 'timeout'}, XREMAP), ({CALLS: 'deadline'}, CALLS),
-                                ({FOCUSED: 'timeout', XREMAP: 'cancelled'}, FOCUSED)):
+    cases = [
+        ({XREMAP: 'timeout'}, [XREMAP], [CALLS, FOCUSED, TRAY]),
+        ({XREMAP: 'cancelled', CALLS: 'deadline'}, [XREMAP, CALLS], [FOCUSED, TRAY]),
+        ({CALLS: 'cancelled', FOCUSED: 'timeout', XREMAP: 'cancelled'}, [XREMAP, CALLS, FOCUSED], [TRAY]),
+        ({TRAY: 'timeout'}, [XREMAP, TRAY], []),
+    ]
+    for plan, dialogs, not_asked in cases:
         shell = FakeShell(install_plan=plan, status_ticks=(15, 30, 45, 119))
         report, lines, _checker = run_step(shell)
-        order = [XREMAP, CALLS, FOCUSED, TRAY]
-        assert shell.dialogs == order[:order.index(first_silent) + 1], shell.dialogs
-        assert report.outcomes[first_silent] == 'no-answer', report.outcomes
-        for later in order[order.index(first_silent) + 1:]:
+        assert shell.dialogs == dialogs, shell.dialogs
+        assert report.outcomes[dialogs[-1]] == 'no-answer', report.outcomes
+        for later in not_asked:
             assert report.outcomes[later] == 'not-asked', report.outcomes
         text = text_of(lines)
         assert 'No answer within 120 s' in text and 'clicking Install there still installs it' in text
         assert '(1 s left)' in text and '(75 s left)' in text
-        assert "got no answer." in text
+        if not_asked:
+            assert "got no answer." in text
     return True
 
 
 def test_incompatible():
-    # The pre-check says no for one, for two, and for all four: no dialog for them
-    for verdicts in ({FOCUSED: (gei.NOT_COMPATIBLE, '')},
-                     {CALLS: (gei.NOT_COMPATIBLE, ''), FOCUSED: (gei.NOT_COMPATIBLE, '')},
-                     {XREMAP: (gei.NOT_COMPATIBLE, ''), CALLS: (gei.NOT_COMPATIBLE, ''),
-                      FOCUSED: (gei.NOT_COMPATIBLE, ''), TRAY: (gei.NOT_COMPATIBLE, '')}):
+    # The pre-check says no: no dialog for it, and the next one is offered
+    cases = [
+        ({XREMAP: (gei.NOT_COMPATIBLE, '')}, [CALLS, TRAY], [XREMAP, CALLS, TRAY]),
+        ({CALLS: (gei.NOT_COMPATIBLE, ''), XREMAP: (gei.NOT_COMPATIBLE, '')}, [FOCUSED, TRAY],
+            [XREMAP, CALLS, FOCUSED, TRAY]),
+        ({FOCUSED: (gei.NOT_COMPATIBLE, '')}, [XREMAP, TRAY], [XREMAP, TRAY]),
+        ({XREMAP: (gei.NOT_COMPATIBLE, ''), CALLS: (gei.NOT_COMPATIBLE, ''),
+          FOCUSED: (gei.NOT_COMPATIBLE, ''), TRAY: (gei.NOT_COMPATIBLE, '')}, [], [XREMAP, CALLS, FOCUSED, TRAY]),
+    ]
+    for verdicts, dialogs, asked in cases:
         shell = FakeShell(version='3.36.9')
-        report, lines, _checker = run_step(shell, verdicts=verdicts)
+        report, lines, checker = run_step(shell, verdicts=verdicts)
+        assert shell.dialogs == dialogs, shell.dialogs
+        assert [uuid for uuid, _sv in checker.asked] == asked, checker.asked
         for uuid in verdicts:
-            assert report.outcomes[uuid] == 'not-compatible', report.outcomes
-            assert uuid not in shell.dialogs, shell.dialogs
-        assert "supports GNOME Shell 3.36.9, so no dialog was shown for it." in text_of(lines)
+            if uuid in asked:
+                assert report.outcomes[uuid] == 'not-compatible', report.outcomes
+        assert (("supports GNOME Shell 3.36.9, so no dialog was shown for it." in text_of(lines))
+                == any(uuid in asked for uuid in verdicts))
     assert not report.window_context_active and not report.tray_active
     # Pre-check unknown: the dialog is shown, and the shell's own enable error with OUT_OF_DATE
     # is reported as such
     shell = FakeShell(version='52.0', install_plan={
         FOCUSED: ('error', 'Error: GDBus.Error:org.gnome.Shell.Extensions.Error.EnableFailed: '
                             'Cannot enable focused-window-dbus@flexagoon.com\n', 4)})
-    report, lines, _checker = run_step(shell, verdicts={FOCUSED: (gei.COMPAT_UNKNOWN, 'the answer is not JSON')})
+    report, lines, _checker = run_step(shell, verdicts={XREMAP: (gei.NOT_COMPATIBLE, ''),
+                                                        CALLS: (gei.NOT_COMPATIBLE, ''),
+                                                        FOCUSED: (gei.COMPAT_UNKNOWN, 'the answer is not JSON')})
     text = text_of(lines)
-    assert FOCUSED in shell.dialogs
+    assert shell.dialogs == [FOCUSED, TRAY], shell.dialogs
     assert report.outcomes[FOCUSED] == 'out-of-date', report.outcomes
     assert "Could not read whether 'Focused Window D-Bus' supports GNOME Shell 52.0: the answer is not JSON." in text
     assert 'Cannot enable focused-window-dbus@flexagoon.com' in text
@@ -443,49 +469,55 @@ def test_shell_errors():
 
 
 def test_already_present_and_enabled():
+    # One running window context extension is enough: no dialog and no request for the others
     cases = [
         # all three plus the tray, new-shell shape
         ({XREMAP: info_dict(XREMAP, 1, True), CALLS: info_dict(CALLS, 1, True),
-          FOCUSED: info_dict(FOCUSED, 1, True), TRAY: info_dict(TRAY, 1, True)}, [], TRAY),
+          FOCUSED: info_dict(FOCUSED, 1, True), TRAY: info_dict(TRAY, 1, True)}, TRAY, '', [XREMAP, CALLS, FOCUSED]),
         # one, old-shell shape (no 'enabled'), and Ubuntu's own tray extension
         ({CALLS: info_dict(CALLS, 1), UBUNTU_TRAY: info_dict(UBUNTU_TRAY, 1, name='Ubuntu AppIndicators')},
-            [XREMAP, FOCUSED], UBUNTU_TRAY),
+            UBUNTU_TRAY, "Not asking for 'Xremap', 'Focused Window D-Bus': 'Window Calls Extended' is running",
+            [CALLS]),
+        # a returning user with Window Calls Extended and the tray extension running
+        ({TRAY: info_dict(TRAY, 1, True), CALLS: info_dict(CALLS, 1, True)}, TRAY,
+            "Not asking for 'Xremap', 'Focused Window D-Bus': 'Window Calls Extended' is running", [CALLS]),
         # a distro copy of the tray extension running beside a disabled user one
         ({FOCUSED: info_dict(FOCUSED, 1, True), TRAY: info_dict(TRAY, 2, False),
-          UBUNTU_TRAY: info_dict(UBUNTU_TRAY, 1, True)}, [XREMAP, CALLS], UBUNTU_TRAY),
+          UBUNTU_TRAY: info_dict(UBUNTU_TRAY, 1, True)}, UBUNTU_TRAY,
+            "Not asking for 'Xremap', 'Window Calls Extended': 'Focused Window D-Bus' is running", [FOCUSED]),
     ]
-    for installed, expect_dialogs, tray_uuid in cases:
+    for installed, tray_uuid, not_needed_line, handled in cases:
         shell = FakeShell(installed=installed)
         report, lines, checker = run_step(shell)
-        assert shell.dialogs == expect_dialogs, shell.dialogs
-        assert [uuid for uuid, _sv in checker.asked] == expect_dialogs, checker.asked
-        assert report.outcomes[tray_uuid] == 'active', report.outcomes
+        assert shell.dialogs == [], shell.dialogs
+        assert checker.asked == [], checker.asked
+        assert report.outcomes == dict({uuid: 'active' for uuid in handled}, **{tray_uuid: 'active'}), report.outcomes
         assert report.tray_active and report.window_context_active
-        assert TRAY not in shell.dialogs
         assert not any(method.endswith('EnableExtension') for method, _arg in shell.calls)
-        assert 'is installed and enabled.' in text_of(lines)
-    # Nothing missing: no request to extensions.gnome.org at all
-    shell = FakeShell(installed=cases[0][0])
-    _report, lines, checker = run_step(shell)
-    assert checker.asked == [] and 'extensions.gnome.org' not in text_of(lines)
+        text = text_of(lines)
+        assert 'is installed and enabled.' in text
+        assert 'extensions.gnome.org' not in text
+        assert not_needed_line in text, text
+        assert ('Toshy needs only one' in text) == bool(not_needed_line)
     return True
 
 
 def test_present_but_disabled():
     # 49's shape for never-enabled (INITIALIZED, enabled false), an old shell's DISABLED, and a
-    # tray extension switched off
+    # tray extension switched off: all enabled, and then nothing is missing that needs a dialog
     shell = FakeShell(installed={XREMAP: info_dict(XREMAP, 6, False), CALLS: info_dict(CALLS, 2),
                                  TOPICONS: info_dict(TOPICONS, 2, False, name='TopIcons Plus')})
-    report, lines, _checker = run_step(shell)
-    assert report.outcomes[XREMAP] == 'enabled' and report.outcomes[CALLS] == 'enabled', report.outcomes
-    assert report.outcomes[TOPICONS] == 'enabled', report.outcomes
-    assert shell.dialogs == [FOCUSED], shell.dialogs     # the present tray extension is enabled, not replaced
+    report, lines, checker = run_step(shell)
+    assert report.outcomes == {XREMAP: 'enabled', CALLS: 'enabled', TOPICONS: 'enabled'}, report.outcomes
+    assert shell.dialogs == [] and checker.asked == [], shell.dialogs  # the present tray extension is enabled, not replaced
     enabled = [arg for method, arg in shell.calls if method.endswith('EnableExtension')]
     assert enabled == [XREMAP, CALLS, TOPICONS], enabled
     text = text_of(lines)
     assert "'TopIcons Plus' ('TopIcons@phocean.net') is installed but disabled." in text, text
     assert "Enabled: 'Xremap' ('xremap@k0kubun.com')." in text
-    # A shell without EnableExtension (3.32), one that answers false, one that times out
+    assert "Not asking for 'Focused Window D-Bus': 'Xremap' is running" in text, text
+    # A shell without EnableExtension (3.32), one that answers false, one that times out: none
+    # runs, none is missing, so only the tray extension gets a dialog
     shell = FakeShell(version='3.32.2', installed={XREMAP: info_dict(XREMAP, 2), CALLS: info_dict(CALLS, 2),
                                                     FOCUSED: info_dict(FOCUSED, 2)},
                         enable_plan={XREMAP: 'unknown-method', CALLS: False, FOCUSED: 'timeout'})
@@ -493,18 +525,27 @@ def test_present_but_disabled():
     assert report.outcomes[XREMAP] == 'disabled'
     assert report.outcomes[CALLS] == 'not-running' and report.outcomes[FOCUSED] == 'not-running'
     assert not report.window_context_active
+    assert shell.dialogs == [TRAY], shell.dialogs
     text = text_of(lines)
     assert 'no method to enable it from here' in text
     assert 'It is not running (state: disabled).' in text
     assert f'did not answer within {gei.QUICK_CALL_SECONDS} s' in text
-    # Switched on but broken: reported, not enabled again, not reinstalled
+    # Switched on but broken: reported, not enabled again, not reinstalled; the missing one is
+    # offered because none runs
     shell = FakeShell(installed={XREMAP: info_dict(XREMAP, 4, True), CALLS: info_dict(CALLS, 3, True, error='boom')})
     report, lines, _checker = run_step(shell)
-    assert report.outcomes[XREMAP] == 'not-running' and report.outcomes[CALLS] == 'not-running'
-    assert XREMAP not in shell.dialogs and CALLS not in shell.dialogs
+    assert report.outcomes == {XREMAP: 'not-running', CALLS: 'not-running', FOCUSED: 'installed',
+                                TRAY: 'installed'}, report.outcomes
+    assert shell.dialogs == [FOCUSED, TRAY], shell.dialogs
     text = text_of(lines)
     assert '(state: out of date)' in text and 'Extension Manager can update it' in text
     assert '(state: error: boom)' in text
+    # A disabled one that does not come up, beside a running one: the running one is enough
+    shell = FakeShell(installed={FOCUSED: info_dict(FOCUSED, 2, False), CALLS: info_dict(CALLS, 1, True),
+                                 TRAY: info_dict(TRAY, 1, True)}, enable_plan={FOCUSED: False})
+    report, lines, checker = run_step(shell)
+    assert report.outcomes == {CALLS: 'active', FOCUSED: 'not-running', TRAY: 'active'}, report.outcomes
+    assert shell.dialogs == [] and checker.asked == []
     return True
 
 
@@ -531,12 +572,25 @@ def test_no_session_bus_or_tools():
 
 
 def test_no_unzip():
+    no_unzip = lambda name: None if name == 'unzip' else f'/usr/bin/{name}'
+    # A disabled one is enabled; the tray extension would need a dialog, which needs 'unzip'
     shell = FakeShell(installed={CALLS: info_dict(CALLS, 2, False)})
-    report, lines, checker = run_step(shell, which=lambda name: None if name == 'unzip' else f'/usr/bin/{name}')
+    report, lines, checker = run_step(shell, which=no_unzip)
     assert shell.dialogs == [] and checker.asked == []
-    assert report.outcomes[CALLS] == 'enabled'                      # enabling still works
-    assert report.outcomes[XREMAP] == 'not-asked' and report.outcomes[TRAY] == 'not-asked'
-    assert "The 'unzip' command was not found" in text_of(lines)
+    assert report.outcomes == {CALLS: 'enabled', TRAY: 'not-asked'}, report.outcomes
+    assert text_of(lines).count("The 'unzip' command was not found") == 1
+    # Nothing installed: every one is not asked for, with one note
+    shell = FakeShell()
+    report, lines, checker = run_step(shell, which=no_unzip)
+    assert shell.dialogs == [] and checker.asked == []
+    assert report.outcomes == {XREMAP: 'not-asked', CALLS: 'not-asked', FOCUSED: 'not-asked',
+                                TRAY: 'not-asked'}, report.outcomes
+    assert text_of(lines).count("The 'unzip' command was not found") == 1
+    # Nothing needs a dialog: no note about 'unzip'
+    shell = FakeShell(installed={FOCUSED: info_dict(FOCUSED, 1, True), TOPICONS: info_dict(TOPICONS, 1, True)})
+    report, lines, _checker = run_step(shell, which=no_unzip)
+    assert report.outcomes == {FOCUSED: 'active', TOPICONS: 'active'}, report.outcomes
+    assert 'unzip' not in text_of(lines)
     return True
 
 
@@ -551,20 +605,25 @@ def test_shell_without_install_method():
 
 
 def test_mixed_outcomes_with_tray():
-    shell = FakeShell(installed={CALLS: info_dict(CALLS, 6, False), ('zorin-appindicator@zorinos.com'):
+    # On X11: one out of date (switched on), one cancelled, one not compatible, a distro tray
+    # extension switched off
+    shell = FakeShell(installed={CALLS: info_dict(CALLS, 4, True), ('zorin-appindicator@zorinos.com'):
                                     info_dict('zorin-appindicator@zorinos.com', 2, False)},
                         install_plan={XREMAP: 'cancelled'})
     report, lines, _checker = run_step(shell, session_type='x11', verdicts={FOCUSED: (gei.NOT_COMPATIBLE, '')})
-    assert report.outcomes == {XREMAP: 'cancelled', CALLS: 'enabled', FOCUSED: 'not-compatible',
+    assert report.outcomes == {XREMAP: 'cancelled', CALLS: 'not-running', FOCUSED: 'not-compatible',
                                 'zorin-appindicator@zorinos.com': 'enabled'}, report.outcomes
     assert shell.dialogs == [XREMAP]
-    assert report.window_context_active and report.tray_active
-    assert 'installed now so that a Wayland login works too' in text_of(lines)
-    # Installed one, out of date one, timeout on the tray
+    assert not report.window_context_active and report.tray_active
+    assert 'One is offered now so that a Wayland login works too' in text_of(lines)
+    # On X11 with nothing installed, one window context extension is offered as on Wayland
+    shell = FakeShell()
+    report, _lines, _checker = run_step(shell, session_type='x11')
+    assert shell.dialogs == [XREMAP, TRAY], shell.dialogs
+    # One out of date, then a timeout on the tray
     shell = FakeShell(installed={FOCUSED: info_dict(FOCUSED, 4, True)}, install_plan={TRAY: 'timeout'})
     report, _lines, _checker = run_step(shell)
-    assert report.outcomes == {XREMAP: 'installed', CALLS: 'installed', FOCUSED: 'not-running',
-                                TRAY: 'no-answer'}, report.outcomes
+    assert report.outcomes == {XREMAP: 'installed', FOCUSED: 'not-running', TRAY: 'no-answer'}, report.outcomes
     assert report.window_context_active and not report.tray_active
     return True
 

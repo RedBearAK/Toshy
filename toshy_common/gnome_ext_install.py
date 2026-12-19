@@ -41,19 +41,21 @@ SHELL_BUS_NAME              = 'org.gnome.Shell'
 SHELL_OBJECT_PATH           = '/org/gnome/Shell'
 EXTENSIONS_IFACE            = 'org.gnome.Shell.Extensions'
 
-# The window context extensions the keymapper can use on GNOME Wayland (any one is enough; all
-# that suit the running GNOME are installed), in the order of the README.
+# The window context extensions the keymapper can use on GNOME Wayland, in the order of the README.
+# One running is enough: the step offers them in this order only when none of them runs, and stops
+# once one does.
 WINDOW_CONTEXT_EXTENSIONS   = (
     ('xremap@k0kubun.com',                  'Xremap'),
     ('window-calls-extended@hseliger.eu',   'Window Calls Extended'),
     ('focused-window-dbus@flexagoon.com',   'Focused Window D-Bus'),
 )
 
-# The tray icon extension installed when no known one is present.
+# The tray icon extension offered when no known one is installed. One installed is enough.
 TRAY_EXTENSION              = ('appindicatorsupport@rgcjonas.gmail.com',
                                 'AppIndicator and KStatusNotifierItem Support')
 
-# Tray icon extensions that show the Toshy icon; a distro's own copy comes before the others.
+# Tray icon extensions that show the Toshy icon. The step uses the first running one in this order,
+# else the first installed one; the order only matters when several are installed.
 KNOWN_TRAY_EXTENSIONS       = (
     'appindicatorsupport@rgcjonas.gmail.com',
     'ubuntu-appindicators@ubuntu.com',
@@ -597,13 +599,44 @@ class StepReport:
 
 class _Step:
 
-    def __init__(self, bus: 'ShellExtensionsBus', out, wait_s: 'int', report: 'StepReport'):
+    def __init__(self, bus: 'ShellExtensionsBus', out, wait_s: 'int', report: 'StepReport',
+                    compat_checker, which):
         self.bus = bus
         self.out = out
         self.wait_s = wait_s
         self.report = report
+        self.compat_checker = compat_checker
+        self.which = which
         self.stop_reason = ''           # set when no more dialogs should be shown
+        self.unzip_checked = False
         self.compat = {}                # UUID -> verdict of check_compatibility()
+
+    def check_unzip(self):
+        """Before the first dialog: every shell version unpacks the download with the 'unzip'
+        command; without it each dialog's Install button ends in an error, so none is shown."""
+        if self.unzip_checked:
+            return
+        self.unzip_checked = True
+        if self.which('unzip'):
+            return
+        self.stop_reason = "GNOME Shell needs the 'unzip' command to install extensions"
+        self.out("  The 'unzip' command was not found, and GNOME Shell needs it to install extensions. "
+                    "Once 'unzip' is installed, run the Toshy installer again and it will offer the "
+                    "missing extensions that have a release for this GNOME version (when this run is "
+                    "the 'install' command, it installs 'unzip' later on, with the native packages).")
+
+    def precheck(self, uuid: 'str', name: 'str') -> 'str':
+        """Ask extensions.gnome.org about one extension, right before its dialog would be shown."""
+        version = self.report.shell_version
+        self.out(f"  Asking {EGO_HOST} whether '{name}' has a release for GNOME Shell {version} "
+                    f"(the request sends only its UUID and the shell version; up to "
+                    f"{EGO_DEADLINE_SECONDS} s)...")
+        verdict, detail = self.compat_checker(uuid, version)
+        self.compat[uuid] = verdict
+        if verdict == COMPAT_UNKNOWN:
+            self.out(f"  Could not read whether '{name}' supports GNOME Shell {version}: "
+                        f"{detail}. GNOME Shell's dialog is shown for it anyway.")
+        return verdict
 
     def current_info(self, uuid: 'str') -> 'dict':
         result = self.bus.extension_info(uuid)
@@ -627,10 +660,12 @@ class _Step:
                 self.out(f"  The installed release does not support GNOME Shell "
                             f"{self.report.shell_version}. Extension Manager can update it.")
             return 'not-running'
+        if not self.stop_reason:
+            self.check_unzip()
         if self.stop_reason:
             self.out(f"  Not asking for {label}: {self.stop_reason}.")
             return 'not-asked'
-        if self.compat.get(uuid) == NOT_COMPATIBLE:
+        if self.precheck(uuid, name) == NOT_COMPATIBLE:
             self.out(f"  {label} is not installed. No release of it on {EGO_HOST} supports GNOME "
                         f"Shell {self.report.shell_version}, so no dialog was shown for it.")
             return 'not-compatible'
@@ -701,12 +736,21 @@ class _Step:
         return 'failed'
 
 
+RUNNING_OUTCOMES            = ('active', 'enabled', 'installed')
+
+
+def is_present(info) -> 'bool':
+    """True when the shell listed the extension (an info dict that is not empty)."""
+    return isinstance(info, dict) and bool(info)
+
+
 def install_gnome_extensions(session_type: 'str', out=print, bus=None,
                                 wait_s=DIALOG_WAIT_SECONDS, compat_checker=check_compatibility,
                                 which=shutil.which) -> 'StepReport':
-    """Ask GNOME Shell to install the window context extensions and a tray icon extension that
-    are missing, and to enable those that are installed but disabled. Prints what it does with
-    'out'. Never raises for a missing tool or bus; the report says whether it ran."""
+    """Make sure one window context extension and one tray icon extension run: enable the
+    installed ones that are disabled, and when none of a kind runs (window context) or none is
+    installed (tray icon), ask GNOME Shell to install one, with its dialog. Prints what it does
+    with 'out'. Never raises for a missing tool or bus; the report says whether it ran."""
     report = StepReport()
 
     def skip(reason):
@@ -736,15 +780,41 @@ def install_gnome_extensions(session_type: 'str', out=print, bus=None,
         return skip('GNOME Shell did not list its extensions')
     report.ran = True
 
-    step = _Step(bus, out, wait_s, report)
+    step = _Step(bus, out, wait_s, report, compat_checker, which)
     out(f"Checking the GNOME Shell extensions Toshy uses (GNOME Shell {shell_version}).")
     if session_type != 'wayland':
-        out("  (Toshy needs the window context extensions in a Wayland session. They are "
-            "installed now so that a Wayland login works too.)")
+        out("  (Toshy needs a window context extension only in a Wayland session. One is offered "
+            "now so that a Wayland login works too.)")
 
+    # Window context: one running is enough. The installed ones come first (a disabled one is
+    # enabled); only when none of them runs are the missing ones offered, in the order of
+    # WINDOW_CONTEXT_EXTENSIONS, until one runs.
+    out("Window context extensions (Toshy needs one of them running on GNOME Wayland):")
+    installed_wc = [(uuid, name) for uuid, name in WINDOW_CONTEXT_EXTENSIONS if is_present(listing.get(uuid))]
+    missing_wc = [(uuid, name) for uuid, name in WINDOW_CONTEXT_EXTENSIONS if not is_present(listing.get(uuid))]
+    running_name = ''
+    for uuid, name in installed_wc:
+        report.outcomes[uuid] = step.ensure(uuid, name, listing.get(uuid))
+        if report.outcomes[uuid] in RUNNING_OUTCOMES and not running_name:
+            running_name = name
+    not_needed = missing_wc if running_name else []
+    if not running_name:
+        for index, (uuid, name) in enumerate(missing_wc):
+            report.outcomes[uuid] = step.ensure(uuid, name, None)
+            if report.outcomes[uuid] in RUNNING_OUTCOMES:
+                running_name = name
+                not_needed = missing_wc[index + 1:]
+                break
+    if not_needed:
+        names = ', '.join(f"'{name}'" for _uuid, name in not_needed)
+        out(f"  Not asking for {names}: '{running_name}' is running, and Toshy needs only one "
+            f"window context extension.")
+
+    # Tray icon: one installed is enough. The first running one in KNOWN_TRAY_EXTENSIONS, else
+    # the first installed one (enabled if disabled); TRAY_EXTENSION is offered only when none of
+    # them is installed.
     active_tray = [uuid for uuid in KNOWN_TRAY_EXTENSIONS if state_of(listing.get(uuid)) == STATE_ACTIVE]
-    present_tray = [uuid for uuid in KNOWN_TRAY_EXTENSIONS if isinstance(listing.get(uuid), dict)
-                                                            and listing.get(uuid)]
+    present_tray = [uuid for uuid in KNOWN_TRAY_EXTENSIONS if is_present(listing.get(uuid))]
     if active_tray:
         tray_uuid = active_tray[0]
     elif present_tray:
@@ -753,44 +823,14 @@ def install_gnome_extensions(session_type: 'str', out=print, bus=None,
         tray_uuid = TRAY_EXTENSION[0]
     tray_info = listing.get(tray_uuid)
     tray_name = TRAY_EXTENSION[1] if tray_uuid == TRAY_EXTENSION[0] else tray_uuid
-    if isinstance(tray_info, dict) and isinstance(tray_info.get('name'), str) and tray_info['name']:
+    if is_present(tray_info) and isinstance(tray_info.get('name'), str) and tray_info['name']:
         tray_name = tray_info['name']
-
-    # The pre-check, for the extensions that would get a dialog
-    missing = [(uuid, name) for uuid, name in WINDOW_CONTEXT_EXTENSIONS
-                if not (isinstance(listing.get(uuid), dict) and listing.get(uuid))]
-    if not (isinstance(tray_info, dict) and tray_info):
-        missing.append((tray_uuid, tray_name))
-    if missing and not which('unzip'):
-        # Every shell version unpacks the download with the 'unzip' command; without it each
-        # dialog's Install button ends in an error.
-        step.stop_reason = "GNOME Shell needs the 'unzip' command to install extensions"
-        out(f"  The 'unzip' command was not found, and GNOME Shell needs it to install extensions. "
-            f"Once 'unzip' is installed, run the Toshy installer again and it will offer the missing "
-            f"extensions that have a release for this GNOME version (when this run is the 'install' "
-            f"command, it installs 'unzip' later on, with the native packages).")
-    elif missing:
-        out(f"Asking {EGO_HOST} which of the missing extensions support GNOME Shell {shell_version} "
-            f"(the request sends only each extension's UUID and the shell version; "
-            f"up to {EGO_DEADLINE_SECONDS} s each)...")
-        for uuid, name in missing:
-            verdict, detail = compat_checker(uuid, shell_version)
-            step.compat[uuid] = verdict
-            if verdict == COMPAT_UNKNOWN:
-                out(f"  Could not read whether '{name}' supports GNOME Shell {shell_version}: "
-                    f"{detail}. GNOME Shell's dialog is shown for it anyway.")
-
-    out("Window context extensions (Toshy needs one of them on GNOME Wayland):")
-    for uuid, name in WINDOW_CONTEXT_EXTENSIONS:
-        report.outcomes[uuid] = step.ensure(uuid, name, listing.get(uuid))
-
     out("Tray icon extension (shows the Toshy icon in the top bar):")
     report.outcomes[tray_uuid] = step.ensure(tray_uuid, tray_name, tray_info)
 
-    running = ('active', 'enabled', 'installed')
-    report.window_context_active = any(report.outcomes.get(uuid) in running
+    report.window_context_active = any(report.outcomes.get(uuid) in RUNNING_OUTCOMES
                                         for uuid, _name in WINDOW_CONTEXT_EXTENSIONS)
-    report.tray_active = report.outcomes.get(tray_uuid) in running
+    report.tray_active = report.outcomes.get(tray_uuid) in RUNNING_OUTCOMES
     return report
 
 
