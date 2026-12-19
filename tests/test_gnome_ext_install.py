@@ -12,9 +12,11 @@ Tests for 'toshy_common/gnome_ext_install.py', the installer step that asks GNOM
   an answer, the 'Error: GDBus.Error:<name>: <text>' line for an error, 'Error: Timeout was
   reached' for a timeout): installed, cancelled, timeout, incompatible (pre-check and the shell's own
   enable error with OUT_OF_DATE), already present and enabled, present and disabled (new and old
-  shells, and a shell without EnableExtension), no session bus, no 'gdbus', no 'unzip', a shell
-  without InstallRemoteExtension, mixed outcomes over the three extensions plus the tray extension.
-  The fake shell also records every call, so a test can say which dialogs were shown.
+  shells, and a shell without EnableExtension), no graphical session (nothing is asked of the
+  shell), no session bus, no 'gdbus', no 'unzip', a shell without InstallRemoteExtension, mixed
+  outcomes. One running window context extension is enough: when one runs, the others get no
+  dialog and no pre-check; when none runs, they are offered in order until one runs. The fake shell
+  also records every call, so a test can say which dialogs were shown.
 - The extensions.gnome.org pre-check with a fake opener: compatible and not, 3.x keys, odd keys,
   answers of the wrong type or shape, a body at the size limit and one byte past it, a slow body, a
   redirect to another site, and request errors. Shapes that make the JSON reader or int() raise
@@ -571,6 +573,25 @@ def test_no_session_bus_or_tools():
     return True
 
 
+def test_no_graphical_session():
+    # Over ssh or on a TTY: nothing is asked of the shell, not even its version, and nothing is
+    # enabled, though a disabled extension is installed
+    for session_type in ('tty', 'none_detected', 'mir', 'TTY ', ''):
+        shell = FakeShell(installed={CALLS: info_dict(CALLS, 2, False)})
+        report, lines, checker = run_step(shell, session_type=session_type)
+        assert not report.ran and shell.calls == [] and checker.asked == [], shell.calls
+        assert len(lines) == 1, lines
+        assert lines[0].startswith('Not asking GNOME Shell to install extensions: the installer is not '
+                                    f"running in a graphical session of its own (session type '{session_type}')")
+        assert lines[0].endswith('run the installer again from a terminal inside the GNOME session.'), lines[0]
+    # No bus given: not even 'gdbus' is looked for
+    looked_for = []
+    report = gei.install_gnome_extensions('tty', out=lambda line: None, compat_checker=compat_all(),
+                                            which=lambda name: looked_for.append(name))
+    assert not report.ran and looked_for == []
+    return True
+
+
 def test_no_unzip():
     no_unzip = lambda name: None if name == 'unzip' else f'/usr/bin/{name}'
     # A disabled one is enabled; the tray extension would need a dialog, which needs 'unzip'
@@ -948,6 +969,7 @@ def main():
         test_already_present_and_enabled,
         test_present_but_disabled,
         test_no_session_bus_or_tools,
+        test_no_graphical_session,
         test_no_unzip,
         test_shell_without_install_method,
         test_mixed_outcomes_with_tray,

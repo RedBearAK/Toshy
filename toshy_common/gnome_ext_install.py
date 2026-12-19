@@ -737,6 +737,7 @@ class _Step:
 
 
 RUNNING_OUTCOMES            = ('active', 'enabled', 'installed')
+GRAPHICAL_SESSION_TYPES     = ('wayland', 'x11')
 
 
 def is_present(info) -> 'bool':
@@ -750,13 +751,22 @@ def install_gnome_extensions(session_type: 'str', out=print, bus=None,
     """Make sure one window context extension and one tray icon extension run: enable the
     installed ones that are disabled, and when none of a kind runs (window context) or none is
     installed (tray icon), ask GNOME Shell to install one, with its dialog. Prints what it does
-    with 'out'. Never raises for a missing tool or bus; the report says whether it ran."""
+    with 'out'. Does nothing to the shell when 'session_type' is not a graphical session (nobody
+    could answer a dialog). Never raises for a missing tool or bus; the report says whether it
+    ran."""
     report = StepReport()
 
     def skip(reason):
         report.skip_reason = reason
         out(f"Not asking GNOME Shell to install extensions: {reason}.")
         return report
+
+    if session_type not in GRAPHICAL_SESSION_TYPES:
+        # Over ssh or on a TTY the session bus can still lead to the desktop's shell, whose
+        # dialogs would then wait on a screen nobody here is looking at.
+        return skip(f"the installer is not running in a graphical session of its own (session "
+                    f"type '{session_type}'), so nobody could answer GNOME Shell's dialogs. To get "
+                    f"them, run the installer again from a terminal inside the GNOME session")
 
     if bus is None:
         gdbus_path = which('gdbus')

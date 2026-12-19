@@ -7,6 +7,8 @@ Tests for how 'setup_toshy.py' uses 'toshy_common/gnome_ext_install.py':
 - gnome_extensions_step() runs only on GNOME; with '--skip-gnome-extensions' it does not call the
   D-Bus step (so no dialog and no request to extensions.gnome.org) and runs the old checks of the
   installed extension folders instead, as it does when the step was skipped for a missing bus.
+- Without a graphical session of its own (session type not 'wayland' or 'x11'), the real D-Bus
+  step does nothing to the shell and says why in one line, and the old checks run.
 - After the step ran, the "read this" prompt comes once, and only for what is still missing: a
   window context extension on Wayland (not on X11), a tray icon extension anywhere.
 - The end-of-install reminder about GNOME extensions is left out once the step reported a window
@@ -21,7 +23,7 @@ after the import. Not run as root: importing the installer as root makes it exit
 Runnable standalone (accumulates a score in main) and collectable by pytest (bool-returning test
 functions).
 """
-__version__ = '20261214'
+__version__ = '20261219'
 
 import os
 import sys
@@ -158,6 +160,42 @@ def test_skip_option_and_unreachable_shell_use_old_checks():
     return True
 
 
+class _UntouchableBus:
+    """A bus that records any use; the real step must not use it without a graphical session."""
+
+    def __init__(self):
+        self.used = []
+
+    def __getattr__(self, name):
+        self.used.append(name)
+        raise AssertionError(f"the bus was used: '{name}'")
+
+
+def test_no_graphical_session_uses_old_checks():
+    # Over ssh or on a TTY (session type not 'wayland' or 'x11'): the real module step does
+    # nothing to the shell, prints one line, and the old checks run as for an unreachable shell
+    for session in ('tty', 'none_detected', 'mir'):
+        bus = _UntouchableBus()
+        with _Patched('gnome', session) as patched:
+            real_step = patched.saved_step
+
+            def step_with_bus(session_type, out=print, **kwargs):
+                patched.calls.append(('install_gnome_extensions', session_type))
+                return real_step(session_type, out=out, bus=bus, which=lambda name: f'/usr/bin/{name}')
+            installer.gnome_ext_install.install_gnome_extensions = step_with_bus
+            installer.gnome_extensions_step()
+            wc_flag = installer.cnfg.gnome_wc_ext_active
+            reminder_due = installer.gnome_extensions_reminder_due()
+        assert bus.used == [], bus.used
+        assert patched.names() == ['install_gnome_extensions', 'check_gnome_indicator_ext'], patched.names()
+        assert wc_flag is None and reminder_due is False
+        step_lines = [line for line in patched.lines if line.strip()]
+        assert len(step_lines) == 1, patched.lines
+        assert 'not running in a graphical session of its own' in step_lines[0], step_lines
+        assert 'run the installer again from a terminal inside the GNOME session' in step_lines[0]
+    return True
+
+
 def test_prompt_only_for_what_is_missing():
     cases = [
         ('wayland', make_report(), []),
@@ -243,6 +281,7 @@ def main():
     test_fns = [
         test_only_on_gnome,
         test_skip_option_and_unreachable_shell_use_old_checks,
+        test_no_graphical_session_uses_old_checks,
         test_prompt_only_for_what_is_missing,
         test_end_reminder_follows_the_step,
         test_option_on_three_commands,
