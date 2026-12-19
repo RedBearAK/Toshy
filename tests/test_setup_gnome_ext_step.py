@@ -7,8 +7,9 @@ Tests for how 'setup_toshy.py' uses 'toshy_common/gnome_ext_install.py':
 - gnome_extensions_step() runs only on GNOME; with '--skip-gnome-extensions' it does not call the
   D-Bus step (so no dialog and no request to extensions.gnome.org) and runs the old checks of the
   installed extension folders instead, as it does when the step was skipped for a missing bus.
-- Without a graphical session of its own (session type not 'wayland' or 'x11'), the real D-Bus
-  step does nothing to the shell and says why in one line, and the old checks run.
+- Over ssh, or without a display of its own (a TTY), the real D-Bus step does nothing to the
+  shell and says why in one line, and the old checks run. The installer's own environment
+  decides, not the session type env_context may guess from the process list.
 - After the step ran, the "read this" prompt comes once, and only for what is still missing: a
   window context extension on Wayland (not on X11), a tray icon extension anywhere.
 - The end-of-install reminder about GNOME extensions is left out once the step reported a window
@@ -32,6 +33,7 @@ import sys
 import types
 import builtins
 import argparse
+import subprocess as subprocess_module
 
 REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, REPO_DIR)
@@ -104,7 +106,7 @@ class _Patched:
         for name in self.saved:
             setattr(installer, name, self.recorder(name))
 
-        def fake_step(session_type, out=print, **kwargs):
+        def fake_step(session_type, own_session, out=print, **kwargs):
             self.calls.append(('install_gnome_extensions', session_type))
             return self.report
         installer.gnome_ext_install.install_gnome_extensions = fake_step
@@ -162,39 +164,116 @@ def test_skip_option_and_unreachable_shell_use_old_checks():
     return True
 
 
-class _UntouchableBus:
-    """A bus that records any use; the real step must not use it without a graphical session."""
+class _AbsentShellBus:
+    """A bus whose session has no GNOME Shell: records each use, so a test can tell whether the
+    step went past its own-session check."""
 
     def __init__(self):
         self.used = []
 
+    def shell_version(self):
+        self.used.append('shell_version')
+        return installer.gnome_ext_install.CallResult(
+            error_name='org.freedesktop.DBus.Error.ServiceUnknown', error_text='no shell here')
+
     def __getattr__(self, name):
         self.used.append(name)
-        raise AssertionError(f"the bus was used: '{name}'")
+        raise AssertionError(f"unexpected bus use: '{name}'")
 
 
-def test_no_graphical_session_uses_old_checks():
-    # Over ssh or on a TTY (session type not 'wayland' or 'x11'): the real module step does
-    # nothing to the shell, prints one line, and the old checks run as for an unreachable shell
-    for session in ('tty', 'none_detected', 'mir'):
-        bus = _UntouchableBus()
-        with _Patched('gnome', session) as patched:
-            real_step = patched.saved_step
+_SESSION_VARIABLES = ('WAYLAND_DISPLAY', 'DISPLAY', 'SSH_CONNECTION', 'SSH_CLIENT', 'SSH_TTY',
+                        'XDG_SESSION_TYPE')
+_SSH_CONNECTION = '192.0.2.7 51234 192.0.2.20 22'
 
-            def step_with_bus(session_type, out=print, **kwargs):
-                patched.calls.append(('install_gnome_extensions', session_type))
-                return real_step(session_type, out=out, bus=bus, which=lambda name: f'/usr/bin/{name}')
-            installer.gnome_ext_install.install_gnome_extensions = step_with_bus
-            installer.gnome_extensions_step()
-            wc_flag = installer.cnfg.gnome_wc_ext_active
-            reminder_due = installer.gnome_extensions_reminder_due()
-        assert bus.used == [], bus.used
-        assert patched.names() == ['install_gnome_extensions', 'check_gnome_indicator_ext'], patched.names()
-        assert wc_flag is None and reminder_due is False
-        step_lines = [line for line in patched.lines if line.strip()]
-        assert len(step_lines) == 1, patched.lines
-        assert 'not running in a graphical session of its own' in step_lines[0], step_lines
-        assert 'run the installer again from a terminal inside the GNOME session' in step_lines[0]
+
+def _session_type_from_process_list(environ):
+    """SESSION_TYPE as env_context derives it with 'environ', when the process list shows a
+    Wayland desktop (GDM's 'gdm-wayland-session' and an 'Xwayland' of the same user)."""
+    from toshy_common import env_context
+
+    class StandInSubprocess:
+        CalledProcessError = subprocess_module.CalledProcessError
+
+        @staticmethod
+        def check_output(cmd_lst, **kwargs):
+            assert cmd_lst == ['ps', 'ax'], cmd_lst
+            return (b'  PID TTY STAT TIME COMMAND\n'
+                    b' 1840 tty2 Ssl+ 0:00 /usr/libexec/gdm-wayland-session --register-session gnome-session\n'
+                    b' 1902 ? Ssl 2:13 /usr/bin/gnome-shell\n'
+                    b' 2210 ? Sl 0:01 /usr/bin/Xwayland :0 -rootless -noreset\n'
+                    b' 3005 pts/3 Ss 0:00 -bash\n')
+
+    class StandInTime:
+        @staticmethod
+        def sleep(seconds):
+            pass
+    saved = (env_context.subprocess, env_context.time, dict(os.environ))
+    try:
+        env_context.subprocess, env_context.time = StandInSubprocess, StandInTime
+        os.environ.clear()
+        os.environ.update(environ)
+        info = env_context.EnvironmentInfo()
+        info._get_session_type()
+        return info.SESSION_TYPE
+    finally:
+        env_context.subprocess, env_context.time = saved[0], saved[1]
+        os.environ.clear()
+        os.environ.update(saved[2])
+
+
+def test_own_session_decides_and_old_checks_run_on_skip():
+    # The installer's own environment decides, never the session type guessed from the process
+    # list. Each case: variables set, session type in effect, expected word, whether it runs.
+    tty_environ = {'XDG_SESSION_TYPE': 'tty'}
+    guessed_type = _session_type_from_process_list(tty_environ)
+    assert guessed_type == 'wayland', guessed_type      # the guess that must play no part
+    cases = [
+        ('local Wayland', {'WAYLAND_DISPLAY': 'wayland-0', 'XDG_SESSION_TYPE': 'wayland'}, 'wayland', True, ''),
+        ('startx X11', {'DISPLAY': ':0', 'XDG_SESSION_TYPE': 'tty'}, 'x11', True, ''),
+        ('ssh without display', {'SSH_CONNECTION': _SSH_CONNECTION, 'SSH_TTY': '/dev/pts/3',
+                                    'XDG_SESSION_TYPE': 'tty'}, 'wayland', False, 'over ssh'),
+        ('ssh -X', {'SSH_CONNECTION': _SSH_CONNECTION, 'DISPLAY': 'localhost:10.0',
+                    'XDG_SESSION_TYPE': 'tty'}, 'x11', False, 'over ssh'),
+        ('ssh client only', {'SSH_CLIENT': '192.0.2.7 51234 22', 'WAYLAND_DISPLAY': 'wayland-1'},
+            'wayland', False, 'over ssh'),
+        ('bare TTY, desktop running', tty_environ, guessed_type, False, 'no display of its own'),
+        ('empty variables', {'WAYLAND_DISPLAY': '', 'DISPLAY': '', 'SSH_CONNECTION': '', 'SSH_CLIENT': '',
+                                'SSH_TTY': '', 'XDG_SESSION_TYPE': 'tty'}, 'x11', False, 'no display of its own'),
+        ('empty ssh variables, local display', {'WAYLAND_DISPLAY': 'wayland-1', 'SSH_CONNECTION': '',
+                                                'SSH_TTY': ' '}, 'wayland', True, ''),
+    ]
+    saved_environ = dict(os.environ)
+    try:
+        for label, environ, session, runs, seen in cases:
+            for name in _SESSION_VARIABLES:
+                os.environ.pop(name, None)
+            os.environ.update(environ)
+            bus = _AbsentShellBus()
+            with _Patched('gnome', session) as patched:
+                real_step = patched.saved_step
+
+                def step_with_bus(session_type, own_session, out=print, **kwargs):
+                    patched.calls.append(('install_gnome_extensions', session_type))
+                    return real_step(session_type, own_session, out=out, bus=bus,
+                                        which=lambda name: f'/usr/bin/{name}')
+                installer.gnome_ext_install.install_gnome_extensions = step_with_bus
+                installer.gnome_extensions_step()
+                wc_flag = installer.cnfg.gnome_wc_ext_active
+            assert bus.used == (['shell_version'] if runs else []), (label, bus.used)
+            # Skipped either way here (no shell on this bus): the old checks run
+            old_checks = (['check_gnome_wayland_exts'] if session == 'wayland' else []) + ['check_gnome_indicator_ext']
+            assert patched.names() == ['install_gnome_extensions'] + old_checks, (label, patched.names())
+            assert wc_flag is None
+            step_lines = [line for line in patched.lines if line.strip()]
+            assert len(step_lines) == 1, (label, patched.lines)
+            if runs:
+                assert 'GNOME Shell is not running on this session bus' in step_lines[0], (label, step_lines)
+            else:
+                assert seen in step_lines[0], (label, step_lines)
+                assert 'run the installer again from a terminal inside the GNOME session' in step_lines[0]
+    finally:
+        os.environ.clear()
+        os.environ.update(saved_environ)
     return True
 
 
@@ -349,7 +428,7 @@ def main():
     test_fns = [
         test_only_on_gnome,
         test_skip_option_and_unreachable_shell_use_old_checks,
-        test_no_graphical_session_uses_old_checks,
+        test_own_session_decides_and_old_checks_run_on_skip,
         test_prompt_only_for_what_is_missing,
         test_end_reminder_follows_the_step,
         test_option_on_three_commands,

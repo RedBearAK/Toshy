@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261213'
+__version__ = '20261219'
 
 import os
 import re
@@ -1101,6 +1101,33 @@ def detect_environment() -> "EnvironmentContext":
     """Run EnvironmentInfo detection and return the result as an EnvironmentContext"""
     env_info_dct: "dict[str, str]"   = EnvironmentInfo().get_env_info()
     return EnvironmentContext.from_mapping(env_info_dct)
+
+
+# Words for detect_own_session()
+OWN_SESSION_LOCAL_DISPLAY   = 'local_display'
+OWN_SESSION_OVER_SSH        = 'over_ssh'
+OWN_SESSION_NO_DISPLAY      = 'no_display'
+
+
+def detect_own_session(environ=None) -> "str":
+    """
+    Whether this process runs in a graphical session of its own, from its own environment
+    alone: 'over_ssh' when 'SSH_CONNECTION', 'SSH_CLIENT' or 'SSH_TTY' is set, else
+    'local_display' when 'WAYLAND_DISPLAY' or 'DISPLAY' is set, else 'no_display' (a TTY).
+    Empty values count as unset. Unlike SESSION_TYPE, this never guesses from the process
+    list: over ssh or on a TTY, a desktop session of the same user may well be running, but
+    nobody at this terminal sees its screen.
+    """
+    environ = os.environ if environ is None else environ
+
+    def is_set(name):
+        return bool((environ.get(name) or '').strip())
+
+    if any(is_set(name) for name in ('SSH_CONNECTION', 'SSH_CLIENT', 'SSH_TTY')):
+        return OWN_SESSION_OVER_SSH
+    if any(is_set(name) for name in ('WAYLAND_DISPLAY', 'DISPLAY')):
+        return OWN_SESSION_LOCAL_DISPLAY
+    return OWN_SESSION_NO_DISPLAY
 
 
 if __name__ == "__main__":

@@ -737,7 +737,10 @@ class _Step:
 
 
 RUNNING_OUTCOMES            = ('active', 'enabled', 'installed')
-GRAPHICAL_SESSION_TYPES     = ('wayland', 'x11')
+# What 'env_context.detect_own_session()' answers when the installer has a display of its own
+# and does not run over ssh; any other answer means nobody could see a dialog.
+OWN_SESSION_LOCAL_DISPLAY   = 'local_display'
+OWN_SESSION_OVER_SSH        = 'over_ssh'
 
 
 def is_present(info) -> 'bool':
@@ -745,14 +748,16 @@ def is_present(info) -> 'bool':
     return isinstance(info, dict) and bool(info)
 
 
-def install_gnome_extensions(session_type: 'str', out=print, bus=None,
+def install_gnome_extensions(session_type: 'str', own_session: 'str', out=print, bus=None,
                                 wait_s=DIALOG_WAIT_SECONDS, compat_checker=check_compatibility,
                                 which=shutil.which) -> 'StepReport':
     """Make sure one window context extension and one tray icon extension run: enable the
     installed ones that are disabled, and when none of a kind runs (window context) or none is
     installed (tray icon), ask GNOME Shell to install one, with its dialog. Prints what it does
-    with 'out'. Does nothing to the shell when 'session_type' is not a graphical session (nobody
-    could answer a dialog). Never raises for a missing tool or bus; the report says whether it
+    with 'out'. 'session_type' is the detected session type, for the note on X11; 'own_session' is
+    the answer of 'env_context.detect_own_session()': unless it is 'local_display' (the installer
+    has a display of its own and does not run over ssh), nothing is done to the shell, as nobody
+    could answer a dialog. Never raises for a missing tool or bus; the report says whether it
     ran."""
     report = StepReport()
 
@@ -761,12 +766,16 @@ def install_gnome_extensions(session_type: 'str', out=print, bus=None,
         out(f"Not asking GNOME Shell to install extensions: {reason}.")
         return report
 
-    if session_type not in GRAPHICAL_SESSION_TYPES:
+    if own_session != OWN_SESSION_LOCAL_DISPLAY:
         # Over ssh or on a TTY the session bus can still lead to the desktop's shell, whose
         # dialogs would then wait on a screen nobody here is looking at.
-        return skip(f"the installer is not running in a graphical session of its own (session "
-                    f"type '{session_type}'), so nobody could answer GNOME Shell's dialogs. To get "
-                    f"them, run the installer again from a terminal inside the GNOME session")
+        if own_session == OWN_SESSION_OVER_SSH:
+            seen = "the installer is running over ssh ('SSH_CONNECTION', 'SSH_CLIENT' or 'SSH_TTY' is set)"
+        else:
+            seen = ("the installer has no display of its own (neither 'WAYLAND_DISPLAY' nor 'DISPLAY' "
+                    "is set, as on a TTY)")
+        return skip(f"{seen}, so nobody here could answer GNOME Shell's dialogs. To get them, run "
+                    f"the installer again from a terminal inside the GNOME session")
 
     if bus is None:
         gdbus_path = which('gdbus')

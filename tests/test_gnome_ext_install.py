@@ -225,11 +225,11 @@ def compat_all(verdicts=None):
     return checker
 
 
-def run_step(shell, session_type='wayland', verdicts=None, which=None, wait_s=120):
+def run_step(shell, session_type='wayland', verdicts=None, which=None, wait_s=120, own_session='local_display'):
     lines = []
     checker = compat_all(verdicts)
     which = which or (lambda name: f'/usr/bin/{name}')
-    report = gei.install_gnome_extensions(session_type, out=lines.append, bus=shell.bus(),
+    report = gei.install_gnome_extensions(session_type, own_session, out=lines.append, bus=shell.bus(),
                                             wait_s=wait_s, compat_checker=checker, which=which)
     return report, lines, checker
 
@@ -567,7 +567,7 @@ def test_no_session_bus_or_tools():
         assert shell.dialogs == [] and checker.asked == []
     # No gdbus at all: nothing is run
     lines = []
-    report = gei.install_gnome_extensions('wayland', out=lines.append, which=lambda name: None,
+    report = gei.install_gnome_extensions('wayland', 'local_display', out=lines.append, which=lambda name: None,
                                             compat_checker=compat_all())
     assert not report.ran and "'gdbus' command" in lines[0] and len(lines) == 1
     return True
@@ -575,18 +575,33 @@ def test_no_session_bus_or_tools():
 
 def test_no_graphical_session():
     # Over ssh or on a TTY: nothing is asked of the shell, not even its version, and nothing is
-    # enabled, though a disabled extension is installed
-    for session_type in ('tty', 'none_detected', 'mir', 'TTY ', ''):
+    # enabled, though a disabled extension is installed. The session type plays no part.
+    cases = [
+        ('over_ssh', 'wayland', "the installer is running over ssh ('SSH_CONNECTION', 'SSH_CLIENT' or "
+                                "'SSH_TTY' is set)"),
+        ('over_ssh', 'x11', 'running over ssh'),
+        ('no_display', 'wayland', "the installer has no display of its own (neither 'WAYLAND_DISPLAY' "
+                                    "nor 'DISPLAY' is set, as on a TTY)"),
+        ('no_display', 'tty', 'no display of its own'),
+        ('', 'wayland', 'no display of its own'),
+    ]
+    for own_session, session_type, seen in cases:
         shell = FakeShell(installed={CALLS: info_dict(CALLS, 2, False)})
-        report, lines, checker = run_step(shell, session_type=session_type)
+        report, lines, checker = run_step(shell, session_type=session_type, own_session=own_session)
         assert not report.ran and shell.calls == [] and checker.asked == [], shell.calls
         assert len(lines) == 1, lines
-        assert lines[0].startswith('Not asking GNOME Shell to install extensions: the installer is not '
-                                    f"running in a graphical session of its own (session type '{session_type}')")
-        assert lines[0].endswith('run the installer again from a terminal inside the GNOME session.'), lines[0]
+        assert lines[0].startswith('Not asking GNOME Shell to install extensions: '), lines[0]
+        assert seen in lines[0], (seen, lines[0])
+        assert lines[0].endswith(", so nobody here could answer GNOME Shell's dialogs. To get them, run the "
+                                    "installer again from a terminal inside the GNOME session."), lines[0]
+    # A display of its own: the step runs, whatever the session type says
+    for session_type in ('wayland', 'x11', 'tty'):
+        report, _lines, _checker = run_step(FakeShell(), session_type=session_type)
+        assert report.ran, session_type
     # No bus given: not even 'gdbus' is looked for
     looked_for = []
-    report = gei.install_gnome_extensions('tty', out=lambda line: None, compat_checker=compat_all(),
+    report = gei.install_gnome_extensions('wayland', 'over_ssh', out=lambda line: None,
+                                            compat_checker=compat_all(),
                                             which=lambda name: looked_for.append(name))
     assert not report.ran and looked_for == []
     return True

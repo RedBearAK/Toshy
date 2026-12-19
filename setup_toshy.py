@@ -42,7 +42,7 @@ from toshy_common.stdio_fence import harden_stdio
 harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
 from toshy_common import logger
 from toshy_common import gnome_ext_install
-from toshy_common.env_context import EnvironmentContext, detect_environment
+from toshy_common.env_context import EnvironmentContext, detect_environment, detect_own_session
 from toshy_common.logger import debug, error, warn, info
 
 logger.FLUSH = True
@@ -1146,9 +1146,10 @@ def gnome_extensions_step():
     """On GNOME, ask GNOME Shell over D-Bus to enable installed extensions that are disabled, and
     to install one window context extension when none runs and a tray icon extension when none
     is installed, then warn about what is still not running. Skipped with
-    '--skip-gnome-extensions'. When the session type is not a graphical one (nobody could answer
-    a dialog) or GNOME Shell cannot be reached (no 'gdbus', no session bus), the checks of the
-    installed extension folders run instead, as before."""
+    '--skip-gnome-extensions'. When the installer runs over ssh or has no display of its own
+    (detect_own_session(): nobody here could answer a dialog), or GNOME Shell cannot be reached
+    (no 'gdbus', no session bus), the checks of the installed extension folders run instead, as
+    before."""
     if env_ctx.DESKTOP_ENV != 'gnome':
         return
 
@@ -1157,7 +1158,8 @@ def gnome_extensions_step():
     if cnfg.skip_gnome_exts:
         print("Not asking GNOME Shell to install extensions ('--skip-gnome-extensions' was given).")
     else:
-        report = gnome_ext_install.install_gnome_extensions(env_ctx.SESSION_TYPE, out=print)
+        report = gnome_ext_install.install_gnome_extensions(env_ctx.SESSION_TYPE, detect_own_session(),
+                                                            out=print)
 
     if report is None or not report.ran:
         if env_ctx.SESSION_TYPE == 'wayland':
