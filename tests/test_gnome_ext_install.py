@@ -17,13 +17,16 @@ Tests for 'toshy_common/gnome_ext_install.py', the installer step that asks GNOM
   The fake shell also records every call, so a test can say which dialogs were shown.
 - The extensions.gnome.org pre-check with a fake opener: compatible and not, 3.x keys, odd keys,
   answers of the wrong type or shape, a body at the size limit and one byte past it, a slow body, a
-  redirect to another site, and request errors.
+  redirect to another site, and request errors. Shapes that make the JSON reader or int() raise
+  (deep nesting, a 5000-digit key, a superscript digit) end as "could not be read".
+- The pre-check's whole-request limit with a real local server that trickles its body in uneven
+  pieces, and with a request that hangs before any answer and ends late without printing.
 - run_waiting() with a real child process: the status callback and the deadline.
 
 Runnable standalone (accumulates a score in main) and collectable by pytest (bool-returning test
 functions).
 """
-__version__ = '20261214'
+__version__ = '20261219'
 
 import io
 import os
@@ -700,6 +703,156 @@ def test_precheck_network_shapes():
     return True
 
 
+def test_precheck_answer_shapes():
+    # Shapes under the size cap that the JSON reader or int() refuse with an exception: each ends
+    # as "could not be read", never as a traceback.
+    nested = b'{"uuid": "xremap@k0kubun.com", "deep": ' + b'[' * 60000 + b']' * 60000 + b'}'
+    assert len(nested) < gei.EGO_MAX_ANSWER_BYTES
+    long_key_map = {'45': {'pk': 5}, '9' * 5000: {'pk': 1}, '3.38': {}, '49': {'pk': 9}}
+    superscript_map = {'3.36': {'pk': 1}, '\u00b2': {'pk': 2}, '47': {}, '49': {'pk': 9}}
+    cases = [
+        ('nested arrays', nested, '49.10'),
+        ('5000-digit key', ego_body(version_map=long_key_map), '49.10'),
+        ('5000-digit key, 3.x shell', ego_body(version_map=long_key_map), '3.38.4'),
+        ('superscript digit key', ego_body(version_map=superscript_map), '46.1'),
+        ('superscript digit shell version', ego_body(), '\u00b2.4'),
+    ]
+    for label, body, shell_version in cases:
+        verdict = checked(body, shell_version)[0]
+        assert verdict[0] == gei.COMPAT_UNKNOWN, (label, verdict)
+        assert verdict[1].startswith('the answer could not be read ('), (label, verdict)
+    # A long key after the matching one is not reached, and a long JSON number is not JSON
+    assert checked(ego_body(version_map={'49': {}, '9' * 5000: {}}))[0] == (gei.COMPATIBLE, '')
+    assert checked(b'{"uuid": ' + b'7' * 5000 + b'}')[0] == (gei.COMPAT_UNKNOWN, 'the answer is not JSON')
+    return True
+
+
+class _SlowServer:
+    """A real HTTP server on 127.0.0.1 that sends its headers at once and then the body in
+    pieces of uneven size with uneven gaps, until the body is sent or it is told to stop."""
+
+    PIECES = ((3, 0.05), (1, 0.31), (7, 0.12), (2, 0.42), (5, 0.07), (1, 0.26), (11, 0.38), (4, 0.19))
+
+    def __init__(self, body: 'bytes'):
+        import socket
+        import threading
+        self.body = body
+        self.stop = threading.Event()
+        self.listener = socket.socket()
+        self.listener.bind(('127.0.0.1', 0))
+        self.listener.listen(1)
+        self.port = self.listener.getsockname()[1]
+        self.thread = threading.Thread(target=self.serve, daemon=True)
+        self.thread.start()
+
+    def serve(self):
+        conn, _addr = self.listener.accept()
+        try:
+            conn.recv(4096)
+            conn.sendall(b'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n'
+                            b'Content-Length: %d\r\nConnection: close\r\n\r\n' % len(self.body))
+            sent = 0
+            piece_index = 0
+            while sent < len(self.body) and not self.stop.is_set():
+                size, gap = self.PIECES[piece_index % len(self.PIECES)]
+                conn.sendall(self.body[sent:sent + size])
+                sent += size
+                piece_index += 1
+                self.stop.wait(gap)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+            self.listener.close()
+
+    def opener(self, url, timeout_s):
+        import urllib.request
+        server = self
+
+        class SameSite:
+            def __init__(self, response):
+                self.response = response
+
+            def geturl(self):
+                return url
+
+            def read(self, size):
+                return self.response.read(size)
+
+            def close(self):
+                self.response.close()
+        return SameSite(urllib.request.urlopen(f'http://127.0.0.1:{server.port}/', timeout=timeout_s))
+
+
+def _wait_for_precheck_threads(limit_s=10.0):
+    """Wait (at most limit_s) until no pre-check thread runs; True when none is left."""
+    import threading
+    import time
+    started = time.monotonic()
+    while time.monotonic() - started < limit_s:
+        if not any(thread.name == 'toshy-ego-precheck' for thread in threading.enumerate()):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_precheck_whole_request_deadline():
+    import threading
+    import time
+    limit_s = 1.0
+    margin_s = 0.6
+    # A body that trickles in: every gap is far below the socket timeout, the whole body would
+    # take about 6 s
+    server = _SlowServer(ego_body())
+    started = time.monotonic()
+    verdict = gei.check_compatibility(XREMAP, '49.10', opener=server.opener, deadline_s=limit_s)
+    elapsed_s = time.monotonic() - started
+    server.stop.set()
+    assert verdict == (gei.COMPAT_UNKNOWN, f'no full answer within {limit_s} s'), verdict
+    assert limit_s <= elapsed_s < limit_s + margin_s, elapsed_s
+    # A request that hangs before any answer (as a name lookup can, which no socket timeout
+    # bounds); when it ends late, with an error no 'except Exception' takes, nothing is printed
+    release = threading.Event()
+    hooked = []
+
+    class LateEnd(BaseException):
+        pass
+
+    def stuck_opener(url, timeout_s):
+        release.wait(10)
+        raise LateEnd('the late request ended')
+    saved_hook = threading.excepthook
+    threading.excepthook = hooked.append
+    try:
+        started = time.monotonic()
+        verdict = gei.check_compatibility(XREMAP, '49.10', opener=stuck_opener, deadline_s=0.7)
+        elapsed_s = time.monotonic() - started
+        assert verdict == (gei.COMPAT_UNKNOWN, 'no full answer within 0.7 s'), verdict
+        assert 0.7 <= elapsed_s < 0.7 + margin_s, elapsed_s
+        release.set()
+        assert _wait_for_precheck_threads(), 'a pre-check thread is still running'
+    finally:
+        release.set()
+        threading.excepthook = saved_hook
+    assert hooked == [], hooked
+    # A quick answer still comes back with its verdict, and an error the request does not
+    # handle still reaches the caller when it comes in time
+    assert gei.check_compatibility(XREMAP, '49.10', opener=lambda url, timeout_s:
+                                    FakeResponse(ego_body(), url)) == (gei.COMPATIBLE, '')
+
+    def failing_opener(url, timeout_s):
+        raise LateEnd('in time')
+    try:
+        gei.check_compatibility(XREMAP, '49.10', opener=failing_opener, deadline_s=2)
+        raise AssertionError('the error did not reach the caller')
+    except LateEnd:
+        pass
+    assert _wait_for_precheck_threads(), 'a pre-check thread is still running'
+    server.thread.join(5)
+    assert not server.thread.is_alive()
+    return True
+
+
 # ---------------------------------------------------------------------------------------------
 # Real child processes
 # ---------------------------------------------------------------------------------------------
@@ -743,6 +896,8 @@ def main():
         test_precheck_answers,
         test_precheck_size_limit,
         test_precheck_network_shapes,
+        test_precheck_answer_shapes,
+        test_precheck_whole_request_deadline,
         test_run_waiting_deadline_and_status,
     ]
     results_lst = []

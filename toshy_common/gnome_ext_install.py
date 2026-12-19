@@ -463,16 +463,42 @@ def ego_open(url: 'str', timeout_s: 'float'):
     return urllib.request.urlopen(url, timeout=timeout_s, context=context)
 
 
-def check_compatibility(uuid: 'str', shell_version: 'str', opener=ego_open):
+def check_compatibility(uuid: 'str', shell_version: 'str', opener=ego_open,
+                        deadline_s=EGO_DEADLINE_SECONDS):
     """Ask extensions.gnome.org whether a release of the extension supports the shell version.
-    Returns (verdict, detail): COMPATIBLE, NOT_COMPATIBLE, or COMPAT_UNKNOWN with the reason."""
-    import json
+    Returns (verdict, detail): COMPATIBLE, NOT_COMPATIBLE, or COMPAT_UNKNOWN with the reason.
+
+    The limit holds for the whole request, name lookup included: the request runs in a daemon
+    thread, and when it has not finished within 'deadline_s' the verdict is COMPAT_UNKNOWN at
+    once. A request still running then is left to end on its own (or with the process); it only
+    ever writes to its own result box, which nobody reads any more, and prints nothing."""
+    import threading
+    result_box = {}
+
+    def ask():
+        try:
+            result_box['verdict'] = _ask_ego(uuid, shell_version, opener, deadline_s)
+        except BaseException as ask_err:    # handed to the caller, so a thread never prints it
+            result_box['error'] = ask_err
+
+    worker = threading.Thread(target=ask, name='toshy-ego-precheck', daemon=True)
+    worker.start()
+    worker.join(deadline_s)
+    if worker.is_alive():
+        return COMPAT_UNKNOWN, f'no full answer within {deadline_s} s'
+    if 'error' in result_box:
+        raise result_box['error']
+    return result_box['verdict']
+
+
+def _ask_ego(uuid: 'str', shell_version: 'str', opener, deadline_s):
+    """The request of check_compatibility(), without its whole-request limit."""
     import urllib.parse
     query = urllib.parse.urlencode([('uuid', uuid), ('shell_version', shell_version)])
     url = f'{EGO_INFO_URL}?{query}'
     started = time.monotonic()
     try:
-        response = opener(url, EGO_DEADLINE_SECONDS)
+        response = opener(url, deadline_s)
         try:
             final_url = urllib.parse.urlsplit(response.geturl())
             if final_url.scheme != 'https' or final_url.hostname != EGO_HOST:
@@ -480,8 +506,8 @@ def check_compatibility(uuid: 'str', shell_version: 'str', opener=ego_open):
             chunks = []
             received = 0
             while True:
-                if time.monotonic() - started > EGO_DEADLINE_SECONDS:
-                    return COMPAT_UNKNOWN, f'no full answer within {EGO_DEADLINE_SECONDS} s'
+                if time.monotonic() - started > deadline_s:
+                    return COMPAT_UNKNOWN, f'no full answer within {deadline_s} s'
                 chunk = response.read(EGO_READ_CHUNK_BYTES)
                 if not chunk:
                     break
@@ -494,7 +520,19 @@ def check_compatibility(uuid: 'str', shell_version: 'str', opener=ego_open):
     except Exception as req_err:        # urllib, ssl, socket and HTTP errors all mean "unknown"
         return COMPAT_UNKNOWN, f'the request failed ({type(req_err).__name__}: {req_err})'
     try:
-        answer = json.loads(b''.join(chunks).decode('utf-8'))
+        return verdict_from_answer(b''.join(chunks), uuid, shell_version)
+    except (RecursionError, ValueError) as shape_err:
+        # Nesting too deep for the JSON reader, a number too long for int() (Python 3.11 and
+        # later refuse over 4300 digits), a digit int() does not take ('²'): all untrusted shapes.
+        return COMPAT_UNKNOWN, f'the answer could not be read ({type(shape_err).__name__})'
+
+
+def verdict_from_answer(body: 'bytes', uuid: 'str', shell_version: 'str'):
+    """The verdict from the bytes of e.g.o's answer. May raise RecursionError or ValueError on
+    an untrusted shape; _ask_ego() turns those into COMPAT_UNKNOWN."""
+    import json
+    try:
+        answer = json.loads(body.decode('utf-8'))
     except (UnicodeDecodeError, ValueError):
         return COMPAT_UNKNOWN, 'the answer is not JSON'
     if not isinstance(answer, dict):
