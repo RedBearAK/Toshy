@@ -160,7 +160,8 @@ if [[ "$os_release_id" != "nixos" ]] && [[ -n "$runtime_link" ]]; then
     echo "       ./setup_toshy.py install-user-files"
     echo
     echo "To use the normal install instead, disable 'services.toshy' in Home Manager"
-    echo "and run 'home-manager switch' so the link is removed (or remove it yourself),"
+    echo "and run 'home-manager switch', which removes a link it made there (remove a"
+    echo "folder or file there, or a link it did not make, yourself),"
     echo "then run:"
     echo "    toshy-reinstall"
     echo
