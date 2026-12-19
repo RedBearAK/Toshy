@@ -1,4 +1,4 @@
-__version__ = '20261214'
+__version__ = '20261219'
 
 # Asks GNOME Shell to install the shell extensions Toshy uses, through the shell's own D-Bus
 # interface 'org.gnome.Shell.Extensions' on the session bus: the method 'InstallRemoteExtension'
@@ -728,7 +728,9 @@ def install_gnome_extensions(session_type: 'str', out=print, bus=None,
         # dialog's Install button ends in an error.
         step.stop_reason = "GNOME Shell needs the 'unzip' command to install extensions"
         out(f"  The 'unzip' command was not found, and GNOME Shell needs it to install extensions. "
-            f"Install 'unzip' and run the Toshy installer again to get the missing ones.")
+            f"Once 'unzip' is installed, run the Toshy installer again and it will offer the missing "
+            f"extensions that have a release for this GNOME version (when this run is the 'install' "
+            f"command, it installs 'unzip' later on, with the native packages).")
     elif missing:
         out(f"Asking {EGO_HOST} which of the missing extensions support GNOME Shell {shell_version} "
             f"(the request sends only each extension's UUID and the shell version; "

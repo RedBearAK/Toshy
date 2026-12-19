@@ -234,7 +234,7 @@ The Toshy installer now does most of this for you. When you run it in a GNOME se
 
 Extensions that are already installed are not asked for again. If one is installed but disabled, the installer asks GNOME Shell to enable it. Before showing any dialog, the installer asks extensions.gnome.org which of the missing extensions have a release for your GNOME version (the same request GNOME Shell itself makes; it sends only the extension's UUID and the GNOME Shell version), so you don't get a dialog for an extension that could not run on your system.  
 
-GNOME Shell needs the `unzip` command to install extensions. If it is missing, install it and run the Toshy installer again.  
+GNOME Shell needs the `unzip` command to install extensions. The installer's `install` command installs `unzip` with the native packages, which come after the extension step, so if `unzip` was missing, run the installer again once it is installed to get the extensions.  
 
 To keep the installer from touching GNOME Shell extensions at all (no dialogs, no request to extensions.gnome.org), use the `--skip-gnome-extensions` option. Over ssh, on a TTY or in any other case where GNOME Shell cannot be reached on the D-Bus session bus, the installer skips this step with a one-line note and only checks for the extensions as before. For those cases there is also the `scripts/toshy-gnome-ext-installer.sh` script, which downloads the extensions itself; extensions installed that way start at your next login.  
 
