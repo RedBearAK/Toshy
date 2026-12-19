@@ -13,6 +13,8 @@ Tests for how 'setup_toshy.py' uses 'toshy_common/gnome_ext_install.py':
   window context extension on Wayland (not on X11), a tray icon extension anywhere.
 - The end-of-install reminder about GNOME extensions is left out once the step reported a window
   context extension running.
+- The step is called by "install" (run_install_sequence) and by the questions that
+  "install-user-files" and "nix-install" share (ask_user_files_questions).
 - The option is accepted by "install", "install-user-files" and "nix-install", sets the setting, and
   is carried into rerun advice.
 
@@ -277,6 +279,72 @@ def test_option_on_three_commands():
     return True
 
 
+class _Reached(Exception):
+    """Raised by a stubbed step after the GNOME extension step, to stop the run there."""
+
+
+def _run_with_stubs(run_fn, stubs):
+    """Run run_fn() with installer attributes replaced by stubs (name -> function) and the
+    desktop set to GNOME Wayland; returns the names of the stubs called, in order."""
+    reached = []
+    saved = {name: getattr(installer, name) for name in stubs}
+    saved_env = installer.env_ctx
+    saved_cnfg = _fresh_settings()
+    try:
+        installer.env_ctx = saved_env.replace(DESKTOP_ENV='gnome', SESSION_TYPE='wayland', DISTRO_ID='fedora')
+        for name, stub_fn in stubs.items():
+            def recorder(*args, name=name, stub_fn=stub_fn, **kwargs):
+                reached.append(name)
+                return stub_fn()
+            setattr(installer, name, recorder)
+        try:
+            run_fn()
+        except _Reached:
+            pass
+    finally:
+        for name, value in saved.items():
+            setattr(installer, name, value)
+        installer.env_ctx = saved_env
+        _restore_settings(saved_cnfg)
+    return reached
+
+
+def _stop():
+    raise _Reached()
+
+
+def test_install_sequence_calls_the_step():
+    # Drives the real run_install_sequence() up to the step after the GNOME extension step
+    def run_install():
+        installer.cnfg.prep_only = False
+        installer.cnfg.skip_update_check = True
+        installer.run_install_sequence(installer.cnfg)
+    stubs = {
+        'runtime_link_state':           lambda: ('/nonexistent/toshy-runtime', 'absent'),
+        'config_folder_state':          lambda: ('folder', None),
+        'ask_admin_capability':         lambda: None,
+        'dot_Xmodmap_warning':          lambda: None,
+        'get_environment_info':         lambda: None,
+        'get_supported_distro_ids_lst': lambda: ['fedora', 'ubuntu', 'arch'],
+        'gnome_extensions_step':        lambda: None,
+        'check_kde_app_switcher':       _stop,
+        'check_polo_window_info':       _stop,
+        'elevate_privileges':           _stop,
+    }
+    reached = _run_with_stubs(run_install, stubs)
+    assert reached[-2:] == ['gnome_extensions_step', 'check_polo_window_info'], reached
+    assert reached.count('gnome_extensions_step') == 1, reached
+    return True
+
+
+def test_user_files_questions_call_the_step():
+    # "install-user-files" and "nix-install" both ask these questions
+    stubs = {'gnome_extensions_step': lambda: None, 'check_kde_app_switcher': _stop}
+    reached = _run_with_stubs(installer.ask_user_files_questions, stubs)
+    assert reached == ['gnome_extensions_step'], reached
+    return True
+
+
 def main():
     test_fns = [
         test_only_on_gnome,
@@ -285,6 +353,8 @@ def main():
         test_prompt_only_for_what_is_missing,
         test_end_reminder_follows_the_step,
         test_option_on_three_commands,
+        test_install_sequence_calls_the_step,
+        test_user_files_questions_call_the_step,
     ]
     results_lst = []
     for test_fn in test_fns:
