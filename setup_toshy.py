@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261213'                        # CLI option "--version" will print this out.
+__version__ = '20261219'                        # CLI option "--version" will print this out.
 
 import os
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'     # prevent this script from creating cache files
@@ -10344,7 +10344,8 @@ def run_install_sequence(cnfg: InstallerSettings):
                 f"\n    {this_file_word()} install-user-files{given_options_text('install-user-files')}\n"
                 '\n'
                 'To use the normal install instead, disable "services.toshy" in Home Manager\n'
-                "and run 'home-manager switch' so the link is removed (or remove it yourself),\n"
+                "and run 'home-manager switch', which removes a link it made there (remove a\n"
+                'folder or file there, or a link it did not make, yourself),\n'
                 'then run:\n'
                 f"\n    {this_file_word()} install{given_options_text('install')}\n"
             )

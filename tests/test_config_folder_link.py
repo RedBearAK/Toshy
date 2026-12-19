@@ -24,14 +24,21 @@ closing lines, that the link's target is unchanged byte for byte, that the new c
 regular file holding the marked customizations of the linked file, and that the backup holds
 the content (or, for the dangling link, the link itself).
 
+The closing notice: the reboot and no-reboot closing lines of "install" and "nix-install"
+(finish_install_with_reboot_check()) and the end of "install-user-files" run with the heavy
+steps replaced, and each must show the notice right after the shell files reminder. A source
+check asserts the same pairing at every call of show_rc_files_reminder() in the installer,
+so closing lines added later are held to it too.
+
 The installer is imported through 'test_runtime_link_state.py', which stubs the logger; the
 cases put printing error() and warn() in place while they run.
 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261218'
+__version__ = '20261219'
 
+import ast
 import io
 import os
 import sys
@@ -576,6 +583,186 @@ def test_regular_config_file_no_notice():
     return True
 
 
+# The closing notice at the places that print the closing lines: the reboot and no-reboot
+# branches of finish_install_with_reboot_check() (shared by "install" and "nix-install") and
+# the end of run_user_files_sequence().
+
+CLOSING_LINK_TARGET = '/nix/store/5hq-home-manager-files/toshy/toshy_config.py'
+RC_REMINDER_MARK = 'RC FILES REMINDER STAND-IN'
+
+
+def _run_closing(closing_fn, scratch, stand_ins, env_values=None):
+    """Run closing_fn(installer.cnfg) on the scratch home with the installer attributes in
+    stand_ins replaced, the settings saying the config file was a link that was read, and
+    show_rc_files_reminder() printing a marker line. Returns (output text, exit code or
+    None)."""
+    saved_environ = dict(os.environ)
+    saved_streams = (sys.stdout, sys.stderr)
+
+    def stand_in_shutdown(exit_code):
+        raise SystemExit(exit_code)
+    all_stand_ins = {
+        'home_dir':                 scratch.home,
+        'error':                    lambda *args, **kwargs: print('(EE)', *args),
+        'warn':                     lambda *args, **kwargs: print('(WW)', *args),
+        'safe_shutdown':            stand_in_shutdown,
+        'show_rc_files_reminder':   lambda lb: print(f'{lb}  {RC_REMINDER_MARK}'),
+        'env_ctx':                  installer.env_ctx.replace(DESKTOP_ENV='xfce',
+                                                                SESSION_TYPE='x11'),
+        **stand_ins,
+    }
+    saved_attrs = {attr_name: getattr(installer, attr_name) for attr_name in all_stand_ins}
+    if not hasattr(installer, 'cnfg'):
+        installer.cnfg = installer.InstallerSettings()
+    saved_cnfg = installer.cnfg
+    out_stream = io.StringIO()
+    exit_code = None
+    try:
+        for attr_name, attr_value in all_stand_ins.items():
+            setattr(installer, attr_name, attr_value)
+        installer.cnfg = installer.InstallerSettings()
+        installer.cnfg.priv_elev_cmd = None
+        installer.cnfg.toshy_dir_path = scratch.toshy_dir
+        installer.cnfg.autostart_tray_icon = False
+        installer.cnfg.remind_extensions = False
+        installer.cnfg.linked_cfg_state = 'read'
+        installer.cnfg.linked_cfg_target = CLOSING_LINK_TARGET
+        installer.cnfg.carried_cfg_names = ['user_apps', 'env_overrides']
+        for env_name in ('XDG_STATE_HOME', 'TOSHY_RUNTIME_DIR'):
+            os.environ.pop(env_name, None)
+        os.environ.update(env_values or {})
+        sys.stdout = out_stream
+        sys.stderr = out_stream
+        try:
+            closing_fn(installer.cnfg)
+        except SystemExit as exit_err:
+            exit_code = exit_err.code
+    finally:
+        sys.stdout, sys.stderr = saved_streams
+        os.environ.clear()
+        os.environ.update(saved_environ)
+        for attr_name, attr_value in saved_attrs.items():
+            setattr(installer, attr_name, attr_value)
+        installer.cnfg = saved_cnfg
+    return out_stream.getvalue(), exit_code
+
+
+def _check_closing_notice(label, output_text):
+    """The linked config notice is in the closing lines, right after the shell files
+    reminder and before the closing separator."""
+    out_lines = output_text.splitlines()
+    rc_indexes = [line_index for line_index, out_line in enumerate(out_lines)
+                    if RC_REMINDER_MARK in out_line]
+    alert_indexes = [line_index for line_index, out_line in enumerate(out_lines)
+                        if "ALERT: The config file 'toshy_config.py' was a symbolic link to"
+                        in out_line]
+    assert len(rc_indexes) == 1, f'{label}: shell files reminder {rc_indexes!r}: {output_text!r}'
+    assert len(alert_indexes) == 1, f'{label}: no single notice: {output_text!r}'
+    assert alert_indexes[0] == rc_indexes[0] + 1, f'{label}: notice misplaced: {output_text!r}'
+    assert installer.message_path(CLOSING_LINK_TARGET) in out_lines[alert_indexes[0] + 1], (
+        f'{label}: target not named: {output_text!r}')
+    separator_indexes = [line_index for line_index, out_line in enumerate(out_lines)
+                            if out_line == installer.InstallerSettings().separator]
+    assert any(line_index > alert_indexes[0] for line_index in separator_indexes), (
+        f'{label}: no closing separator after the notice: {output_text!r}')
+
+
+def _check_install_closing(needs_reboot):
+    label = f"install closing, {'reboot' if needs_reboot else 'no reboot'}"
+    stand_ins = {
+        'reboot_marker_present':        lambda: needs_reboot,
+        'can_skip_reboot':              lambda: False,
+        'create_reboot_marker':         lambda: None,
+        'remove_reboot_marker':         lambda: None,
+        'show_reboot_prompt':           lambda: print('REBOOT PROMPT STAND-IN'),
+        'polo_helper_needs_relogin':    lambda: False,
+    }
+    with _Scratch() as scratch:
+        output_text, exit_code = _run_closing(
+            lambda settings: installer.finish_install_with_reboot_check(), scratch, stand_ins)
+    assert exit_code is None, f'{label}: exited {exit_code!r}: {output_text!r}'
+    assert ('REBOOT PROMPT STAND-IN' in output_text) == needs_reboot, f'{label}: {output_text!r}'
+    _check_closing_notice(label, output_text)
+    return True
+
+
+def test_install_closing_notice_with_reboot():
+    return _check_install_closing(needs_reboot=True)
+
+
+def test_install_closing_notice_without_reboot():
+    return _check_install_closing(needs_reboot=False)
+
+
+def test_user_files_closing_notice():
+    """The whole "install-user-files" sequence on a scratch home with a real config folder
+    and a runtime from TOSHY_RUNTIME_DIR; the questions and install steps are stand-ins."""
+    steps_run = []
+    stand_ins = {
+        'dot_Xmodmap_warning':          lambda: steps_run.append('dot_Xmodmap_warning'),
+        'get_environment_info':         lambda: steps_run.append('get_environment_info'),
+        'ask_user_files_questions':     lambda: steps_run.append('ask_user_files_questions'),
+        'install_user_files_steps':     lambda: steps_run.append('install_user_files_steps'),
+        'warn_if_missing_input_group':  lambda: False,
+    }
+    with _Scratch() as scratch:
+        os.makedirs(scratch.toshy_dir)
+        env_values = _make_runtime(scratch, 'install-user-files')
+        output_text, exit_code = _run_closing(installer.run_user_files_sequence, scratch,
+                                                stand_ins, env_values)
+    label = 'user-files closing'
+    assert exit_code == 0, f'{label}: exit code {exit_code!r}: {output_text!r}'
+    assert steps_run == ['dot_Xmodmap_warning', 'get_environment_info',
+                         'ask_user_files_questions', 'install_user_files_steps'], steps_run
+    assert 'Toshy user-files setup complete.' in output_text, output_text
+    _check_closing_notice(label, output_text)
+    return True
+
+
+def _called_name(statement):
+    """The name called by a statement that is a bare call of a plain name, else None."""
+    if (isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call)
+            and isinstance(statement.value.func, ast.Name)):
+        return statement.value.func.id
+    return None
+
+
+def test_every_closing_site_shows_the_notice():
+    """A fence for closing lines added later: in 'setup_toshy.py', every call of
+    show_rc_files_reminder() is followed at once by show_linked_cfg_file_reminder() with the
+    same argument, and the notice is not called anywhere else."""
+    with open(installer.__file__, encoding='utf-8') as source_file:
+        source_tree = ast.parse(source_file.read())
+    rc_sites = []
+    paired_sites = []
+    notice_calls = 0
+    for node in ast.walk(source_tree):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == 'show_linked_cfg_file_reminder'):
+            notice_calls += 1
+        for field_name in ('body', 'orelse', 'finalbody'):
+            statements = getattr(node, field_name, None)
+            if not isinstance(statements, list):
+                continue
+            for statement_index, statement in enumerate(statements):
+                if _called_name(statement) != 'show_rc_files_reminder':
+                    continue
+                rc_sites.append(statement.lineno)
+                next_statement = (statements[statement_index + 1]
+                                    if statement_index + 1 < len(statements) else None)
+                if (next_statement is not None
+                        and _called_name(next_statement) == 'show_linked_cfg_file_reminder'
+                        and [ast.dump(arg) for arg in next_statement.value.args]
+                        == [ast.dump(arg) for arg in statement.value.args]):
+                    paired_sites.append(statement.lineno)
+    assert len(rc_sites) >= 3, f'fewer closing sites than expected: lines {rc_sites!r}'
+    unpaired = sorted(set(rc_sites) - set(paired_sites))
+    assert unpaired == [], f'no linked config notice right after the reminder at lines {unpaired!r}'
+    assert notice_calls == len(rc_sites), (
+        f'{notice_calls} notice calls for {len(rc_sites)} closing sites')
+    return True
+
+
 def main() -> int:
     test_fns = [
         test_install_refuses_link_to_writable_folder,
@@ -598,6 +785,10 @@ def main() -> int:
         test_linked_config_read_only_file,
         test_linked_config_dangling,
         test_regular_config_file_no_notice,
+        test_install_closing_notice_with_reboot,
+        test_install_closing_notice_without_reboot,
+        test_user_files_closing_notice,
+        test_every_closing_site_shows_the_notice,
     ]
     results_lst = []
     for test_fn in test_fns:
@@ -605,6 +796,14 @@ def main() -> int:
             results_lst.append(bool(test_fn()))
         except AssertionError as assert_err:
             print(f'FAIL {test_fn.__name__}: {assert_err}')
+            results_lst.append(False)
+        except KeyboardInterrupt:
+            raise
+        except SystemExit as exit_err:
+            print(f'FAIL {test_fn.__name__}: ended in SystemExit with exit code {exit_err.code!r}')
+            results_lst.append(False)
+        except BaseException as test_exc:
+            print(f'FAIL {test_fn.__name__}: raised {type(test_exc).__name__}: {test_exc}')
             results_lst.append(False)
     passed_cnt = sum(1 for result in results_lst if result)
     print(f'\nScore: {passed_cnt}/{len(results_lst)} test groups passed')
