@@ -7,9 +7,11 @@
 # so this script switches it on for that login and says so.
 #
 # Installs one window context extension, as Toshy needs only one: none when one of the three is
-# installed already, else the first in the list that has a release for the installed GNOME Shell.
-# Installs the tray icon extension when no known tray icon extension is installed. An extension
-# already installed (in the user's folder or a system folder) is left alone.
+# installed already and supports the installed GNOME Shell, else the first missing one in the list
+# that has a release for it. Installs the tray icon extension when no known tray icon extension is
+# installed that supports it. An extension already installed (in the user's folder or a system
+# folder) is left alone; one whose release does not support this GNOME Shell (left behind by a
+# GNOME upgrade) is reported and does not count.
 #
 # Needs: bash, curl, python3 (for the JSON), gnome-shell, gnome-extensions (GNOME 3.34 and later).
 #
@@ -189,6 +191,58 @@ print(url)
 }
 
 
+# True when the installed extension in folder $1 supports GNOME Shell version $2: its
+# metadata.json lists that version in 'shell-version' by the rule of pick_release() (the same
+# major from 40 on, the same major.minor before). A metadata file that cannot be read, is larger
+# than 64 KiB or has no such list counts as "does not support".
+extension_supports_shell() {
+    python3 -I -c '
+import json, sys
+metadata_path, shell_version = sys.argv[1], sys.argv[2]
+try:
+    with open(metadata_path, "rb") as metadata_file:
+        raw = metadata_file.read(65537)
+    if len(raw) > 65536:
+        sys.exit(1)
+    metadata = json.loads(raw.decode("utf-8"))
+except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+    sys.exit(1)
+listed = metadata.get("shell-version") if isinstance(metadata, dict) else None
+if not isinstance(listed, list):
+    sys.exit(1)
+def parts(text):
+    pieces = text.split(".") if isinstance(text, str) else []
+    if not pieces or not pieces[0].isdigit():
+        return None
+    if int(pieces[0]) >= 40:
+        return (pieces[0], "")
+    if len(pieces) < 2 or not pieces[1].isdigit():
+        return None
+    return (pieces[0], pieces[1])
+running = parts(shell_version)
+sys.exit(0 if running is not None and any(parts(item) == running for item in listed) else 1)
+' "$1/metadata.json" "$2"
+}
+
+
+# Prints the folder of an installed extension that supports GNOME Shell version $2; fails when it
+# is not installed or its release does not support that version
+supported_extension_dir() {
+    local uuid="$1" gnome_version="$2" ext_path
+    ext_path="$(installed_extension_dir "${uuid}")" || return 1
+    extension_supports_shell "${ext_path}" "${gnome_version}" || return 1
+    printf '%s\n' "${ext_path}"
+}
+
+
+# One line for an installed extension whose release does not support this GNOME Shell
+report_unsupported() {
+    local uuid="$1" name="$2" gnome_version="$3" ext_path
+    ext_path="$(installed_extension_dir "${uuid}")" || return 0
+    echo "'${name}' ('${uuid}') is installed in '${ext_path}', but its release does not support GNOME Shell '${gnome_version}'."
+}
+
+
 # Private folder for the current download, made with mktemp so no file another user put at
 # a guessable name in /tmp is installed. Removed after each try and on every exit path.
 ext_tmp_dir=""
@@ -322,15 +376,24 @@ main() {
     echo
 
     # One window context extension is enough, as in the Toshy installer: an enabled one ends the
-    # search, else the first one installed already, else the first one installed now
+    # search, else the first one installed already, else the first one installed now. An installed
+    # one counts only when its release supports this GNOME Shell; one that does not is reported
+    # here once and not installed over (it is not missing).
     local entry uuid name pass wc_ok=0
+    for entry in "${WINDOW_CONTEXT_EXTENSIONS[@]}"; do
+        uuid="${entry%%|*}"
+        if installed_extension_dir "${uuid}" >/dev/null \
+                && ! supported_extension_dir "${uuid}" "${gnome_version}" >/dev/null; then
+            report_unsupported "${uuid}" "${entry#*|}" "${gnome_version}"
+        fi
+    done
     for pass in enabled installed missing; do
         for entry in "${WINDOW_CONTEXT_EXTENSIONS[@]}"; do
             uuid="${entry%%|*}"
             name="${entry#*|}"
             case "${pass}" in
-                enabled)    { installed_extension_dir "${uuid}" >/dev/null && is_enabled "${uuid}"; } || continue ;;
-                installed)  installed_extension_dir "${uuid}" >/dev/null || continue ;;
+                enabled)    { supported_extension_dir "${uuid}" "${gnome_version}" >/dev/null && is_enabled "${uuid}"; } || continue ;;
+                installed)  supported_extension_dir "${uuid}" "${gnome_version}" >/dev/null || continue ;;
                 missing)    installed_extension_dir "${uuid}" >/dev/null && continue ;;
             esac
             if ensure_extension "${uuid}" "${name}" "${gnome_version}"; then
@@ -344,17 +407,26 @@ main() {
     fi
 
     echo
-    local tray_uuid tray_present=""
+    # The first known tray icon extension installed that supports this GNOME Shell counts; the
+    # installed ones that do not are reported and do not count. AppIndicator is installed only when
+    # it is missing: an installed copy that does not support this GNOME Shell is not replaced.
+    local tray_uuid tray_name tray_present=""
     for tray_uuid in "${KNOWN_TRAY_EXTENSIONS[@]}"; do
-        if installed_extension_dir "${tray_uuid}" >/dev/null; then
+        installed_extension_dir "${tray_uuid}" >/dev/null || continue
+        if supported_extension_dir "${tray_uuid}" "${gnome_version}" >/dev/null; then
             tray_present="${tray_uuid}"
             break
         fi
+        tray_name="${tray_uuid}"
+        [[ "${tray_uuid}" == "${TRAY_EXTENSION%%|*}" ]] && tray_name="${TRAY_EXTENSION#*|}"
+        report_unsupported "${tray_uuid}" "${tray_name}" "${gnome_version}"
     done
     if [[ -n "${tray_present}" && "${tray_present}" != "${TRAY_EXTENSION%%|*}" ]]; then
         ensure_extension "${tray_present}" "${tray_present}" "${gnome_version}"
-    else
+    elif [[ -n "${tray_present}" ]] || ! installed_extension_dir "${TRAY_EXTENSION%%|*}" >/dev/null; then
         ensure_extension "${TRAY_EXTENSION%%|*}" "${TRAY_EXTENSION#*|}" "${gnome_version}"
+    else
+        echo "  Update it in the Extensions app, or install a release that supports GNOME Shell '${gnome_version}'."
     fi
 
     echo
@@ -362,7 +434,7 @@ main() {
         echo "Log out and back in to start the extensions installed now."
     fi
     if [[ ${wc_ok} -eq 0 ]]; then
-        echo "No window context extension is installed. Install one of these by hand:"
+        echo "No window context extension that supports GNOME Shell '${gnome_version}' is installed. Install one of these by hand:"
         echo "  - https://extensions.gnome.org/extension/5060/xremap/"
         echo "  - https://extensions.gnome.org/extension/4974/window-calls-extended/"
         echo "  - https://extensions.gnome.org/extension/5592/focused-window-d-bus/"
