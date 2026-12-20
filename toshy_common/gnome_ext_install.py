@@ -25,6 +25,9 @@ __version__ = '20261219'
 #   UUID); the info's 'state' is a double: 1 ENABLED/ACTIVE, 2 DISABLED/INACTIVE, 3 ERROR,
 #   4 OUT_OF_DATE, 5 DOWNLOADING, 6 INITIALIZED, 7 and 8 the transitions, 99 UNINSTALLED. Newer
 #   shells add 'enabled' (b), whether the user has it switched on whatever its state.
+# - The property 'UserExtensionsEnabled' (b) exists from 3.36 on: false when the Extensions app's
+#   main switch is off (the 'disable-user-extensions' setting). Then an install or enable still
+#   answers 'successful' or true, but nothing runs.
 # - The shell does not check that a release suits its version before the dialog, and
 #   extensions.gnome.org answers with its nearest release even for a version none supports; such a
 #   release ends up unpacked in the state OUT_OF_DATE, and the call answers with an enable error.
@@ -345,8 +348,10 @@ def _result_from_run(returncode, stdout: 'bytes', stderr: 'bytes', timeout_s, el
     if returncode == 0:
         try:
             return CallResult(ok=True, value=parse_gvariant_text(out_text))
-        except GVariantTextError as parse_err:
-            return CallResult(error_text=f"could not read the answer '{out_text[:200]}': {parse_err}")
+        except (GVariantTextError, RecursionError) as parse_err:
+            # RecursionError: containers nested deeper than the reader's recursion can follow
+            reason = parse_err if isinstance(parse_err, GVariantTextError) else 'nested too deeply'
+            return CallResult(error_text=f"could not read the answer '{out_text[:200]}': {reason}")
     # 'Error: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The name ... was not provided'
     message = err_text.splitlines()[0] if err_text else f'exit status {returncode}'
     if message.startswith('Error: '):
@@ -391,6 +396,10 @@ class ShellExtensionsBus:
     def shell_version(self) -> 'CallResult':
         return self.call('org.freedesktop.DBus.Properties.Get',
                             [_quoted_arg(EXTENSIONS_IFACE), _quoted_arg('ShellVersion')])
+
+    def user_extensions_enabled(self) -> 'CallResult':
+        return self.call('org.freedesktop.DBus.Properties.Get',
+                            [_quoted_arg(EXTENSIONS_IFACE), _quoted_arg('UserExtensionsEnabled')])
 
     def list_extensions(self) -> 'CallResult':
         return self.call(f'{EXTENSIONS_IFACE}.ListExtensions')
@@ -456,13 +465,30 @@ def map_supports(version_map: 'dict', shell_version: 'str') -> 'bool':
     return False
 
 
-def ego_open(url: 'str', timeout_s: 'float'):
+class RedirectRefused(OSError):
+    """A redirect to another scheme or host, refused before it was followed."""
+
+
+def ego_open(url: 'str', timeout_s: 'float', allowed_scheme='https', allowed_host=EGO_HOST):
     """Open an HTTPS URL with certificate checking, urllib's default headers and no proxy
-    changes. The caller reads and closes the response."""
+    changes. A redirect is followed only when it leads to the same scheme and host ('allowed_scheme'
+    and 'allowed_host'; tests change them for a local server); any other raises RedirectRefused
+    before a request is sent there. The caller reads and closes the response."""
     import ssl
+    import urllib.parse
     import urllib.request
+
+    class SameSiteRedirects(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            target = urllib.parse.urlsplit(newurl)
+            if target.scheme != allowed_scheme or target.hostname != allowed_host:
+                fp.close()
+                raise RedirectRefused(f"refused a redirect to another site ('{newurl[:200]}')")
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
     context = ssl.create_default_context()
-    return urllib.request.urlopen(url, timeout=timeout_s, context=context)
+    opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context), SameSiteRedirects())
+    return opener.open(url, timeout=timeout_s)
 
 
 def check_compatibility(uuid: 'str', shell_version: 'str', opener=ego_open,

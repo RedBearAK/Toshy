@@ -7,7 +7,8 @@ Tests for 'toshy_common/gnome_ext_install.py', the installer step that asks GNOM
 
 - The GVariant text reader, on answers recorded from a real headless GNOME Shell 49.10 (version,
   ListExtensions with a description holding quotes and a newline, an unknown extension, an enable
-  answer) and on hand-made shapes (type annotations, escapes, nested containers), and its refusals.
+  answer) and on hand-made shapes (type annotations, escapes, nested containers), and its refusals;
+  nesting too deep for its recursion ends as "could not read the answer".
 - The step against a fake shell that answers each 'gdbus call' the way gdbus prints it (stdout for
   an answer, the 'Error: GDBus.Error:<name>: <text>' line for an error, 'Error: Timeout was
   reached' for a timeout): installed, cancelled, timeout, incompatible (pre-check and the shell's own
@@ -23,6 +24,8 @@ Tests for 'toshy_common/gnome_ext_install.py', the installer step that asks GNOM
   (deep nesting, a 5000-digit key, a superscript digit) end as "could not be read".
 - The pre-check's whole-request limit with a real local server that trickles its body in uneven
   pieces, and with a request that hangs before any answer and ends late without printing.
+- The pre-check's opener with real local servers: a redirect to the same scheme and host is
+  followed, one to another host or scheme is refused before any request goes there.
 - run_waiting() with a real child process: the status callback and the deadline.
 
 Runnable standalone (accumulates a score in main) and collectable by pytest (bool-returning test
@@ -305,6 +308,30 @@ def test_results_from_real_errors():
     assert not no_start.timed_out and 'Permission denied' in no_start.error_text
     garbled = gei._result_from_run(0, b"('unterminated,)\n", b'', 10, 0.1)
     assert not garbled.ok and 'could not read the answer' in garbled.error_text
+    return True
+
+
+def test_reader_nesting_too_deep():
+    # Nesting deeper than the reader's recursion can follow raises RecursionError, which ends as
+    # "could not read the answer" like any other unreadable text, never as a traceback.
+    depth = sys.getrecursionlimit() * 3
+    shapes = [
+        ('arrays', '[' * depth + ']' * depth),
+        ('variants', '(' + '<' * depth + "'deep'" + '>' * depth + ',)'),
+        ('mixed, one dict among them', '(' + '[<' * (depth // 2) + "{'key': 7}" + '>]' * (depth // 2) + ',)'),
+    ]
+    for label, text in shapes:
+        try:
+            gei.parse_gvariant_text(text)
+            raise AssertionError(f'{label}: no RecursionError at depth {depth}')
+        except RecursionError:
+            pass
+        result = gei._result_from_run(0, (text + '\n').encode(), b'', 10, 0.1)
+        assert not result.ok and not result.timed_out, label
+        assert 'could not read the answer' in result.error_text, (label, result.error_text)
+        assert result.error_text.endswith('nested too deeply'), (label, result.error_text[-60:])
+    # A shallow version of the same shapes still reads
+    assert gei.parse_gvariant_text('(' + '[<' * 5 + "{'key': 7}" + '>]' * 5 + ',)') == ([[[[[{'key': 7}]]]]],)
     return True
 
 
@@ -948,6 +975,95 @@ def test_precheck_whole_request_deadline():
     return True
 
 
+def test_redirect_refused_before_it_is_followed():
+    # A real local server that redirects. The opener takes the scheme and host it allows as
+    # parameters (here 'http' and '127.0.0.1'); a redirect elsewhere is refused before any request
+    # goes there, which a second server reached as 'localhost' records.
+    import http.server
+    import threading
+
+    trap_paths = []
+
+    class Trap(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            trap_paths.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'trap')
+
+        def log_message(self, *args):
+            pass
+
+    trap = http.server.HTTPServer(('127.0.0.1', 0), Trap)
+    trap_port = trap.server_address[1]
+
+    class Origin(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            port = self.server.server_address[1]
+            targets = {
+                '/relative': '/final?step=one',
+                '/absolute-same': f'http://127.0.0.1:{port}/final?step=two',
+                '/other-host': f'http://localhost:{trap_port}/final',
+                '/other-scheme': f'https://127.0.0.1:{port}/final',
+                '/odd-scheme': f'ftp://127.0.0.1:{port}/final',
+            }
+            if self.path in targets:
+                self.send_response(301 if self.path == '/absolute-same' else 302)
+                self.send_header('Location', targets[self.path])
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return
+            body = b'{"final": "' + self.path.encode() + b'"}'
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    origin = http.server.HTTPServer(('127.0.0.1', 0), Origin)
+    origin_port = origin.server_address[1]
+    threads = [threading.Thread(target=server.serve_forever, daemon=True) for server in (trap, origin)]
+    for thread in threads:
+        thread.start()
+    try:
+        def local_open(path):
+            return gei.ego_open(f'http://127.0.0.1:{origin_port}{path}', 5,
+                                allowed_scheme='http', allowed_host='127.0.0.1')
+        for path, final in (('/relative', '/final?step=one'), ('/absolute-same', '/final?step=two')):
+            response = local_open(path)
+            try:
+                assert response.geturl() == f'http://127.0.0.1:{origin_port}{final}', response.geturl()
+                assert json.loads(response.read(1024).decode()) == {'final': final}
+            finally:
+                response.close()
+        for path in ('/other-host', '/other-scheme', '/odd-scheme'):
+            try:
+                local_open(path).close()
+                raise AssertionError(f'followed the redirect of {path}')
+            except gei.RedirectRefused as refused:
+                assert 'refused a redirect to another site' in str(refused), refused
+        assert trap_paths == [], trap_paths
+        # The production values stay: https and extensions.gnome.org
+        import inspect
+        defaults = inspect.signature(gei.ego_open).parameters
+        assert defaults['allowed_scheme'].default == 'https'
+        assert defaults['allowed_host'].default == gei.EGO_HOST == 'extensions.gnome.org'
+    finally:
+        for server in (trap, origin):
+            server.shutdown()
+            server.server_close()
+        for thread in threads:
+            thread.join(5)
+    # A refused redirect in the pre-check ends as "the request failed"
+    def refusing_opener(url, timeout_s):
+        raise gei.RedirectRefused("refused a redirect to another site ('http://example.org/')")
+    verdict = gei.check_compatibility(XREMAP, '49.10', opener=refusing_opener)
+    assert verdict[0] == gei.COMPAT_UNKNOWN and 'refused a redirect' in verdict[1], verdict
+    return True
+
+
 # ---------------------------------------------------------------------------------------------
 # Real child processes
 # ---------------------------------------------------------------------------------------------
@@ -975,6 +1091,7 @@ def main():
         test_reader_on_other_shapes,
         test_reader_refuses_broken_text,
         test_results_from_real_errors,
+        test_reader_nesting_too_deep,
         test_command_lines,
         test_fresh_installs_succeed,
         test_cancelled,
@@ -994,6 +1111,7 @@ def main():
         test_precheck_network_shapes,
         test_precheck_answer_shapes,
         test_precheck_whole_request_deadline,
+        test_redirect_refused_before_it_is_followed,
         test_run_waiting_deadline_and_status,
     ]
     results_lst = []
