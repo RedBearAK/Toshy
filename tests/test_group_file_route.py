@@ -23,7 +23,7 @@ sys.prefix are put back right after the import.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261219'
+__version__ = '20261220'
 
 import os
 import sys
@@ -208,8 +208,10 @@ class _Patched:
                             TimeoutExpired=subprocess.TimeoutExpired),
             error=_strict_recorder(messages, 'ERR: '), warn=_strict_recorder(messages, 'WARN: '),
             debug=_strict_recorder(messages, 'DEBUG: '), print=_strict_recorder(messages, ''),
-            cnfg=types.SimpleNamespace(priv_elev_cmd='sudo'),
-            env_ctx=types.SimpleNamespace(DISTRO_ID=distro_id),
+            cnfg=types.SimpleNamespace(priv_elev_cmd='sudo', override_distro=None),
+            env_ctx=types.SimpleNamespace(DISTRO_ID=distro_id, VARIANT_ID='none_detected'),
+            # create_group() asks fedora_atomic_check(); no ostree marker on the test host
+            ostree_booted_path=os.path.join(host.scratch, 'no-ostree-booted'),
             call_attn_to_pwd_prompt_if_needed=lambda: None,
             nix_install_hint=lambda: messages.append('ERR: (nix-install hint)'),
             safe_shutdown=_raise_exit, enable_prompt_for_reboot=lambda reason_word: None,

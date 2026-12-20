@@ -3678,7 +3678,7 @@ class PackageInstallDispatcher:
     @staticmethod
     def install_on_rpmostree_distro():
         """utility function that gets dispatched for distros that use RPM-OSTree"""
-        if env_ctx.DISTRO_ID in distro_groups_map['fedora-immutables']:
+        if is_fedora_atomic():
             print('Distro is Fedora-type immutable. Using "rpm-ostree" instead of DNF.')
 
             call_attn_to_pwd_prompt_if_needed()
@@ -3706,7 +3706,8 @@ class PackageInstallDispatcher:
         call_attn_to_pwd_prompt_if_needed()
 
         def install_on_fedora_based():
-            # TODO: insert check to see if Fedora distro is actually immutable/atomic (rpm-ostree)
+            # Fedora atomic systems never get here: install_distro_pkgs() sends them to
+            # install_on_rpmostree_distro() when fedora_atomic_check() decides for it.
             cmd_lst = [cnfg.priv_elev_cmd, 'dnf', 'install', '-y']
             native_pkg_installer.install_pkg_list(cmd_lst, cnfg.pkgs_for_distro)
 
@@ -4028,6 +4029,70 @@ class PackageInstallDispatcher:
             native_pkg_installer.install_pkg_list(cmd_lst, pkgs_to_install)
 
 
+# Written by ostree's initramfs step on every system booted from an ostree deployment
+# (Fedora Atomic desktops, CoreOS, IoT, bootc images). A module value so tests can point it
+# at a file of their own.
+ostree_booted_path = '/run/ostree-booted'
+
+
+def fedora_atomic_check() -> 'tuple[bool, str]':
+    """Decide whether this system takes the Fedora atomic route ('rpm-ostree' for native
+    packages, the 'fedora-immutables' package list, the '/usr/lib/group' group handling).
+    Returns (decision, reason); the reason is one line for the installer's output. Every
+    place that treats Fedora atomic systems differently asks this function.
+
+    Fedora Atomic desktops (Silverblue, Kinoite, Sericea, Onyx, COSMIC) keep 'ID=fedora' in
+    os-release and name themselves only in VARIANT_ID, so a list of IDs cannot find them.
+    A Fedora-family ID on a system booted from ostree that has 'rpm-ostree' can: that is
+    what the system is, whatever its variant is called. A distro ID in the 'fedora-immutables'
+    list (Bazzite's own ID, or one given with '--override-distro') decides by itself, and any
+    other '--override-distro' value is taken as given, without looking at the system.
+    """
+    distro_id = env_ctx.DISTRO_ID
+    if distro_id in distro_groups_map['fedora-immutables']:
+        return True, f"distro ID '{distro_id}' is in the Fedora atomic list: using 'rpm-ostree'"
+    if distro_id not in distro_groups_map['fedora-based']:
+        return False, f"distro ID '{distro_id}' is not a Fedora-family ID"
+    if cnfg.override_distro:
+        return False, (f"distro ID '{distro_id}' was given with '--override-distro', so the "
+                        "system is not checked for ostree: using 'dnf'")
+    if not os.path.exists(ostree_booted_path):
+        return False, (f"distro ID '{distro_id}' and no '{ostree_booted_path}': "
+                        "a package-based system, using 'dnf'")
+    rpm_ostree_path = shutil.which('rpm-ostree')
+    if not rpm_ostree_path:
+        return False, (f"distro ID '{distro_id}' and '{ostree_booted_path}' exists, but no "
+                        "'rpm-ostree' command was found: using 'dnf'")
+    return True, (f"distro ID '{distro_id}' (VARIANT_ID '{env_ctx.VARIANT_ID}'), "
+                    f"'{ostree_booted_path}' exists and 'rpm-ostree' is at "
+                    f"'{rpm_ostree_path}': an image-based system, using 'rpm-ostree'")
+
+
+def is_fedora_atomic() -> 'bool':
+    """True when fedora_atomic_check() decides for the Fedora atomic route."""
+    return fedora_atomic_check()[0]
+
+
+def refuse_missing_fedora_pkg_mgr():
+    """Stop before the first change to the system (the GNOME extension step) when the
+    package manager the native package step would use on a Fedora-family system is not
+    there, instead of stopping at that step with the extensions already installed."""
+    fedora_family = (distro_groups_map['fedora-based'] +
+                        distro_groups_map['fedora-immutables'])
+    if cnfg.skip_native or cnfg.unprivileged_user or env_ctx.DISTRO_ID not in fedora_family:
+        return
+    atomic, reason = fedora_atomic_check()
+    pkg_mgr_cmd = 'rpm-ostree' if atomic else 'dnf'
+    if shutil.which(pkg_mgr_cmd):
+        return
+    print()
+    error(f"Package manager command '{pkg_mgr_cmd}' not available. Unable to continue.")
+    error(f"Fedora atomic check: {reason}.")
+    error("Nothing was changed. See the '--override-distro' and '--skip-native' options "
+            "in the '--help' output.")
+    safe_shutdown(1)
+
+
 class PackageManagerGroups:
     """Container for package manager distro groupings and dispatch map"""
 
@@ -4125,11 +4190,19 @@ def install_distro_pkgs():
     """Install needed packages from list for distro type"""
     print(f'\n\n§  Installing native packages for this distro type...\n{cnfg.separator}')
 
-    pkg_group = None
-    for group, distros in distro_groups_map.items():
-        if env_ctx.DISTRO_ID in distros:
-            pkg_group = group
-            break
+    # Fedora Atomic desktops keep the 'fedora' distro ID, so the ID alone cannot pick their
+    # package list or package manager: fedora_atomic_check() decides for both.
+    fedora_atomic, fedora_atomic_reason = fedora_atomic_check()
+    if env_ctx.DISTRO_ID in (distro_groups_map['fedora-based'] +
+                                distro_groups_map['fedora-immutables']):
+        print(f"Fedora atomic check: {fedora_atomic_reason}.")
+
+    pkg_group = 'fedora-immutables' if fedora_atomic else None
+    if pkg_group is None:
+        for group, distros in distro_groups_map.items():
+            if env_ctx.DISTRO_ID in distros:
+                pkg_group = group
+                break
 
     if pkg_group is None:
         print()
@@ -4210,6 +4283,10 @@ def install_distro_pkgs():
             obj_name = getattr(installer_method, "__name__", str(installer_method))
             error(f"The provided installer_method argument is not a callable:\n {obj_name}")
             safe_shutdown(1)
+
+    if fedora_atomic:
+        call_installer_method(PackageInstallDispatcher.install_on_rpmostree_distro)
+        return
 
     pkg_mgr_groups = PackageManagerGroups()
 
@@ -4989,11 +5066,13 @@ def create_group(group_name):
 
     print(f'Creating "{group_name}" group...')
     call_attn_to_pwd_prompt_if_needed()
-    # Image-based Fedora variants that keep the 'fedora' distro ID (Silverblue, Kinoite,
-    # bootc images) are not in the immutables list, but have the same split group files:
-    # the group exists only in '/usr/lib/group', so 'groupadd' fails ("already exists").
+    # Image-based Fedora systems (fedora_atomic_check() finds those that keep the 'fedora'
+    # distro ID) have split group files: the group may exist only in '/usr/lib/group', so
+    # 'groupadd' fails ("already exists"). A system that fedora_atomic_check() does not
+    # count (a bootc image without 'rpm-ostree', an '--override-distro') still gets this
+    # route when '/usr/lib/group' lists the group.
     lib_lists_group = group_exists_in_usr_lib_group(group_name)
-    if not (env_ctx.DISTRO_ID in distro_groups_map['fedora-immutables'] or lib_lists_group):
+    if not (is_fedora_atomic() or lib_lists_group):
         run_groupadd()
         return
 
@@ -10887,6 +10966,8 @@ def run_install_sequence(cnfg: InstallerSettings):
 
     if env_ctx.DISTRO_ID not in get_supported_distro_ids_lst():
         exit_with_invalid_distro_error()
+
+    refuse_missing_fedora_pkg_mgr()
 
     if not cnfg.prep_only:
 
