@@ -1143,9 +1143,9 @@ def check_gnome_indicator_ext():
 
 
 def gnome_extensions_step():
-    """On GNOME, ask GNOME Shell over D-Bus to enable installed extensions that are disabled, and
-    to install one window context extension when none runs and a tray icon extension when none
-    is installed, then warn about what is still not running. Skipped with
+    """On GNOME, ask GNOME Shell over D-Bus to make one window context extension and one tray
+    icon extension run (enabling an installed one when none of its kind runs, else installing one,
+    with GNOME Shell's dialog), then warn about what is still not running. Skipped with
     '--skip-gnome-extensions'. When the installer runs over ssh or has no display of its own
     (detect_own_session(): nobody here could answer a dialog), or GNOME Shell cannot be reached
     (no 'gdbus', no session bus), the checks of the installed extension folders run instead, as

@@ -53,12 +53,12 @@ WINDOW_CONTEXT_EXTENSIONS   = (
     ('focused-window-dbus@flexagoon.com',   'Focused Window D-Bus'),
 )
 
-# The tray icon extension offered when no known one is installed. One installed is enough.
+# The tray icon extension offered when no known one runs or can be made to run by enabling it.
 TRAY_EXTENSION              = ('appindicatorsupport@rgcjonas.gmail.com',
                                 'AppIndicator and KStatusNotifierItem Support')
 
-# Tray icon extensions that show the Toshy icon. The step uses the first running one in this order,
-# else the first installed one; the order only matters when several are installed.
+# Tray icon extensions that show the Toshy icon. One running is enough; when none runs, the
+# installed ones that are disabled are enabled in this order until one runs.
 KNOWN_TRAY_EXTENSIONS       = (
     'appindicatorsupport@rgcjonas.gmail.com',
     'ubuntu-appindicators@ubuntu.com',
@@ -691,8 +691,9 @@ class _Step:
         return info
 
     def halt(self, name: 'str', reported: 'str'):
-        """After a call the shell answered as successful whose extension still does not run:
-        something in the shell keeps extensions from running, so nothing more is tried."""
+        """After a call the shell answered as successful whose extension still does not run, and
+        not for a reason of its own (error, out of date): something in the shell keeps extensions
+        from running, so nothing more is tried."""
         self.halt_reason = f"GNOME Shell reported '{name}' as {reported}, but it is not running"
         self.stop_reason = self.halt_reason
         self.out("  So no more extensions are enabled or asked for in this run. If extensions are "
@@ -701,34 +702,44 @@ class _Step:
 
     def ensure(self, uuid: 'str', name: 'str', info) -> 'str':
         """Make sure one extension is installed and enabled. Returns the outcome word:
-        'active', 'enabled', 'installed', or a word for what stopped it."""
+        'active', 'enabled', 'installed', or a word for what stopped it. An installed one that
+        cannot run (out of date, error) is reported, not enabled and not installed again."""
         label = f"'{name}' ('{uuid}')"
         if isinstance(info, dict) and info:
             state = state_of(info)
             if state == STATE_ACTIVE:
                 self.out(f"  {label} is installed and enabled.")
                 return 'active'
-            if is_switched_off(info):
+            cannot_run = state in (STATE_ERROR, STATE_OUT_OF_DATE)
+            if is_switched_off(info) and not cannot_run:
                 if self.halt_reason:
                     self.out(f"  Not enabling {label}: {self.halt_reason}.")
                     return 'not-asked'
                 return self.enable(uuid, name, label)
-            self.out(f"  {label} is installed and switched on, but not running "
+            switch_words = 'switched off' if is_switched_off(info) else 'switched on'
+            self.out(f"  {label} is installed and {switch_words}, but not running "
                         f"(state: {state_text(info)}).")
             if state == STATE_OUT_OF_DATE:
                 self.out(f"  The installed release does not support GNOME Shell "
-                            f"{self.report.shell_version}. Extension Manager can update it.")
+                            f"{self.report.shell_version}. If its author has published a release "
+                            f"that does, Extension Manager or {EGO_HOST} can install it.")
             return 'not-running'
+        return self.offer(uuid, name, label)
+
+    def offer(self, uuid: 'str', name: 'str', label: 'str', reinstall=False) -> 'str':
+        """Ask GNOME Shell to install an extension, with its dialog, unless something stops it.
+        'reinstall' when an installed copy cannot run: the shell installs its release over it."""
         if not self.stop_reason:
             self.check_unzip()
         if self.stop_reason:
             self.out(f"  Not asking for {label}: {self.stop_reason}.")
             return 'not-asked'
         if self.precheck(uuid, name) == NOT_COMPATIBLE:
-            self.out(f"  {label} is not installed. No release of it on {EGO_HOST} supports GNOME "
+            status = 'cannot run here' if reinstall else 'is not installed'
+            self.out(f"  {label} {status}. No release of it on {EGO_HOST} supports GNOME "
                         f"Shell {self.report.shell_version}, so no dialog was shown for it.")
             return 'not-compatible'
-        return self.install(uuid, name, label)
+        return self.install(uuid, name, label, reinstall)
 
     def enable(self, uuid: 'str', name: 'str', label: 'str') -> 'str':
         self.out(f"  {label} is installed but disabled. Asking GNOME Shell to enable it...")
@@ -747,12 +758,16 @@ class _Step:
         elif not result.ok:
             self.out(f"  GNOME Shell answered with an error: {result.error_text}")
         self.out(f"  It is not running (state: {state_text(info) if info else 'not found'}).")
-        if answered_true:
+        if answered_true and state_of(info) not in (STATE_ERROR, STATE_OUT_OF_DATE):
             self.halt(name, 'enabled')
         return 'not-running'
 
-    def install(self, uuid: 'str', name: 'str', label: 'str') -> 'str':
-        self.out(f"  {label} is not installed. Asking GNOME Shell to install it.")
+    def install(self, uuid: 'str', name: 'str', label: 'str', reinstall=False) -> 'str':
+        if reinstall:
+            self.out(f"  Asking GNOME Shell to install the release of {label} for GNOME Shell "
+                        f"{self.report.shell_version} over the installed one, which cannot run.")
+        else:
+            self.out(f"  {label} is not installed. Asking GNOME Shell to install it.")
         self.out(f"  GNOME Shell shows its \"Install Extension\" dialog for '{name}' now: "
                     f"click Install to add it, or Cancel to skip it.")
         self.out(f"  Waiting for your answer in that dialog. The wait ends when you click Install "
@@ -792,7 +807,7 @@ class _Step:
         if result.ok:
             self.out(f"  GNOME Shell answered '{answer}', but {label} is not running "
                         f"(state: {state_text(info) if info else 'not found'}).")
-            if answer == 'successful':
+            if answer == 'successful' and state not in (STATE_ERROR, STATE_OUT_OF_DATE):
                 self.halt(name, 'installed')
             return 'not-running'
         self.out(f"  Not installed: GNOME Shell answered with an error: {result.error_text}")
@@ -921,28 +936,42 @@ def install_gnome_extensions(session_type: 'str', own_session: 'str', out=print,
         out(f"  Not asking for {names}: '{running_name}' is running, and Toshy needs only one "
             f"window context extension.")
 
-    # Tray icon: one installed is enough. The first running one in KNOWN_TRAY_EXTENSIONS, else
-    # the first installed one (enabled if disabled); TRAY_EXTENSION is offered only when none of
-    # them is installed.
-    active_tray = [uuid for uuid in KNOWN_TRAY_EXTENSIONS if state_of(listing.get(uuid)) == STATE_ACTIVE]
-    present_tray = [uuid for uuid in KNOWN_TRAY_EXTENSIONS if is_present(listing.get(uuid))]
-    if active_tray:
-        tray_uuid = active_tray[0]
-    elif present_tray:
-        tray_uuid = present_tray[0]
-    else:
-        tray_uuid = TRAY_EXTENSION[0]
-    tray_info = listing.get(tray_uuid)
-    tray_name = TRAY_EXTENSION[1] if tray_uuid == TRAY_EXTENSION[0] else tray_uuid
-    if is_present(tray_info) and isinstance(tray_info.get('name'), str) and tray_info['name']:
-        tray_name = tray_info['name']
+    # Tray icon: one running is enough, and then nothing else is enabled or installed. When none
+    # runs, the installed ones in KNOWN_TRAY_EXTENSIONS that are disabled are enabled in that order
+    # until one runs; one that cannot run (out of date, error) does not count. When none ends up
+    # running, TRAY_EXTENSION is offered with its dialog (over its installed copy when that one
+    # cannot run; not when it is disabled and did not come up when enabled).
     out("Tray icon extension (shows the Toshy icon in the top bar):")
-    report.outcomes[tray_uuid] = step.ensure(tray_uuid, tray_name, tray_info)
+    present_tray = [uuid for uuid in KNOWN_TRAY_EXTENSIONS if is_present(listing.get(uuid))]
+    active_tray = [uuid for uuid in present_tray if state_of(listing.get(uuid)) == STATE_ACTIVE]
+    tray_active = False
+    for uuid in (active_tray[:1] or present_tray):
+        report.outcomes[uuid] = step.ensure(uuid, tray_name(uuid, listing.get(uuid)), listing.get(uuid))
+        if report.outcomes[uuid] in RUNNING_OUTCOMES:
+            tray_active = True
+            break
+    if not tray_active:
+        offer_uuid = TRAY_EXTENSION[0]
+        offer_info = listing.get(offer_uuid)
+        offer_name = tray_name(offer_uuid, offer_info)
+        if not is_present(offer_info):
+            report.outcomes[offer_uuid] = step.ensure(offer_uuid, offer_name, None)
+        elif state_of(offer_info) in (STATE_ERROR, STATE_OUT_OF_DATE):
+            report.outcomes[offer_uuid] = step.offer(offer_uuid, offer_name,
+                                                        f"'{offer_name}' ('{offer_uuid}')", reinstall=True)
+        tray_active = report.outcomes.get(offer_uuid) in RUNNING_OUTCOMES
 
     report.window_context_active = any(report.outcomes.get(uuid) in RUNNING_OUTCOMES
                                         for uuid, _name in WINDOW_CONTEXT_EXTENSIONS)
-    report.tray_active = report.outcomes.get(tray_uuid) in RUNNING_OUTCOMES
+    report.tray_active = tray_active
     return report
+
+
+def tray_name(uuid: 'str', info) -> 'str':
+    """The name the shell gives a tray icon extension, else the known name or the UUID."""
+    if is_present(info) and isinstance(info.get('name'), str) and info['name'].strip():
+        return info['name'].strip()
+    return TRAY_EXTENSION[1] if uuid == TRAY_EXTENSION[0] else uuid
 
 
 # End of file #

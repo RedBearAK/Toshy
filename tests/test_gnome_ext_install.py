@@ -16,7 +16,9 @@ Tests for 'toshy_common/gnome_ext_install.py', the installer step that asks GNOM
   shells, and a shell without EnableExtension), no graphical session (nothing is asked of the
   shell), the Extensions app's main switch off (nothing is done), an install or enable answered as
   successful whose extension does not run (nothing more is tried), no session bus, no 'gdbus', no
-  'unzip', a shell without InstallRemoteExtension, mixed outcomes. One running window context extension is enough: when one runs, the others get no
+  'unzip', a shell without InstallRemoteExtension, mixed outcomes. An installed tray icon extension
+  counts only when it runs or runs once enabled; otherwise AppIndicator is offered (over its own
+  installed copy when that one cannot run). One running window context extension is enough: when one runs, the others get no
   dialog, no pre-check and no enable (one switched off stays off); when none runs, the installed
   ones are enabled in order until one runs, then the missing ones are offered in order until one
   runs. The fake shell also records every call, so a test can say which dialogs were shown.
@@ -416,15 +418,15 @@ def test_fresh_installs_succeed():
         # every install was checked with GetExtensionInfo after the call
         infos = [arg for method, arg in shell.calls if method.endswith('GetExtensionInfo')]
         assert infos == [XREMAP, TRAY], infos
-    # The shell answers 'successful' but the extension is in ERROR: not counted as installed,
-    # and no more dialogs (see test_successful_but_not_running_stops)
+    # The shell answers 'successful' but the extension is in ERROR, a reason of its own: not
+    # counted as installed, and the next one is offered
     shell = FakeShell(install_plan={XREMAP: ('successful-but', 3)})
     report, lines, _checker = run_step(shell)
-    assert report.outcomes == {XREMAP: 'not-running', CALLS: 'not-asked', FOCUSED: 'not-asked',
-                                TRAY: 'not-asked'}, report.outcomes
-    assert shell.dialogs == [XREMAP], shell.dialogs
+    assert report.outcomes == {XREMAP: 'not-running', CALLS: 'installed', TRAY: 'installed'}, report.outcomes
+    assert shell.dialogs == [XREMAP, CALLS, TRAY], shell.dialogs
     assert "GNOME Shell answered 'successful', but 'Xremap'" in text_of(lines)
-    assert not report.window_context_active and shell.sleeps == []
+    assert report.window_context_active and shell.sleeps == []
+    assert 'no more extensions' not in text_of(lines)
     return True
 
 
@@ -604,7 +606,9 @@ def test_present_but_disabled():
                                 TRAY: 'installed'}, report.outcomes
     assert shell.dialogs == [FOCUSED, TRAY], shell.dialogs
     text = text_of(lines)
-    assert '(state: out of date)' in text and 'Extension Manager can update it' in text
+    assert '(state: out of date)' in text and 'Extension Manager can update it' not in text
+    assert ('The installed release does not support GNOME Shell 49.10. If its author has published a '
+            'release that does, Extension Manager or extensions.gnome.org can install it.') in text, text
     assert '(state: error: boom)' in text
     # A disabled one beside a running one: the running one is enough, the disabled one is not
     # touched
@@ -717,7 +721,7 @@ def test_successful_but_not_running_stops():
     report, lines, checker = run_step(shell)
     assert [arg for method, arg in shell.calls if method.endswith('EnableExtension')] == [CALLS], shell.calls
     assert report.outcomes == {CALLS: 'not-running', FOCUSED: 'not-asked', XREMAP: 'not-asked',
-                                TOPICONS: 'not-asked'}, report.outcomes
+                                TOPICONS: 'not-asked', TRAY: 'not-asked'}, report.outcomes
     assert shell.dialogs == [] and checker.asked == []
     text = text_of(lines)
     assert ("Not enabling 'Focused Window D-Bus' ('focused-window-dbus@flexagoon.com'): GNOME Shell reported "
@@ -730,12 +734,76 @@ def test_successful_but_not_running_stops():
     assert report.outcomes == {XREMAP: 'installed', TOPICONS: 'enabled'}, report.outcomes
     assert len(shell.sleeps) == 2 + 4, shell.sleeps
     assert 'no more extensions' not in text_of(lines)
-    # An error state is final: no wait, but still no more dialogs
-    shell = FakeShell(install_plan={CALLS: ('successful-but', 3), XREMAP: 'cancelled'})
-    report, _lines, _checker = run_step(shell)
-    assert shell.dialogs == [XREMAP, CALLS] and shell.sleeps == [], (shell.dialogs, shell.sleeps)
-    assert report.outcomes[FOCUSED] == report.outcomes[TRAY] == 'not-asked', report.outcomes
+    # An error or out-of-date state is final and the extension's own: no wait, and the step goes
+    # on to the next one
+    for broken_state in (3, 4):
+        shell = FakeShell(install_plan={CALLS: ('successful-but', broken_state), XREMAP: 'cancelled'})
+        report, lines, _checker = run_step(shell)
+        assert shell.dialogs == [XREMAP, CALLS, FOCUSED, TRAY] and shell.sleeps == [], (shell.dialogs, shell.sleeps)
+        assert report.outcomes[FOCUSED] == report.outcomes[TRAY] == 'installed', report.outcomes
+        assert 'no more extensions' not in text_of(lines)
     return True
+
+
+def test_tray_extension_that_cannot_run():
+    # An installed tray extension counts only when it runs, or is disabled and runs once enabled.
+    # Otherwise AppIndicator is offered, with its pre-check and dialog.
+    cases = [
+        # an old TopIcons, out of date: not enabled, AppIndicator installed
+        ({TOPICONS: info_dict(TOPICONS, 4, True, name='TopIcons Plus')}, {}, {},
+            {TOPICONS: 'not-running', TRAY: 'installed'}, [TRAY], []),
+        # the same switched off (49's shape): still not enabled, as it could not run
+        ({TOPICONS: info_dict(TOPICONS, 4, False, name='TopIcons Plus')}, {}, {},
+            {TOPICONS: 'not-running', TRAY: 'installed'}, [TRAY], []),
+        # Ubuntu's in ERROR and a disabled TopIcons that does not come up: AppIndicator offered
+        ({UBUNTU_TRAY: info_dict(UBUNTU_TRAY, 3, True, error='boom'), TOPICONS: info_dict(TOPICONS, 2, False)},
+            {TOPICONS: False}, {}, {UBUNTU_TRAY: 'not-running', TOPICONS: 'not-running', TRAY: 'installed'},
+            [TRAY], [TOPICONS]),
+        # AppIndicator itself out of date: its release for this shell is installed over it
+        ({TRAY: info_dict(TRAY, 4, True)}, {}, {}, {TRAY: 'installed'}, [TRAY], []),
+        # AppIndicator out of date and no release for this shell: no dialog
+        ({TRAY: info_dict(TRAY, 4, True), TOPICONS: info_dict(TOPICONS, 3, False)}, {},
+            {TRAY: (gei.NOT_COMPATIBLE, '')}, {TOPICONS: 'not-running', TRAY: 'not-compatible'}, [], []),
+        # a disabled one that runs once enabled: nothing offered, the later out-of-date one in
+        # list order is not reached
+        ({TOPICONS: info_dict(TOPICONS, 4, True), UBUNTU_TRAY: info_dict(UBUNTU_TRAY, 2, False)}, {}, {},
+            {UBUNTU_TRAY: 'enabled'}, [], [UBUNTU_TRAY]),
+        # an out-of-date one earlier in list order, then a disabled one that runs once enabled
+        ({'zorin-appindicator@zorinos.com': info_dict('zorin-appindicator@zorinos.com', 4, True),
+          TOPICONS: info_dict(TOPICONS, 6, False)}, {}, {},
+            {'zorin-appindicator@zorinos.com': 'not-running', TOPICONS: 'enabled'}, [], [TOPICONS]),
+        # a running one: the out-of-date and disabled ones are not touched, nothing offered
+        ({TOPICONS: info_dict(TOPICONS, 4, True), TRAY: info_dict(TRAY, 2, False),
+          'zorin-appindicator@zorinos.com': info_dict('zorin-appindicator@zorinos.com', 1, True)}, {}, {},
+            {'zorin-appindicator@zorinos.com': 'active'}, [], []),
+        # AppIndicator disabled, the enable answered false: not installed again
+        ({TRAY: info_dict(TRAY, 2, False)}, {TRAY: False}, {}, {TRAY: 'not-running'}, [], [TRAY]),
+    ]
+    for tray_installed, enable_plan, verdicts, tray_outcomes, dialogs, enables in cases:
+        installed = dict(tray_installed, **{CALLS: info_dict(CALLS, 1, True)})
+        shell = FakeShell(installed=installed, enable_plan=enable_plan)
+        report, lines, checker = run_step(shell, verdicts=verdicts)
+        outcomes = {uuid: word for uuid, word in report.outcomes.items() if uuid not in (CALLS,)}
+        assert outcomes == tray_outcomes, (tray_installed.keys(), outcomes)
+        assert shell.dialogs == dialogs, shell.dialogs
+        assert [arg for method, arg in shell.calls if method.endswith('EnableExtension')] == enables, shell.calls
+        assert report.tray_active == any(word in gei.RUNNING_OUTCOMES for word in tray_outcomes.values())
+        text = text_of(lines)
+        assert 'Extension Manager can update it' not in text
+        if TRAY in dialogs and is_present_in(tray_installed, TRAY):
+            assert ("Asking GNOME Shell to install the release of 'Appindicatorsupport' "
+                    "('appindicatorsupport@rgcjonas.gmail.com') for GNOME Shell 49.10 over the installed one, "
+                    "which cannot run.") in text, text
+        if tray_outcomes.get(TRAY) == 'not-compatible':
+            assert ("'Appindicatorsupport' ('appindicatorsupport@rgcjonas.gmail.com') cannot run here. No release "
+                    "of it on extensions.gnome.org supports GNOME Shell 49.10") in text, text
+        if dialogs:
+            assert [uuid for uuid, _sv in checker.asked] == [TRAY], checker.asked
+    return True
+
+
+def is_present_in(installed, uuid):
+    return uuid in installed
 
 
 def test_no_session_bus_or_tools():
@@ -1263,6 +1331,7 @@ def main():
         test_running_one_leaves_switched_off_alone,
         test_main_switch_off,
         test_successful_but_not_running_stops,
+        test_tray_extension_that_cannot_run,
         test_no_session_bus_or_tools,
         test_no_graphical_session,
         test_no_unzip,
