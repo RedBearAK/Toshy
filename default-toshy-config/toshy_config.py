@@ -537,6 +537,7 @@ terminals = [
     "tilda",
     "tilix",
     "urxvt",
+    ".*velocitty.*",                    # Linux Mint's terminal, app class 'org.x.velocitty'
     "Wave",
     "wezterm",
     "wezterm-gui",
