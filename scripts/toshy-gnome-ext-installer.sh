@@ -41,14 +41,19 @@ INFO_MAX_TIME=30        # seconds for the whole info request
 DOWNLOAD_MAX_TIME=120   # seconds for the whole download
 
 
-# True when the desktop is GNOME (any session type: an X11 user can log in to Wayland later)
+# True when the desktop is GNOME Shell (any session type: an X11 user can log in to Wayland later).
+# Decided by the first name in 'XDG_CURRENT_DESKTOP' (else 'XDG_SESSION_DESKTOP', else
+# 'DESKTOP_SESSION'), as the Toshy installer does: Budgie and Unity list GNOME after their own name
+# ('Budgie:GNOME', 'Unity:Unity7:ubuntu') but do not run GNOME Shell. A name counts when it stands
+# alone or between separators ('GNOME-Classic', 'gnome-xorg'); digits may follow it.
 is_gnome_desktop() {
-    local desktop_lc
-    desktop_lc="$(printf '%s:%s' "${XDG_CURRENT_DESKTOP:-}" "${XDG_SESSION_DESKTOP:-}" | tr '[:upper:]' '[:lower:]')"
-    case ":${desktop_lc}:" in
-        *:gnome:*|*:gnome-classic:*|*:ubuntu:*|*:pop:*|*:zorin:*) return 0 ;;
-    esac
-    [[ "${desktop_lc}" == *gnome* ]]
+    local desktop first_name
+    local unity_rgx='(^|[^a-z0-9])unity([^a-z]|$)'
+    local gnome_rgx='(^|[^a-z0-9])(gnome|ubuntu|pop|zorin|anduinos)([^a-z]|$)'
+    desktop="${XDG_CURRENT_DESKTOP:-${XDG_SESSION_DESKTOP:-${DESKTOP_SESSION:-}}}"
+    first_name="$(printf '%s' "${desktop%%:*}" | tr '[:upper:]' '[:lower:]')"
+    [[ "${first_name}" =~ ${unity_rgx} ]] && return 1
+    [[ "${first_name}" =~ ${gnome_rgx} ]]
 }
 
 
@@ -88,10 +93,19 @@ enabled_extensions() {
 }
 
 
-# True when the UUID is in the user's 'enabled-extensions' setting
+# One UUID per line from a GNOME Shell string list setting ('enabled-extensions' or
+# 'disabled-extensions')
+setting_uuids() {
+    gsettings get org.gnome.shell "$1" 2>/dev/null | sed 's/^@as //' | tr -d "[]' " | tr ',' '\n'
+}
+
+
+# True when the UUID will be enabled at the next login: it is in the user's 'enabled-extensions'
+# setting and not in 'disabled-extensions', which takes precedence in GNOME Shell
 in_enabled_setting() {
     local uuid="$1"
-    gsettings get org.gnome.shell enabled-extensions 2>/dev/null | tr -d "[]' " | tr ',' '\n' | grep -qxF -- "${uuid}"
+    setting_uuids enabled-extensions | grep -qxF -- "${uuid}" || return 1
+    ! setting_uuids disabled-extensions | grep -qxF -- "${uuid}"
 }
 
 
@@ -101,9 +115,20 @@ is_enabled() {
 }
 
 
-# Adds a UUID to 'enabled-extensions', so GNOME Shell enables it at the next login
+# Adds a UUID to 'enabled-extensions' and takes it out of 'disabled-extensions' (which takes
+# precedence), so GNOME Shell enables it at the next login
 enable_at_next_login() {
-    local uuid="$1" current new_list
+    local uuid="$1" current new_list kept_uuid
+    local -a kept_list=()
+    current="$(gsettings get org.gnome.shell disabled-extensions 2>/dev/null)" || return 1
+    if [[ "${current}" == *"'${uuid}'"* ]]; then
+        while IFS= read -r kept_uuid; do
+            [[ -n "${kept_uuid}" && "${kept_uuid}" != "${uuid}" ]] && kept_list+=("'${kept_uuid}'")
+        done < <(setting_uuids disabled-extensions)
+        new_list="[$(printf '%s, ' "${kept_list[@]}")"
+        new_list="${new_list%, }]"
+        gsettings set org.gnome.shell disabled-extensions "${new_list}" || return 1
+    fi
     current="$(gsettings get org.gnome.shell enabled-extensions 2>/dev/null)" || return 1
     if [[ "${current}" == *"'${uuid}'"* ]]; then
         return 0
