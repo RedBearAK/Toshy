@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261219'                        # CLI option "--version" will print this out.
+__version__ = '20261220'                        # CLI option "--version" will print this out.
 
 import os
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'     # prevent this script from creating cache files
@@ -6312,6 +6312,15 @@ def add_moved_header_dirs_to_C_INCLUDE_PATH(include_root: str = '/usr/include'):
     print(f"C_INCLUDE_PATH updated: {os.environ['C_INCLUDE_PATH']!a}")
 
 
+def clear_PYTHONPATH_for_pip():
+    """Remove PYTHONPATH from the installer's environment, so a value the user had set cannot
+    reach pip in the venv or anything the installer starts later. Prints a line only when a
+    non-empty value was removed (an empty value adds nothing to the module path)."""
+    old_value = os.environ.pop('PYTHONPATH', None)
+    if old_value:
+        print(f"Cleared PYTHONPATH for the pip steps (was '{old_value}').")
+
+
 def install_pip_packages():
     """Install `pip` packages in the prepped Python virtual environment"""
     print(f'\n\n§  Installing/upgrading Python venv packages...\n{cnfg.separator}')
@@ -6334,8 +6343,7 @@ def install_pip_packages():
         universal_newlines=True
     ).strip()
 
-    print(f"Setting PYTHONPATH to: {include_path}")
-    os.environ['PYTHONPATH'] = include_path
+    clear_PYTHONPATH_for_pip()
 
     print(f"Setting CFLAGS to: -I{include_path}")
     os.environ['CFLAGS'] = f"-I{include_path}"
