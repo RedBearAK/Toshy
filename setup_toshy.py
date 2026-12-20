@@ -9793,6 +9793,46 @@ def _set_cinnamon_menu_overlay_key() -> 'tuple[bool, bool]':
     return (True, reloaded)
 
 
+gnome_terminal_keybindings_schema = 'org.gnome.Terminal.Legacy.Keybindings'
+
+
+def gsettings_relocatable_schema_listed(schema: 'str'):
+    """True if 'gsettings list-relocatable-schemas' lists 'schema', False if it does not, and
+    None when that cannot be told ('gsettings' missing, failing or timing out). A relocatable
+    schema (one set with a ':/path/' suffix) never appears in 'gsettings list-schemas'."""
+    if shutil.which('gsettings') is None:
+        return None
+    try:
+        result = subprocess.run(['gsettings', 'list-relocatable-schemas'], stdout=PIPE,
+                                stderr=DEVNULL, universal_newlines=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    return schema in result.stdout.split()
+
+
+def set_gnome_terminal_prefs_keybinding():
+    """Bind Ctrl+comma (what Cmd+comma sends in terminals) to GNOME Terminal's preferences
+    dialog, which has no shortcut by default. Skipped with a note when GNOME Terminal's
+    settings schema is not installed (current GNOME releases ship Ptyxis or Console instead)."""
+    # gsettings set org.gnome.Terminal.Legacy.Keybindings:/org/gnome/terminal/legacy/keybindings/ \
+    # preferences '<Control>comma'
+    if gsettings_relocatable_schema_listed(gnome_terminal_keybindings_schema) is False:
+        print(f"GNOME Terminal is not installed (no '{gnome_terminal_keybindings_schema}' "
+                "schema). Skipped its preferences keybinding.")
+        return
+    cmd_path = f'{gnome_terminal_keybindings_schema}:/org/gnome/terminal/legacy/keybindings/'
+    prefs_binding = '<Control>comma'
+    cmd_lst = ['gsettings', 'set', cmd_path, 'preferences', prefs_binding]
+    try:
+        if run_unless_missing(subprocess.run, cmd_lst, 'the GNOME Terminal preferences keybinding',
+                                check=True):
+            print(f'Set a keybinding for GNOME Terminal preferences.')
+    except subprocess.CalledProcessError as proc_err:
+        error(f'Problem while setting the GNOME Terminal preferences keybinding.\n\t{proc_err}')
+
+
 def apply_tweaks_GNOME():
     """Utility function to add desktop tweaks to GNOME"""
 
@@ -9823,14 +9863,7 @@ def apply_tweaks_GNOME():
         except subprocess.CalledProcessError as proc_err:
             error(f'Problem while setting the "toggle-overview" shortcut.\n\t{proc_err}')
 
-    # Enable keyboard shortcut for GNOME Terminal preferences dialog
-    # gsettings set org.gnome.Terminal.Legacy.Keybindings:/org/gnome/terminal/legacy/keybindings/ \
-    # preferences '<Control>comma'
-    cmd_path = 'org.gnome.Terminal.Legacy.Keybindings:/org/gnome/terminal/legacy/keybindings/'
-    prefs_binding = '<Control>comma'
-    cmd_lst = ['gsettings', 'set', cmd_path, 'preferences', prefs_binding]
-    if run_unless_missing(subprocess.run, cmd_lst, 'the GNOME Terminal preferences keybinding'):
-        print(f'Set a keybinding for GNOME Terminal preferences.')
+    set_gnome_terminal_prefs_keybinding()
 
     # Enable "Expandable folders" in Nautilus
     # dconf write /org/gnome/nautilus/list-view/use-tree-view true
