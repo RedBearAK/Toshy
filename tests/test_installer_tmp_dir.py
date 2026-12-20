@@ -23,7 +23,7 @@ Not run as root: importing the installer as root makes it exit at once (it refus
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261213'
+__version__ = '20261219'
 
 import os
 import sys
@@ -376,7 +376,7 @@ def test_installer_passes_path_state():
                         f'echo "${{TOSHY_INSTALLER_PATH_STATE:-unset}}" >> \'{record}\'\n')
         os.chmod(fake_script, 0o755)
         installer.cnfg = types.SimpleNamespace(toshy_dir_path=root, separator='-' * 8,
-                                                should_reboot=False)
+                                                should_reboot=False, reboot_reasons=[])
         installer.print = lambda *args, **kwargs: None     # the module's own print()
         for in_path in [True, None, True, False]:
             installer.home_local_bin_in_path = in_path

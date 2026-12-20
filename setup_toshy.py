@@ -180,6 +180,10 @@ shared_tmp_root         = '/tmp'
 fallback_tmp_parents    = ['/tmp', '/var/tmp']
 reboot_marker_name      = 'toshy_installer_says_reboot'
 
+# The keymapper's devices, module constants so the tests can point them at scratch files.
+uinput_dev_path         = '/dev/uinput'
+input_dev_dir           = '/dev/input'
+
 # set a standard path for duration of script run, to avoid issues with user customized paths
 os.environ['PATH']      = '/bin:/sbin:/usr/bin:/usr/sbin:/usr/local/bin:/usr/local/sbin'
 
@@ -325,8 +329,11 @@ class InstallerSettings:
         self.enabled_gnome_exts     = None
         self.skip_gnome_exts        = None      # '--skip-gnome-extensions': do not ask GNOME Shell to install any
         self.gnome_wc_ext_active    = None      # True once GNOME Shell reported a window context extension running
-        self.dwt_quirk_installed    = None
+        self.dwt_quirk_installed    = None      # True when this run installed the quirk
         self.should_reboot          = None
+        # Why a reboot (or a new login) is due, words of reboot_reason_lines in the order they
+        # came up. Set through add_reboot_reason(), which also sets should_reboot.
+        self.reboot_reasons         = []
         # Shell files the bincommands script named in "Needs a look:" lines (exit status 3)
         self.rc_files_to_check      = []
 
@@ -842,10 +849,115 @@ def remove_reboot_marker():
         pass
 
 
-def enable_prompt_for_reboot():
-    """Utility function to make sure user is reminded to reboot if necessary"""
+# Closing lines for each reason a reboot (or a new login) is due. Device permissions ('group',
+# 'udev', and 'marker' for a marker an earlier run left, which only those two write) need the
+# reboot; the others are cured by logging out and back in, as each step says.
+permissions_reboot_line         = (
+    'ALERT: Permissions changed. You MUST reboot for Toshy to work.',)
+reboot_reason_lines             = {
+    'group':        permissions_reboot_line,
+    'udev':         permissions_reboot_line,
+    'marker':       permissions_reboot_line,
+    'path':         ("ALERT: '~/.local/bin' is not in PATH in this session. Log out and back",
+                        'in (or reboot) for the Toshy terminal commands to be found.'),
+    'cinnamon':     ('ALERT: The Cinnamon menu hotkey (Ctrl+Escape, for Cmd+Space) takes',
+                        'effect after you log out and back in (or reboot).'),
+    'polo':         ('ALERT: Polo starts the window information helper at login. Log out',
+                        'and back in (or reboot) for app-specific shortcuts to work.'),
+}
+# The reasons the reboot marker stands for: a later run before the reboot shows them again.
+marker_reboot_reasons           = ('group', 'udev', 'marker')
+
+
+def add_reboot_reason(reason_word):
+    """Record a reason (a word of reboot_reason_lines) for the reboot notice."""
     cnfg.should_reboot = True
+    if reason_word not in cnfg.reboot_reasons:
+        cnfg.reboot_reasons.append(reason_word)
+
+
+def enable_prompt_for_reboot(reason_word):
+    """A device permission change ('group' or 'udev') that needs a reboot: record the reason
+    and write the marker, so that a run before the reboot shows the notice too."""
+    add_reboot_reason(reason_word)
     create_reboot_marker()
+
+
+def reason_line_texts(reason_words):
+    """The line(s) of reboot_reason_lines for each reason word, each text once."""
+    shown_lines = []
+    for reason_word in reason_words:
+        for reason_line in reboot_reason_lines.get(reason_word, permissions_reboot_line):
+            if reason_line not in shown_lines:
+                shown_lines.append(reason_line)
+    return shown_lines
+
+
+def show_reboot_reason_lines(lb):
+    """The line(s) for each recorded reason under the reboot banner, each text once. With no
+    reason recorded, the permissions line."""
+    for reason_line in reason_line_texts(cnfg.reboot_reasons or ['marker']):
+        print(f'{lb}  >>  {reason_line}')
+
+
+def show_reason_notes(lb):
+    """The lines of the reasons still recorded when the closing shows no banner (after a
+    passed check only the re-login reasons, 'path' and 'cinnamon', are left), worded as notes.
+    Nothing when none is left."""
+    for reason_line in reason_line_texts(cnfg.reboot_reasons):
+        if reason_line.startswith('ALERT: '):
+            reason_line = 'NOTE: ' + reason_line[len('ALERT: '):]
+        print(f'{lb}  >>  {reason_line}')
+
+
+def touchpad_in_udev_db(db_text):
+    """
+    Read the text of 'udevadm info --export-db'. True when a device of the 'input' subsystem
+    has ID_INPUT_TOUCHPAD=1, the udev property libinput itself goes by to treat a device as a
+    touchpad. False when input devices are listed and none is a touchpad. None when the text
+    lists no input device at all (empty, or not that output): then nothing is known.
+    """
+    saw_input_device = False
+    for block_text in db_text.split('\n\n'):
+        block_lines = set(block_line.strip() for block_line in block_text.splitlines())
+        if 'E: SUBSYSTEM=input' not in block_lines:
+            continue
+        saw_input_device = True
+        if 'E: ID_INPUT_TOUCHPAD=1' in block_lines:
+            return True
+    return False if saw_input_device else None
+
+
+def machine_has_touchpad():
+    """True or False from the udev database (read-only, no root needed), None when it cannot
+    be read."""
+    cmd_lst = ['udevadm', 'info', '--export-db']
+    try:
+        result = subprocess.run(cmd_lst, stdout=PIPE, stderr=DEVNULL, timeout=15)
+    except (OSError, subprocess.SubprocessError) as run_err:
+        debug(f"Could not run '{' '.join(cmd_lst)}': {run_err}")
+        return None
+    if result.returncode != 0:
+        debug(f"'{' '.join(cmd_lst)}' exited with code {result.returncode}")
+        return None
+    return touchpad_in_udev_db(result.stdout.decode('utf-8', 'replace'))
+
+
+def show_touchpad_quirk_notice(lb, remapping_works_now):
+    """
+    When this run installed the libinput disable-while-typing quirk: libinput reads its quirks
+    when the compositor starts, so the quirk takes effect at the next login. It only matters
+    with a touchpad, so the notice is left out when the udev database shows none, and shown
+    when that cannot be checked. Not a reason for the reboot banner.
+    """
+    if not cnfg.dwt_quirk_installed:
+        return
+    if machine_has_touchpad() is False:
+        return
+    print(f"{lb}  >>  NOTE: The touchpad's disable-while-typing fix for Toshy's virtual")
+    print(f'{lb}  >>  keyboard takes effect after you log out and back in once (or reboot).')
+    if remapping_works_now:
+        print(f'{lb}  >>  Keyboard remapping works now.')
 
 
 def verify_device_permissions():
@@ -853,8 +965,8 @@ def verify_device_permissions():
     Check if current user can access the devices the keymapper needs.
     Returns (success: bool, error_message: str | None)
     """
-    uinput_path = '/dev/uinput'
-    input_dir = '/dev/input'
+    uinput_path = uinput_dev_path
+    input_dir = input_dev_dir
 
     # Check /dev/uinput write access
     if not os.path.exists(uinput_path):
@@ -867,7 +979,12 @@ def verify_device_permissions():
     if not os.path.isdir(input_dir):
         return False, f"'{input_dir}' directory does not exist"
 
-    for filename in os.listdir(input_dir):
+    try:
+        dir_entries = os.listdir(input_dir)
+    except OSError as os_err:
+        return False, f"Could not list '{input_dir}': {os_err}"
+
+    for filename in dir_entries:
         if not filename.startswith('event'):
             continue
         event_path = os.path.join(input_dir, filename)
@@ -877,39 +994,227 @@ def verify_device_permissions():
     return False, f"No accessible event devices in '{input_dir}'"
 
 
-def verify_config_service_running():
-    """Check if toshy-config.service is active."""
+config_service_name             = 'toshy-config.service'
+
+# How long verify_toshy_in_session() watches the config service, and how often it looks
+# (seconds). A start that fails stays 'active' only until the keymapper exits
+# ('tshysvc-config' sleeps 3 seconds on the first start of a session, then starts the
+# keymapper); the unit then waits RestartSec=5 and runs ExecStartPre (up to ten half-second
+# waits, 5 seconds) before the next start, all of it not 'active'. The watch lasts that whole
+# restart cycle, 10 seconds: a failed start shows as 'not active' at a look or as a changed
+# NRestarts count at the end. 'tests/test_reboot_decision.py' holds the length against the
+# unit file and the script.
+config_service_watch_secs       = 10
+config_service_poll_secs        = 1
+config_service_watch_sleep      = time.sleep        # replaced by the tests
+
+# The variable a session's display needs in the systemd user manager's environment.
+session_display_vars            = {'wayland': 'WAYLAND_DISPLAY', 'x11': 'DISPLAY'}
+
+# The keymapper's virtual keyboard: it creates this uinput device before it loads the config,
+# and the device goes away when the keymapper exits. Its name is VIRT_DEVICE_PREFIX plus
+# ' Keyboard' in the keymapper's 'output.py', fixed there; a device counts when its name
+# contains the prefix, the rule of 'toshy-libinput.sh' and of the keymapper's own device
+# filter. The kernel lists the input devices in input_devices_list_path (readable by anyone,
+# a module constant so the tests can point it at a scratch file).
+keymapper_virtual_kbd_prefix    = 'XWayKeyz (virtual)'
+keymapper_virtual_kbd_name      = f'{keymapper_virtual_kbd_prefix} Keyboard'
+input_devices_list_path         = '/proc/bus/input/devices'
+
+
+def systemctl_user_output(args_lst, any_exit_code=False):
+    """The output of 'systemctl --user' with args_lst, or None when the command is missing,
+    fails, times out or (unless any_exit_code) exits non-zero."""
+    cmd_lst = ['systemctl', '--user', *args_lst]
     try:
-        result = subprocess.run(
-            ['systemctl', '--user', 'is-active', 'toshy-config.service'],
-            capture_output=True, text=True, timeout=5
-        )
-        return result.stdout.strip() == 'active'
-    except (subprocess.SubprocessError, OSError):
-        return False
+        result = subprocess.run(cmd_lst, stdout=PIPE, stderr=DEVNULL, timeout=5)
+    except (OSError, subprocess.SubprocessError) as run_err:
+        debug(f"Could not run '{' '.join(cmd_lst)}': {run_err}")
+        return None
+    if result.returncode != 0 and not any_exit_code:
+        debug(f"'{' '.join(cmd_lst)}' exited with code {result.returncode}")
+        return None
+    return result.stdout.decode('utf-8', 'replace')
 
 
-def can_skip_reboot():
+def config_service_state():
+    """The config service's state as 'systemctl --user is-active' prints it ('active',
+    'inactive', 'failed', 'activating'...), or None when it could not be asked. That command
+    exits non-zero for every state but 'active', so its output is read whatever the code."""
+    answer = systemctl_user_output(['is-active', config_service_name], any_exit_code=True)
+    state_text = (answer or '').strip()
+    return state_text or None
+
+
+def config_service_restarts():
+    """The config service's NRestarts count, or None when it cannot be read."""
+    answer = systemctl_user_output(['show', '-p', 'NRestarts', '--value', config_service_name])
+    count_text = (answer or '').strip()
+    if not count_text or any(count_char not in '0123456789' for count_char in count_text):
+        return None
+    return int(count_text)
+
+
+# The kinds of a failed check in this session, which decide the advice in the closing lines:
+# 'service' when the config service or the keymapper does not run, 'session' when the session
+# itself is not ready (devices, the display variable) or the check could not be made.
+check_kind_service              = 'service'
+check_kind_session              = 'session'
+
+
+def verify_config_service_stable():
     """
-    Determine if reboot can be skipped despite should_reboot being set.
-    If permissions are working and service is running, uaccess did its job.
+    (True, None, None) when the config service is active now, at each look during the watch,
+    and at its end, with an unchanged NRestarts count. Otherwise (False, what failed, kind of
+    failure). An answer that cannot be read is a failure of kind 'session'.
     """
+    service_words = f"The config service ('{config_service_name}')"
+    unasked_text = (f"Could not ask 'systemctl --user' about the config service "
+                    f"('{config_service_name}'), so the installer could not check it.")
+    first_state = config_service_state()
+    if first_state is None:
+        return False, unasked_text, check_kind_session
+    if first_state != 'active':
+        return False, f"{service_words} is '{first_state}', not 'active'.", check_kind_service
+    restarts_before = config_service_restarts()
+    if restarts_before is None:
+        return False, unasked_text, check_kind_session
+    print(f"Checking that '{config_service_name}' keeps running for "
+            f"{config_service_watch_secs} seconds (ends early if")
+    print("it stops), then looking for the keymapper's virtual keyboard...")
+    waited_secs = 0
+    while waited_secs < config_service_watch_secs:
+        step_secs = min(config_service_poll_secs, config_service_watch_secs - waited_secs)
+        config_service_watch_sleep(step_secs)
+        waited_secs += step_secs
+        look_state = config_service_state()
+        if look_state != 'active':
+            if look_state is None:
+                return False, unasked_text, check_kind_session
+            return False, (f"{service_words} stopped running during the check (state "
+                            f"'{look_state}' after about {waited_secs} seconds)."), \
+                    check_kind_service
+    restarts_after = config_service_restarts()
+    if restarts_after is None:
+        return False, unasked_text, check_kind_session
+    if restarts_after != restarts_before:
+        return False, (f"{service_words} restarted during the check (restart count "
+                        f"{restarts_before}, then {restarts_after})."), check_kind_service
+    print(f"'{config_service_name}' kept running for {config_service_watch_secs} seconds, "
+            "without a restart.")
+    return True, None, None
 
-    # A freshly installed DWT quirk genuinely needs a compositor restart
-    # (log out or reboot) — device permissions being fine doesn't help.
-    if cnfg.dwt_quirk_installed:
-        return False
 
+def virtual_kbd_in_devices_list(devices_text):
+    """True when the text of '/proc/bus/input/devices' names a device ('N: Name=' line) whose
+    name contains the keymapper's virtual keyboard prefix, else False."""
+    name_tag = 'N: Name='
+    for devices_line in devices_text.splitlines():
+        if not devices_line.startswith(name_tag):
+            continue
+        device_name = devices_line[len(name_tag):].strip()
+        if len(device_name) >= 2 and device_name[0] == device_name[-1] == '"':
+            device_name = device_name[1:-1]
+        if keymapper_virtual_kbd_prefix in device_name:
+            return True
+    return False
+
+
+def keymapper_virtual_kbd_present():
+    """True or False from the kernel's list of input devices, None when it cannot be read."""
+    try:
+        with open(input_devices_list_path, encoding='utf-8', errors='replace') as devices_file:
+            devices_text = devices_file.read()
+    except OSError as os_err:
+        debug(f"Could not read '{input_devices_list_path}': {os_err}")
+        return None
+    return virtual_kbd_in_devices_list(devices_text)
+
+
+def verify_display_var_in_user_manager():
+    """
+    The systemd user manager (which starts the config service) has the display variable of
+    this session's type in its environment: WAYLAND_DISPLAY on Wayland, DISPLAY on X11.
+    Another session type has nothing to check. Returns (success: bool, error_message: str | None)
+    """
+    var_name = session_display_vars.get(env_ctx.SESSION_TYPE)
+    if var_name is None:
+        return True, None
+    answer = systemctl_user_output(['show-environment'])
+    if answer is None:
+        return False, "Could not read the systemd user manager's environment"
+    for env_line in answer.splitlines():
+        line_name, equal_sign, line_value = env_line.partition('=')
+        if equal_sign and line_name == var_name and line_value.strip():
+            return True, None
+    return False, f"'{var_name}' is not in the systemd user manager's environment"
+
+
+def systemd_services_in_use():
+    """True when systemd is the init system and 'systemctl' is there: the install then sets
+    up and starts the Toshy systemd services (setup_systemd_services), and its closing checks
+    that they work (verify_toshy_in_session)."""
+    return bool(cnfg.systemctl_present) and cnfg.init_system == 'systemd'
+
+
+def verify_toshy_in_session():
+    """
+    Check that Toshy works in this session, in four steps: the keymapper's devices are usable
+    now ('uaccess' or the group did its job), the systemd user manager has the session's
+    display variable, the config service keeps running through the watch without a restart,
+    and at the end of the watch the keymapper's virtual keyboard exists. Stops at the first
+    step that fails. Returns (True, None, None), or (False, a sentence naming what failed, its
+    kind: check_kind_service or check_kind_session). Anything that cannot be checked fails.
+    """
     perms_ok, perms_msg = verify_device_permissions()
     if not perms_ok:
         debug(f"Permission check failed: {perms_msg}")
-        return False
+        return False, (f"The keymapper's input devices are not usable in this session "
+                        f"({perms_msg})."), check_kind_session
 
-    if not verify_config_service_running():
-        debug("toshy-config.service is not active")
-        return False
+    display_ok, display_msg = verify_display_var_in_user_manager()
+    if not display_ok:
+        debug(f"Display check failed: {display_msg}")
+        return False, f"{display_msg}, which the config service needs.", check_kind_session
 
-    return True
+    service_ok, service_text, service_kind = verify_config_service_stable()
+    if not service_ok:
+        debug(f"'{config_service_name}' is not running steadily")
+        return False, service_text, service_kind
+
+    kbd_present = keymapper_virtual_kbd_present()
+    if kbd_present is None:
+        return False, (f"Could not read '{input_devices_list_path}' to look for the "
+                        "keymapper's virtual keyboard."), check_kind_session
+    if not kbd_present:
+        return False, (f"The keymapper's virtual keyboard ('{keymapper_virtual_kbd_name}') "
+                        "does not exist, so the keymapper is not running."), check_kind_service
+    print(f"Found the keymapper's virtual keyboard ('{keymapper_virtual_kbd_name}').")
+    return True, None, None
+
+
+def show_wrapped_alert(lb, alert_text):
+    """alert_text as closing lines with the '>>' border, wrapped to the width of the others."""
+    for alert_line in textwrap.wrap(alert_text, width=72, break_on_hyphens=False):
+        print(f'{lb}  >>  {alert_line}')
+
+
+def show_failed_check_line(lb, failed_text):
+    """Under the reboot banner: what the check in this session found."""
+    show_wrapped_alert(lb, f'Not confirmed in this session: {failed_text}')
+
+
+def show_unconfirmed_lines(lb, failed_text, failed_kind):
+    """The closing lines when the check in this session failed and no reason for a reboot was
+    recorded: a reboot is not known to help, so a warning naming what failed and what to do."""
+    print(f'{lb}  >>  WARNING: Could not confirm that Toshy works in this session.')
+    show_wrapped_alert(lb, failed_text)
+    if failed_kind == check_kind_service:
+        print(f"{lb}  >>  Run 'toshy-services-log' to see the config service's output, or")
+        print(f"{lb}  >>  'toshy-debug' to run the keymapper in this terminal with verbose output.")
+    else:
+        print(f'{lb}  >>  Log out and back in (or reboot). If Toshy does not work after that,')
+        print(f"{lb}  >>  run 'toshy-debug' to see the keymapper's output.")
 
 
 def show_task_completed_msg(skipped_count: 'int' = None):
@@ -4072,7 +4377,7 @@ def reload_udev_rules():
         print('Reloaded the "udev" rules successfully.')
     except subprocess.CalledProcessError as proc_err:
         print(f'Failed to reload "udev" rules:\n\t{proc_err}')
-        enable_prompt_for_reboot()
+        enable_prompt_for_reboot('udev')
 
 
 def install_udev_rules():
@@ -4220,10 +4525,11 @@ def install_libinput_dwt_quirk():
         print('Continuing with setup...')
         return
 
-    # If we get here it means we installed the libinput quirk, so user needs to
-    # at least log out, or restart the system to activate the quirk.
+    # If we get here it means we installed the libinput quirk. It takes effect when the
+    # compositor starts again (log out and back in, or reboot), and only matters with a
+    # touchpad: the closing lines show a notice for it (show_touchpad_quirk_notice), not
+    # the reboot banner.
     cnfg.dwt_quirk_installed    = True
-    cnfg.should_reboot          = True
 
     show_task_completed_msg()
 
@@ -4769,7 +5075,7 @@ def add_user_to_group(group_name: str, user_name: str) -> None:
                 f"'id {user_name}' should list {group_name!a}.")
 
     print(f'User "{user_name}" added to group "{group_name}".')
-    enable_prompt_for_reboot()
+    enable_prompt_for_reboot('group')
 
 
 def warn_if_missing_input_group():
@@ -8652,7 +8958,7 @@ def install_bin_commands():
         print('The "~/.local/bin" folder is not in PATH. It will be added to the shell files '
                 'if they lack it.')
         print('(Takes effect after logging out and back in, or rebooting.)')
-        cnfg.should_reboot = True
+        add_reboot_reason('path')
 
     # Tell the script whether PATH already has '~/.local/bin' ('good': add no block, only
     # replace blocks of earlier versions, each named) or must get it ('fix': add it without
@@ -9091,7 +9397,7 @@ def cleanup_legacy_kwin_dbus_autostart():
 def setup_systemd_services():
     """Invoke the systemd setup script to install the systemd service units"""
     print(f'\n\n§  Setting up the Toshy systemd services...\n{cnfg.separator}')
-    if cnfg.systemctl_present and cnfg.init_system == 'systemd':
+    if systemd_services_in_use():
         script_path = os.path.join(cnfg.toshy_dir_path, 'scripts', 'bin', 'toshy-systemd-setup.sh')
         subprocess.run([script_path])
         print(f'Finished setting up Toshy systemd services.')
@@ -9270,7 +9576,7 @@ def apply_tweaks_Cinnamon():
         else:
             # File written correctly but the running applet could not be
             # reloaded live; Cinnamon re-reads its settings on next login.
-            cnfg.should_reboot = True
+            add_reboot_reason('cinnamon')
             print('Set Cinnamon menu hotkey to Ctrl+Escape (for Cmd+Space). '
                     'Takes effect after logout/reboot.')
     else:
@@ -10364,43 +10670,59 @@ def print_install_finished_lines(lb: 'str', closing: 'str'):
 
 
 def finish_install_with_reboot_check():
-    """Final part of an install that sets up both the system and the user files: decide
-    whether the permission changes need a reboot, then show the closing message (and start
-    the tray icon when no reboot is needed). Shared by "install" and "nix-install"."""
+    """Final part of an install that sets up both the system and the user files. Where this
+    run set up the systemd services, check that Toshy works in this session; then decide
+    whether the reasons recorded in this run (and a marker from an earlier one) still need a
+    reboot or a new login, and show the closing message with a line for each reason, what the
+    check found when it failed, and the tray icon started when no banner is due. Shared by
+    "install" and "nix-install"."""
 
     if reboot_marker_present():
-        cnfg.should_reboot = True
+        add_reboot_reason('marker')
 
-    # Check if we can skip the reboot notice on some systems where 'uaccess' works well
-    if cnfg.should_reboot:
-        if can_skip_reboot():
-            print()     # Blank line to separate from apply_desktop_tweaks() output.
-            print("Device permissions verified in current session.")
+    # None: not checked, on a system where this run set up no systemd services. There the
+    # closing is decided by the recorded reasons alone.
+    check_passed, failed_text, failed_kind = None, None, None
+    if systemd_services_in_use():
+        print(f'\n\n§  Checking that Toshy works in this session...\n{cnfg.separator}')
+        check_passed, failed_text, failed_kind = verify_toshy_in_session()
+        if not check_passed:
+            print(textwrap.fill(f'Could not confirm that Toshy works: {failed_text}',
+                                width=80, break_on_hyphens=False))
+
+    if check_passed:
+        print()     # Blank line to separate from the check's output.
+        print("Verified in this session: the input devices are usable now, and the Toshy")
+        print(f"config service ('{config_service_name}') is running.")
+        # The device permissions are fine now: their reasons and the marker go. The re-login
+        # reasons ('path', 'cinnamon') are left and shown as notes; the check says nothing
+        # about them.
+        if any(reason_word in marker_reboot_reasons for reason_word in cnfg.reboot_reasons):
             remove_reboot_marker()
-            cnfg.should_reboot = False
+        cnfg.reboot_reasons = [reason_word for reason_word in cnfg.reboot_reasons
+                                if reason_word not in marker_reboot_reasons]
+        cnfg.should_reboot  = False
 
     # Decided after the check above, so that working device permissions cannot cancel it.
     # Derived from the session's state, so it comes back on every run until a login starts
     # the helper.
-    permissions_reboot          = cnfg.should_reboot
     cnfg.polo_relogin_needed    = polo_helper_needs_relogin()
     if cnfg.polo_relogin_needed:
-        cnfg.should_reboot      = True
+        add_reboot_reason('polo')
 
     if cnfg.should_reboot:
         # create reboot reminder temp file, in case installer is run again before a reboot
-        # (not for the Polo helper alone: that condition is derived again on the next run)
-        if permissions_reboot:
+        # (only for device permissions: the other reasons are derived again on the next run)
+        if any(reason_word in marker_reboot_reasons for reason_word in cnfg.reboot_reasons):
             create_reboot_marker()
         lb = cnfg.sep_char * 2      # shorter variable name for left border chars
         show_reboot_prompt()
         print_install_finished_lines(lb, 'Report issues on the GitHub repo.')
         print(f'{lb}  https://github.com/RedBearAK/toshy/issues/')
-        if permissions_reboot:
-            print(f'{lb}  >>  ALERT: Permissions changed. You MUST reboot for Toshy to work.')
-        if cnfg.polo_relogin_needed:
-            print(f'{lb}  >>  ALERT: Polo starts the window information helper at login. Log out')
-            print(f'{lb}  >>  and back in (or reboot) for app-specific shortcuts to work.')
+        show_reboot_reason_lines(lb)
+        if check_passed is False:
+            show_failed_check_line(lb, failed_text)
+        show_touchpad_quirk_notice(lb, remapping_works_now=False)
         show_rc_files_reminder(lb)
         show_linked_cfg_file_reminder(lb)
         print(cnfg.separator)
@@ -10423,9 +10745,18 @@ def finish_install_with_reboot_check():
         print()
         print(cnfg.separator)
         print(cnfg.separator)
-        print_install_finished_lines(lb, 'Rebooting should not be necessary.')
-        print(f'{lb}  Report issues on the GitHub repo.')
+        if check_passed is False:
+            # No reason for a reboot was recorded, so a reboot is not known to help: no banner,
+            # and a warning that names what failed instead.
+            print_install_finished_lines(lb, 'Report issues on the GitHub repo.')
+        else:
+            print_install_finished_lines(lb, 'Rebooting should not be necessary.')
+            print(f'{lb}  Report issues on the GitHub repo.')
         print(f'{lb}  https://github.com/RedBearAK/toshy/issues/')
+        if check_passed is False:
+            show_unconfirmed_lines(lb, failed_text, failed_kind)
+        show_reason_notes(lb)
+        show_touchpad_quirk_notice(lb, remapping_works_now=bool(check_passed))
         show_rc_files_reminder(lb)
         show_linked_cfg_file_reminder(lb)
         print(cnfg.separator)
@@ -10545,6 +10876,7 @@ def run_install_sequence(cnfg: InstallerSettings):
         print()
         print('########################################################################')
         print('FINISHED with prep-only tasks. Unprivileged users can now install Toshy.')
+        show_touchpad_quirk_notice(cnfg.sep_char * 2, remapping_works_now=False)
         safe_shutdown(0)
 
     elif not cnfg.prep_only:
@@ -11408,7 +11740,7 @@ def main():
             show_reboot_prompt()
             print(f'{lb}  Tweaks application complete. Report issues on the GitHub repo.')
             print(f'{lb}  https://github.com/RedBearAK/toshy/issues/')
-            print(f'{lb}  >>  ALERT: Something odd happened. You should probably reboot.')
+            show_reboot_reason_lines(lb)
             print(cnfg.separator)
             print(cnfg.separator)
             print()
