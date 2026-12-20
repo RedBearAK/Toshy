@@ -19,7 +19,7 @@ sys.prefix are put back right after the import.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261213'
+__version__ = '20261219'
 
 import io
 import os
@@ -488,13 +488,15 @@ def test_dwt_quirk_skip_ends_with_skipped_line():
 def _install_banner(skips):
     settings = types.SimpleNamespace(sep_char='=', separator='=' * 8, should_reboot=False,
                                         autostart_tray_icon=False, remind_extensions=False,
-                                        polo_relogin_needed=False)
+                                        polo_relogin_needed=False, reboot_reasons=[],
+                                        dwt_quirk_installed=None)
     with _Patched(cnfg=settings, env_ctx=_kde_env('x11'), reboot_marker_present=lambda: False,
-                    polo_helper_needs_relogin=lambda: False):
+                    polo_helper_needs_relogin=lambda: False,
+                    systemd_services_in_use=lambda: False):
         installer.skipped_tasks_lst[:] = skips
         printed, errors, exit_code = _captured(installer.finish_install_with_reboot_check)
         settings.should_reboot = True
-        with _Patched(reboot_marker_present=lambda: True, can_skip_reboot=lambda: False,
+        with _Patched(reboot_marker_present=lambda: True,
                         create_reboot_marker=lambda: None, show_reboot_prompt=lambda: None):
             printed_reboot, errors, exit_code = _captured(installer.finish_install_with_reboot_check)
     return printed, printed_reboot

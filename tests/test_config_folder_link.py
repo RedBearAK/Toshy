@@ -671,7 +671,7 @@ def _check_install_closing(needs_reboot):
     label = f"install closing, {'reboot' if needs_reboot else 'no reboot'}"
     stand_ins = {
         'reboot_marker_present':        lambda: needs_reboot,
-        'can_skip_reboot':              lambda: False,
+        'systemd_services_in_use':      lambda: False,
         'create_reboot_marker':         lambda: None,
         'remove_reboot_marker':         lambda: None,
         'show_reboot_prompt':           lambda: print('REBOOT PROMPT STAND-IN'),

@@ -23,7 +23,7 @@ sys.prefix are put back right after the import.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261213'
+__version__ = '20261219'
 
 import os
 import sys
@@ -212,7 +212,7 @@ class _Patched:
             env_ctx=types.SimpleNamespace(DISTRO_ID=distro_id),
             call_attn_to_pwd_prompt_if_needed=lambda: None,
             nix_install_hint=lambda: messages.append('ERR: (nix-install hint)'),
-            safe_shutdown=_raise_exit, enable_prompt_for_reboot=lambda: None,
+            safe_shutdown=_raise_exit, enable_prompt_for_reboot=lambda reason_word: None,
             host_tools_timed_out=set())
 
     def __enter__(self):
