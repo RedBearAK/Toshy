@@ -1142,14 +1142,73 @@ def check_gnome_indicator_ext():
         ask_for_attn_on_info()
 
 
+# How often the acknowledgement before the GNOME extension step asks again after an answer it
+# does not take; then the extensions are left as they are.
+GNOME_EXT_ANSWER_TRIES          = 3
+
+
+def gnome_extensions_answer(response: 'str'):
+    """The acknowledgement's answer: True for an empty one (go ahead), False for 'skip', 's',
+    'n' or 'no' (any case, blanks around ignored), None for anything else (ask again)."""
+    word = response.strip().casefold()
+    if word == '':
+        return True
+    if word in ('skip', 's', 'n', 'no'):
+        return False
+    return None
+
+
+def ask_gnome_extensions_go_ahead(switch_on, install, install_if_needed):
+    """Before the GNOME extension step changes anything: say what it will do and read the
+    answer. Gets the lists of 'gnome_ext_install.StepPlan', (kind, name) pairs. Returns True to go
+    ahead, False to leave the extensions as they are (also after too many answers it does not
+    take). Ctrl+C ends the installer here as at its other questions."""
+    planned_kinds = [kind for kind, _name in switch_on + install]
+    not_running = [f'no {kind} extension' for kind in (gnome_ext_install.KIND_WINDOW_CONTEXT,
+                                                        gnome_ext_install.KIND_TRAY)
+                    if kind in planned_kinds]
+    print()
+    print(cnfg.separator)
+    not_running_text = ' and '.join(not_running)
+    print(f"{not_running_text[:1].upper()}{not_running_text[1:]} runs in GNOME Shell.")
+    print("To fix that, the installer will:")
+    for kind, name in switch_on:
+        print(f"  - switch on '{name}' ({kind}; installed, needs no dialog)")
+    for kind, name in install:
+        print(f"  - install '{name}' ({kind})")
+    for kind, name in install_if_needed:
+        switched_names = [switched for switched_kind, switched in switch_on if switched_kind == kind]
+        print(f"  - install '{name}' ({kind}) if '{switched_names[0]}' does not start")
+    if install or install_if_needed:
+        print('GNOME Shell shows its own "Install Extension" dialog for each install: click')
+        print("Install there to confirm it, or Cancel to skip it (after a cancelled window")
+        print("context extension, the next one in the list, if any, is offered). Before each")
+        print("install, the installer sends the extension's ID and the GNOME Shell version to")
+        print("extensions.gnome.org, to check that a release for this version exists.")
+    print()
+    for _attempt in range(GNOME_EXT_ANSWER_TRIES):
+        response = input("Press Enter to go ahead, or type 'skip' to leave the extensions as they are: ")
+        answer = gnome_extensions_answer(response)
+        if answer is not None:
+            return answer
+        print()
+        error("Response invalid. Press Enter to go ahead, or type 'skip'.")
+        print()
+    print()
+    error("Response invalid. Max attempts reached, so the extensions are left as they are.")
+    return False
+
+
 def gnome_extensions_step():
     """On GNOME, ask GNOME Shell over D-Bus to make one window context extension and one tray
     icon extension run (enabling an installed one when none of its kind runs, else installing one,
-    with GNOME Shell's dialog), then warn about what is still not running. Skipped with
-    '--skip-gnome-extensions'. When the installer runs over ssh or has no display of its own
-    (detect_own_session(): nobody here could answer a dialog), or GNOME Shell cannot be reached
-    (no 'gdbus', no session bus), the checks of the installed extension folders run instead, as
-    before."""
+    with GNOME Shell's dialog), then warn about what is still not running. The step first only
+    looks; when it would change something, ask_gnome_extensions_go_ahead() asks the user first,
+    and a 'skip' there leaves the shell as it is, with the warning based on what the look found.
+    Skipped with '--skip-gnome-extensions'. When the installer runs over ssh or has no display of
+    its own (detect_own_session(): nobody here could answer a dialog), or GNOME Shell cannot be
+    reached (no 'gdbus', no session bus), the checks of the installed extension folders run
+    instead, as before."""
     if env_ctx.DESKTOP_ENV != 'gnome':
         return
 
@@ -1161,6 +1220,7 @@ def gnome_extensions_step():
         # NixOS's GNOME Shell calls 'unzip' by its store path, so 'unzip' on PATH does not matter
         on_nixos = env_ctx.DISTRO_ID in distro_groups_map['nixos-based']
         report = gnome_ext_install.install_gnome_extensions(env_ctx.SESSION_TYPE, detect_own_session(),
+                                                            confirm=ask_gnome_extensions_go_ahead,
                                                             out=print, unzip_by_full_path=on_nixos)
 
     if report is None or not report.ran:
@@ -1169,6 +1229,7 @@ def gnome_extensions_step():
         check_gnome_indicator_ext()
         return
 
+    # After a 'skip' at the acknowledgement, what the look found running
     cnfg.gnome_wc_ext_active = report.window_context_active
     wc_missing = env_ctx.SESSION_TYPE == 'wayland' and not report.window_context_active
     if not wc_missing and report.tray_active:

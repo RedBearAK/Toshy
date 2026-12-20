@@ -19,6 +19,13 @@ Tests for how 'setup_toshy.py' uses 'toshy_common/gnome_ext_install.py':
   "install-user-files" and "nix-install" share (ask_user_files_questions).
 - The option is accepted by "install", "install-user-files" and "nix-install", sets the setting, and
   is carried into rerun advice.
+- The acknowledgement before the step changes anything: the words it takes (Enter goes ahead;
+  'skip', 's', 'n', 'no' in any case and with blanks around skip; others are asked again, three
+  tries in all, then it is a skip), what it says for installs and for switching on, and that
+  Ctrl+C and the end of input pass through. Both call sites, with the real step on a stand-in
+  shell: the question comes only when something would change, a 'skip' changes nothing and the
+  "read this" prompt and the end reminder follow what the look found, and a 'skip' there does not
+  turn into '--skip-gnome-extensions' in the setting or in rerun advice.
 
 'setup_toshy.py' is imported as a module the same way 'tests/test_installer_tmp_dir.py' does it: the
 logger is stubbed first, and the environment, print(), sys.path and sys.prefix are put back right
@@ -272,7 +279,7 @@ def test_own_session_decides_and_old_checks_run_on_skip():
 
                 def step_with_bus(session_type, own_session, out=print, **kwargs):
                     patched.calls.append(('install_gnome_extensions', session_type))
-                    return real_step(session_type, own_session, out=out, bus=bus,
+                    return real_step(session_type, own_session, confirm=kwargs['confirm'], out=out, bus=bus,
                                         which=lambda name: f'/usr/bin/{name}')
                 installer.gnome_ext_install.install_gnome_extensions = step_with_bus
                 installer.gnome_extensions_step()
@@ -442,6 +449,250 @@ def test_user_files_questions_call_the_step():
     return True
 
 
+def test_answer_words():
+    for response, expected in (('', True), ('   ', True), ('\t', True), ('skip', False), (' S ', False),
+                                ('No', False), ('n', False), ('SKIP\t', False), ('s', False), ('NO ', False),
+                                ('yes', None), ('y', None), ('sk', None), ('skip it', None), ('nope', None),
+                                ('q', None), ('\u00df', None)):
+        assert installer.gnome_extensions_answer(response) is expected, (response, expected)
+    return True
+
+
+class _Answers:
+    """Stands in for input(): gives the answers in order (an exception instance is raised),
+    records each prompt."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.prompts = []
+
+    def __call__(self, prompt=''):
+        self.prompts.append(prompt)
+        answer = self.answers.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+
+class _Console:
+    """Replaces the installer's print(), error() and input() for one test."""
+
+    def __init__(self, answers):
+        self.answers = answers
+        self.lines = []
+        self.errors = []
+
+    def __enter__(self):
+        self.saved = (installer.print, installer.error)
+        self.saved_cnfg = _fresh_settings()
+        installer.print = lambda *args, **kwargs: self.lines.append(' '.join(str(arg) for arg in args))
+        installer.error = lambda *args, **kwargs: self.errors.append(' '.join(str(arg) for arg in args))
+        installer.input = self.answers
+        return self
+
+    def __exit__(self, *exc_info):
+        installer.print, installer.error = self.saved
+        del installer.input
+        _restore_settings(self.saved_cnfg)
+        return False
+
+
+PROMPT_LINE = "Press Enter to go ahead, or type 'skip' to leave the extensions as they are: "
+TRAY_NAME = 'AppIndicator and KStatusNotifierItem Support'
+WC_KIND = installer.gnome_ext_install.KIND_WINDOW_CONTEXT
+TRAY_KIND = installer.gnome_ext_install.KIND_TRAY
+
+
+def test_prompt_text_and_answers():
+    # A fresh shell: two installs
+    with _Console(_Answers('')) as console:
+        assert installer.ask_gnome_extensions_go_ahead([], [(WC_KIND, 'Xremap'), (TRAY_KIND, TRAY_NAME)], []) is True
+    text = '\n'.join(console.lines)
+    assert "No window context extension and no tray icon extension runs in GNOME Shell." in console.lines, text
+    assert max(len(line) for line in console.lines) <= 80, console.lines       # the separator's width
+    assert "  - install 'Xremap' (window context)" in console.lines, console.lines
+    assert f"  - install '{TRAY_NAME}' (tray icon)" in console.lines
+    assert '"Install Extension" dialog for each install' in text and 'extensions.gnome.org' in text
+    assert "extension's ID and the GNOME Shell version" in text
+    assert console.answers.prompts == [PROMPT_LINE] and console.errors == []
+    # One to switch on, one to install, one install only if the switched-on one does not start
+    with _Console(_Answers('skip')) as console:
+        assert installer.ask_gnome_extensions_go_ahead([(WC_KIND, 'Window Calls Extended')], [(TRAY_KIND, TRAY_NAME)],
+                                                        [(WC_KIND, 'Xremap')]) is False
+    assert "  - switch on 'Window Calls Extended' (window context; installed, needs no dialog)" in console.lines
+    assert ("  - install 'Xremap' (window context) if 'Window Calls Extended' does not start"
+            in console.lines), console.lines
+    # Only something to switch on: no word of dialogs or of extensions.gnome.org
+    with _Console(_Answers(' S ')) as console:
+        assert installer.ask_gnome_extensions_go_ahead([(TRAY_KIND, 'Ubuntu AppIndicators')], [], []) is False
+    text = '\n'.join(console.lines)
+    assert 'No tray icon extension runs in GNOME Shell.' in console.lines, text
+    assert 'dialog for each install' not in text and 'extensions.gnome.org' not in text
+    # Answers it does not take are asked again, at most three times in all, then it is a skip
+    cases = [
+        (('maybe', ''), True, 1),
+        (('yes', 'y', 'No'), False, 2),
+        (('ok', 'go', '\u00df'), False, 4),
+        (('', 'skip'), True, 0),
+    ]
+    for answers, expected, error_count in cases:
+        with _Console(_Answers(*answers)) as console:
+            assert installer.ask_gnome_extensions_go_ahead([], [(WC_KIND, 'Xremap')], []) is expected, answers
+        assert len(console.errors) == error_count, (answers, console.errors)
+        assert console.answers.prompts == [PROMPT_LINE] * min(3, len(answers) - len(console.answers.answers))
+        if error_count == 4:
+            assert 'Max attempts reached, so the extensions are left as they are.' in console.errors[-1]
+    # Ctrl+C (the installer's signal handler exits) and the end of input pass through, as at the
+    # installer's other questions
+    for raised in (SystemExit(1), KeyboardInterrupt(), EOFError()):
+        with _Console(_Answers(raised)) as console:
+            try:
+                installer.ask_gnome_extensions_go_ahead([], [(WC_KIND, 'Xremap')], [])
+            except type(raised):
+                pass
+            else:
+                raise AssertionError(f'{type(raised).__name__} was swallowed')
+    return True
+
+
+class _ListingBus:
+    """A GNOME Shell with the given extensions, for the real step: answers the read-only calls,
+    and records the calls that change something (which then succeed)."""
+
+    def __init__(self, listing):
+        self.listing = dict(listing)
+        self.changes = []
+
+    @staticmethod
+    def result(value):
+        return installer.gnome_ext_install.CallResult(ok=True, value=(value,))
+
+    def shell_version(self):
+        return self.result('48.4')
+
+    def user_extensions_enabled(self):
+        return self.result(True)
+
+    def list_extensions(self):
+        return self.result(dict(self.listing))
+
+    def extension_info(self, uuid):
+        return self.result(self.listing.get(uuid, {}))
+
+    def enable_extension(self, uuid):
+        self.changes.append(('enable', uuid))
+        self.listing[uuid] = dict(self.listing[uuid], state=1.0, enabled=True)
+        return self.result(True)
+
+    def install_remote(self, uuid, wait_s, on_wait):
+        self.changes.append(('install', uuid))
+        self.listing[uuid] = {'uuid': uuid, 'name': uuid, 'state': 1.0, 'enabled': True}
+        return self.result('successful')
+
+
+XREMAP = 'xremap@k0kubun.com'
+CALLS = 'window-calls-extended@hseliger.eu'
+TRAY = 'appindicatorsupport@rgcjonas.gmail.com'
+
+
+def _run_real_step(run_fn, listing, answers, stubs):
+    """Run run_fn() on GNOME Wayland with the real gnome_extensions_step() and the real D-Bus
+    step on a _ListingBus. Returns (stubs reached, bus, input stand-in, lines, settings seen)."""
+    bus = _ListingBus(listing)
+    real_step = installer.gnome_ext_install.install_gnome_extensions
+    seen = {}
+
+    def step_on_bus(session_type, own_session, confirm, out=print, **kwargs):
+        return real_step(session_type, own_session, confirm=confirm, out=out, bus=bus,
+                            compat_checker=lambda uuid, version: (installer.gnome_ext_install.COMPATIBLE, ''),
+                            which=lambda name: f'/usr/bin/{name}', sleep=lambda seconds: None)
+
+    def remember():
+        seen['gnome_wc_ext_active'] = installer.cnfg.gnome_wc_ext_active
+        seen['reminder_due'] = installer.gnome_extensions_reminder_due()
+        seen['skip_gnome_exts'] = installer.cnfg.skip_gnome_exts
+        seen['install_options'] = installer.given_options_text('install')
+
+    def remember_then_stop():
+        remember()
+        _stop()
+
+    def run_then_remember():
+        run_fn()
+        remember()      # a run that ended without reaching a stub that stops it
+    stubs = dict(stubs)
+    for name, stub_fn in stubs.items():
+        if stub_fn is _stop:
+            stubs[name] = remember_then_stop
+    stubs['ask_for_attn_on_info'] = lambda: None
+    stubs['detect_own_session'] = lambda: 'local_display'
+    answers_in = _Answers(*answers)
+    lines = []
+    saved_print = installer.print
+    installer.gnome_ext_install.install_gnome_extensions = step_on_bus
+    installer.print = lambda *args, **kwargs: lines.append(' '.join(str(arg) for arg in args))
+    installer.input = answers_in
+    try:
+        reached = _run_with_stubs(run_then_remember, stubs)
+    finally:
+        installer.gnome_ext_install.install_gnome_extensions = real_step
+        installer.print = saved_print
+        del installer.input
+    return reached, bus, answers_in, lines, seen
+
+
+def test_prompt_at_both_call_sites():
+    def run_install():
+        installer.cnfg.prep_only = False
+        installer.cnfg.skip_update_check = True
+        installer.cnfg.given_options = [('--fancy-pants', None)]
+        installer.cnfg.command_name = 'install'
+        installer.run_install_sequence(installer.cnfg)
+
+    def run_questions():
+        installer.cnfg.given_options = [('--fancy-pants', None)]
+        installer.cnfg.command_name = 'install-user-files'
+        installer.ask_user_files_questions()
+    install_stubs = {
+        'runtime_link_state':           lambda: ('/nonexistent/toshy-runtime', 'absent'),
+        'config_folder_state':          lambda: ('folder', None),
+        'ask_admin_capability':         lambda: None,
+        'dot_Xmodmap_warning':          lambda: None,
+        'get_environment_info':         lambda: None,
+        'get_supported_distro_ids_lst': lambda: ['fedora', 'ubuntu', 'arch'],
+        'check_kde_app_switcher':       _stop,
+        'check_polo_window_info':       _stop,
+        'elevate_privileges':           _stop,
+    }
+    question_stubs = {'check_kde_app_switcher': _stop}     # not reached on GNOME
+    running_wc = {XREMAP: {'uuid': XREMAP, 'name': 'Xremap', 'state': 1.0, 'enabled': True}}
+    off_wc = {CALLS: {'uuid': CALLS, 'name': 'Window Calls Extended', 'state': 2.0, 'enabled': False}}
+    both = dict(running_wc, **{TRAY: {'uuid': TRAY, 'name': TRAY_NAME, 'state': 1.0, 'enabled': True}})
+    # (listing, answers, changes, attention prompt, window context flag, reminder due)
+    cases = [
+        ({}, ['skip'], [], True, False, True),
+        (running_wc, ['No'], [], True, True, False),
+        (off_wc, ['huh', ''], [('enable', CALLS), ('install', TRAY)], False, True, False),
+        ({}, [''], [('install', XREMAP), ('install', TRAY)], False, True, False),
+        (both, [], [], False, True, False),
+    ]
+    for run_fn, stubs in ((run_install, install_stubs), (run_questions, question_stubs)):
+        for listing, answers, changes, attention, wc_flag, reminder in cases:
+            reached, bus, answers_in, lines, seen = _run_real_step(run_fn, listing, answers, stubs)
+            label = (run_fn.__name__, sorted(listing), answers)
+            assert bus.changes == changes, (label, bus.changes)
+            assert answers_in.prompts == [PROMPT_LINE] * len(answers), (label, answers_in.prompts)
+            assert answers_in.answers == [], label
+            assert any(line.startswith('Checking the GNOME Shell extensions Toshy uses') for line in lines), label
+            assert ('ask_for_attn_on_info' in reached) is attention, (label, reached)
+            assert seen['gnome_wc_ext_active'] is wc_flag and seen['reminder_due'] is reminder, (label, seen)
+            # A 'skip' here is not the option: rerun advice and the setting stay as given
+            assert seen['skip_gnome_exts'] is None and seen['install_options'] == ' --fancy-pants', (label, seen)
+            declined = [line for line in lines if line.startswith('Leaving the GNOME Shell extensions as they are')]
+            assert len(declined) == (1 if answers[-1:] in (['skip'], ['No']) else 0), (label, lines)
+    return True
+
+
 def main():
     test_fns = [
         test_only_on_gnome,
@@ -453,6 +704,9 @@ def main():
         test_option_on_three_commands,
         test_install_sequence_calls_the_step,
         test_user_files_questions_call_the_step,
+        test_answer_words,
+        test_prompt_text_and_answers,
+        test_prompt_at_both_call_sites,
     ]
     results_lst = []
     for test_fn in test_fns:

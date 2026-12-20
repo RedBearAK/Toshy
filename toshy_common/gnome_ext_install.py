@@ -17,6 +17,12 @@ __version__ = '20261219'
 # deadline; the one that waits for the user's click prints what it waits for and how the wait ends,
 # and repeats a status line while it goes on.
 #
+# The step looks first, then asks, then acts. Looking is read-only: the shell's version, its main
+# switch and its list of extensions, and a line on which ones run. When that leaves something to
+# switch on or install, the caller's 'confirm' function shows the user what will happen and returns
+# the answer; only then does the step check for 'unzip', ask extensions.gnome.org and call anything
+# that changes the shell. A shell where one of each kind already runs gets no question.
+#
 # Facts this relies on (GNOME Shell sources, tags 3.28.0 to 49.0):
 # - 'InstallRemoteExtension(s uuid) -> s' exists in every version from 3.28; it answers 'successful'
 #   or 'cancelled', or a D-Bus error (download, unpack or enable failure, installs not allowed).
@@ -609,6 +615,18 @@ def is_switched_off(info) -> 'bool':
     return state_of(info) in (STATE_INACTIVE, STATE_INITIALIZED)
 
 
+def can_switch_on(info) -> 'bool':
+    """True when switching the installed extension on is what the step does for it: listed, not
+    running, switched off, and not unable to run (error, out of date). The look before the
+    acknowledgement and _Step.ensure() both go by this."""
+    if not isinstance(info, dict) or not info:
+        return False
+    state = state_of(info)
+    if state in (STATE_ACTIVE, STATE_ERROR, STATE_OUT_OF_DATE):
+        return False
+    return is_switched_off(info)
+
+
 def state_text(info) -> 'str':
     """The state in words, with the shell's error text when it has one."""
     state = state_of(info)
@@ -621,10 +639,14 @@ def state_text(info) -> 'str':
 
 class StepReport:
     """What the step did. 'ran' is False when it was skipped ('skip_reason' says why); then the
-    caller falls back to its own checks. 'outcomes' maps each UUID handled to a word."""
+    caller falls back to its own checks. 'outcomes' maps each UUID handled to a word. 'declined'
+    is True when the user chose to leave the extensions as they are at the acknowledgement; then
+    'ran' is True, nothing was changed, 'outcomes' is empty, and the two '_active' values say
+    what the look found running."""
 
     def __init__(self):
         self.ran = False
+        self.declined = False
         self.skip_reason = ''
         self.shell_version = ''
         self.outcomes = {}
@@ -720,8 +742,7 @@ class _Step:
             if state == STATE_ACTIVE:
                 self.out(f"  {label} is installed and enabled.")
                 return 'active'
-            cannot_run = state in (STATE_ERROR, STATE_OUT_OF_DATE)
-            if is_switched_off(info) and not cannot_run:
+            if can_switch_on(info):
                 if self.halt_reason:
                     self.out(f"  Not enabling {label}: {self.halt_reason}.")
                     return 'not-asked'
@@ -861,7 +882,71 @@ def is_present(info) -> 'bool':
     return isinstance(info, dict) and bool(info)
 
 
-def install_gnome_extensions(session_type: 'str', own_session: 'str', out=print, bus=None,
+KIND_WINDOW_CONTEXT         = 'window context'
+KIND_TRAY                   = 'tray icon'
+
+
+class StepPlan:
+    """What the step would change in the shell, worked out from the listing alone, before the
+    user is asked. Each list holds (kind, name) pairs, the kind being KIND_WINDOW_CONTEXT or
+    KIND_TRAY. 'switch_on': the installed extension that would be switched on first, for a kind
+    none of which runs. 'install': the extension GNOME Shell would be asked to install first, for
+    a kind with nothing to switch on. 'install_if_needed': for a kind with something to switch
+    on, the extension that would be offered if that does not end up running. Whether an install
+    shows a dialog in the end depends on 'unzip' and on extensions.gnome.org, which are looked at
+    only after the user's answer, so the plan does not say."""
+
+    def __init__(self):
+        self.switch_on = []
+        self.install = []
+        self.install_if_needed = []
+
+    def is_empty(self) -> 'bool':
+        return not self.switch_on and not self.install
+
+
+def window_context_running(listing: 'dict') -> 'list':
+    """(UUID, name) of each window context extension the listing shows running, in list order."""
+    return [(uuid, name) for uuid, name in WINDOW_CONTEXT_EXTENSIONS
+            if is_present(listing.get(uuid)) and state_of(listing.get(uuid)) == STATE_ACTIVE]
+
+
+def tray_running(listing: 'dict') -> 'list':
+    """UUID of each known tray icon extension the listing shows running, in list order."""
+    return [uuid for uuid in KNOWN_TRAY_EXTENSIONS
+            if is_present(listing.get(uuid)) and state_of(listing.get(uuid)) == STATE_ACTIVE]
+
+
+def plan_changes(listing: 'dict') -> 'StepPlan':
+    """The plan for the listing: the same rules install_gnome_extensions() acts by, applied to
+    what the shell listed, without calling anything."""
+    plan = StepPlan()
+    if not window_context_running(listing):
+        switch = [name for uuid, name in WINDOW_CONTEXT_EXTENSIONS if can_switch_on(listing.get(uuid))]
+        missing = [name for uuid, name in WINDOW_CONTEXT_EXTENSIONS if not is_present(listing.get(uuid))]
+        if switch:
+            plan.switch_on.append((KIND_WINDOW_CONTEXT, switch[0]))
+            if missing:
+                plan.install_if_needed.append((KIND_WINDOW_CONTEXT, missing[0]))
+        elif missing:
+            plan.install.append((KIND_WINDOW_CONTEXT, missing[0]))
+    if not tray_running(listing):
+        switch = [tray_name(uuid, listing.get(uuid)) for uuid in KNOWN_TRAY_EXTENSIONS
+                    if can_switch_on(listing.get(uuid))]
+        offer_info = listing.get(TRAY_EXTENSION[0])
+        # Offered when it is missing, or over its installed copy when that one cannot run (as in
+        # install_gnome_extensions(); one that is switched off is switched on, not offered)
+        offered = not is_present(offer_info) or state_of(offer_info) in (STATE_ERROR, STATE_OUT_OF_DATE)
+        offer = [(KIND_TRAY, tray_name(TRAY_EXTENSION[0], offer_info))] if offered else []
+        if switch:
+            plan.switch_on.append((KIND_TRAY, switch[0]))
+            plan.install_if_needed.extend(offer)
+        else:
+            plan.install.extend(offer)
+    return plan
+
+
+def install_gnome_extensions(session_type: 'str', own_session: 'str', confirm, out=print, bus=None,
                                 wait_s=DIALOG_WAIT_SECONDS, compat_checker=check_compatibility,
                                 which=shutil.which, sleep=time.sleep,
                                 unzip_by_full_path=False) -> 'StepReport':
@@ -876,7 +961,14 @@ def install_gnome_extensions(session_type: 'str', own_session: 'str', out=print,
     raises for a missing tool or bus; the report says whether it ran. 'sleep' is time.sleep()
     (tests replace it). 'unzip_by_full_path' is True where the distro's GNOME Shell calls 'unzip'
     by its full path, so the 'unzip' on PATH does not matter (NixOS; the installer knows the
-    distro)."""
+    distro).
+
+    First it only looks: the shell's version, its main switch and its list of extensions, and
+    prints which ones run. When that leaves something to switch on or install, it calls
+    'confirm(switch_on, install, install_if_needed)' with the lists of a StepPlan, before any
+    call that changes the shell, the 'unzip' check or the request to extensions.gnome.org; only
+    a return of True goes ahead. Anything else leaves the shell as it is ('declined' in the
+    report). With nothing to change, 'confirm' is not called."""
     report = StepReport()
 
     def skip(reason):
@@ -925,11 +1017,28 @@ def install_gnome_extensions(session_type: 'str', own_session: 'str', out=print,
         return skip('GNOME Shell did not list its extensions')
     report.ran = True
 
-    step = _Step(bus, out, wait_s, report, compat_checker, which, sleep, unzip_by_full_path)
     out(f"Checking the GNOME Shell extensions Toshy uses (GNOME Shell {shell_version}).")
     if session_type != 'wayland':
         out("  (Toshy needs a window context extension only in a Wayland session. One is offered "
             "now so that a Wayland login works too.)")
+    running_wc = [name for _uuid, name in window_context_running(listing)]
+    running_tray = [tray_name(uuid, listing.get(uuid)) for uuid in tray_running(listing)]
+    out(f"  Window context extension running: {quoted_names(running_wc) or 'none'}.")
+    out(f"  Tray icon extension running: {quoted_names(running_tray) or 'none'}.")
+
+    # Nothing is changed in the shell before the user has read what will happen and said so
+    plan = plan_changes(listing)
+    if not plan.is_empty():
+        answer = confirm(list(plan.switch_on), list(plan.install), list(plan.install_if_needed))
+        if answer is not True:
+            report.declined = True
+            report.window_context_active = bool(running_wc)
+            report.tray_active = bool(running_tray)
+            out("Leaving the GNOME Shell extensions as they are. To get them later, run the "
+                "installer again.")
+            return report
+
+    step = _Step(bus, out, wait_s, report, compat_checker, which, sleep, unzip_by_full_path)
 
     # Window context: one running is enough. When one of them runs, the others are left exactly as
     # they are (one the user switched off stays off). When none runs, the installed ones are
@@ -999,6 +1108,11 @@ def install_gnome_extensions(session_type: 'str', own_session: 'str', out=print,
                                         for uuid, _name in WINDOW_CONTEXT_EXTENSIONS)
     report.tray_active = tray_active
     return report
+
+
+def quoted_names(names: 'list') -> 'str':
+    """The names in single quotes, joined with commas; '' for an empty list."""
+    return ', '.join(f"'{name}'" for name in names)
 
 
 def tray_name(uuid: 'str', info) -> 'str':

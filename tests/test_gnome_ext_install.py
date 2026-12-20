@@ -24,6 +24,13 @@ Tests for 'toshy_common/gnome_ext_install.py', the installer step that asks GNOM
   dialog, no pre-check and no enable (one switched off stays off); when none runs, the installed
   ones are enabled in order until one runs, then the missing ones are offered in order until one
   runs. The fake shell also records every call, so a test can say which dialogs were shown.
+- Look, ask, act: the step prints what runs, and only when something would be switched on or
+  installed does it call 'confirm', once, with the plan (what to switch on, what to install, what
+  to install only if the switched-on one does not start), before any call that changes the shell,
+  any pre-check and any look for 'unzip'. Any answer but True leaves the shell as it is and the
+  report keeps what the look saw; a skipped step (ssh, TTY, main switch off, no bus) never asks.
+  For every mix of five shapes over five extensions, the plan is empty exactly when the step
+  changes nothing, and names what the step then switches on or installs first.
 - The extensions.gnome.org pre-check with a fake opener: compatible and not, 3.x keys, odd keys,
   answers of the wrong type or shape, a body at the size limit and one byte past it, a slow body, a
   redirect to another site, and request errors. Shapes that make the JSON reader or int() raise
@@ -57,6 +64,9 @@ FOCUSED = 'focused-window-dbus@flexagoon.com'
 TRAY = 'appindicatorsupport@rgcjonas.gmail.com'
 UBUNTU_TRAY = 'ubuntu-appindicators@ubuntu.com'
 TOPICONS = 'TopIcons@phocean.net'
+WC_KIND = 'window context'
+TRAY_KIND = 'tray icon'
+TRAY_NAME = 'AppIndicator and KStatusNotifierItem Support'
 
 
 # Answers recorded from 'gdbus call' against a headless GNOME Shell 49.10 in a Fedora 43 container.
@@ -265,13 +275,51 @@ def compat_all(verdicts=None):
     return checker
 
 
-def run_step(shell, session_type='wayland', verdicts=None, which=None, wait_s=120, own_session='local_display'):
+class Confirmer:
+    """Stands in for the installer's acknowledgement: records each plan it is shown, with the
+    shell calls, pre-checks and 'which' lookups made before it, and gives 'answer' back."""
+
+    def __init__(self, answer=True, shell=None, checker=None, looked_for=None):
+        self.answer = answer
+        self.shell = shell
+        self.checker = checker
+        self.looked_for = looked_for
+        self.plans = []
+        self.calls_before = None
+        self.asked_before = None
+        self.looked_for_before = None
+        self.lines = None
+        self.lines_before = None
+
+    def __call__(self, switch_on, install, install_if_needed):
+        self.plans.append((switch_on, install, install_if_needed))
+        if self.shell is not None:
+            self.calls_before = list(self.shell.calls)
+        if self.checker is not None:
+            self.asked_before = list(self.checker.asked)
+        if self.looked_for is not None:
+            self.looked_for_before = list(self.looked_for)
+        if self.lines is not None:
+            self.lines_before = list(self.lines)
+        return self.answer
+
+
+def proceed(switch_on, install, install_if_needed):
+    return True
+
+
+def run_step(shell, session_type='wayland', verdicts=None, which=None, wait_s=120, own_session='local_display',
+                confirm=None):
     lines = []
     checker = compat_all(verdicts)
     which = which or (lambda name: f'/usr/bin/{name}')
-    report = gei.install_gnome_extensions(session_type, own_session, out=lines.append, bus=shell.bus(),
-                                            wait_s=wait_s, compat_checker=checker, which=which,
-                                            sleep=shell.sleeps.append)
+    if confirm is None:
+        confirm = Confirmer(True)
+    if isinstance(confirm, Confirmer):
+        confirm.shell, confirm.checker, confirm.lines = shell, checker, lines
+    report = gei.install_gnome_extensions(session_type, own_session, confirm=confirm, out=lines.append,
+                                            bus=shell.bus(), wait_s=wait_s, compat_checker=checker,
+                                            which=which, sleep=shell.sleeps.append)
     return report, lines, checker
 
 
@@ -400,8 +448,10 @@ def test_fresh_installs_succeed():
     for version, installed in (('49.10', {}), ('46.2', {'other@toshy.test': info_dict('other@toshy.test', 1, True)}),
                                 ('3.38.4', {})):
         shell = FakeShell(installed=installed, version=version)
-        report, lines, checker = run_step(shell)
-        assert report.ran and report.shell_version == version
+        confirm = Confirmer(True)
+        report, lines, checker = run_step(shell, confirm=confirm)
+        assert confirm.plans == [([], [(WC_KIND, 'Xremap'), (TRAY_KIND, TRAY_NAME)], [])], confirm.plans
+        assert report.ran and report.shell_version == version and not report.declined
         assert shell.dialogs == [XREMAP, TRAY], shell.dialogs
         assert shell.waits == [120, 120]
         assert report.outcomes == {XREMAP: 'installed', TRAY: 'installed'}, report.outcomes
@@ -824,7 +874,8 @@ def test_no_session_bus_or_tools():
         assert shell.dialogs == [] and checker.asked == []
     # No gdbus at all: nothing is run
     lines = []
-    report = gei.install_gnome_extensions('wayland', 'local_display', out=lines.append, which=lambda name: None,
+    report = gei.install_gnome_extensions('wayland', 'local_display', confirm=proceed, out=lines.append,
+                                            which=lambda name: None,
                                             compat_checker=compat_all())
     assert not report.ran and "'gdbus' command" in lines[0] and len(lines) == 1
     return True
@@ -857,7 +908,7 @@ def test_no_graphical_session():
         assert report.ran, session_type
     # No bus given: not even 'gdbus' is looked for
     looked_for = []
-    report = gei.install_gnome_extensions('wayland', 'over_ssh', out=lambda line: None,
+    report = gei.install_gnome_extensions('wayland', 'over_ssh', confirm=proceed, out=lambda line: None,
                                             compat_checker=compat_all(),
                                             which=lambda name: looked_for.append(name))
     assert not report.ran and looked_for == []
@@ -895,13 +946,191 @@ def test_no_unzip():
         def which(name):
             looked_for.append(name)
             return no_unzip(name)
-        report = gei.install_gnome_extensions('wayland', 'local_display', out=lambda line: None, bus=shell.bus(),
+        report = gei.install_gnome_extensions('wayland', 'local_display', confirm=proceed, out=lambda line: None,
+                                                bus=shell.bus(),
                                                 compat_checker=compat_all(), which=which, sleep=shell.sleeps.append,
                                                 unzip_by_full_path=full_path)
         assert (shell.dialogs == []) == needs, (version, full_path, shell.dialogs)
         assert ('unzip' in looked_for) == needs, (version, full_path, looked_for)
         assert gei.unpacks_with_unzip(version) == (needs or full_path), version
     assert gei.unpacks_with_unzip('junk') and gei.unpacks_with_unzip('')
+    return True
+
+
+READ_ONLY_METHODS = ('org.freedesktop.DBus.Properties.Get', 'org.gnome.Shell.Extensions.ListExtensions')
+
+
+def test_no_prompt_when_nothing_to_do():
+    # One of each kind runs, or nothing can be done for a kind that does not: no question, and
+    # nothing is switched on or installed. Varied: which ones run, a switched-off one left alone,
+    # extensions that cannot run, a tray extension switched on but not running.
+    cases = [
+        ({XREMAP: info_dict(XREMAP, 1, True), TRAY: info_dict(TRAY, 1, True)}, 'wayland'),
+        ({FOCUSED: info_dict(FOCUSED, 1, True), CALLS: info_dict(CALLS, 2, False),
+            UBUNTU_TRAY: info_dict(UBUNTU_TRAY, 1, True), TRAY: info_dict(TRAY, 6, False)}, 'x11'),
+        ({XREMAP: info_dict(XREMAP, 4, True), CALLS: info_dict(CALLS, 3, False, error='SyntaxError'),
+            FOCUSED: info_dict(FOCUSED, 4, False), TOPICONS: info_dict(TOPICONS, 1, True)}, 'wayland'),
+        ({CALLS: info_dict(CALLS, 1, True), TRAY: info_dict(TRAY, 2, True)}, 'wayland'),
+        ({XREMAP: info_dict(XREMAP, 1, True), CALLS: info_dict(CALLS, 1, True), TRAY: info_dict(TRAY, 1, True),
+            TOPICONS: info_dict(TOPICONS, 2, False)}, 'wayland'),
+    ]
+    for installed, session_type in cases:
+        shell = FakeShell(installed=installed)
+        confirm = Confirmer(False)
+        report, lines, checker = run_step(shell, session_type=session_type, confirm=confirm)
+        assert confirm.plans == [], (sorted(installed), confirm.plans)
+        assert report.ran and not report.declined
+        assert shell.dialogs == [] and checker.asked == []
+        assert not any(method.endswith('EnableExtension') for method, _arg in shell.calls), shell.calls
+        assert 'Leaving the GNOME Shell extensions as they are' not in text_of(lines)
+        assert gei.plan_changes(installed).is_empty()
+    return True
+
+
+def test_prompt_names_the_plan():
+    # (installed, switch on, install, install if needed). Varied: a fresh shell, a disabled
+    # window context extension with the tray missing, one that cannot run with a disabled distro
+    # tray extension, several switched off (not in list order) with no missing one, a broken
+    # AppIndicator, a running tray with two window context extensions missing.
+    ubuntu_name = 'Ubuntu-Appindicators'
+    cases = [
+        ({}, [], [(WC_KIND, 'Xremap'), (TRAY_KIND, TRAY_NAME)], []),
+        ({CALLS: info_dict(CALLS, 2, False)},
+            [(WC_KIND, 'Window Calls Extended')], [(TRAY_KIND, TRAY_NAME)], [(WC_KIND, 'Xremap')]),
+        ({XREMAP: info_dict(XREMAP, 4, True), UBUNTU_TRAY: info_dict(UBUNTU_TRAY, 6, False)},
+            [(TRAY_KIND, ubuntu_name)], [(WC_KIND, 'Window Calls Extended')], [(TRAY_KIND, TRAY_NAME)]),
+        ({FOCUSED: info_dict(FOCUSED, 2, False), CALLS: info_dict(CALLS, 3, True), XREMAP: info_dict(XREMAP, 2),
+            TOPICONS: info_dict(TOPICONS, 1, True)},
+            [(WC_KIND, 'Xremap')], [], []),
+        ({XREMAP: info_dict(XREMAP, 1, True), TRAY: info_dict(TRAY, 4, True, name='AppIndicator Support')},
+            [], [(TRAY_KIND, 'AppIndicator Support')], []),
+        ({FOCUSED: info_dict(FOCUSED, 3, False, error='TypeError'), TRAY: info_dict(TRAY, 1, True)},
+            [], [(WC_KIND, 'Xremap')], []),
+    ]
+    for installed, switch_on, install, install_if_needed in cases:
+        assert installed == {} or not gei.plan_changes(installed).is_empty()
+        shell = FakeShell(installed=installed)
+        looked_for = []
+
+        def which(name):
+            looked_for.append(name)
+            return f'/usr/bin/{name}'
+        confirm = Confirmer(True, looked_for=looked_for)
+        report, lines, checker = run_step(shell, which=which, confirm=confirm)
+        assert confirm.plans == [(switch_on, install, install_if_needed)], (sorted(installed), confirm.plans)
+        # Before the answer: only read-only calls, no pre-check, no look for 'unzip'
+        assert {method for method, _arg in confirm.calls_before} <= set(READ_ONLY_METHODS), confirm.calls_before
+        assert confirm.asked_before == [] and confirm.looked_for_before == [], (confirm.asked_before,
+                                                                                confirm.looked_for_before)
+        # The look came first and says what runs
+        before = text_of(confirm.lines_before)
+        assert 'Checking the GNOME Shell extensions Toshy uses (GNOME Shell 49.10).' in before
+        assert 'Window context extension running: ' in before and 'Tray icon extension running: ' in before
+        assert 'Asking' not in before and 'Window context extensions (' not in before, before
+        assert report.ran and not report.declined
+    # What the look prints, for one of each kind running and for none
+    shell = FakeShell(installed={FOCUSED: info_dict(FOCUSED, 1, True), CALLS: info_dict(CALLS, 1, True),
+                                    TOPICONS: info_dict(TOPICONS, 1, True, name='TopIcons Plus')})
+    _report, lines, _checker = run_step(shell)
+    assert ("  Window context extension running: 'Window Calls Extended', 'Focused Window D-Bus'."
+            in lines), lines
+    assert "  Tray icon extension running: 'TopIcons Plus'." in lines, lines
+    _report, lines, _checker = run_step(FakeShell())
+    assert lines[1:3] == ['  Window context extension running: none.', '  Tray icon extension running: none.'], lines
+    return True
+
+
+def test_plan_matches_what_the_step_does():
+    # Every mix of five shapes for three window context extensions and two tray extensions, with
+    # enabling that works and enabling that answers false: the plan is empty exactly when the step
+    # neither enables nor installs, and names the first extension of each kind it enables or
+    # installs (an 'install_if_needed' one only once the switched-on one did not start).
+    import itertools
+    shapes = {
+        'absent': None,
+        'running': lambda uuid: info_dict(uuid, 1, True),
+        'off': lambda uuid: info_dict(uuid, 2, False),
+        'broken': lambda uuid: info_dict(uuid, 3, True, error='ReferenceError'),
+        'stuck': lambda uuid: info_dict(uuid, 6, True),
+    }
+    uuids = (XREMAP, CALLS, FOCUSED, UBUNTU_TRAY, TRAY)
+    names = dict(gei.WINDOW_CONTEXT_EXTENSIONS)
+    checked = 0
+    for combo in itertools.product(sorted(shapes), repeat=len(uuids)):
+        installed = {uuid: shapes[shape](uuid) for uuid, shape in zip(uuids, combo) if shape != 'absent'}
+        plan = gei.plan_changes(installed)
+
+        def name_of(uuid):
+            return names.get(uuid) or gei.tray_name(uuid, installed.get(uuid))
+        for enable_works in (True, False):
+            shell = FakeShell(installed=installed, enable_plan={uuid: enable_works for uuid in uuids})
+            report, _lines, _checker = run_step(shell, confirm=Confirmer(True))
+            changes = [(method.rsplit('.', 1)[1], arg) for method, arg in shell.calls
+                        if method.endswith(('EnableExtension', 'InstallRemoteExtension'))]
+            assert plan.is_empty() == (changes == []), (combo, changes)
+            for kind, kind_uuids in ((WC_KIND, (XREMAP, CALLS, FOCUSED)), (TRAY_KIND, (UBUNTU_TRAY, TRAY))):
+                kind_changes = [(call, arg) for call, arg in changes if arg in kind_uuids]
+                switch = [name for plan_kind, name in plan.switch_on if plan_kind == kind]
+                install = [name for plan_kind, name in plan.install + plan.install_if_needed if plan_kind == kind]
+                if switch:
+                    assert kind_changes[0][0] == 'EnableExtension', (combo, kind_changes)
+                    assert name_of(kind_changes[0][1]) == switch[0], (combo, kind_changes)
+                    dialogs = [arg for call, arg in kind_changes if call == 'InstallRemoteExtension']
+                    if enable_works:
+                        assert dialogs == [], (combo, kind_changes)
+                    elif dialogs:
+                        assert install and name_of(dialogs[0]) == install[0], (combo, kind_changes)
+                elif install:
+                    assert kind_changes[0][0] == 'InstallRemoteExtension', (combo, kind_changes)
+                    assert name_of(kind_changes[0][1]) == install[0], (combo, kind_changes)
+                else:
+                    assert kind_changes == [], (combo, kind_changes)
+            checked += 1
+    assert checked == 2 * 5 ** 5, checked
+    return True
+
+
+def test_skip_leaves_shell_untouched():
+    # Each answer that is not True leaves the shell as it is; the report keeps what the look saw
+    cases = [
+        ({}, False, False, False),
+        ({FOCUSED: info_dict(FOCUSED, 1, True)}, None, True, False),
+        ({UBUNTU_TRAY: info_dict(UBUNTU_TRAY, 1, True), CALLS: info_dict(CALLS, 2, False)}, 'yes', False, True),
+        ({XREMAP: info_dict(XREMAP, 4, True), TRAY: info_dict(TRAY, 3, True), CALLS: info_dict(CALLS, 6, False)},
+            0, False, False),
+    ]
+    for installed, answer, wc_seen, tray_seen in cases:
+        shell = FakeShell(installed=installed)
+        confirm = Confirmer(answer)
+        report, lines, checker = run_step(shell, confirm=confirm)
+        assert len(confirm.plans) == 1, confirm.plans
+        assert {method for method, _arg in shell.calls} <= set(READ_ONLY_METHODS), shell.calls
+        assert shell.dialogs == [] and checker.asked == [] and shell.sleeps == []
+        assert report.ran and report.declined and report.outcomes == {}, report.outcomes
+        assert report.window_context_active is wc_seen and report.tray_active is tray_seen, (answer, report.__dict__)
+        assert lines[len(confirm.lines_before):] == [
+            'Leaving the GNOME Shell extensions as they are. To get them later, run the installer again.'], lines
+        assert shell.installed == FakeShell(installed=installed).installed
+    return True
+
+
+def test_skipped_step_shows_no_prompt():
+    # ssh, a TTY, the main switch off, no bus, no 'gdbus': no question, though much is missing
+    shells = [
+        (FakeShell(installed={CALLS: info_dict(CALLS, 2, False)}), 'over_ssh'),
+        (FakeShell(), 'no_display'),
+        (FakeShell(user_extensions=False), 'local_display'),
+        (FakeShell(version_error=FakeShell.error(REAL_SERVICE_UNKNOWN_ERR)), 'local_display'),
+        (FakeShell(list_error=FakeShell.error(REAL_UNKNOWN_METHOD_ERR)), 'local_display'),
+    ]
+    for shell, own_session in shells:
+        confirm = Confirmer(True)
+        report, _lines, _checker = run_step(shell, own_session=own_session, confirm=confirm)
+        assert not report.ran and confirm.plans == [], (own_session, report.skip_reason)
+    confirm = Confirmer(True)
+    report = gei.install_gnome_extensions('wayland', 'local_display', confirm=confirm, out=lambda line: None,
+                                            which=lambda name: None, compat_checker=compat_all())
+    assert not report.ran and confirm.plans == []
     return True
 
 
@@ -1383,6 +1612,11 @@ def main():
         test_no_session_bus_or_tools,
         test_no_graphical_session,
         test_no_unzip,
+        test_no_prompt_when_nothing_to_do,
+        test_prompt_names_the_plan,
+        test_plan_matches_what_the_step_does,
+        test_skip_leaves_shell_untouched,
+        test_skipped_step_shows_no_prompt,
         test_odd_numbers_do_not_raise,
         test_shell_without_install_method,
         test_mixed_outcomes_with_tray,
