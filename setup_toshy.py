@@ -1148,12 +1148,13 @@ GNOME_EXT_ANSWER_TRIES          = 3
 
 
 def gnome_extensions_answer(response: 'str'):
-    """The acknowledgement's answer: True for an empty one (go ahead), False for 'skip', 's',
-    'n' or 'no' (any case, blanks around ignored), None for anything else (ask again)."""
+    """The acknowledgement's answer: True for 'y' or 'yes' (go ahead), False for 'n', 'no', 's'
+    or 'skip' (any case, blanks around ignored), None for anything else, an empty answer included
+    (ask again: there is no default)."""
     word = response.strip().casefold()
-    if word == '':
+    if word in ('y', 'yes'):
         return True
-    if word in ('skip', 's', 'n', 'no'):
+    if word in ('n', 'no', 's', 'skip'):
         return False
     return None
 
@@ -1162,7 +1163,8 @@ def ask_gnome_extensions_go_ahead(switch_on, install, install_if_needed):
     """Before the GNOME extension step changes anything: say what it will do and read the
     answer. Gets the lists of 'gnome_ext_install.StepPlan', (kind, name) pairs. Returns True to go
     ahead, False to leave the extensions as they are (also after too many answers it does not
-    take). Ctrl+C ends the installer here as at its other questions."""
+    take, an empty one included: it has no default). Ctrl+C ends the installer here as at its
+    other questions."""
     planned_kinds = [kind for kind, _name in switch_on + install]
     not_running = [f'no {kind} extension' for kind in (gnome_ext_install.KIND_WINDOW_CONTEXT,
                                                         gnome_ext_install.KIND_TRAY)
@@ -1187,12 +1189,12 @@ def ask_gnome_extensions_go_ahead(switch_on, install, install_if_needed):
         print("extensions.gnome.org, to check that a release for this version exists.")
     print()
     for _attempt in range(GNOME_EXT_ANSWER_TRIES):
-        response = input("Press Enter to go ahead, or type 'skip' to leave the extensions as they are: ")
+        response = input("Go ahead with these GNOME Shell extension changes? [y/n]: ")
         answer = gnome_extensions_answer(response)
         if answer is not None:
             return answer
         print()
-        error("Response invalid. Press Enter to go ahead, or type 'skip'.")
+        error("Response invalid. Valid responses are 'y' or 'n'.")
         print()
     print()
     error("Response invalid. Max attempts reached, so the extensions are left as they are.")
@@ -1204,7 +1206,7 @@ def gnome_extensions_step():
     icon extension run (enabling an installed one when none of its kind runs, else installing one,
     with GNOME Shell's dialog), then warn about what is still not running. The step first only
     looks; when it would change something, ask_gnome_extensions_go_ahead() asks the user first,
-    and a 'skip' there leaves the shell as it is, with the warning based on what the look found.
+    and an 'n' there leaves the shell as it is, with the warning based on what the look found.
     Skipped with '--skip-gnome-extensions'. When the installer runs over ssh or has no display of
     its own (detect_own_session(): nobody here could answer a dialog), or GNOME Shell cannot be
     reached (no 'gdbus', no session bus), the checks of the installed extension folders run
@@ -1229,7 +1231,7 @@ def gnome_extensions_step():
         check_gnome_indicator_ext()
         return
 
-    # After a 'skip' at the acknowledgement, what the look found running
+    # After an 'n' at the acknowledgement, what the look found running
     cnfg.gnome_wc_ext_active = report.window_context_active
     wc_missing = env_ctx.SESSION_TYPE == 'wayland' and not report.window_context_active
     if not wc_missing and report.tray_active:

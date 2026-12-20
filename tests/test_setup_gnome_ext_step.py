@@ -19,12 +19,13 @@ Tests for how 'setup_toshy.py' uses 'toshy_common/gnome_ext_install.py':
   "install-user-files" and "nix-install" share (ask_user_files_questions).
 - The option is accepted by "install", "install-user-files" and "nix-install", sets the setting, and
   is carried into rerun advice.
-- The acknowledgement before the step changes anything: the words it takes (Enter goes ahead;
-  'skip', 's', 'n', 'no' in any case and with blanks around skip; others are asked again, three
-  tries in all, then it is a skip), what it says for installs and for switching on, and that
+- The acknowledgement before the step changes anything: the words it takes ('y' and 'yes' go
+  ahead; 'n', 'no', 's', 'skip' skip, in any case and with blanks around; anything else, a bare
+  Enter included, is asked again, three tries in all, then it is a skip), what it says for
+  installs and for switching on, and that
   Ctrl+C and the end of input pass through. Both call sites, with the real step on a stand-in
-  shell: the question comes only when something would change, a 'skip' changes nothing and the
-  "read this" prompt and the end reminder follow what the look found, and a 'skip' there does not
+  shell: the question comes only when something would change, an 'n' changes nothing and the
+  "read this" prompt and the end reminder follow what the look found, and an 'n' there does not
   turn into '--skip-gnome-extensions' in the setting or in rerun advice.
 
 'setup_toshy.py' is imported as a module the same way 'tests/test_installer_tmp_dir.py' does it: the
@@ -450,10 +451,11 @@ def test_user_files_questions_call_the_step():
 
 
 def test_answer_words():
-    for response, expected in (('', True), ('   ', True), ('\t', True), ('skip', False), (' S ', False),
-                                ('No', False), ('n', False), ('SKIP\t', False), ('s', False), ('NO ', False),
-                                ('yes', None), ('y', None), ('sk', None), ('skip it', None), ('nope', None),
-                                ('q', None), ('\u00df', None)):
+    for response, expected in (('y', True), (' Y ', True), ('yes', True), ('YES\t', True), ('Yes', True),
+                                ('skip', False), (' S ', False), ('No', False), ('n', False), ('SKIP\t', False),
+                                ('s', False), ('NO ', False), ('', None), ('   ', None), ('\t', None),
+                                ('ye', None), ('yess', None), ('y es', None), ('sk', None), ('skip it', None),
+                                ('nope', None), ('q', None), ('\u00df', None)):
         assert installer.gnome_extensions_answer(response) is expected, (response, expected)
     return True
 
@@ -497,7 +499,7 @@ class _Console:
         return False
 
 
-PROMPT_LINE = "Press Enter to go ahead, or type 'skip' to leave the extensions as they are: "
+PROMPT_LINE = "Go ahead with these GNOME Shell extension changes? [y/n]: "
 TRAY_NAME = 'AppIndicator and KStatusNotifierItem Support'
 WC_KIND = installer.gnome_ext_install.KIND_WINDOW_CONTEXT
 TRAY_KIND = installer.gnome_ext_install.KIND_TRAY
@@ -505,7 +507,7 @@ TRAY_KIND = installer.gnome_ext_install.KIND_TRAY
 
 def test_prompt_text_and_answers():
     # A fresh shell: two installs
-    with _Console(_Answers('')) as console:
+    with _Console(_Answers('y')) as console:
         assert installer.ask_gnome_extensions_go_ahead([], [(WC_KIND, 'Xremap'), (TRAY_KIND, TRAY_NAME)], []) is True
     text = '\n'.join(console.lines)
     assert "No window context extension and no tray icon extension runs in GNOME Shell." in console.lines, text
@@ -528,18 +530,23 @@ def test_prompt_text_and_answers():
     text = '\n'.join(console.lines)
     assert 'No tray icon extension runs in GNOME Shell.' in console.lines, text
     assert 'dialog for each install' not in text and 'extensions.gnome.org' not in text
-    # Answers it does not take are asked again, at most three times in all, then it is a skip
+    # Answers it does not take, a bare Enter included (no default), are asked again, at most
+    # three times in all, then it is a skip
     cases = [
-        (('maybe', ''), True, 1),
-        (('yes', 'y', 'No'), False, 2),
+        (('maybe', 'yes'), True, 1),
+        (('', ' Y '), True, 1),
+        (('ye', '', 'No'), False, 2),
         (('ok', 'go', '\u00df'), False, 4),
-        (('', 'skip'), True, 0),
+        (('', '', ''), False, 4),
+        (('y', 'skip'), True, 0),
     ]
     for answers, expected, error_count in cases:
         with _Console(_Answers(*answers)) as console:
             assert installer.ask_gnome_extensions_go_ahead([], [(WC_KIND, 'Xremap')], []) is expected, answers
         assert len(console.errors) == error_count, (answers, console.errors)
         assert console.answers.prompts == [PROMPT_LINE] * min(3, len(answers) - len(console.answers.answers))
+        if error_count:
+            assert console.errors[0] == "Response invalid. Valid responses are 'y' or 'n'.", console.errors
         if error_count == 4:
             assert 'Max attempts reached, so the extensions are left as they are.' in console.errors[-1]
     # Ctrl+C (the installer's signal handler exits) and the end of input pass through, as at the
@@ -670,10 +677,11 @@ def test_prompt_at_both_call_sites():
     both = dict(running_wc, **{TRAY: {'uuid': TRAY, 'name': TRAY_NAME, 'state': 1.0, 'enabled': True}})
     # (listing, answers, changes, attention prompt, window context flag, reminder due)
     cases = [
-        ({}, ['skip'], [], True, False, True),
-        (running_wc, ['No'], [], True, True, False),
-        (off_wc, ['huh', ''], [('enable', CALLS), ('install', TRAY)], False, True, False),
-        ({}, [''], [('install', XREMAP), ('install', TRAY)], False, True, False),
+        ({}, ['n'], [], True, False, True),
+        (running_wc, ['', 'No'], [], True, True, False),
+        (off_wc, ['huh', 'Yes'], [('enable', CALLS), ('install', TRAY)], False, True, False),
+        ({}, ['y'], [('install', XREMAP), ('install', TRAY)], False, True, False),
+        ({}, ['', '', ''], [], True, False, True),
         (both, [], [], False, True, False),
     ]
     for run_fn, stubs in ((run_install, install_stubs), (run_questions, question_stubs)):
@@ -686,10 +694,10 @@ def test_prompt_at_both_call_sites():
             assert any(line.startswith('Checking the GNOME Shell extensions Toshy uses') for line in lines), label
             assert ('ask_for_attn_on_info' in reached) is attention, (label, reached)
             assert seen['gnome_wc_ext_active'] is wc_flag and seen['reminder_due'] is reminder, (label, seen)
-            # A 'skip' here is not the option: rerun advice and the setting stay as given
+            # An 'n' here is not the option: rerun advice and the setting stay as given
             assert seen['skip_gnome_exts'] is None and seen['install_options'] == ' --fancy-pants', (label, seen)
             declined = [line for line in lines if line.startswith('Leaving the GNOME Shell extensions as they are')]
-            assert len(declined) == (1 if answers[-1:] in (['skip'], ['No']) else 0), (label, lines)
+            assert len(declined) == (0 if changes or not answers else 1), (label, lines)
     return True
 
 
