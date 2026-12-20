@@ -28,5 +28,5 @@ source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 1
 # exec "${TOSHY_PYTHON}" "$HOME/.config/toshy/toshy_gui.py"
 
 # Launch GUI app as a Python "module":
-export PYTHONPATH="${HOME}/.config/toshy:${PYTHONPATH}"
+toshy_prepend_pythonpath "${HOME}/.config/toshy"
 exec "${TOSHY_PYTHON}" -m toshy_gui "$@"

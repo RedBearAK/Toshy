@@ -48,8 +48,8 @@ current_folder_path = os.path.abspath(os.path.dirname(__file__))
 sys.path.insert(0, current_folder_path)
 sys.path.insert(0, parent_folder_path)
 
-existing_path = os.environ.get('PYTHONPATH', '')
-os.environ['PYTHONPATH'] = f'{parent_folder_path}:{current_folder_path}:{existing_path}'
+from toshy_common.pythonpath import prepend_to_pythonpath
+prepend_to_pythonpath(parent_folder_path, current_folder_path)
 
 # local imports now that path is prepped
 from toshy_common.env_context import EnvironmentInfo

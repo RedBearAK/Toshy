@@ -32,7 +32,7 @@
 # Deliberately not named SCRIPT_VERSION: this file is sourced, and
 # assigning SCRIPT_VERSION here would clobber the caller's variable.
 # shellcheck disable=SC2034
-TOSHY_RUNTIME_ENV_VERSION='20261213'
+TOSHY_RUNTIME_ENV_VERSION='20261220'
 
 
 # Guard: this file must be sourced, not executed.
@@ -40,6 +40,39 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     echo "toshy-runtime-env.sh is meant to be sourced by other scripts, not executed." >&2
     exit 1
 fi
+
+
+# Put the given folders first on PYTHONPATH and export it, with no empty element.
+# Python reads an empty element (a leading, trailing or doubled ':') as the current
+# directory and searches it before the standard library, so "folder:${PYTHONPATH}"
+# with PYTHONPATH unset would let a 'json.py' in the folder the command was started
+# from replace the real module. Empty elements are dropped and an element already on
+# the list is not added again; the rest keep their order. Same rule as
+# pythonpath_with_first() in toshy_common/pythonpath.py.
+# The body keeps to POSIX sh so a test can run it under dash as well as bash.
+toshy_prepend_pythonpath() {
+    # One ':'-separated list to walk: the given folders, then the old value.
+    _toshy_pp_new=''
+    _toshy_pp_list=''
+    for _toshy_pp_item in "$@"; do
+        _toshy_pp_list="${_toshy_pp_list}${_toshy_pp_item}:"
+    done
+    _toshy_pp_list="${_toshy_pp_list}${PYTHONPATH-}:"
+    while [ -n "${_toshy_pp_list}" ]; do
+        _toshy_pp_item="${_toshy_pp_list%%:*}"
+        _toshy_pp_list="${_toshy_pp_list#*:}"
+        if [ -z "${_toshy_pp_item}" ]; then
+            continue
+        fi
+        case ":${_toshy_pp_new}:" in
+            *":${_toshy_pp_item}:"*) ;;
+            *) _toshy_pp_new="${_toshy_pp_new:+${_toshy_pp_new}:}${_toshy_pp_item}" ;;
+        esac
+    done
+    PYTHONPATH="${_toshy_pp_new}"
+    export PYTHONPATH
+    unset _toshy_pp_new _toshy_pp_list _toshy_pp_item
+}
 
 # Same places, in the same order, as runtime_link_places() in setup_toshy.py.
 _toshy_default_link="$HOME/.local/state/toshy/runtime"

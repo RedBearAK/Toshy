@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261213'
+__version__ = '20261220'
 
 print("(--) Starting Toshy D-Bus service to read the Polo window information state file...", flush=True)
 
@@ -39,8 +39,8 @@ sys.path.insert(0, parent_folder_path)
 from toshy_common.stdio_fence import harden_stdio
 harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
 
-existing_path = os.environ.get('PYTHONPATH', '')
-os.environ['PYTHONPATH'] = f'{parent_folder_path}:{current_folder_path}:{existing_path}'
+from toshy_common.pythonpath import prepend_to_pythonpath
+prepend_to_pythonpath(parent_folder_path, current_folder_path)
 
 # local imports now that path is prepped
 from toshy_common.env_context import detect_environment

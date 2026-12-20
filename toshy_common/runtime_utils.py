@@ -1,4 +1,4 @@
-__version__ = '20260313'
+__version__ = '20261220'
 
 import os
 import re
@@ -10,6 +10,7 @@ from pathlib import Path
 from dataclasses import dataclass
 
 from toshy_common.logger import debug, error
+from toshy_common.pythonpath import prepend_to_pythonpath
 
 
 # If LC_ALL is unset (as observed on NebiOS 10.2), try to fix so
@@ -216,8 +217,7 @@ def setup_python_paths(toshy_config_dir):
     sys.path.insert(0, toshy_config_dir)
     
     # Update PYTHONPATH environment variable
-    existing_path = os.environ.get('PYTHONPATH', '')
-    os.environ['PYTHONPATH'] = f'{toshy_config_dir}:{local_site_packages_dir}:{existing_path}'
+    prepend_to_pythonpath(toshy_config_dir, local_site_packages_dir)
     
     # Always update PATH (both apps need CLI tools)
     os.environ['PATH'] = f"{home_local_bin}:{os.environ['PATH']}"
