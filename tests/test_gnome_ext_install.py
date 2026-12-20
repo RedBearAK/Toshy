@@ -29,6 +29,9 @@ Tests for 'toshy_common/gnome_ext_install.py', the installer step that asks GNOM
   to install only if the switched-on one does not start), before any call that changes the shell,
   any pre-check and any look for 'unzip'. Any answer but True leaves the shell as it is and the
   report keeps what the look saw; a skipped step (ssh, TTY, main switch off, no bus) never asks.
+  After True the list is read again: an extension switched on or installed while the question
+  waited is not switched on or installed again, and nothing at all is done when nothing is left;
+  an unchanged list or a failed second read acts on the first list.
   For every mix of five shapes over five extensions, the plan is empty exactly when the step
   changes nothing, and names what the step then switches on or installs first.
 - The extensions.gnome.org pre-check with a fake opener: compatible and not, 3.x keys, odd keys,
@@ -1134,6 +1137,103 @@ def test_skipped_step_shows_no_prompt():
     return True
 
 
+class ChangingConfirmer(Confirmer):
+    """A Confirmer that, while its question waits, lets 'change(shell)' do what a user could do in
+    the Extensions app (switch one on, install one) before it answers."""
+
+    def __init__(self, change, answer=True):
+        super().__init__(answer)
+        self.change = change
+
+    def __call__(self, switch_on, install, install_if_needed):
+        result = super().__call__(switch_on, install, install_if_needed)
+        self.change(self.shell)
+        return result
+
+
+def changes_made(shell):
+    return [(method.rsplit('.', 1)[1], arg) for method, arg in shell.calls
+            if method.endswith(('EnableExtension', 'InstallRemoteExtension'))]
+
+
+def test_list_read_again_after_the_answer():
+    # The user switches another window context extension on while the question waits: nothing
+    # else is switched on, and no line calls the one now running disabled
+    def switch_focused_on(shell):
+        shell.installed[FOCUSED] = info_dict(FOCUSED, 1, True)
+    shell = FakeShell(installed={CALLS: info_dict(CALLS, 2, False), FOCUSED: info_dict(FOCUSED, 6, False),
+                                    TOPICONS: info_dict(TOPICONS, 1, True)})
+    confirm = ChangingConfirmer(switch_focused_on)
+    report, lines, checker = run_step(shell, confirm=confirm)
+    assert confirm.plans == [([(WC_KIND, 'Window Calls Extended')], [], [(WC_KIND, 'Xremap')])], confirm.plans
+    assert changes_made(shell) == [] and checker.asked == [], (shell.calls, checker.asked)
+    assert report.ran and not report.declined and report.outcomes == {}, report.outcomes
+    assert report.window_context_active and report.tray_active
+    assert lines[len(confirm.lines_before):] == ['The extensions Toshy uses run now, so nothing is changed.'], lines
+    # The same while the tray icon extension is still missing: only that one is offered, and the
+    # one switched off is left as it is, named with its state now
+    shell = FakeShell(installed={CALLS: info_dict(CALLS, 2, False), FOCUSED: info_dict(FOCUSED, 6, False)})
+    confirm = ChangingConfirmer(switch_focused_on)
+    report, lines, checker = run_step(shell, confirm=confirm)
+    assert changes_made(shell) == [('InstallRemoteExtension', TRAY)], shell.calls
+    assert report.outcomes == {FOCUSED: 'active', CALLS: 'left-alone', TRAY: 'installed'}, report.outcomes
+    text = text_of(lines[len(confirm.lines_before):])
+    assert "Leaving 'Focused Window D-Bus'" not in text, text
+    assert "Leaving 'Window Calls Extended' ('window-calls-extended@hseliger.eu') as it is (disabled)" in text, text
+    # The user installs the missing one meanwhile: no pre-check, no dialog
+    def install_xremap(shell):
+        shell.installed[XREMAP] = info_dict(XREMAP, 1, True)
+    shell = FakeShell(installed={TRAY: info_dict(TRAY, 1, True), 'other@toshy.test': info_dict('other@toshy.test', 2, False)})
+    confirm = ChangingConfirmer(install_xremap)
+    report, lines, checker = run_step(shell, confirm=confirm)
+    assert confirm.plans == [([], [(WC_KIND, 'Xremap')], [])], confirm.plans
+    assert changes_made(shell) == [] and shell.dialogs == [] and checker.asked == [], (shell.calls, checker.asked)
+    assert report.window_context_active and report.tray_active and report.outcomes == {}
+    # Something changed but nothing is left to do while a kind still does not run (the tray one
+    # cannot run): the line does not say the extensions run
+    def install_broken_tray(shell):
+        shell.installed[TRAY] = info_dict(TRAY, 3, True, error='SyntaxError')
+    shell = FakeShell(installed={CALLS: info_dict(CALLS, 1, True)}, install_plan={TRAY: 'cancelled'})
+    confirm = ChangingConfirmer(install_broken_tray)
+    report, lines, checker = run_step(shell, confirm=confirm)
+    assert confirm.plans == [([], [(TRAY_KIND, TRAY_NAME)], [])], confirm.plans
+    # (AppIndicator in ERROR is still offered over its copy, so the plan is not empty here)
+    assert changes_made(shell) == [('InstallRemoteExtension', TRAY)], shell.calls
+    def install_ubuntu_tray_off(shell):
+        shell.installed[UBUNTU_TRAY] = info_dict(UBUNTU_TRAY, 6, True)
+        shell.installed[TRAY] = info_dict(TRAY, 6, True)
+    shell = FakeShell(installed={CALLS: info_dict(CALLS, 1, True)})
+    confirm = ChangingConfirmer(install_ubuntu_tray_off)
+    report, lines, checker = run_step(shell, confirm=confirm)
+    assert changes_made(shell) == [] and shell.dialogs == [], shell.calls
+    assert report.window_context_active and not report.tray_active
+    assert lines[len(confirm.lines_before):] == [
+        'The extensions changed while the question waited, and nothing is left to switch on or install '
+        'now, so nothing is changed.'], lines
+    return True
+
+
+def test_list_unchanged_or_unreadable_after_the_answer():
+    # The list does not change, or the second read fails: the step acts on the first list, the
+    # same either way; the list is read twice (once before the question, once after it)
+    installed = {CALLS: info_dict(CALLS, 2, False), UBUNTU_TRAY: info_dict(UBUNTU_TRAY, 4, True),
+                    'other@toshy.test': info_dict('other@toshy.test', 1, True)}
+    results = []
+    for change in (lambda shell: None,
+                    lambda shell: setattr(shell, 'list_error', FakeShell.error(REAL_TIMEOUT_ERR)),
+                    lambda shell: setattr(shell, 'list_error', FakeShell.error(REAL_UNKNOWN_METHOD_ERR))):
+        shell = FakeShell(installed=installed)
+        confirm = ChangingConfirmer(change)
+        report, lines, _checker = run_step(shell, confirm=confirm)
+        lists = [method for method, _arg in shell.calls if method.endswith('ListExtensions')]
+        assert len(lists) == 2, shell.calls
+        assert report.outcomes == {CALLS: 'enabled', UBUNTU_TRAY: 'not-running', TRAY: 'installed'}, report.outcomes
+        results.append((changes_made(shell), report.outcomes, lines[len(confirm.lines_before):]))
+    assert results[0] == results[1] == results[2], results
+    assert results[0][0] == [('EnableExtension', CALLS), ('InstallRemoteExtension', TRAY)], results[0][0]
+    return True
+
+
 def test_odd_numbers_do_not_raise():
     # Version strings whose parts are digits to str.isdigit() but not to int(), or too long for
     # it: the version cannot be read, so GNOME Shell is taken to need 'unzip'
@@ -1617,6 +1717,8 @@ def main():
         test_plan_matches_what_the_step_does,
         test_skip_leaves_shell_untouched,
         test_skipped_step_shows_no_prompt,
+        test_list_read_again_after_the_answer,
+        test_list_unchanged_or_unreadable_after_the_answer,
         test_odd_numbers_do_not_raise,
         test_shell_without_install_method,
         test_mixed_outcomes_with_tray,

@@ -968,7 +968,9 @@ def install_gnome_extensions(session_type: 'str', own_session: 'str', confirm, o
     'confirm(switch_on, install, install_if_needed)' with the lists of a StepPlan, before any
     call that changes the shell, the 'unzip' check or the request to extensions.gnome.org; only
     a return of True goes ahead. Anything else leaves the shell as it is ('declined' in the
-    report). With nothing to change, 'confirm' is not called."""
+    report). With nothing to change, 'confirm' is not called. After a True answer the list is read
+    again (the first one is kept when that fails), and the step acts on the list as it is then:
+    with nothing left to change it says so and changes nothing, without asking again."""
     report = StepReport()
 
     def skip(reason):
@@ -1037,6 +1039,20 @@ def install_gnome_extensions(session_type: 'str', own_session: 'str', confirm, o
             out("Leaving the GNOME Shell extensions as they are. To get them later, run the "
                 "installer again.")
             return report
+        # The prompt can wait for minutes, while the user may switch on or install an extension
+        # in the Extensions app: act on the list as it is now (the first one when it cannot be read)
+        fresh_listing = bus.list_extensions().first_value
+        if isinstance(fresh_listing, dict):
+            listing = fresh_listing
+            if plan_changes(listing).is_empty():
+                report.window_context_active = bool(window_context_running(listing))
+                report.tray_active = bool(tray_running(listing))
+                if report.window_context_active and report.tray_active:
+                    out("The extensions Toshy uses run now, so nothing is changed.")
+                else:
+                    out("The extensions changed while the question waited, and nothing is left to "
+                        "switch on or install now, so nothing is changed.")
+                return report
 
     step = _Step(bus, out, wait_s, report, compat_checker, which, sleep, unzip_by_full_path)
 
