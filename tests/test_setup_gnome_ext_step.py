@@ -10,6 +10,7 @@ Tests for how 'setup_toshy.py' uses 'toshy_common/gnome_ext_install.py':
 - Over ssh, or without a display of its own (a TTY), the real D-Bus step does nothing to the
   shell and says why in one line, and the old checks run. The installer's own environment
   decides, not the session type env_context may guess from the process list.
+- On NixOS the installer tells the step that the shell calls 'unzip' by its full path.
 - After the step ran, the "read this" prompt comes once, and only for what is still missing: a
   window context extension on Wayland (not on X11), a tray icon extension anywhere.
 - The end-of-install reminder about GNOME extensions is left out once the step reported a window
@@ -85,9 +86,11 @@ class _Patched:
     """Replaces installer attributes and the desktop values for one test, records the calls of
     the replaced functions, and puts everything back after."""
 
-    def __init__(self, desktop, session, report=None, skip=None):
+    def __init__(self, desktop, session, report=None, skip=None, distro=None):
         self.desktop = desktop
         self.session = session
+        self.distro = distro
+        self.step_kwargs = []
         self.report = report
         self.skip = skip
         self.calls = []
@@ -101,6 +104,8 @@ class _Patched:
         self.saved_cnfg = _fresh_settings()
         self.saved_print = installer.print      # the installer's own print(), a module global
         installer.env_ctx = installer.env_ctx.replace(DESKTOP_ENV=self.desktop, SESSION_TYPE=self.session)
+        if self.distro is not None:
+            installer.env_ctx = installer.env_ctx.replace(DISTRO_ID=self.distro)
         installer.cnfg.skip_gnome_exts = self.skip
         installer.cnfg.gnome_wc_ext_active = None
         for name in self.saved:
@@ -108,6 +113,7 @@ class _Patched:
 
         def fake_step(session_type, own_session, out=print, **kwargs):
             self.calls.append(('install_gnome_extensions', session_type))
+            self.step_kwargs.append(kwargs)
             return self.report
         installer.gnome_ext_install.install_gnome_extensions = fake_step
         installer.print = lambda *args, **kwargs: self.lines.append(' '.join(str(arg) for arg in args))
@@ -144,6 +150,18 @@ def test_only_on_gnome():
         with _Patched(desktop, 'wayland', make_report()) as patched:
             installer.gnome_extensions_step()
         assert patched.calls == [], (desktop, patched.calls)
+    return True
+
+
+def test_nixos_shell_calls_unzip_by_full_path():
+    # NixOS's GNOME Shell calls 'unzip' by its store path: the installer says so to the step, which
+    # then does not look for 'unzip' on PATH. Other distros, Nix on them included, do not.
+    for distro, expected in (('nixos', True), ('fedora', False), ('opensuse-tumbleweed', False),
+                                ('ubuntu', False), ('nixos', True)):
+        with _Patched('gnome', 'wayland', make_report(), distro=distro) as patched:
+            installer.gnome_extensions_step()
+        assert [kwargs.get('unzip_by_full_path') for kwargs in patched.step_kwargs] == [expected], \
+            (distro, patched.step_kwargs)
     return True
 
 
@@ -427,6 +445,7 @@ def test_user_files_questions_call_the_step():
 def main():
     test_fns = [
         test_only_on_gnome,
+        test_nixos_shell_calls_unzip_by_full_path,
         test_skip_option_and_unreachable_shell_use_old_checks,
         test_own_session_decides_and_old_checks_run_on_skip,
         test_prompt_only_for_what_is_missing,

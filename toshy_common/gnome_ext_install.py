@@ -28,6 +28,8 @@ __version__ = '20261219'
 # - The property 'UserExtensionsEnabled' (b) exists from 3.36 on: false when the Extensions app's
 #   main switch is off (the 'disable-user-extensions' setting). Then an install or enable still
 #   answers 'successful' or true, but nothing runs.
+# - Before 51.1 the shell unpacks a download with the 'unzip' command found on its PATH (NixOS
+#   patches in the full store path); 51.1 and later unpack with gnome-autoar.
 # - The shell does not check that a release suits its version before the dialog, and
 #   extensions.gnome.org answers with its nearest release even for a version none supports; such a
 #   release ends up unpacked in the state OUT_OF_DATE, and the call answers with an enable error.
@@ -629,7 +631,7 @@ class StepReport:
 class _Step:
 
     def __init__(self, bus: 'ShellExtensionsBus', out, wait_s: 'int', report: 'StepReport',
-                    compat_checker, which, sleep):
+                    compat_checker, which, sleep, unzip_by_full_path=False):
         self.bus = bus
         self.out = out
         self.wait_s = wait_s
@@ -637,17 +639,21 @@ class _Step:
         self.compat_checker = compat_checker
         self.which = which
         self.sleep = sleep
+        self.unzip_by_full_path = unzip_by_full_path
         self.stop_reason = ''           # set when no more dialogs should be shown
         self.halt_reason = ''           # set when nothing more should be enabled or installed
         self.unzip_checked = False
         self.compat = {}                # UUID -> verdict of check_compatibility()
 
     def check_unzip(self):
-        """Before the first dialog: every shell version unpacks the download with the 'unzip'
-        command; without it each dialog's Install button ends in an error, so none is shown."""
+        """Before the first dialog: a shell before 51.1 unpacks the download with the 'unzip'
+        command; without it each dialog's Install button ends in an error, so none is shown. Not
+        checked where the shell does not look for it on its PATH (51.1 and later, NixOS)."""
         if self.unzip_checked:
             return
         self.unzip_checked = True
+        if self.unzip_by_full_path or not unpacks_with_unzip(self.report.shell_version):
+            return
         if self.which('unzip'):
             return
         self.stop_reason = "GNOME Shell needs the 'unzip' command to install extensions"
@@ -818,6 +824,19 @@ class _Step:
         return 'failed'
 
 
+def unpacks_with_unzip(shell_version: 'str') -> 'bool':
+    """True when this GNOME Shell version unpacks a download with the 'unzip' command (before
+    51.1; 51.1 and later use gnome-autoar). True too when the version cannot be read."""
+    parts = shell_version.strip().split('.') if isinstance(shell_version, str) else []
+    if not parts or not parts[0].isdigit():
+        return True
+    major = int(parts[0])
+    if major != 51:
+        return major < 51
+    minor = parts[1] if len(parts) > 1 else ''
+    return not (minor.isdigit() and int(minor) >= 1)
+
+
 RUNNING_OUTCOMES            = ('active', 'enabled', 'installed')
 # What 'env_context.detect_own_session()' answers when the installer has a display of its own
 # and does not run over ssh; any other answer means nobody could see a dialog.
@@ -832,7 +851,8 @@ def is_present(info) -> 'bool':
 
 def install_gnome_extensions(session_type: 'str', own_session: 'str', out=print, bus=None,
                                 wait_s=DIALOG_WAIT_SECONDS, compat_checker=check_compatibility,
-                                which=shutil.which, sleep=time.sleep) -> 'StepReport':
+                                which=shutil.which, sleep=time.sleep,
+                                unzip_by_full_path=False) -> 'StepReport':
     """Make sure one window context extension and one tray icon extension run. When one of a
     kind runs, the others of that kind are left as they are; when none runs, the installed ones
     that are disabled are enabled in order until one runs, and then GNOME Shell is asked to install
@@ -842,7 +862,9 @@ def install_gnome_extensions(session_type: 'str', own_session: 'str', out=print,
     of its own and does not run over ssh), nothing is done to the shell, as nobody could answer a
     dialog. Nothing is done either when the shell says its extensions are switched off. Never
     raises for a missing tool or bus; the report says whether it ran. 'sleep' is time.sleep()
-    (tests replace it)."""
+    (tests replace it). 'unzip_by_full_path' is True where the distro's GNOME Shell calls 'unzip'
+    by its full path, so the 'unzip' on PATH does not matter (NixOS; the installer knows the
+    distro)."""
     report = StepReport()
 
     def skip(reason):
@@ -891,7 +913,7 @@ def install_gnome_extensions(session_type: 'str', own_session: 'str', out=print,
         return skip('GNOME Shell did not list its extensions')
     report.ran = True
 
-    step = _Step(bus, out, wait_s, report, compat_checker, which, sleep)
+    step = _Step(bus, out, wait_s, report, compat_checker, which, sleep, unzip_by_full_path)
     out(f"Checking the GNOME Shell extensions Toshy uses (GNOME Shell {shell_version}).")
     if session_type != 'wayland':
         out("  (Toshy needs a window context extension only in a Wayland session. One is offered "

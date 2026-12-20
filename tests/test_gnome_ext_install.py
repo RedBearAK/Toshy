@@ -16,7 +16,8 @@ Tests for 'toshy_common/gnome_ext_install.py', the installer step that asks GNOM
   shells, and a shell without EnableExtension), no graphical session (nothing is asked of the
   shell), the Extensions app's main switch off (nothing is done), an install or enable answered as
   successful whose extension does not run (nothing more is tried), no session bus, no 'gdbus', no
-  'unzip', a shell without InstallRemoteExtension, mixed outcomes. An installed tray icon extension
+  'unzip' (not needed from GNOME Shell 51.1 on, nor on NixOS), a shell without
+  InstallRemoteExtension, mixed outcomes. An installed tray icon extension
   counts only when it runs or runs once enabled; otherwise AppIndicator is offered (over its own
   installed copy when that one cannot run). One running window context extension is enough: when one runs, the others get no
   dialog, no pre-check and no enable (one switched off stays off); when none runs, the installed
@@ -882,6 +883,24 @@ def test_no_unzip():
     report, lines, _checker = run_step(shell, which=no_unzip)
     assert report.outcomes == {FOCUSED: 'active', TOPICONS: 'active'}, report.outcomes
     assert 'unzip' not in text_of(lines)
+    # Shells from 51.1 on unpack with gnome-autoar, and NixOS's shell calls 'unzip' by its store
+    # path: no 'unzip' on PATH is needed, the dialogs are shown
+    for version, full_path, needs in (('51.1', False, False), ('52.beta', False, False), ('51.0', False, True),
+                                        ('51.rc', False, True), ('49.4', True, False), ('3.38.6', False, True),
+                                        ('51.12', False, False), ('49.10', False, True)):
+        shell = FakeShell(version=version)
+        looked_for = []
+
+        def which(name):
+            looked_for.append(name)
+            return no_unzip(name)
+        report = gei.install_gnome_extensions('wayland', 'local_display', out=lambda line: None, bus=shell.bus(),
+                                                compat_checker=compat_all(), which=which, sleep=shell.sleeps.append,
+                                                unzip_by_full_path=full_path)
+        assert (shell.dialogs == []) == needs, (version, full_path, shell.dialogs)
+        assert ('unzip' in looked_for) == needs, (version, full_path, looked_for)
+        assert gei.unpacks_with_unzip(version) == (needs or full_path), version
+    assert gei.unpacks_with_unzip('junk') and gei.unpacks_with_unzip('')
     return True
 
 

@@ -1158,8 +1158,10 @@ def gnome_extensions_step():
     if cnfg.skip_gnome_exts:
         print("Not asking GNOME Shell to install extensions ('--skip-gnome-extensions' was given).")
     else:
+        # NixOS's GNOME Shell calls 'unzip' by its store path, so 'unzip' on PATH does not matter
+        on_nixos = env_ctx.DISTRO_ID in distro_groups_map['nixos-based']
         report = gnome_ext_install.install_gnome_extensions(env_ctx.SESSION_TYPE, detect_own_session(),
-                                                            out=print)
+                                                            out=print, unzip_by_full_path=on_nixos)
 
     if report is None or not report.ran:
         if env_ctx.SESSION_TYPE == 'wayland':
