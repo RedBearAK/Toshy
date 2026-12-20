@@ -34,6 +34,7 @@ __version__ = '20261219'
 #   extensions.gnome.org answers with its nearest release even for a version none supports; such a
 #   release ends up unpacked in the state OUT_OF_DATE, and the call answers with an enable error.
 
+import math
 import os
 import shutil
 import subprocess
@@ -587,11 +588,14 @@ def verdict_from_answer(body: 'bytes', uuid: 'str', shell_version: 'str'):
 # ---------------------------------------------------------------------------------------------
 
 def state_of(info) -> 'int':
-    """The 'state' of an extension info dict as an int, or 0 when it has none."""
+    """The 'state' of an extension info dict as an int, or 0 when it has none or it is not a
+    finite number (the GVariant reader takes 'nan' and 'inf' as doubles)."""
     if not isinstance(info, dict):
         return 0
     state = info.get('state')
     if isinstance(state, bool) or not isinstance(state, (int, float)):
+        return 0
+    if isinstance(state, float) and not math.isfinite(state):
         return 0
     return int(state)
 
@@ -824,17 +828,25 @@ class _Step:
         return 'failed'
 
 
+def version_number(text: 'str'):
+    """The int of a version part made of 1 to 6 ASCII digits, else None ('²', '٤' and a
+    5000-digit run are not version numbers)."""
+    if 0 < len(text) <= 6 and all(char in '0123456789' for char in text):
+        return int(text)
+    return None
+
+
 def unpacks_with_unzip(shell_version: 'str') -> 'bool':
     """True when this GNOME Shell version unpacks a download with the 'unzip' command (before
     51.1; 51.1 and later use gnome-autoar). True too when the version cannot be read."""
     parts = shell_version.strip().split('.') if isinstance(shell_version, str) else []
-    if not parts or not parts[0].isdigit():
+    major = version_number(parts[0]) if parts else None
+    if major is None:
         return True
-    major = int(parts[0])
     if major != 51:
         return major < 51
-    minor = parts[1] if len(parts) > 1 else ''
-    return not (minor.isdigit() and int(minor) >= 1)
+    minor = version_number(parts[1]) if len(parts) > 1 else None
+    return not (minor is not None and minor >= 1)
 
 
 RUNNING_OUTCOMES            = ('active', 'enabled', 'installed')

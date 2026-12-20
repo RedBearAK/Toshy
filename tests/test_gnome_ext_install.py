@@ -16,8 +16,9 @@ Tests for 'toshy_common/gnome_ext_install.py', the installer step that asks GNOM
   shells, and a shell without EnableExtension), no graphical session (nothing is asked of the
   shell), the Extensions app's main switch off (nothing is done), an install or enable answered as
   successful whose extension does not run (nothing more is tried), no session bus, no 'gdbus', no
-  'unzip' (not needed from GNOME Shell 51.1 on, nor on NixOS), a shell without
-  InstallRemoteExtension, mixed outcomes. An installed tray icon extension
+  'unzip' (not needed from GNOME Shell 51.1 on, nor on NixOS; a version that cannot be read, such
+  as a superscript digit or a 5000-digit major, counts as needing it), a shell without
+  InstallRemoteExtension, a state of NaN or infinity (an unknown state), mixed outcomes. An installed tray icon extension
   counts only when it runs or runs once enabled; otherwise AppIndicator is offered (over its own
   installed copy when that one cannot run). One running window context extension is enough: when one runs, the others get no
   dialog, no pre-check and no enable (one switched off stays off); when none runs, the installed
@@ -904,6 +905,34 @@ def test_no_unzip():
     return True
 
 
+def test_odd_numbers_do_not_raise():
+    # Version strings whose parts are digits to str.isdigit() but not to int(), or too long for
+    # it: the version cannot be read, so GNOME Shell is taken to need 'unzip'
+    for version in ('\u00b2.4', '51.\u00b2', '9' * 5000, '51.' + '7' * 5000, '\u0664\u0669.1', '51.\u0661',
+                    '1234567.0', ' 51.1 ', '51.1.\u00b3'):
+        expected = version.strip().startswith('51.1')
+        assert gei.unpacks_with_unzip(version) is (not expected), version[:20]
+    assert gei.version_number('51') == 51 and gei.version_number('000049') == 49
+    for text in ('', '\u00b2', '1234567', '4 9', '-3', '+5', '\u0665'):
+        assert gei.version_number(text) is None, text
+    # A state that is not a finite number is an unknown state, and does not stop the step
+    for state, expected in ((float('nan'), 0), (float('inf'), 0), (float('-inf'), 0), (1.0, 1),
+                            (2, 2), (99.0, 99), (True, 0), ('1', 0), (1e30, int(1e30))):
+        assert gei.state_of({'state': state}) == expected, state
+    for word in ('nan', 'inf', '-inf'):
+        info = gei.parse_gvariant_text(f"({{'state': <{word}>, 'enabled': <false>}},)")[0]
+        assert gei.state_of(info) == 0 and gei.state_text(info) == 'state 0', word
+    # The shell lists one window context extension with a NaN state, one with an infinite one
+    shell = FakeShell(installed={XREMAP: info_dict(XREMAP, 1, True), CALLS: info_dict(CALLS, 2, False),
+                                    TRAY: info_dict(TRAY, 1, True)})
+    shell.installed[XREMAP]['state'] = float('nan')
+    shell.installed[CALLS]['state'] = float('inf')
+    report, lines, _checker = run_step(shell)
+    assert report.ran and report.tray_active, report.outcomes
+    assert report.outcomes[CALLS] == 'enabled', report.outcomes
+    return True
+
+
 def test_shell_without_install_method():
     shell = FakeShell(version='3.26.2', install_plan={XREMAP: 'unknown-method'})
     report, lines, _checker = run_step(shell)
@@ -1354,6 +1383,7 @@ def main():
         test_no_session_bus_or_tools,
         test_no_graphical_session,
         test_no_unzip,
+        test_odd_numbers_do_not_raise,
         test_shell_without_install_method,
         test_mixed_outcomes_with_tray,
         test_version_rules,
