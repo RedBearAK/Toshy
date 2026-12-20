@@ -70,6 +70,7 @@ KNOWN_TRAY_EXTENSIONS       = (
 
 STATE_ACTIVE                = 1
 STATE_INACTIVE              = 2
+STATE_ERROR                 = 3
 STATE_OUT_OF_DATE           = 4
 STATE_INITIALIZED           = 6
 STATE_WORDS                 = {
@@ -81,6 +82,8 @@ QUICK_CALL_SECONDS          = 10        # a call that answers at once (state, en
 DIALOG_WAIT_SECONDS         = 120       # how long the install dialog waits for the user's click
 STATUS_EVERY_SECONDS        = 15        # status line interval during that wait
 DEADLINE_MARGIN_SECONDS     = 5         # gdbus has its own timeout; this one stops a stuck gdbus
+SETTLE_CHECKS               = 6         # after a 'successful' answer, how often a state that is not
+SETTLE_EVERY_SECONDS        = 0.5       #   final yet is read again, and how far apart
 
 
 # ---------------------------------------------------------------------------------------------
@@ -626,14 +629,16 @@ class StepReport:
 class _Step:
 
     def __init__(self, bus: 'ShellExtensionsBus', out, wait_s: 'int', report: 'StepReport',
-                    compat_checker, which):
+                    compat_checker, which, sleep):
         self.bus = bus
         self.out = out
         self.wait_s = wait_s
         self.report = report
         self.compat_checker = compat_checker
         self.which = which
+        self.sleep = sleep
         self.stop_reason = ''           # set when no more dialogs should be shown
+        self.halt_reason = ''           # set when nothing more should be enabled or installed
         self.unzip_checked = False
         self.compat = {}                # UUID -> verdict of check_compatibility()
 
@@ -669,6 +674,31 @@ class _Step:
         info = result.first_value
         return info if isinstance(info, dict) else {}
 
+    def settled_info(self, uuid: 'str', name: 'str') -> 'dict':
+        """The info after a call the shell answered as successful but whose extension is not
+        running yet: the shell may still be loading it, so a state that is not final is read again
+        a few times before it counts."""
+        info = self.current_info(uuid)
+        if state_of(info) in (STATE_ACTIVE, STATE_ERROR, STATE_OUT_OF_DATE):
+            return info
+        wait_s = SETTLE_CHECKS * SETTLE_EVERY_SECONDS
+        self.out(f"  Waiting up to {wait_s:g} s for GNOME Shell to start '{name}'...")
+        for _check in range(SETTLE_CHECKS):
+            self.sleep(SETTLE_EVERY_SECONDS)
+            info = self.current_info(uuid)
+            if state_of(info) in (STATE_ACTIVE, STATE_ERROR, STATE_OUT_OF_DATE):
+                break
+        return info
+
+    def halt(self, name: 'str', reported: 'str'):
+        """After a call the shell answered as successful whose extension still does not run:
+        something in the shell keeps extensions from running, so nothing more is tried."""
+        self.halt_reason = f"GNOME Shell reported '{name}' as {reported}, but it is not running"
+        self.stop_reason = self.halt_reason
+        self.out("  So no more extensions are enabled or asked for in this run. If extensions are "
+                    "switched off in GNOME (the main switch in the Extensions app, or the "
+                    "'disable-user-extensions' setting), switch them on and run the installer again.")
+
     def ensure(self, uuid: 'str', name: 'str', info) -> 'str':
         """Make sure one extension is installed and enabled. Returns the outcome word:
         'active', 'enabled', 'installed', or a word for what stopped it."""
@@ -679,7 +709,10 @@ class _Step:
                 self.out(f"  {label} is installed and enabled.")
                 return 'active'
             if is_switched_off(info):
-                return self.enable(uuid, label)
+                if self.halt_reason:
+                    self.out(f"  Not enabling {label}: {self.halt_reason}.")
+                    return 'not-asked'
+                return self.enable(uuid, name, label)
             self.out(f"  {label} is installed and switched on, but not running "
                         f"(state: {state_text(info)}).")
             if state == STATE_OUT_OF_DATE:
@@ -697,14 +730,15 @@ class _Step:
             return 'not-compatible'
         return self.install(uuid, name, label)
 
-    def enable(self, uuid: 'str', label: 'str') -> 'str':
+    def enable(self, uuid: 'str', name: 'str', label: 'str') -> 'str':
         self.out(f"  {label} is installed but disabled. Asking GNOME Shell to enable it...")
         result = self.bus.enable_extension(uuid)
         if result.unknown_method:
             self.out("  This GNOME Shell has no method to enable it from here. "
                         "Enable it in the Extensions app.")
             return 'disabled'
-        info = self.current_info(uuid)
+        answered_true = result.ok and result.first_value is True
+        info = self.settled_info(uuid, name) if answered_true else self.current_info(uuid)
         if state_of(info) == STATE_ACTIVE:
             self.out(f"  Enabled: {label}.")
             return 'enabled'
@@ -713,6 +747,8 @@ class _Step:
         elif not result.ok:
             self.out(f"  GNOME Shell answered with an error: {result.error_text}")
         self.out(f"  It is not running (state: {state_text(info) if info else 'not found'}).")
+        if answered_true:
+            self.halt(name, 'enabled')
         return 'not-running'
 
     def install(self, uuid: 'str', name: 'str', label: 'str') -> 'str':
@@ -733,9 +769,12 @@ class _Step:
             self.out(f"  Not installed: {self.stop_reason}.")
             return 'no-method'
 
-        info = self.current_info(uuid)
-        state = state_of(info)
         answer = result.first_value
+        if result.ok and answer == 'successful':
+            info = self.settled_info(uuid, name)
+        else:
+            info = self.current_info(uuid)
+        state = state_of(info)
 
         if state == STATE_ACTIVE:
             if answer != 'successful':
@@ -753,6 +792,8 @@ class _Step:
         if result.ok:
             self.out(f"  GNOME Shell answered '{answer}', but {label} is not running "
                         f"(state: {state_text(info) if info else 'not found'}).")
+            if answer == 'successful':
+                self.halt(name, 'installed')
             return 'not-running'
         self.out(f"  Not installed: GNOME Shell answered with an error: {result.error_text}")
         if state == STATE_OUT_OF_DATE:
@@ -776,15 +817,17 @@ def is_present(info) -> 'bool':
 
 def install_gnome_extensions(session_type: 'str', own_session: 'str', out=print, bus=None,
                                 wait_s=DIALOG_WAIT_SECONDS, compat_checker=check_compatibility,
-                                which=shutil.which) -> 'StepReport':
-    """Make sure one window context extension and one tray icon extension run: enable the
-    installed ones that are disabled, and when none of a kind runs (window context) or none is
-    installed (tray icon), ask GNOME Shell to install one, with its dialog. Prints what it does
-    with 'out'. 'session_type' is the detected session type, for the note on X11; 'own_session' is
-    the answer of 'env_context.detect_own_session()': unless it is 'local_display' (the installer
-    has a display of its own and does not run over ssh), nothing is done to the shell, as nobody
-    could answer a dialog. Never raises for a missing tool or bus; the report says whether it
-    ran."""
+                                which=shutil.which, sleep=time.sleep) -> 'StepReport':
+    """Make sure one window context extension and one tray icon extension run. When one of a
+    kind runs, the others of that kind are left as they are; when none runs, the installed ones
+    that are disabled are enabled in order until one runs, and then GNOME Shell is asked to install
+    a missing one, with its dialog. Prints what it does with 'out'. 'session_type' is the detected
+    session type, for the note on X11; 'own_session' is the answer of
+    'env_context.detect_own_session()': unless it is 'local_display' (the installer has a display
+    of its own and does not run over ssh), nothing is done to the shell, as nobody could answer a
+    dialog. Nothing is done either when the shell says its extensions are switched off. Never
+    raises for a missing tool or bus; the report says whether it ran. 'sleep' is time.sleep()
+    (tests replace it)."""
     report = StepReport()
 
     def skip(reason):
@@ -820,12 +863,20 @@ def install_gnome_extensions(session_type: 'str', own_session: 'str', out=print,
                     f'({version_result.error_text or "no version in its answer"})')
     report.shell_version = shell_version
 
+    # The Extensions app's main switch: when it is off, an install or enable still answers as
+    # successful but nothing runs. Shells before 3.36 have no such property; then the step goes
+    # on, and a 'successful' answer for an extension that does not run stops it (_Step.halt()).
+    if bus.user_extensions_enabled().first_value is False:
+        return skip("extensions are switched off in GNOME (the main switch in the Extensions app, or "
+                    "the 'disable-user-extensions' setting). Switch them on and run the installer "
+                    "again to get the extensions Toshy uses")
+
     listing = bus.list_extensions().first_value
     if not isinstance(listing, dict):
         return skip('GNOME Shell did not list its extensions')
     report.ran = True
 
-    step = _Step(bus, out, wait_s, report, compat_checker, which)
+    step = _Step(bus, out, wait_s, report, compat_checker, which, sleep)
     out(f"Checking the GNOME Shell extensions Toshy uses (GNOME Shell {shell_version}).")
     if session_type != 'wayland':
         out("  (Toshy needs a window context extension only in a Wayland session. One is offered "

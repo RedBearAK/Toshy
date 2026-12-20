@@ -14,8 +14,9 @@ Tests for 'toshy_common/gnome_ext_install.py', the installer step that asks GNOM
   reached' for a timeout): installed, cancelled, timeout, incompatible (pre-check and the shell's own
   enable error with OUT_OF_DATE), already present and enabled, present and disabled (new and old
   shells, and a shell without EnableExtension), no graphical session (nothing is asked of the
-  shell), no session bus, no 'gdbus', no 'unzip', a shell without InstallRemoteExtension, mixed
-  outcomes. One running window context extension is enough: when one runs, the others get no
+  shell), the Extensions app's main switch off (nothing is done), an install or enable answered as
+  successful whose extension does not run (nothing more is tried), no session bus, no 'gdbus', no
+  'unzip', a shell without InstallRemoteExtension, mixed outcomes. One running window context extension is enough: when one runs, the others get no
   dialog, no pre-check and no enable (one switched off stays off); when none runs, the installed
   ones are enabled in order until one runs, then the missing ones are offered in order until one
   runs. The fake shell also records every call, so a test can say which dialogs were shown.
@@ -76,6 +77,9 @@ REAL_NOT_ON_EGO_ERR = ('Error: GDBus.Error:org.gnome.Shell.Extensions.Error.Info
 REAL_NO_UNZIP_ERR = ('Error: GDBus.Error:org.gnome.Shell.Extensions.Error.ExtractFailed: Failed to '
                         'execute child process \u201cunzip\u201d (No such file or directory)\n')
 REAL_TIMEOUT_ERR = 'Error: Timeout was reached\n'
+# What a shell before 3.36 answers for the property it does not have (GDBus's own text)
+NO_PROPERTY_ERR = ('Error: GDBus.Error:org.freedesktop.DBus.Error.InvalidArgs: No such property '
+                    '\u201cUserExtensionsEnabled\u201d\n')
 
 
 # ---------------------------------------------------------------------------------------------
@@ -118,13 +122,19 @@ def info_dict(uuid, state, enabled=None, name=None, error='', extra=None):
 class FakeShell:
     """Answers gdbus command lists. 'installed' maps UUID -> info dict. 'install_plan' maps
     UUID -> what the dialog ends in: 'successful', 'cancelled', 'timeout', 'deadline',
-    'unknown-method', ('error', text, state or None), ('successful-but', state), or
-    ('cancel-but-active',). 'enable_plan' maps UUID -> True (works), False (answers false),
-    'unknown-method' or 'timeout'."""
+    'unknown-method', ('error', text, state or None), ('successful-but', state),
+    ('successful-later', reads) (ENABLING until that many more GetExtensionInfo reads, then
+    ACTIVE), or ('cancel-but-active',). 'enable_plan' maps UUID -> True (works), False (answers
+    false), 'unknown-method', 'timeout', 'true-but-off' (answers true, the state stays) or
+    ('true-later', reads). 'user_extensions' is the main switch property: True, False,
+    'no-property' (a shell before 3.36) or 'timeout'."""
 
     def __init__(self, installed=None, version='49.10', install_plan=None, enable_plan=None,
-                    version_error=None, list_error=None, status_ticks=(15, 30)):
+                    version_error=None, list_error=None, status_ticks=(15, 30), user_extensions=True):
         self.installed = dict(installed or {})
+        self.user_extensions = user_extensions
+        self.settle_after = {}          # UUID -> GetExtensionInfo reads left before it is ACTIVE
+        self.sleeps = []
         self.version = version
         self.install_plan = dict(install_plan or {})
         self.enable_plan = dict(enable_plan or {})
@@ -156,6 +166,12 @@ class FakeShell:
         assert deadline_s > timeout_s, (deadline_s, timeout_s)
         self.calls.append((method, arg))
         short = method.rsplit('.', 1)[1]
+        if short == 'Get' and cmd_lst[-1] == "'UserExtensionsEnabled'":
+            if self.user_extensions == 'no-property':
+                return self.error(NO_PROPERTY_ERR)
+            if self.user_extensions == 'timeout':
+                return self.error(REAL_TIMEOUT_ERR)
+            return self.answer(f'(<{gv_text(self.user_extensions)}>,)\n')
         if short == 'Get':
             if self.version_error is not None:
                 return self.version_error
@@ -168,6 +184,11 @@ class FakeShell:
             body = ', '.join(f'{gv_text(uuid)}: {gv_text(info)}' for uuid, info in self.installed.items())
             return self.answer('({' + body + '},)\n')
         if short == 'GetExtensionInfo':
+            if arg in self.settle_after:
+                self.settle_after[arg] -= 1
+                if self.settle_after[arg] < 0:
+                    del self.settle_after[arg]
+                    self.installed[arg] = dict(self.installed[arg], state=1.0)
             return self.answer(f'({gv_text(self.installed.get(arg, {}))},)\n')
         if short == 'EnableExtension':
             plan = self.enable_plan.get(arg, True)
@@ -175,6 +196,13 @@ class FakeShell:
                 return self.error(REAL_UNKNOWN_METHOD_ERR)
             if plan == 'timeout':
                 return self.error(REAL_TIMEOUT_ERR)
+            if plan == 'true-but-off' and arg in self.installed:
+                self.installed[arg] = dict(self.installed[arg], enabled=True)
+                return self.answer('(true,)\n')
+            if isinstance(plan, tuple) and plan[0] == 'true-later' and arg in self.installed:
+                self.installed[arg] = dict(self.installed[arg], state=8.0, enabled=True)
+                self.settle_after[arg] = plan[1]
+                return self.answer('(true,)\n')
             if plan is True and arg in self.installed:
                 self.installed[arg] = dict(self.installed[arg], state=1.0, enabled=True)
                 return self.answer('(true,)\n')
@@ -209,6 +237,10 @@ class FakeShell:
         if plan[0] == 'successful-but':
             self.installed[arg] = info_dict(arg, plan[1], True)
             return self.answer("('successful',)\n")
+        if plan[0] == 'successful-later':
+            self.installed[arg] = info_dict(arg, 8, True)
+            self.settle_after[arg] = plan[1]
+            return self.answer("('successful',)\n")
         if plan[0] == 'cancel-but-active':
             self.installed[arg] = info_dict(arg, 1, True)
             return self.answer("('cancelled',)\n")
@@ -234,7 +266,8 @@ def run_step(shell, session_type='wayland', verdicts=None, which=None, wait_s=12
     checker = compat_all(verdicts)
     which = which or (lambda name: f'/usr/bin/{name}')
     report = gei.install_gnome_extensions(session_type, own_session, out=lines.append, bus=shell.bus(),
-                                            wait_s=wait_s, compat_checker=checker, which=which)
+                                            wait_s=wait_s, compat_checker=checker, which=which,
+                                            sleep=shell.sleeps.append)
     return report, lines, checker
 
 
@@ -383,14 +416,15 @@ def test_fresh_installs_succeed():
         # every install was checked with GetExtensionInfo after the call
         infos = [arg for method, arg in shell.calls if method.endswith('GetExtensionInfo')]
         assert infos == [XREMAP, TRAY], infos
-    # The shell answers 'successful' but the extension is not running: not counted as installed,
-    # so the next one is offered
+    # The shell answers 'successful' but the extension is in ERROR: not counted as installed,
+    # and no more dialogs (see test_successful_but_not_running_stops)
     shell = FakeShell(install_plan={XREMAP: ('successful-but', 3)})
     report, lines, _checker = run_step(shell)
-    assert report.outcomes == {XREMAP: 'not-running', CALLS: 'installed', TRAY: 'installed'}, report.outcomes
-    assert shell.dialogs == [XREMAP, CALLS, TRAY], shell.dialogs
+    assert report.outcomes == {XREMAP: 'not-running', CALLS: 'not-asked', FOCUSED: 'not-asked',
+                                TRAY: 'not-asked'}, report.outcomes
+    assert shell.dialogs == [XREMAP], shell.dialogs
     assert "GNOME Shell answered 'successful', but 'Xremap'" in text_of(lines)
-    assert report.window_context_active
+    assert not report.window_context_active and shell.sleeps == []
     return True
 
 
@@ -633,6 +667,75 @@ def test_running_one_leaves_switched_off_alone():
 
 def state_now(shell, uuid):
     return shell.installed[uuid]['state']
+
+
+def test_main_switch_off():
+    # The Extensions app's main switch off ('UserExtensionsEnabled' false): no dialog, no enable,
+    # not even the listing; one line names the switch, and the caller's own checks run instead
+    for installed in ({}, {CALLS: info_dict(CALLS, 2, False), TRAY: info_dict(TRAY, 6, False)},
+                        {FOCUSED: info_dict(FOCUSED, 4, True)}):
+        shell = FakeShell(installed=installed, user_extensions=False)
+        report, lines, checker = run_step(shell)
+        assert not report.ran and shell.dialogs == [] and checker.asked == []
+        assert [method.rsplit('.', 1)[1] for method, _arg in shell.calls] == ['Get', 'Get'], shell.calls
+        assert lines == ["Not asking GNOME Shell to install extensions: extensions are switched off in GNOME "
+                            "(the main switch in the Extensions app, or the 'disable-user-extensions' setting). "
+                            "Switch them on and run the installer again to get the extensions Toshy uses."], lines
+    # Switched on, or not readable (a shell before 3.36, or no answer in time): the step runs as usual
+    for user_extensions in (True, 'no-property', 'timeout'):
+        shell = FakeShell(version='3.34.5' if user_extensions == 'no-property' else '48.4',
+                            user_extensions=user_extensions)
+        report, lines, _checker = run_step(shell)
+        assert report.ran and shell.dialogs == [XREMAP, TRAY], (user_extensions, shell.dialogs)
+        assert 'switched off' not in text_of(lines)
+    return True
+
+
+def test_successful_but_not_running_stops():
+    # A shell that cannot say its main switch is off (before 3.36): an install or enable it answers
+    # as successful leaves the extension not running. After a short wait for the state to settle,
+    # that one is reported honestly and nothing more is enabled or asked for.
+    shell = FakeShell(version='3.34.5', user_extensions='no-property',
+                        install_plan={XREMAP: ('successful-but', 6)})
+    report, lines, checker = run_step(shell)
+    assert shell.dialogs == [XREMAP], shell.dialogs
+    assert report.outcomes == {XREMAP: 'not-running', CALLS: 'not-asked', FOCUSED: 'not-asked',
+                                TRAY: 'not-asked'}, report.outcomes
+    assert shell.sleeps == [gei.SETTLE_EVERY_SECONDS] * gei.SETTLE_CHECKS, shell.sleeps
+    assert [uuid for uuid, _sv in checker.asked] == [XREMAP]
+    text = text_of(lines)
+    assert "Waiting up to 3 s for GNOME Shell to start 'Xremap'..." in text, text
+    assert "GNOME Shell answered 'successful', but 'Xremap' ('xremap@k0kubun.com') is not running (state: initialized)" in text
+    assert "So no more extensions are enabled or asked for in this run." in text
+    assert ("Not asking for 'AppIndicator and KStatusNotifierItem Support' ('appindicatorsupport@rgcjonas.gmail.com'): "
+            "GNOME Shell reported 'Xremap' as installed, but it is not running.") in text, text
+    # The same through an enable: the next disabled one is not enabled, nothing is offered
+    shell = FakeShell(user_extensions='timeout',
+                        installed={CALLS: info_dict(CALLS, 2, False), FOCUSED: info_dict(FOCUSED, 6, False),
+                                    TOPICONS: info_dict(TOPICONS, 2, False, name='TopIcons Plus')},
+                        enable_plan={CALLS: 'true-but-off'})
+    report, lines, checker = run_step(shell)
+    assert [arg for method, arg in shell.calls if method.endswith('EnableExtension')] == [CALLS], shell.calls
+    assert report.outcomes == {CALLS: 'not-running', FOCUSED: 'not-asked', XREMAP: 'not-asked',
+                                TOPICONS: 'not-asked'}, report.outcomes
+    assert shell.dialogs == [] and checker.asked == []
+    text = text_of(lines)
+    assert ("Not enabling 'Focused Window D-Bus' ('focused-window-dbus@flexagoon.com'): GNOME Shell reported "
+            "'Window Calls Extended' as enabled, but it is not running.") in text, text
+    assert len(shell.sleeps) == gei.SETTLE_CHECKS
+    # A state that settles within the wait counts as running, and the step goes on
+    shell = FakeShell(install_plan={XREMAP: ('successful-later', 2)},
+                        installed={TOPICONS: info_dict(TOPICONS, 2, False)}, enable_plan={TOPICONS: ('true-later', 4)})
+    report, lines, _checker = run_step(shell)
+    assert report.outcomes == {XREMAP: 'installed', TOPICONS: 'enabled'}, report.outcomes
+    assert len(shell.sleeps) == 2 + 4, shell.sleeps
+    assert 'no more extensions' not in text_of(lines)
+    # An error state is final: no wait, but still no more dialogs
+    shell = FakeShell(install_plan={CALLS: ('successful-but', 3), XREMAP: 'cancelled'})
+    report, _lines, _checker = run_step(shell)
+    assert shell.dialogs == [XREMAP, CALLS] and shell.sleeps == [], (shell.dialogs, shell.sleeps)
+    assert report.outcomes[FOCUSED] == report.outcomes[TRAY] == 'not-asked', report.outcomes
+    return True
 
 
 def test_no_session_bus_or_tools():
@@ -1158,6 +1261,8 @@ def main():
         test_already_present_and_enabled,
         test_present_but_disabled,
         test_running_one_leaves_switched_off_alone,
+        test_main_switch_off,
+        test_successful_but_not_running_stops,
         test_no_session_bus_or_tools,
         test_no_graphical_session,
         test_no_unzip,
