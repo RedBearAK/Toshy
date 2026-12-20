@@ -493,17 +493,24 @@ def create_list_of_dicts(lst: 'list[str]'):
 terminals = [
     "alacritty",
     # "com.mitchellh.ghostty",          # Replaced with double-wildcard ghostty pattern
+    "com.gexperts.Tilix",               # Tilix builds after 1.9.6 (app ID as class)
+    "com.lassevestergaard.termy",       # Termy
     "com.raggesilver.BlackBox",
     "com.system76.CosmicTerm",
     "contour",
+    "cool-retro-term",
     "cutefish-terminal",
     "deepin-terminal",
+    "dev.boxi.Boxi",                    # Boxi, terminal for Toolbox
     "dev.limux.linux",
-    "dev.warp.Warp",
+    # "dev.warp.Warp",                  # Replaced with wildcard Warp pattern
+    "dev.warp.Warp.*",                  # Warp, all channels ('dev.warp.WarpPreview', ...)
     "eterm",
     ".*ghostty.*",
     # "ghostty",                        # Replaced with double-wildcard ghostty pattern
     # "ghostty-debug",                  # Replaced with double-wildcard ghostty pattern
+    "foot",
+    "footclient",
     "gnome-terminal",
     "gnome-terminal-server",
     "guake",
@@ -511,22 +518,30 @@ terminals = [
     "io.elementary.terminal",
     "kinto-gui.py",
     "kitty",
+    "kitty-quick-access",               # kitty's quick access terminal kitten (X11)
     "Kgx",
     "konsole",
+    "kwi",                              # KDE's Kwi terminal (X11)
     "lxterminal",
     "mate-terminal",
     "MateTerminal",
     "org.codeberg.dnkl.foot.desktop",
+    "org.communitybig.ashyterm",        # Ashy Terminal
+    "org.contourterminal.Contour",      # Contour's default app class
     "org.gnome.Console",
     # "org.gnome.Ptyxis.*",             # Replaced by double-wildcard Ptyxis pattern
     "org.gnome.Terminal",
     "org.kde.konsole",
+    "org.kde.kwi",                      # KDE's Kwi terminal (Wayland)
     "org.kde.yakuake",
     "org.wezfurlong.wezterm",
+    "page.codeberg.dnkl.foot",          # foot, Flatpak
     ".*Ptyxis.*",
+    "rio",
     "roxterm",
     "qterminal",
     "st",
+    "st-256color",                      # st's default app class
     "sakura",
     "station",
     "tabby",
