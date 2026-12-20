@@ -1199,9 +1199,19 @@ def show_wrapped_alert(lb, alert_text):
         print(f'{lb}  >>  {alert_line}')
 
 
-def show_failed_check_line(lb, failed_text):
-    """Under the reboot banner: what the check in this session found."""
+def show_service_advice_lines(lb):
+    """The commands that show why the config service fails, for a failed check of the service
+    kind: a reboot or a new login will not fix a failing service."""
+    print(f"{lb}  >>  Run 'toshy-services-log' to see the config service's output, or")
+    print(f"{lb}  >>  'toshy-debug' to run the keymapper in this terminal with verbose output.")
+
+
+def show_failed_check_line(lb, failed_text, failed_kind):
+    """Under the reboot banner: what the check in this session found, and for a failure of the
+    service kind the commands that show why."""
     show_wrapped_alert(lb, f'Not confirmed in this session: {failed_text}')
+    if failed_kind == check_kind_service:
+        show_service_advice_lines(lb)
 
 
 def show_unconfirmed_lines(lb, failed_text, failed_kind):
@@ -1210,8 +1220,7 @@ def show_unconfirmed_lines(lb, failed_text, failed_kind):
     print(f'{lb}  >>  WARNING: Could not confirm that Toshy works in this session.')
     show_wrapped_alert(lb, failed_text)
     if failed_kind == check_kind_service:
-        print(f"{lb}  >>  Run 'toshy-services-log' to see the config service's output, or")
-        print(f"{lb}  >>  'toshy-debug' to run the keymapper in this terminal with verbose output.")
+        show_service_advice_lines(lb)
     else:
         print(f'{lb}  >>  Log out and back in (or reboot). If Toshy does not work after that,')
         print(f"{lb}  >>  run 'toshy-debug' to see the keymapper's output.")
@@ -10721,7 +10730,7 @@ def finish_install_with_reboot_check():
         print(f'{lb}  https://github.com/RedBearAK/toshy/issues/')
         show_reboot_reason_lines(lb)
         if check_passed is False:
-            show_failed_check_line(lb, failed_text)
+            show_failed_check_line(lb, failed_text, failed_kind)
         show_touchpad_quirk_notice(lb, remapping_works_now=False)
         show_rc_files_reminder(lb)
         show_linked_cfg_file_reminder(lb)

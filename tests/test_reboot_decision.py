@@ -20,8 +20,8 @@ A reason for the banner (group membership, a failed udev reload, '~/.local/bin' 
 PATH, the Cinnamon applet, the Polo helper, the marker of an earlier run) prints its own
 line(s) under it. A passed check clears the permission reasons; the PATH and Cinnamon reasons
 stay as notes without a banner. A failed check keeps the banner when a reason was recorded,
-with a line naming what failed; with no reason it shows no banner but a warning naming what
-failed and what to do. Without systemd there is no check, and the reasons alone decide.
+with a line naming what failed (and, for a failing config service, the commands that show
+why); with no reason it shows no banner but a warning naming what failed and what to do. Without systemd there is no check, and the reasons alone decide.
 
 Stand-ins: a fake 'subprocess' namespace answers 'systemctl --user' and 'udevadm' from a
 script per case and records 'Popen' (the tray start); scratch files with chosen modes stand
@@ -64,6 +64,7 @@ NO_REBOOT_LINE = 'Rebooting should not be necessary.'
 FAILED_LINE_START = 'Not confirmed in this session: '
 WARNING_LINE = 'WARNING: Could not confirm that Toshy works in this session.'
 SERVICE_ADVICE = "Run 'toshy-services-log' to see the config service's output, or"
+SERVICE_ADVICE_SECOND = "'toshy-debug' to run the keymapper in this terminal with verbose output."
 SESSION_ADVICE = 'Log out and back in (or reboot). If Toshy does not work after that,'
 RUNNING_AS_ROOT = os.geteuid() == 0
 
@@ -698,6 +699,73 @@ def test_no_reason_failed_check_warns():
     return True
 
 
+def test_banner_failed_service_check_gives_advice():
+    """A reason recorded and the check failing for the config service: under the banner the
+    reason's lines, the line naming what failed, then the two commands that show why the
+    service fails, in that order. A failure of the session kind under the banner gets no
+    advice lines (the banner already says to reboot or log out)."""
+    service_cases = [
+        ('path, service failed', ['path'], False,
+            _FakeSubprocess(active_answers=('failed',)), _Devices(), 'wayland',
+            "is 'failed', not 'active'."),
+        ('cinnamon and group, restarted', ['cinnamon', 'group'], False,
+            _FakeSubprocess(active_answers=('active',), restart_answers=('3', '6')),
+            _Devices(), 'x11', '(restart count 3, then 6)'),
+        ('polo, virtual keyboard absent', [], True,
+            _FakeSubprocess(active_answers=('active',), restart_answers=('2',)),
+            _Devices(devices_list=DEVICES_WITHOUT_VIRTUAL_KBD), 'wayland', NO_KEYBOARD_TEXT),
+    ]
+    for label, reasons, polo_relogin, fake_subprocess, devices, session_type, failed_part \
+            in service_cases:
+        with devices:
+            closing = _run_closing(fake_subprocess, devices, reasons=reasons,
+                                   polo_relogin=polo_relogin, session_type=session_type)
+        assert closing.has_banner(), f'{label}: no banner: {closing.output_text!r}'
+        assert closing.count_of(WARNING_LINE) == 0, f'{label}: {closing.output_text!r}'
+        expected_reasons = [reason_line for reason_word in reasons
+                            for reason_line in REASON_TEXTS[reason_word]]
+        if polo_relogin:
+            expected_reasons += REASON_TEXTS['polo']
+        # Each reason text once, even where two reasons share it.
+        expected_reasons = list(dict.fromkeys(expected_reasons))
+        assert _reason_lines(closing) == expected_reasons, (
+            f'{label}: {_reason_lines(closing)!r}')
+        failed_index = closing.index_of(FAILED_LINE_START)
+        advice_index = closing.index_of(SERVICE_ADVICE)
+        assert closing.index_of(BANNER_MARK) < closing.index_of(expected_reasons[0]), label
+        assert closing.index_of(expected_reasons[-1]) < failed_index < advice_index, (
+            f'{label}: {closing.output_text!r}')
+        failed_text = ' '.join(out_line.split('>>  ', 1)[1]
+                               for out_line in closing.lines[failed_index:advice_index])
+        assert failed_part in failed_text, f'{label}: {failed_text!r}'
+        assert SERVICE_ADVICE_SECOND in closing.lines[advice_index + 1], (
+            f'{label}: {closing.output_text!r}')
+        assert closing.count_of(SERVICE_ADVICE_SECOND) == 1, f'{label}: {closing.output_text!r}'
+        assert closing.count_of(SESSION_ADVICE) == 0, f'{label}: {closing.output_text!r}'
+        assert advice_index + 2 == closing.index_of(RC_REMINDER_MARK), (
+            f'{label}: {closing.output_text!r}')
+
+    session_cases = [
+        ('udev, uinput missing', ['udev'], False, _FakeSubprocess(),
+            _Devices(uinput_mode=None), 'wayland'),
+        ('path, no WAYLAND_DISPLAY', ['path'], False, _FakeSubprocess(
+            environment='DISPLAY=:0\nXDG_SESSION_TYPE=wayland\n', active_answers=('active',),
+            restart_answers=('1',)), _Devices(), 'wayland'),
+        ('cinnamon and polo, NRestarts unreadable', ['cinnamon'], True,
+            _FakeSubprocess(restart_answers=(None,)), _Devices(), 'x11'),
+    ]
+    for label, reasons, polo_relogin, fake_subprocess, devices, session_type in session_cases:
+        with devices:
+            closing = _run_closing(fake_subprocess, devices, reasons=reasons,
+                                   polo_relogin=polo_relogin, session_type=session_type)
+        assert closing.has_banner(), f'{label}: no banner: {closing.output_text!r}'
+        assert closing.count_of(FAILED_LINE_START) == 1, f'{label}: {closing.output_text!r}'
+        assert closing.count_of(SERVICE_ADVICE) == 0, f'{label}: {closing.output_text!r}'
+        assert closing.count_of(SERVICE_ADVICE_SECOND) == 0, f'{label}: {closing.output_text!r}'
+        assert closing.count_of(SESSION_ADVICE) == 0, f'{label}: {closing.output_text!r}'
+    return True
+
+
 def test_watch_ends_early_and_says_why():
     with _Devices() as devices:
         stopped = _run_closing(_FakeSubprocess(active_answers=(
@@ -1155,6 +1223,7 @@ def main() -> int:
         test_group_added_and_verified_skips_reboot,
         test_each_failing_sub_check_keeps_reboot,
         test_no_reason_failed_check_warns,
+        test_banner_failed_service_check_gives_advice,
         test_watch_ends_early_and_says_why,
         test_non_systemd_closing_has_no_check,
         test_each_reason_prints_its_own_lines,
