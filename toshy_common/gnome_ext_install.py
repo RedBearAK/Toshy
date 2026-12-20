@@ -831,17 +831,32 @@ def install_gnome_extensions(session_type: 'str', own_session: 'str', out=print,
         out("  (Toshy needs a window context extension only in a Wayland session. One is offered "
             "now so that a Wayland login works too.)")
 
-    # Window context: one running is enough. The installed ones come first (a disabled one is
-    # enabled); only when none of them runs are the missing ones offered, in the order of
-    # WINDOW_CONTEXT_EXTENSIONS, until one runs.
+    # Window context: one running is enough. When one of them runs, the others are left exactly as
+    # they are (one the user switched off stays off). When none runs, the installed ones are
+    # enabled in the order of WINDOW_CONTEXT_EXTENSIONS until one runs; only when none of them
+    # runs are the missing ones offered, in that order, until one runs.
     out("Window context extensions (Toshy needs one of them running on GNOME Wayland):")
     installed_wc = [(uuid, name) for uuid, name in WINDOW_CONTEXT_EXTENSIONS if is_present(listing.get(uuid))]
     missing_wc = [(uuid, name) for uuid, name in WINDOW_CONTEXT_EXTENSIONS if not is_present(listing.get(uuid))]
+    active_wc = [(uuid, name) for uuid, name in installed_wc if state_of(listing.get(uuid)) == STATE_ACTIVE]
     running_name = ''
-    for uuid, name in installed_wc:
-        report.outcomes[uuid] = step.ensure(uuid, name, listing.get(uuid))
-        if report.outcomes[uuid] in RUNNING_OUTCOMES and not running_name:
-            running_name = name
+    left_alone = []
+    if active_wc:
+        for uuid, name in active_wc:
+            report.outcomes[uuid] = step.ensure(uuid, name, listing.get(uuid))
+        running_name = active_wc[0][1]
+        left_alone = [(uuid, name) for uuid, name in installed_wc if (uuid, name) not in active_wc]
+    else:
+        for index, (uuid, name) in enumerate(installed_wc):
+            report.outcomes[uuid] = step.ensure(uuid, name, listing.get(uuid))
+            if report.outcomes[uuid] in RUNNING_OUTCOMES:
+                running_name = name
+                left_alone = installed_wc[index + 1:]
+                break
+    for uuid, name in left_alone:
+        report.outcomes[uuid] = 'left-alone'
+        out(f"  Leaving '{name}' ('{uuid}') as it is ({state_text(listing.get(uuid))}): "
+            f"'{running_name}' is running, and Toshy needs only one window context extension.")
     not_needed = missing_wc if running_name else []
     if not running_name:
         for index, (uuid, name) in enumerate(missing_wc):

@@ -16,8 +16,9 @@ Tests for 'toshy_common/gnome_ext_install.py', the installer step that asks GNOM
   shells, and a shell without EnableExtension), no graphical session (nothing is asked of the
   shell), no session bus, no 'gdbus', no 'unzip', a shell without InstallRemoteExtension, mixed
   outcomes. One running window context extension is enough: when one runs, the others get no
-  dialog and no pre-check; when none runs, they are offered in order until one runs. The fake shell
-  also records every call, so a test can say which dialogs were shown.
+  dialog, no pre-check and no enable (one switched off stays off); when none runs, the installed
+  ones are enabled in order until one runs, then the missing ones are offered in order until one
+  runs. The fake shell also records every call, so a test can say which dialogs were shown.
 - The extensions.gnome.org pre-check with a fake opener: compatible and not, 3.x keys, odd keys,
   answers of the wrong type or shape, a body at the size limit and one byte past it, a slow body, a
   redirect to another site, and request errors. Shapes that make the JSON reader or int() raise
@@ -537,13 +538,15 @@ def test_present_but_disabled():
     shell = FakeShell(installed={XREMAP: info_dict(XREMAP, 6, False), CALLS: info_dict(CALLS, 2),
                                  TOPICONS: info_dict(TOPICONS, 2, False, name='TopIcons Plus')})
     report, lines, checker = run_step(shell)
-    assert report.outcomes == {XREMAP: 'enabled', CALLS: 'enabled', TOPICONS: 'enabled'}, report.outcomes
+    assert report.outcomes == {XREMAP: 'enabled', CALLS: 'left-alone', TOPICONS: 'enabled'}, report.outcomes
     assert shell.dialogs == [] and checker.asked == [], shell.dialogs  # the present tray extension is enabled, not replaced
     enabled = [arg for method, arg in shell.calls if method.endswith('EnableExtension')]
-    assert enabled == [XREMAP, CALLS, TOPICONS], enabled
+    assert enabled == [XREMAP, TOPICONS], enabled
     text = text_of(lines)
     assert "'TopIcons Plus' ('TopIcons@phocean.net') is installed but disabled." in text, text
     assert "Enabled: 'Xremap' ('xremap@k0kubun.com')." in text
+    assert ("Leaving 'Window Calls Extended' ('window-calls-extended@hseliger.eu') as it is (disabled): "
+            "'Xremap' is running") in text, text
     assert "Not asking for 'Focused Window D-Bus': 'Xremap' is running" in text, text
     # A shell without EnableExtension (3.32), one that answers false, one that times out: none
     # runs, none is missing, so only the tray extension gets a dialog
@@ -569,13 +572,67 @@ def test_present_but_disabled():
     text = text_of(lines)
     assert '(state: out of date)' in text and 'Extension Manager can update it' in text
     assert '(state: error: boom)' in text
-    # A disabled one that does not come up, beside a running one: the running one is enough
+    # A disabled one beside a running one: the running one is enough, the disabled one is not
+    # touched
     shell = FakeShell(installed={FOCUSED: info_dict(FOCUSED, 2, False), CALLS: info_dict(CALLS, 1, True),
                                  TRAY: info_dict(TRAY, 1, True)}, enable_plan={FOCUSED: False})
     report, lines, checker = run_step(shell)
-    assert report.outcomes == {CALLS: 'active', FOCUSED: 'not-running', TRAY: 'active'}, report.outcomes
+    assert report.outcomes == {CALLS: 'active', FOCUSED: 'left-alone', TRAY: 'active'}, report.outcomes
     assert shell.dialogs == [] and checker.asked == []
+    assert not any(method.endswith('EnableExtension') for method, _arg in shell.calls)
     return True
+
+
+def test_running_one_leaves_switched_off_alone():
+    # When a window context extension runs, the others stay exactly as they are; when none runs,
+    # the installed ones are enabled in list order until one runs, and the rest are left alone.
+    cases = [
+        # a switched-off one before the running one in list order, one missing
+        ({XREMAP: info_dict(XREMAP, 2, False), FOCUSED: info_dict(FOCUSED, 1, True)}, {},
+            {XREMAP: 'left-alone', FOCUSED: 'active'}, [],
+            ["Leaving 'Xremap' ('xremap@k0kubun.com') as it is (disabled): 'Focused Window D-Bus' is running",
+             "Not asking for 'Window Calls Extended': 'Focused Window D-Bus' is running"]),
+        # never enabled (49's INITIALIZED) and out of date beside the running one
+        ({XREMAP: info_dict(XREMAP, 6, False), CALLS: info_dict(CALLS, 1, True), FOCUSED: info_dict(FOCUSED, 4, True)},
+            {}, {XREMAP: 'left-alone', CALLS: 'active', FOCUSED: 'left-alone'}, [],
+            ["Leaving 'Xremap' ('xremap@k0kubun.com') as it is (initialized): 'Window Calls Extended' is running",
+             "Leaving 'Focused Window D-Bus' ('focused-window-dbus@flexagoon.com') as it is (out of date): "
+             "'Window Calls Extended' is running"]),
+        # two running: both reported, the first in list order is named, the disabled one stays off
+        ({FOCUSED: info_dict(FOCUSED, 1, True), XREMAP: info_dict(XREMAP, 2, False), CALLS: info_dict(CALLS, 1)},
+            {}, {XREMAP: 'left-alone', CALLS: 'active', FOCUSED: 'active'}, [],
+            ["Leaving 'Xremap' ('xremap@k0kubun.com') as it is (disabled): 'Window Calls Extended' is running"]),
+        # none running: an out-of-date one is reported, the next disabled one is enabled and ends it,
+        # the one after it stays off
+        ({XREMAP: info_dict(XREMAP, 4, True), CALLS: info_dict(CALLS, 2, False), FOCUSED: info_dict(FOCUSED, 6, False)},
+            {}, {XREMAP: 'not-running', CALLS: 'enabled', FOCUSED: 'left-alone'}, [CALLS],
+            ["Leaving 'Focused Window D-Bus' ('focused-window-dbus@flexagoon.com') as it is (initialized): "
+             "'Window Calls Extended' is running"]),
+        # none running: the first enable is refused (false), the second works, the missing one is
+        # not offered
+        ({XREMAP: info_dict(XREMAP, 2, False), CALLS: info_dict(CALLS, 2)}, {XREMAP: False},
+            {XREMAP: 'not-running', CALLS: 'enabled'}, [XREMAP, CALLS],
+            ["Not asking for 'Focused Window D-Bus': 'Window Calls Extended' is running"]),
+    ]
+    for installed, enable_plan, outcomes, enables, phrases in cases:
+        installed = dict(installed, **{TRAY: info_dict(TRAY, 1, True)})
+        shell = FakeShell(installed=installed, enable_plan=enable_plan)
+        report, lines, checker = run_step(shell)
+        assert report.outcomes == dict(outcomes, **{TRAY: 'active'}), report.outcomes
+        assert shell.dialogs == [] and checker.asked == [], shell.dialogs
+        assert [arg for method, arg in shell.calls if method.endswith('EnableExtension')] == enables, shell.calls
+        assert report.window_context_active
+        text = text_of(lines)
+        for phrase in phrases:
+            assert phrase in text, (phrase, text)
+        for uuid, outcome in outcomes.items():
+            if outcome == 'left-alone':
+                assert state_now(shell, uuid) == installed[uuid]['state'], uuid
+    return True
+
+
+def state_now(shell, uuid):
+    return shell.installed[uuid]['state']
 
 
 def test_no_session_bus_or_tools():
@@ -1100,6 +1157,7 @@ def main():
         test_shell_errors,
         test_already_present_and_enabled,
         test_present_but_disabled,
+        test_running_one_leaves_switched_off_alone,
         test_no_session_bus_or_tools,
         test_no_graphical_session,
         test_no_unzip,
