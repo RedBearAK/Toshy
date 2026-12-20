@@ -6,8 +6,9 @@
 # another desktop). An extension unpacked this way is loaded by GNOME Shell only at the next login,
 # so this script switches it on for that login and says so.
 #
-# Installs each of the three window context extensions that has a release for the installed GNOME
-# Shell, and the tray icon extension when no known tray icon extension is installed. An extension
+# Installs one window context extension, as Toshy needs only one: none when one of the three is
+# installed already, else the first in the list that has a release for the installed GNOME Shell.
+# Installs the tray icon extension when no known tray icon extension is installed. An extension
 # already installed (in the user's folder or a system folder) is left alone.
 #
 # Needs: bash, curl, python3 (for the JSON), gnome-shell, gnome-extensions (GNOME 3.34 and later).
@@ -320,14 +321,27 @@ main() {
     echo "GNOME Shell version: ${gnome_version}"
     echo
 
-    local entry uuid name wc_ok=0
-    for entry in "${WINDOW_CONTEXT_EXTENSIONS[@]}"; do
-        uuid="${entry%%|*}"
-        name="${entry#*|}"
-        if ensure_extension "${uuid}" "${name}" "${gnome_version}"; then
-            wc_ok=1
-        fi
+    # One window context extension is enough, as in the Toshy installer: an enabled one ends the
+    # search, else the first one installed already, else the first one installed now
+    local entry uuid name pass wc_ok=0
+    for pass in enabled installed missing; do
+        for entry in "${WINDOW_CONTEXT_EXTENSIONS[@]}"; do
+            uuid="${entry%%|*}"
+            name="${entry#*|}"
+            case "${pass}" in
+                enabled)    { installed_extension_dir "${uuid}" >/dev/null && is_enabled "${uuid}"; } || continue ;;
+                installed)  installed_extension_dir "${uuid}" >/dev/null || continue ;;
+                missing)    installed_extension_dir "${uuid}" >/dev/null && continue ;;
+            esac
+            if ensure_extension "${uuid}" "${name}" "${gnome_version}"; then
+                wc_ok=1
+                break 2
+            fi
+        done
     done
+    if [[ ${wc_ok} -eq 1 ]]; then
+        echo "Toshy needs only one window context extension, so the script looks no further."
+    fi
 
     echo
     local tray_uuid tray_present=""
