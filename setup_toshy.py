@@ -41,7 +41,8 @@ from subprocess import DEVNULL, PIPE
 from toshy_common.stdio_fence import harden_stdio
 harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
 from toshy_common import logger
-from toshy_common.env_context import EnvironmentContext, detect_environment
+from toshy_common import gnome_ext_install
+from toshy_common.env_context import EnvironmentContext, detect_environment, detect_own_session
 from toshy_common.logger import debug, error, warn, info
 
 logger.FLUSH = True
@@ -322,6 +323,8 @@ class InstallerSettings:
         self.tweak_applied          = None
         self.remind_extensions      = None
         self.enabled_gnome_exts     = None
+        self.skip_gnome_exts        = None      # '--skip-gnome-extensions': do not ask GNOME Shell to install any
+        self.gnome_wc_ext_active    = None      # True once GNOME Shell reported a window context extension running
         self.dwt_quirk_installed    = None
         self.should_reboot          = None
         # Shell files the bincommands script named in "Needs a look:" lines (exit status 3)
@@ -1049,11 +1052,7 @@ def check_gnome_wayland_exts():
     if env_ctx.DESKTOP_ENV != 'gnome':
         return
 
-    wayland_ctx_extensions = [
-        'focused-window-dbus@flexagoon.com',
-        'window-calls-extended@hseliger.eu',
-        'xremap@k0kubun.com',
-    ]
+    wayland_ctx_extensions = [uuid for uuid, _name in gnome_ext_install.WINDOW_CONTEXT_EXTENSIONS]
 
     # Check for installed extensions
     user_ext_dir = os.path.expanduser('~/.local/share/gnome-shell/extensions')
@@ -1103,14 +1102,7 @@ def check_gnome_indicator_ext():
     if env_ctx.DESKTOP_ENV != 'gnome':
         return
 
-    known_appindicator_exts = [
-        'appindicatorsupport@rgcjonas.gmail.com',
-        'ubuntu-appindicators@ubuntu.com',
-        'zorin-appindicator@zorinos.com',
-        'TopIcons@phocean.net',
-        'top-icons-redux@pop-planet.info',
-        'trayIconsReloaded@selfmade.pl',
-    ]
+    known_appindicator_exts = list(gnome_ext_install.KNOWN_TRAY_EXTENSIONS)
 
     # Check for installed extensions
     user_ext_dir = os.path.expanduser('~/.local/share/gnome-shell/extensions')
@@ -1148,6 +1140,122 @@ def check_gnome_indicator_ext():
         print("Without an extension enabled, the Toshy icon will NOT appear in the top bar.")
         print("  (See 'Requirements' section in the Toshy README.)")
         ask_for_attn_on_info()
+
+
+# How often the acknowledgement before the GNOME extension step asks again after an answer it
+# does not take; then the extensions are left as they are.
+GNOME_EXT_ANSWER_TRIES          = 3
+
+
+def gnome_extensions_answer(response: 'str'):
+    """The acknowledgement's answer: True for 'y' or 'yes' (go ahead), False for 'n', 'no', 's'
+    or 'skip' (any case, blanks around ignored), None for anything else, an empty answer included
+    (ask again: there is no default)."""
+    word = response.strip().casefold()
+    if word in ('y', 'yes'):
+        return True
+    if word in ('n', 'no', 's', 'skip'):
+        return False
+    return None
+
+
+def ask_gnome_extensions_go_ahead(switch_on, install, install_if_needed):
+    """Before the GNOME extension step changes anything: say what it will do and read the
+    answer. Gets the lists of 'gnome_ext_install.StepPlan', (kind, name) pairs. Returns True to go
+    ahead, False to leave the extensions as they are (also after too many answers it does not
+    take, an empty one included: it has no default). Ctrl+C ends the installer here as at its
+    other questions."""
+    planned_kinds = [kind for kind, _name in switch_on + install]
+    not_running = [f'no {kind} extension' for kind in (gnome_ext_install.KIND_WINDOW_CONTEXT,
+                                                        gnome_ext_install.KIND_TRAY)
+                    if kind in planned_kinds]
+    print()
+    print(cnfg.separator)
+    not_running_text = ' and '.join(not_running)
+    print(f"{not_running_text[:1].upper()}{not_running_text[1:]} runs in GNOME Shell.")
+    print("To fix that, the installer will:")
+    for kind, name in switch_on:
+        print(f"  - switch on '{name}' ({kind}; installed, needs no dialog)")
+    for kind, name in install:
+        print(f"  - install '{name}' ({kind})")
+    for kind, name in install_if_needed:
+        switched_names = [switched for switched_kind, switched in switch_on if switched_kind == kind]
+        print(f"  - install '{name}' ({kind}) if '{switched_names[0]}' does not start")
+    if install or install_if_needed:
+        print('GNOME Shell shows its own "Install Extension" dialog for each install: click')
+        print("Install there to confirm it, or Cancel to skip it (after a cancelled window")
+        print("context extension, the next one in the list, if any, is offered). Before each")
+        print("install, the installer sends the extension's ID and the GNOME Shell version to")
+        print("extensions.gnome.org, to check that a release for this version exists.")
+    print()
+    for _attempt in range(GNOME_EXT_ANSWER_TRIES):
+        response = input("Go ahead with these GNOME Shell extension changes? [y/n]: ")
+        answer = gnome_extensions_answer(response)
+        if answer is not None:
+            return answer
+        print()
+        error("Response invalid. Valid responses are 'y' or 'n'.")
+        print()
+    print()
+    error("Response invalid. Max attempts reached, so the extensions are left as they are.")
+    return False
+
+
+def gnome_extensions_step():
+    """On GNOME, ask GNOME Shell over D-Bus to make one window context extension and one tray
+    icon extension run (enabling an installed one when none of its kind runs, else installing one,
+    with GNOME Shell's dialog), then warn about what is still not running. The step first only
+    looks; when it would change something, ask_gnome_extensions_go_ahead() asks the user first,
+    and an 'n' there leaves the shell as it is, with the warning based on what the look found.
+    Skipped with '--skip-gnome-extensions'. When the installer runs over ssh or has no display of
+    its own (detect_own_session(): nobody here could answer a dialog), or GNOME Shell cannot be
+    reached (no 'gdbus', no session bus), the checks of the installed extension folders run
+    instead, as before."""
+    if env_ctx.DESKTOP_ENV != 'gnome':
+        return
+
+    print()
+    report = None
+    if cnfg.skip_gnome_exts:
+        print("Not asking GNOME Shell to install extensions ('--skip-gnome-extensions' was given).")
+    else:
+        # NixOS's GNOME Shell calls 'unzip' by its store path, so 'unzip' on PATH does not matter
+        on_nixos = env_ctx.DISTRO_ID in distro_groups_map['nixos-based']
+        report = gnome_ext_install.install_gnome_extensions(env_ctx.SESSION_TYPE, detect_own_session(),
+                                                            confirm=ask_gnome_extensions_go_ahead,
+                                                            out=print, unzip_by_full_path=on_nixos)
+
+    if report is None or not report.ran:
+        if env_ctx.SESSION_TYPE == 'wayland':
+            check_gnome_wayland_exts()
+        check_gnome_indicator_ext()
+        return
+
+    # After an 'n' at the acknowledgement, what the look found running
+    cnfg.gnome_wc_ext_active = report.window_context_active
+    wc_missing = env_ctx.SESSION_TYPE == 'wayland' and not report.window_context_active
+    if not wc_missing and report.tray_active:
+        return
+
+    print()
+    print(cnfg.separator)
+    print()
+    if wc_missing:
+        print("No window context extension is running in this GNOME Wayland session.")
+        print("Without one, app-specific keymapping will NOT work in a GNOME Wayland session.")
+    if not report.tray_active:
+        print("No tray icon extension is running, so the Toshy icon will NOT appear in the top bar.")
+    print("  (See 'Requirements' section in the Toshy README.)")
+    ask_for_attn_on_info()
+
+
+def gnome_extensions_reminder_due():
+    """True when the end of the install should remind about GNOME extensions: on GNOME Wayland,
+    unless gnome_extensions_step() saw GNOME Shell report a window context extension running."""
+    if cnfg.remind_extensions:
+        return True
+    return (env_ctx.DESKTOP_ENV == 'gnome' and env_ctx.SESSION_TYPE == 'wayland'
+            and not cnfg.gnome_wc_ext_active)
 
 
 def check_kde_app_switcher():
@@ -1574,6 +1682,7 @@ pkg_groups_map = {
         'python-pygobject-devel',
         'python-setuptools',
         'python-virtualenv',
+        'unzip',
         'wayland-devel',
         'wayland-protocols-devel',
         'zenity',
@@ -1608,6 +1717,7 @@ pkg_groups_map = {
         'py3-setuptools',
         'python3-dev',
         'shadow',
+        'unzip',
         'wayland-dev',
         'wayland-protocols',
         'zenity',
@@ -1634,6 +1744,7 @@ pkg_groups_map = {
         'python3-module-pip',
         'python3-modules-sqlite3',
         'python3-modules-tkinter',
+        'unzip',
         'wayland-protocols',
         'xset',
         'zenity',
@@ -1656,6 +1767,7 @@ pkg_groups_map = {
         'python-pip',
         'systemd',
         'tk',
+        'unzip',
         'wayland',
         'wayland-protocols',
         'zenity',
@@ -1680,6 +1792,7 @@ pkg_groups_map = {
         'python-devel',
         'python-evdev',
         'python-pip',
+        'unzip',
         'wayland-devel',
         'wayland-protocols',
         'zenity',
@@ -1713,6 +1826,7 @@ pkg_groups_map = {
         'python3-pip',
         'python3-tk',
         'python3-venv',
+        'unzip',
         'wayland-protocols',
         'zenity',
     ],
@@ -1739,6 +1853,7 @@ pkg_groups_map = {
         'python3-pip',
         'python3-tkinter',
         'systemd-devel',
+        'unzip',
         'wayland-devel',
         'wayland-protocols-devel',
         'xset',
@@ -1767,6 +1882,7 @@ pkg_groups_map = {
         'python3-pip',
         'python3-tkinter',
         'systemd-devel',
+        'unzip',
         'wayland-devel',
         'wayland-protocols-devel',
         'xset',
@@ -1775,6 +1891,7 @@ pkg_groups_map = {
 
     # Leaving out Python tkinter because it's only needed for obsolete GUI app version.
     'gentoo-based': [
+        'app-arch/unzip',
         'app-misc/evtest',
         'dev-libs/gobject-introspection',
         'dev-libs/libayatana-appindicator',
@@ -1812,6 +1929,7 @@ pkg_groups_map = {
         'systemd-devel',
         'tk',
         'typelib-1_0-AyatanaAppIndicator3-0_1',
+        'unzip',
         'wayland-devel',
         'wayland-protocols-devel',
         'zenity',
@@ -1835,6 +1953,7 @@ pkg_groups_map = {
         'python3-pip',
         'python3-tkinter',
         'systemd-devel',
+        'unzip',
         'wayland-devel',
         'wayland-protocols-devel',
         'xset',
@@ -1864,6 +1983,7 @@ pkg_groups_map = {
         'python3-pip',
         'task-devel',
         'tkinter',
+        'unzip',
         'wayland-devel',
         'wayland-protocols-devel',
         'xset',
@@ -1892,6 +2012,7 @@ pkg_groups_map = {
         'systemd-devel',
         'tk',
         'typelib-1_0-AyatanaAppIndicator3-0_1',
+        'unzip',
         'wayland-devel',
         'wayland-protocols-devel',
         'zenity',
@@ -1926,6 +2047,7 @@ pkg_groups_map = {
         'python3-pip',
         'python3-tkinter',
         'systemd-devel',
+        'unzip',
         'wayland-devel',
         'wayland-protocols-devel',
         # The 'xdg-open' and 'xdg-mime' utils were missing on CentOS Stream 10,
@@ -1953,6 +2075,7 @@ pkg_groups_map = {
         'python3-dbus-devel',
         'python-gobject-devel',
         'systemd-devel',
+        'unzip',
         'wayland-devel',
         'wayland-protocols-devel',
         'zenity',
@@ -1983,6 +2106,7 @@ pkg_groups_map = {
         'systemd-devel',
         'tk',
         'typelib-1_0-AyatanaAppIndicator3-0_1',
+        'unzip',
         'wayland-devel',
         'wayland-protocols-devel',
         'zenity',
@@ -2013,6 +2137,7 @@ pkg_groups_map = {
         'python3-pip',
         'python3-tk',
         'python3-venv',
+        'unzip',
         'wayland-protocols',
         'zenity',
     ],
@@ -2038,6 +2163,7 @@ pkg_groups_map = {
         'python3-pip',
         'python3-pkgconfig',
         'python3-tkinter',
+        'unzip',
         'wayland-devel',
         'wayland-protocols',
         'wget',
@@ -10311,9 +10437,7 @@ def finish_install_with_reboot_check():
     def print_gnome_extensions_alert():
         print(f'You MUST install GNOME EXTENSIONS if using Wayland+GNOME! See Toshy README.')
 
-    if cnfg.remind_extensions:
-        print_gnome_extensions_alert()
-    elif env_ctx.DESKTOP_ENV == 'gnome' and env_ctx.SESSION_TYPE == 'wayland':
+    if gnome_extensions_reminder_due():
         print_gnome_extensions_alert()
 
 
@@ -10385,11 +10509,7 @@ def run_install_sequence(cnfg: InstallerSettings):
 
     if not cnfg.prep_only:
 
-        if env_ctx.DESKTOP_ENV == 'gnome' and env_ctx.SESSION_TYPE == 'wayland':
-            check_gnome_wayland_exts()
-
-        if env_ctx.DESKTOP_ENV == 'gnome':
-            check_gnome_indicator_ext()
+        gnome_extensions_step()
 
         app_switcher_kwin_compat = env_ctx.DESKTOP_ENV == 'kde' and env_ctx.DE_MAJ_VER in ['5', '6']
         if app_switcher_kwin_compat and not cnfg.fancy_pants:
@@ -10472,11 +10592,7 @@ def ask_user_files_questions():
     by "install-user-files" and "nix-install" (which asks them before elevating). Needs
     get_environment_info() to have run first."""
 
-    if env_ctx.DESKTOP_ENV == 'gnome' and env_ctx.SESSION_TYPE == 'wayland':
-        check_gnome_wayland_exts()
-
-    if env_ctx.DESKTOP_ENV == 'gnome':
-        check_gnome_indicator_ext()
+    gnome_extensions_step()
 
     app_switcher_kwin_compat = env_ctx.DESKTOP_ENV == 'kde' and env_ctx.DE_MAJ_VER in ['5', '6']
     if app_switcher_kwin_compat and not cnfg.fancy_pants:
@@ -10648,7 +10764,7 @@ def run_user_files_sequence(cnfg: InstallerSettings):
     if env_ctx.SESSION_TYPE == 'wayland' and env_ctx.DESKTOP_ENV == 'kde':
         print(f'Switch to a different window ONCE to get KWin script to start working!')
 
-    if cnfg.remind_extensions or (env_ctx.DESKTOP_ENV == 'gnome' and env_ctx.SESSION_TYPE == 'wayland'):
+    if gnome_extensions_reminder_due():
         print(f'You MUST install GNOME EXTENSIONS if using Wayland+GNOME! See Toshy README.')
 
     safe_shutdown(0)
@@ -10656,7 +10772,7 @@ def run_user_files_sequence(cnfg: InstallerSettings):
 
 # Options that "install", "install-user-files" and "nix-install" all take, so that advice
 # naming one of these commands after another can carry them over.
-SHARED_INSTALL_OPTIONS = ('--barebones-config', '--fancy-pants')
+SHARED_INSTALL_OPTIONS = ('--barebones-config', '--fancy-pants', '--skip-gnome-extensions')
 
 
 def given_cli_options(args):
@@ -10676,6 +10792,8 @@ def given_cli_options(args):
         given_options.append(('--dev-keymapper', None if dev_keymapper is True else dev_keymapper))
     if getattr(args, 'fancy_pants', False):
         given_options.append(('--fancy-pants', None))
+    if getattr(args, 'skip_gnome_extensions', False):
+        given_options.append(('--skip-gnome-extensions', None))
     if getattr(args, 'polo_window_info', None):
         given_options.append(('--polo-window-info', args.polo_window_info))
     return given_options
@@ -11055,6 +11173,11 @@ def main():
         help='See README for more info on this option.'
     )
     subparser_install.add_argument(
+        '--skip-gnome-extensions',
+        action='store_true',
+        help='Do not ask GNOME Shell to install or enable the GNOME Shell extensions Toshy uses.'
+    )
+    subparser_install.add_argument(
         '--skip-update-check',
         action='store_true',
         help=argparse.SUPPRESS,     # internal handshake from bootstrap.sh (hidden)
@@ -11087,6 +11210,11 @@ def main():
         action='store_true',
         help='See README for more info on this option.'
     )
+    subparser_user_files.add_argument(
+        '--skip-gnome-extensions',
+        action='store_true',
+        help='Do not ask GNOME Shell to install or enable the GNOME Shell extensions Toshy uses.'
+    )
 
     nix_install_desc            = (
         'For Nix on a distro other than NixOS: needs the runtime link from the Toshy '
@@ -11110,6 +11238,11 @@ def main():
         '--fancy-pants',
         action='store_true',
         help='See README for more info on this option.'
+    )
+    subparser_nix_install.add_argument(
+        '--skip-gnome-extensions',
+        action='store_true',
+        help='Do not ask GNOME Shell to install or enable the GNOME Shell extensions Toshy uses.'
     )
 
     subparser_list_distros      = subparsers.add_parser(
@@ -11210,6 +11343,9 @@ def main():
 
         if args.fancy_pants:
             cnfg.fancy_pants = True
+
+        if args.skip_gnome_extensions:
+            cnfg.skip_gnome_exts = True
         run_install_sequence(cnfg)
         safe_shutdown(0)    # redundant, but that's OK
 
@@ -11219,6 +11355,9 @@ def main():
 
         if args.fancy_pants:
             cnfg.fancy_pants = True
+
+        if args.skip_gnome_extensions:
+            cnfg.skip_gnome_exts = True
 
         run_user_files_sequence(cnfg)
         safe_shutdown(0)    # redundant, but that's OK
@@ -11231,6 +11370,9 @@ def main():
 
         if args.fancy_pants:
             cnfg.fancy_pants = True
+
+        if args.skip_gnome_extensions:
+            cnfg.skip_gnome_exts = True
 
         run_nix_install_sequence(cnfg)
         safe_shutdown(0)    # redundant, but that's OK
