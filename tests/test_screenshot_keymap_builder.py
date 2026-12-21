@@ -9,7 +9,7 @@ resolution is deterministic.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20260803'
+__version__ = '20261221'
 
 
 import os
@@ -102,6 +102,31 @@ def _with_fixture_config(fixture_str: str, test_fn) -> bool:
                 os.environ.pop('XDG_CONFIG_HOME', None)
             else:
                 os.environ['XDG_CONFIG_HOME'] = saved_xdg
+
+
+# A 'gsettings' that answers like a host without the Cinnamon schema: the test does not read
+# the settings of the machine it runs on.
+_NO_SCHEMA_GSETTINGS = '''#!/bin/sh
+printf 'No such schema \\342\\200\\234%s\\342\\200\\235\\n' "$2" >&2
+exit 1
+'''
+
+
+def _without_cinnamon_schema(test_fn) -> bool:
+    saved_path = os.environ.get('PATH')
+    with tempfile.TemporaryDirectory() as temp_dir:
+        tool_path = os.path.join(temp_dir, 'gsettings')
+        with open(tool_path, 'w', encoding='utf-8') as tool_file:
+            tool_file.write(_NO_SCHEMA_GSETTINGS)
+        os.chmod(tool_path, 0o755)
+        os.environ['PATH'] = temp_dir + os.pathsep + (saved_path or os.defpath)
+        try:
+            return test_fn()
+        finally:
+            if saved_path is None:
+                os.environ.pop('PATH', None)
+            else:
+                os.environ['PATH'] = saved_path
 
 
 def _check(label_str: str, condition: bool) -> bool:
@@ -212,6 +237,10 @@ def test_flat_keymap_exclusions_and_guards() -> bool:
 
 
 def test_cinnamon_command_fallback() -> bool:
+    return _without_cinnamon_schema(_cinnamon_command_fallback)
+
+
+def _cinnamon_command_fallback() -> bool:
     api = _FakeAPI()
     ns_dct = api.namespace(DESKTOP_ENV='cinnamon')
     setup_screenshot_keymaps(ns_dct)
