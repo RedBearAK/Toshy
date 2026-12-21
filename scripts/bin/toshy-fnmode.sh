@@ -2,7 +2,7 @@
 
 # Script to change the function keys mode of keyboards that use `hid_apple` device driver
 
-SCRIPT_VERSION='20261220'
+SCRIPT_VERSION='20261221'
 
 
 safe_shutdown() {
@@ -140,9 +140,14 @@ fn_update_initramfs() {
     wait_msg="Please WAIT (initramfs update can take some time to complete)..."
     if [[ -e "$ostree_booted_file" ]]; then
         # Image-based (ostree) system, such as a Fedora Atomic desktop or Bazzite: the initramfs
-        # belongs to the deployment and 'dracut --force' cannot replace it. 'rpm-ostree' builds
-        # one for a new deployment, which takes effect at the next reboot. Without 'rpm-ostree'
+        # belongs to the deployment and 'dracut --force' cannot replace it. Without 'rpm-ostree'
         # (a bootc image, for example) the initramfs comes only from the image build.
+        # 'initramfs-etc' adds the file to the image's own initramfs in a new deployment, which
+        # takes effect at the next reboot, and keeps it in later deployments. Tracking a file
+        # that is already tracked does nothing ("No changes."), so '--force-sync' is given every
+        # time: it brings a changed file in, and works whether or not the file was tracked.
+        # ('rpm-ostree initramfs --enable' would make every later update rebuild the initramfs
+        # on this machine, which took about 45 s more per update in a Silverblue 45 VM.)
         if ! command -v rpm-ostree > /dev/null; then
             echo ""
             echo "This system boots from an ostree image ('${ostree_booted_file}' exists),"
@@ -152,7 +157,9 @@ fn_update_initramfs() {
         fi
         echo -e "\n$(fn_msg_initramfs_tool 'rpm-ostree' "$dist_id")"
         echo -e "\n${wait_msg}\n"
-        ${sudo_cmd} rpm-ostree initramfs --enable --arg=-I --arg=/etc/modprobe.d/hid_apple.conf
+        ${sudo_cmd} rpm-ostree initramfs-etc --force-sync --track=/etc/modprobe.d/hid_apple.conf || return 1
+        echo ""
+        echo "The setting is in the initramfs of a new deployment, which starts at the next reboot."
     elif command -v update-initramfs > /dev/null; then
         # Debian family. Checked first: it is the command the distro's own kernel packages call,
         # whether initramfs-tools or dracut builds the image, while a 'dracut' command can be
@@ -164,7 +171,7 @@ fn_update_initramfs() {
         echo -e "\n$(fn_msg_initramfs_tool 'update-initramfs' "$dist_id")"
         echo -e "\n${wait_msg}\n"
         # redirect stdout but not stderr to quiet this down
-        ${sudo_cmd} update-initramfs -u > /dev/null
+        ${sudo_cmd} update-initramfs -u > /dev/null || return 1
     elif command -v mkinitcpio > /dev/null; then
         # Arch family. Checked before dracut: an installed mkinitcpio brings its own pacman hooks,
         # which rebuild the boot images on every kernel update, so it is the builder even when
@@ -172,14 +179,14 @@ fn_update_initramfs() {
         # do not install mkinitcpio.
         echo -e "\n$(fn_msg_initramfs_tool 'mkinitcpio' "$dist_id")"
         echo -e "\n${wait_msg}\n"
-        ${sudo_cmd} mkinitcpio -P
+        ${sudo_cmd} mkinitcpio -P || return 1
     elif command -v dracut > /dev/null; then
         # Fedora/RHEL, openSUSE, and the Arch-based distros that build with dracut.
         fn_write_dracut_conf
         echo -e "\n$(fn_msg_initramfs_tool 'dracut' "$dist_id")"
         echo -e "\n${wait_msg}\n"
         # dracut log level 3 = show only warnings or errors/failures
-        ${sudo_cmd} dracut -L3 --force
+        ${sudo_cmd} dracut -L3 --force || return 1
     else
         echo ""
         echo "No initramfs tool was found (looked for 'update-initramfs', 'mkinitcpio'"

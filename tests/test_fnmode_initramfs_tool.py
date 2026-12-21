@@ -10,12 +10,13 @@ The script is sourced in bash (it stops after its function definitions when sour
 path variables for os-release and the ostree marker are pointed at files in a temporary
 folder, and fn_update_initramfs() is called with a PATH that holds only stand-in programs.
 The stand-in 'sudo' records its arguments and runs nothing, so no real command is run and
-nothing is written outside the temporary folder.
+nothing is written outside the temporary folder. With FAIL_TOOL set, the stand-in 'sudo'
+fails (exit status 1) when it is asked to run that tool, as a failed initramfs tool would.
 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261220'
+__version__ = '20261221'
 
 import os
 import sys
@@ -33,6 +34,9 @@ printf '%s\\n' "$(basename "$0") $*" >> "$STANDIN_LOG"
 if [[ "$(basename "$0")" == sudo && "$1" == tee ]]; then
     while IFS= read -r line; do printf 'stdin: %s\\n' "$line" >> "$STANDIN_LOG"; done
 fi
+if [[ "$(basename "$0")" == sudo && -n "$FAIL_TOOL" && "$1" == "$FAIL_TOOL" ]]; then
+    exit 1
+fi
 exit 0
 '''
 
@@ -46,7 +50,8 @@ fn_update_initramfs
 echo "rc=$?"
 '''
 
-RPM_OSTREE_LINE = 'sudo rpm-ostree initramfs --enable --arg=-I --arg=/etc/modprobe.d/hid_apple.conf'
+RPM_OSTREE_LINE = 'sudo rpm-ostree initramfs-etc --force-sync --track=/etc/modprobe.d/hid_apple.conf'
+REBOOT_TEXT = 'The setting is in the initramfs of a new deployment, which starts at the next reboot.'
 DRACUT_CONF_LINE = 'sudo tee /etc/dracut.conf.d/hid_apple.conf'
 DRACUT_CONF_TEXT = 'stdin: install_items+=" /etc/modprobe.d/hid_apple.conf "'
 
@@ -64,7 +69,7 @@ def _make_bin(work_dir, tools):
     return bin_dir
 
 
-def _run(tools, os_release_text, ostree_booted=False):
+def _run(tools, os_release_text, ostree_booted=False, fail_tool=''):
     """Call fn_update_initramfs() with only the given stand-in tools on PATH.
     Returns (output, recorded calls without the 'mkdir' line, which depends on the host)."""
     work_dir = tempfile.mkdtemp(prefix='toshy-fnmode-test-')
@@ -78,7 +83,8 @@ def _run(tools, os_release_text, ostree_booted=False):
         if ostree_booted:
             open(marker_path, 'w', encoding='utf-8').close()
         log_path = os.path.join(work_dir, 'calls.log')
-        env = {'PATH': bin_dir, 'HOME': work_dir, 'LC_ALL': 'C', 'STANDIN_LOG': log_path}
+        env = {'PATH': bin_dir, 'HOME': work_dir, 'LC_ALL': 'C', 'STANDIN_LOG': log_path,
+                'FAIL_TOOL': fail_tool}
         proc = subprocess.run(
             [BASH_PATH, '-c', _CALL_TEXT, 'fnmode-test', SCRIPT_PATH, os_release_path, marker_path],
             env=env, cwd=work_dir, capture_output=True, text=True, timeout=60)
@@ -136,7 +142,35 @@ def test_stock_silverblue_uses_rpm_ostree():
                         ostree_booted=True)
     assert calls == [RPM_OSTREE_LINE], calls
     assert "'rpm-ostree' (distro ID: 'fedora')" in out, out
+    assert REBOOT_TEXT in out, out
     assert 'rc=0' in out, out
+    return True
+
+
+def test_failed_rpm_ostree_returns_nonzero():
+    """A failed 'rpm-ostree' (another transaction in progress, for example) must not be
+    reported as done: no reboot line, and a non-zero status for the caller."""
+    out, calls = _run(['rpm-ostree', 'dracut'], 'ID=fedora\nVARIANT_ID=kinoite\n',
+                        ostree_booted=True, fail_tool='rpm-ostree')
+    assert calls == [RPM_OSTREE_LINE], calls
+    assert REBOOT_TEXT not in out, out
+    assert 'rc=1' in out, out
+    return True
+
+
+def test_failed_tool_returns_nonzero_on_each_branch():
+    """Each of the other tools' failures also reaches the caller as a non-zero status."""
+    cases = [
+        (['update-initramfs'], 'ID=linuxmint\nID_LIKE="ubuntu debian"\n', 'update-initramfs',
+            ['sudo update-initramfs -u']),
+        (['mkinitcpio', 'dracut'], 'ID=artix\nID_LIKE=arch\n', 'mkinitcpio', ['sudo mkinitcpio -P']),
+        (['dracut'], 'ID="opensuse-leap"\nVERSION_ID="16.1"\n', 'dracut',
+            [DRACUT_CONF_LINE, DRACUT_CONF_TEXT, 'sudo dracut -L3 --force']),
+    ]
+    for tools, os_release_text, fail_tool, expected_calls in cases:
+        out, calls = _run(tools, os_release_text, fail_tool=fail_tool)
+        assert calls == expected_calls, (fail_tool, calls)
+        assert 'rc=1' in out, (fail_tool, out)
     return True
 
 
@@ -215,6 +249,8 @@ def main() -> int:
         test_update_initramfs_only_on_debian,
         test_stock_silverblue_uses_rpm_ostree,
         test_bazzite_uses_rpm_ostree,
+        test_failed_rpm_ostree_returns_nonzero,
+        test_failed_tool_returns_nonzero_on_each_branch,
         test_ostree_without_rpm_ostree_runs_nothing,
         test_known_id_with_no_tool,
         test_unlisted_id_with_a_known_tool,
