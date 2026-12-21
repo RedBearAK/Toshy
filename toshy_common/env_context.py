@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261219'
+__version__ = '20261220'
 
 import os
 import re
@@ -147,6 +147,21 @@ def _matches_whole_name(name_rgx, text):
     """True when the regex 'name_rgx' matches a whole name in 'text', or a whole part
     of one between separators, ignoring case. Digits may follow the name, letters may not."""
     return re.search(r'(?<![a-z0-9])(?:' + name_rgx + r')(?![a-z])', text, re.I) is not None
+
+
+# Distro IDs that get the version 'arch_btw' when the release files give no version.
+# Keep in step with distro_groups_map['arch-based'] in 'setup_toshy.py': when an ID is
+# added there, add it here too ('tests/test_arch_distro_lists_in_step.py' checks this).
+ARCH_DISTRO_IDS = [
+    'arch',
+    'archarm',
+    'arcolinux',
+    'artix',
+    'cachyos',
+    'endeavouros',
+    'garuda',
+    'manjaro',
+]
 
 
 
@@ -474,16 +489,8 @@ class EnvironmentInfo:
                     self.DISTRO_VER = line.split('=')[1].strip().strip('"')
                     break
 
-        arch_distros = [
-            'arch',
-            'arcolinux',
-            'endeavouros',
-            'garuda',
-            'manjaro',
-        ]
-
         if not self.DISTRO_VER:
-            if self.DISTRO_ID in arch_distros:
+            if self.DISTRO_ID in ARCH_DISTRO_IDS:
                 self.DISTRO_VER = 'arch_btw'
             else:
                 self.DISTRO_VER = 'none_detected'

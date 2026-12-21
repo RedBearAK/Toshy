@@ -1824,6 +1824,8 @@ distro_groups_map = {
         'altlinux',
     ],
 
+    # When adding an ID here, add it to ARCH_DISTRO_IDS in 'toshy_common/env_context.py'
+    # too, which gives these distros the version 'arch_btw' when they report none.
     'arch-based': [
         'arch',
         'archarm',
