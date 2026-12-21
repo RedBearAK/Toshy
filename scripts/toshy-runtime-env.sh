@@ -74,6 +74,18 @@ toshy_prepend_pythonpath() {
     unset _toshy_pp_new _toshy_pp_list _toshy_pp_item
 }
 
+# Leave the folder the command was started from, for a launcher that starts Python with
+# '-m'. With '-m' Python puts the current directory first on sys.path, ahead of PYTHONPATH
+# and the standard library, so a 'json.py' in the folder the command was typed in would
+# replace the real module. '/' always exists, only root can write to it and it holds no
+# Python files; the Toshy modules are found through PYTHONPATH. Not Python's '-P' (needs
+# 3.11) and not PYTHONSAFEPATH (inherited by children, where it would take a script's own
+# folder off the path). A launcher that passes a path argument would have to make it
+# absolute before this call; none of the '-m' launchers takes one.
+toshy_leave_start_folder() {
+    cd / || return 1
+}
+
 # Same places, in the same order, as runtime_link_places() in setup_toshy.py.
 _toshy_default_link="$HOME/.local/state/toshy/runtime"
 _toshy_xdg_link=''

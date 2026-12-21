@@ -32,4 +32,5 @@ toshy_prepend_pythonpath "${HOME}/.config/toshy"
 # PYTHONPATH this runs with proper package context, so only real "toshy_common.*"
 # imports resolve. A stray bare sibling import fails loudly instead of silently
 # working off the module's own directory (which is what the file-path form allows).
+toshy_leave_start_folder || exit 1
 exec "${TOSHY_PYTHON}" -m toshy_common.kblayout_context
