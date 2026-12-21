@@ -53,6 +53,11 @@
 # 'setShortcutKeys' the switcher holds stale keys and its window never appears (each key
 # press jumps straight to the next window). See 'scripts/plasma-shortcuts-dbus.md'.
 #
+# "Foreign" means "another program's action": this script is an outsider changing actions that
+# a running KWin or plasmashell owns, and the signal is how the owner hears of it. Neither
+# setter creates an action: on a name the service does not know, both change nothing (hence
+# the read-back). See "Which setter is for whom" and the section after it in that document.
+#
 # FOUR INTEGERS PER KEY, ALWAYS. A key struct with fewer than four integers, sent to
 # 'setForeignShortcutKeys', aborts 'kwin_wayland' and ends the whole session on KDE
 # Frameworks releases before the fix of KDE bug 524700

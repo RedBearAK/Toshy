@@ -78,6 +78,52 @@ tabbox" (lines 701 to 749): each key press jumps straight to the next window and
 appears, with the modifier held or not. Any later `setForeignShortcutKeys` on the same actions
 cures it, which is why an "Apply" in System Settings seemed to reset something.
 
+### Which setter is for whom
+
+The names are written from the side of the program that owns an action, which is easy to miss
+from a script. The daemon's header (kglobalacceld `src/kglobalacceld.h`; the same two comments
+are in the KDE 4 header, above the older `setShortcut` and `setForeignShortcut`) has one comment
+on each:
+
+```
+// to be called by main components owning the action
+... setShortcutKeys(...)
+// this is used if application A wants to change shortcuts of application B
+... setForeignShortcutKeys(...)
+```
+
+- **"Foreign" means "not mine".** A program that sets its own action's keys already knows them
+  and needs no notice, so `setShortcutKeys` sends none. A settings page or a script that changes
+  another program's action is the foreign case, and the notice exists for it.
+- **"Your" in `yourShortcutsChanged` addresses the owner.** It is the daemon telling KWin or
+  plasmashell that someone else changed its shortcuts. A script neither calls it nor receives it.
+- **A script is an outsider.** It changes actions that a running KWin or plasmashell owns, so it
+  uses `setForeignShortcutKeys`. This is what was verified live and after a reboot on Plasma
+  6.6.6 and 6.8.4.
+
+### An action the service does not know, or whose owner is not running
+
+Neither setter creates an action. Both begin by looking the action up and return without storing
+anything when the service does not know it (kglobalacceld `src/kglobalacceld.cpp`,
+`setShortcutKeys` lines 511 to 521 and `setForeignShortcutKeys` lines 577 to 589); only
+`doRegister` (lines 370 to 382), which a program's own KGlobalAccel code calls when it sets up
+its actions, adds one. That is the silent no-op on a wrong name described under "Arguments".
+
+Reported by two third-party projects in 2026 and not tested here: for an action that is
+registered but whose owner is not present (a program's own new action, or a program that is not
+running), `setForeignShortcutKeys` stores the keys but the key does not fire until the next
+login; they have the owner set the keys itself with `setShortcutKeys` and its "set present" flag.
+Toshy changes only actions that a running KWin or plasmashell owns, so this was not tried in the
+guests. Before relying on either setter for another kind of action, test it and read the keys
+back.
+
+### Where this is written down (checked 2026-12-21)
+
+KDE's API reference for `KGlobalAccel`, the D-Bus interface file `org.kde.KGlobalAccel.xml` and
+the System Settings Shortcuts handbook do not describe `setForeignShortcutKeys`; the two header
+comments above are the only hint in KDE's own files, and they give the purpose, not the signal
+or the live effect. The mechanism in this document was read from the source files cited here.
+
 ## Arguments
 
 - **Action ID**: four strings, `[component, action, component friendly name, action friendly
