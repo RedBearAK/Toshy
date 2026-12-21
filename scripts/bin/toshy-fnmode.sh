@@ -2,7 +2,7 @@
 
 # Script to change the function keys mode of keyboards that use `hid_apple` device driver
 
-SCRIPT_VERSION='20261001'
+SCRIPT_VERSION='20261221'
 
 
 safe_shutdown() {
@@ -33,6 +33,11 @@ fi
 modprobe_dir="/etc/modprobe.d"
 conf_file="$modprobe_dir/hid_apple.conf"
 fnmode_file="/sys/module/hid_apple/parameters/fnmode"
+os_release_file="/etc/os-release"
+ostree_booted_file="/run/ostree-booted"
+# Searched after the user's PATH for the initramfs tools: the sbin folders of sudo's usual
+# 'secure_path', which a non-root user's PATH often lacks ('update-initramfs' is in '/usr/sbin').
+initramfs_tool_dirs="/usr/local/sbin:/usr/sbin:/sbin"
 
 if [[ -f "$fnmode_file" ]]; then
     curr_fnmode=$(<${fnmode_file})
@@ -108,54 +113,124 @@ fn_show_info() {
     echo -e "Current contents of '${conf_file}':\n${conf_file_txt}"
 }
 
-fn_msg_distro_type() {
-    echo "Trying initramfs update command(s) for distro type: '$1'."
+fn_msg_initramfs_tool() {
+    echo "Trying initramfs update with '$1' (distro ID: '$2')."
 }
 
+fn_msg_initramfs_not_updated() {
+    echo "The setting was written to '${conf_file}', but the initramfs image was not"
+    echo "updated, so the setting may not apply at boot until the initramfs is regenerated."
+}
+
+fn_write_dracut_conf() {
+    local dracut_conf_dir="/etc/dracut.conf.d"
+    local drct_hidapple_conf_file="${dracut_conf_dir}/hid_apple.conf"
+    if [[ ! -d "$dracut_conf_dir" ]]; then
+        ${sudo_cmd} mkdir -p "$dracut_conf_dir"
+    fi
+    # dracut parser wants spaces around the " <value> " given to 'install_items+='
+    local drct_ins_str='install_items+=" /etc/modprobe.d/hid_apple.conf "'
+    echo "${drct_ins_str}" | ${sudo_cmd} tee "$drct_hidapple_conf_file" > /dev/null
+}
+
+# Prints the absolute path of the first executable file named "$1" in the user's PATH, then in
+# 'initramfs_tool_dirs'; prints nothing and returns 1 when there is none. The tool is then run by
+# that path: 'sudo <name>' would look the name up again in sudo's own 'secure_path' (or in the
+# user's PATH where none is set), which can find another file than this lookup, or none at all
+# (openSUSE's sudoers ends with a 'secure_path' that has no '/usr/local/sbin').
+fn_find_tool() {
+    local tool_name="$1"
+    local search_dirs=()
+    local search_dir
+    IFS=':' read -ra search_dirs <<< "${PATH}:${initramfs_tool_dirs}"
+    for search_dir in "${search_dirs[@]}"; do
+        # only absolute folders: an empty or relative entry names the current folder
+        [[ "$search_dir" == /* ]] || continue
+        if [[ -f "${search_dir}/${tool_name}" && -x "${search_dir}/${tool_name}" ]]; then
+            echo "${search_dir}/${tool_name}"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# The initramfs tool is chosen by what the system has, not by distro ID: lists of IDs kept
+# missing distros (CachyOS, Garuda, Artix), and Fedora Atomic desktops keep 'ID=fedora'.
+# The distro ID is read only to show it in the messages.
 fn_update_initramfs() {
-    # Get the distribution id
     local dist_id
-    # do not forget to strip any quotes around distro ID, or case match will fail
-    dist_id=$(awk -F= '/^ID=/ { gsub(/"/, "", $2); print tolower($2)}' /etc/os-release)
+    local tool_path
+    # do not forget to strip any quotes around distro ID
+    dist_id=$(awk -F= '/^ID=/ { gsub(/"/, "", $2); print tolower($2)}' "$os_release_file" 2> /dev/null)
     wait_msg="Please WAIT (initramfs update can take some time to complete)..."
-    case "$dist_id" in
-        debian|ubuntu|peppermint)
-            echo -e "\n$(fn_msg_distro_type 'Debian/Ubuntu')"
-            echo -e "\n${wait_msg}\n"
-            # redirect stdout but not stderr to quiet this down
-            ${sudo_cmd} update-initramfs -u > /dev/null
-            ;;
-        fedora|opensuse*|centos|ultramarine|almalinux|rocky)
-            dracut_conf_dir="/etc/dracut.conf.d"
-            drct_hidapple_conf_file="${dracut_conf_dir}/hid_apple.conf"
-            if [[ ! -d "$dracut_conf_dir" ]]; then
-                ${sudo_cmd} mkdir -p "$dracut_conf_dir"
-            fi
-            # dracut parser wants spaces around the " <value> " given to 'install_items+='
-            drct_ins_str='install_items+=" /etc/modprobe.d/hid_apple.conf "'
-            echo "${drct_ins_str}" | ${sudo_cmd} tee "$drct_hidapple_conf_file" > /dev/null
-            echo -e "\n$(fn_msg_distro_type 'Fedora/RHEL/openSUSE')"
-            echo -e "\n${wait_msg}\n"
-            # dracut log level 3 = show only warnings or errors/failures
-            ${sudo_cmd} dracut -L3 --force
-            ;;
-        silverblue)
-            echo -e "\n$(fn_msg_distro_type 'Fedora Silverblue')"
-            echo -e "\n${wait_msg}\n"
-            ${sudo_cmd} rpm-ostree initramfs --enable --arg=-I --arg=/etc/modprobe.d/hid_apple.conf
-            ;;
-        arch*|arcolinux|manjaro|endeavouros)
-            echo -e "\n$(fn_msg_distro_type 'Arch')"
-            echo -e "\n${wait_msg}\n"
-            ${sudo_cmd} mkinitcpio -P
-            ;;
-        *)
+    if [[ -e "$ostree_booted_file" ]]; then
+        # Image-based (ostree) system, such as a Fedora Atomic desktop or Bazzite: the initramfs
+        # belongs to the deployment and 'dracut --force' cannot replace it. Without 'rpm-ostree'
+        # (a bootc image, for example) the initramfs comes only from the image build.
+        # 'initramfs-etc' adds the file to the image's own initramfs in a new deployment, which
+        # takes effect at the next reboot, and keeps it in later deployments. Tracking a file
+        # that is already tracked does nothing ("No changes."), so '--force-sync' is given every
+        # time: it brings a changed file in, and works whether or not the file was tracked.
+        # ('rpm-ostree initramfs --enable' would make every later update rebuild the initramfs
+        # on this machine, which took about 45 s more per update in a Silverblue 45 VM.)
+        if ! tool_path=$(fn_find_tool rpm-ostree); then
             echo ""
-            echo "Unknown distribution ID: '$dist_id'"
-            echo "Please manually update your initramfs image."
+            echo "This system boots from an ostree image ('${ostree_booted_file}' exists),"
+            echo "but no 'rpm-ostree' command was found to update its initramfs."
+            fn_msg_initramfs_not_updated
             return 1
-            ;;
-    esac
+        fi
+        echo -e "\n$(fn_msg_initramfs_tool "$tool_path" "$dist_id")"
+        echo -e "\n${wait_msg}\n"
+        ${sudo_cmd} "$tool_path" initramfs-etc --force-sync --track=/etc/modprobe.d/hid_apple.conf ||
+            { echo ""; fn_msg_initramfs_not_updated; return 1; }
+        echo ""
+        echo "The setting is in the initramfs of a new deployment, which starts at the next reboot."
+    elif tool_path=$(fn_find_tool update-initramfs); then
+        # Debian family. Checked first: it is the command the distro's own kernel packages call,
+        # whether initramfs-tools or dracut builds the image, while a 'dracut' command can be
+        # installed there without being the builder. In case dracut is behind it, dracut is
+        # given the same config file as in the dracut branch below.
+        if fn_find_tool dracut > /dev/null; then
+            fn_write_dracut_conf
+        fi
+        echo -e "\n$(fn_msg_initramfs_tool "$tool_path" "$dist_id")"
+        echo -e "\n${wait_msg}\n"
+        # redirect stdout but not stderr to quiet this down
+        ${sudo_cmd} "$tool_path" -u > /dev/null || { echo ""; fn_msg_initramfs_not_updated; return 1; }
+    elif tool_path=$(fn_find_tool mkinitcpio); then
+        # Arch family. Checked before dracut: an installed mkinitcpio brings its own pacman hooks,
+        # which rebuild the boot images on every kernel update, so it is the builder even when
+        # dracut is installed too. Arch-based distros that build with dracut (EndeavourOS)
+        # do not install mkinitcpio.
+        echo -e "\n$(fn_msg_initramfs_tool "$tool_path" "$dist_id")"
+        echo -e "\n${wait_msg}\n"
+        ${sudo_cmd} "$tool_path" -P || { echo ""; fn_msg_initramfs_not_updated; return 1; }
+    elif tool_path=$(fn_find_tool dracut-rebuild); then
+        # Arch-based distros that build with dracut (EndeavourOS's 'eos-dracut', Garuda's
+        # 'garuda-dracut-support'): their pacman hook writes '/boot/initramfs-<pkgbase>.img' for
+        # each kernel, the files the boot loader loads, while a plain 'dracut --force' would
+        # write '/boot/initramfs-<kernel version>.img', which nothing boots. 'dracut-rebuild'
+        # runs that hook for every installed kernel. It reads the same dracut config file.
+        fn_write_dracut_conf
+        echo -e "\n$(fn_msg_initramfs_tool "$tool_path" "$dist_id")"
+        echo -e "\n${wait_msg}\n"
+        ${sudo_cmd} "$tool_path" || { echo ""; fn_msg_initramfs_not_updated; return 1; }
+    elif tool_path=$(fn_find_tool dracut); then
+        # Fedora/RHEL and openSUSE.
+        fn_write_dracut_conf
+        echo -e "\n$(fn_msg_initramfs_tool "$tool_path" "$dist_id")"
+        echo -e "\n${wait_msg}\n"
+        # dracut log level 3 = show only warnings or errors/failures
+        ${sudo_cmd} "$tool_path" -L3 --force || { echo ""; fn_msg_initramfs_not_updated; return 1; }
+    else
+        echo ""
+        echo "No initramfs tool was found (looked for 'update-initramfs', 'mkinitcpio'"
+        echo "and 'dracut' in PATH and in '${initramfs_tool_dirs}'; distro ID: '${dist_id}')."
+        fn_msg_initramfs_not_updated
+        echo "Please manually update your initramfs image."
+        return 1
+    fi
     return 0
 }
 
@@ -245,6 +320,9 @@ fn_check_preconditions() {
         safe_shutdown 1
     fi
 }
+
+# Stop here when sourced: the tests source this script to call its functions
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return 0; fi
 
 while (( $# )); do
     case "$1" in
