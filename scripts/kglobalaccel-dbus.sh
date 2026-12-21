@@ -40,6 +40,7 @@ declare -A valid_methods=(
     [globalShortcutsByKey]=1
     [setForeignShortcutKeys]=1
     [setInactive]=1
+    [setInverseShortcutActions]=1
     [setShortcutKeys]=1
     [shortcutKeys]=1
     [unregister]=1
@@ -70,6 +71,7 @@ globalShortcutsByKey           method  (ai)(i)    a(ssssssaiai)
 setForeignShortcutKeys         method  asa(ai)    -            
 setInactive                    method  as         -            
 ---------------------------------------------------------------
+setInverseShortcutActions      method  sssu       b            
 setShortcutKeys                method  asa(ai)u   a(ai)        
 ---------------------------------------------------------------
 shortcutKeys                   method  as         a(ai)        
@@ -77,6 +79,10 @@ shortcutKeys                   method  as         a(ai)
 unregister                     method  ss         b            
 ---------------------------------------------------------------
 yourShortcutsChanged           signal  asa(ai)    -            
+
+Note: 'yourShortcutsChanged' is a SIGNAL, not a method: it cannot be called, only
+watched (dbus-monitor "interface='org.kde.KGlobalAccel'"). The service sends it to the
+program that owns an action after 'setForeignShortcutKeys'; 'setShortcutKeys' does not.
 EOF
 }
 
@@ -113,6 +119,12 @@ if [[ -z "${valid_methods[$method_name]}" ]]; then
         echo "Error: Invalid method name '$method_name' and no similar methods found."
         show_help
     fi
+    safe_shutdown 1
+fi
+
+if [ "$method_name" = "yourShortcutsChanged" ]; then
+    echo "'yourShortcutsChanged' is a D-Bus signal, not a method: it cannot be called."
+    echo "Watch it with: dbus-monitor \"interface='org.kde.KGlobalAccel'\""
     safe_shutdown 1
 fi
 

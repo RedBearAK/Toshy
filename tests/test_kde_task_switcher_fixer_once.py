@@ -4,8 +4,8 @@ tests/test_kde_task_switcher_fixer_once.py
 
 Checks apply_tweaks_KDE() in 'setup_toshy.py': when the Application Switcher is wanted, the
 KDE tweak step installs the KWin script, does a KWin reconfigure and then runs
-'scripts/plasma-task-switcher-fixer.sh' once, before the single-click tweak. The fixer
-restarts the global shortcut service on each run, so a second run only restarts it again.
+'scripts/plasma-task-switcher-fixer.sh' once, before the single-click tweak. A second run
+of the fixer would only repeat its work.
 
 Nothing real is touched: the installer's 'this_file_dir' points at a temporary folder holding
 a fake fixer script, PATH holds only a folder with a fake 'kwriteconfig5'/'kwriteconfig6'
