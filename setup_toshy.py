@@ -3678,7 +3678,7 @@ class PackageInstallDispatcher:
     @staticmethod
     def install_on_rpmostree_distro():
         """utility function that gets dispatched for distros that use RPM-OSTree"""
-        if is_fedora_atomic():
+        if fedora_atomic_check()[0] == FEDORA_ROUTE_RPM_OSTREE:
             print('Distro is Fedora-type immutable. Using "rpm-ostree" instead of DNF.')
 
             call_attn_to_pwd_prompt_if_needed()
@@ -3693,6 +3693,12 @@ class PackageInstallDispatcher:
                     print_skipping_installed_pkg(pkg)
 
             if filtered_pkg_lst:
+                if shutil.which('bootc'):
+                    # bootc marks a deployment with layered packages "incompatible" and its
+                    # 'upgrade' (also the one its automatic update timer runs) then refuses
+                    print("Note: once packages are layered, 'bootc upgrade' (and bootc's "
+                            "automatic updates) refuse to run until 'rpm-ostree reset' removes "
+                            "them. Update this system with 'rpm-ostree upgrade' instead.")
                 cmd_lst = [cnfg.priv_elev_cmd, 'rpm-ostree', 'install', '--idempotent',
                             '--allow-inactive', '--apply-live', '-y']
                 native_pkg_installer.install_pkg_list(cmd_lst, filtered_pkg_lst)
@@ -3707,7 +3713,8 @@ class PackageInstallDispatcher:
 
         def install_on_fedora_based():
             # Fedora atomic systems never get here: install_distro_pkgs() sends them to
-            # install_on_rpmostree_distro() when fedora_atomic_check() decides for it.
+            # install_on_rpmostree_distro(), or (no 'rpm-ostree') to the image build, by
+            # what fedora_atomic_check() decides.
             cmd_lst = [cnfg.priv_elev_cmd, 'dnf', 'install', '-y']
             native_pkg_installer.install_pkg_list(cmd_lst, cnfg.pkgs_for_distro)
 
@@ -4034,55 +4041,110 @@ class PackageInstallDispatcher:
 # at a file of their own.
 ostree_booted_path = '/run/ostree-booted'
 
+# The routes fedora_atomic_check() decides between.
+FEDORA_ROUTE_RPM_OSTREE     = 'rpm-ostree'      # image-based, packages layered with 'rpm-ostree'
+FEDORA_ROUTE_IMAGE_BUILD    = 'image-build'     # image-based, packages only from the image build
+FEDORA_ROUTE_DNF            = 'dnf'             # package-based (or an override says so)
+FEDORA_ROUTE_NONE           = 'not-fedora'      # not a Fedora-family distro ID
 
-def fedora_atomic_check() -> 'tuple[bool, str]':
-    """Decide whether this system takes the Fedora atomic route ('rpm-ostree' for native
-    packages, the 'fedora-immutables' package list, the '/usr/lib/group' group handling).
-    Returns (decision, reason); the reason is one line for the installer's output. Every
-    place that treats Fedora atomic systems differently asks this function.
+
+def fedora_atomic_check() -> 'tuple[str, str]':
+    """Decide how this system gets its native packages if it is Fedora-family: layered with
+    'rpm-ostree' (with the 'fedora-immutables' package list), only from the image build (an
+    image-based system with no 'rpm-ostree', such as a bootc image), or with 'dnf'. Returns
+    (route, reason): one of the FEDORA_ROUTE_* values, and one line for the installer's output.
+    Every place that treats Fedora atomic systems differently asks this function.
 
     Fedora Atomic desktops (Silverblue, Kinoite, Sericea, Onyx, COSMIC) keep 'ID=fedora' in
     os-release and name themselves only in VARIANT_ID, so a list of IDs cannot find them.
-    A Fedora-family ID on a system booted from ostree that has 'rpm-ostree' can: that is
-    what the system is, whatever its variant is called. A distro ID in the 'fedora-immutables'
+    A Fedora-family ID on a system booted from ostree can: that is what the system is,
+    whatever its variant is called. With 'rpm-ostree' there, packages are layered. Without
+    it there is no way to add packages that survive a reboot: on a bootc system 'dnf' refuses
+    a persistent install and offers only '--transient', which is lost at the next reboot, so
+    the packages have to come from the image build. A distro ID in the 'fedora-immutables'
     list (Bazzite's own ID, or one given with '--override-distro') decides by itself, and any
     other '--override-distro' value is taken as given, without looking at the system.
     """
     distro_id = env_ctx.DISTRO_ID
     if distro_id in distro_groups_map['fedora-immutables']:
-        return True, f"distro ID '{distro_id}' is in the Fedora atomic list: using 'rpm-ostree'"
+        return FEDORA_ROUTE_RPM_OSTREE, (f"distro ID '{distro_id}' is in the Fedora atomic "
+                                            "list: using 'rpm-ostree'")
     if distro_id not in distro_groups_map['fedora-based']:
-        return False, f"distro ID '{distro_id}' is not a Fedora-family ID"
+        return FEDORA_ROUTE_NONE, f"distro ID '{distro_id}' is not a Fedora-family ID"
     if cnfg.override_distro:
-        return False, (f"distro ID '{distro_id}' was given with '--override-distro', so the "
-                        "system is not checked for ostree: using 'dnf'")
+        return FEDORA_ROUTE_DNF, (f"distro ID '{distro_id}' was given with '--override-distro', "
+                                    "so the system is not checked for ostree: using 'dnf'")
     if not os.path.exists(ostree_booted_path):
-        return False, (f"distro ID '{distro_id}' and no '{ostree_booted_path}': "
-                        "a package-based system, using 'dnf'")
+        return FEDORA_ROUTE_DNF, (f"distro ID '{distro_id}' and no '{ostree_booted_path}': "
+                                    "a package-based system, using 'dnf'")
+    seen = (f"distro ID '{distro_id}' (VARIANT_ID '{env_ctx.VARIANT_ID}'), "
+            f"'{ostree_booted_path}' exists")
     rpm_ostree_path = shutil.which('rpm-ostree')
     if not rpm_ostree_path:
-        return False, (f"distro ID '{distro_id}' and '{ostree_booted_path}' exists, but no "
-                        "'rpm-ostree' command was found: using 'dnf'")
-    return True, (f"distro ID '{distro_id}' (VARIANT_ID '{env_ctx.VARIANT_ID}'), "
-                    f"'{ostree_booted_path}' exists and 'rpm-ostree' is at "
-                    f"'{rpm_ostree_path}': an image-based system, using 'rpm-ostree'")
+        bootc_path = shutil.which('bootc')
+        managed_by = f", 'bootc' is at '{bootc_path}'" if bootc_path else ''
+        return FEDORA_ROUTE_IMAGE_BUILD, (f"{seen}{managed_by} and no 'rpm-ostree' command "
+                                            "was found: an image-based system whose packages "
+                                            "can only come from its image build")
+    return FEDORA_ROUTE_RPM_OSTREE, (f"{seen} and 'rpm-ostree' is at '{rpm_ostree_path}': "
+                                        "an image-based system, using 'rpm-ostree'")
 
 
 def is_fedora_atomic() -> 'bool':
-    """True when fedora_atomic_check() decides for the Fedora atomic route."""
-    return fedora_atomic_check()[0]
+    """True when fedora_atomic_check() finds an image-based Fedora system, whether its
+    packages are layered with 'rpm-ostree' or come only from the image build."""
+    return fedora_atomic_check()[0] in (FEDORA_ROUTE_RPM_OSTREE, FEDORA_ROUTE_IMAGE_BUILD)
+
+
+def pkgs_missing_from_image() -> 'list[str]':
+    """The packages of the 'fedora-immutables' list (built as the native package step builds
+    it, without its output) that 'rpm -q' does not find on this system."""
+    pkg_lst = build_distro_pkg_list('fedora-immutables', report=lambda *args, **kwargs: None)
+    return [pkg for pkg in pkg_lst
+            if subprocess.run(['rpm', '-q', pkg], stdout=DEVNULL, stderr=DEVNULL).returncode]
+
+
+def exit_with_image_build_guidance(reason: 'str', missing_pkgs: 'list[str]'):
+    """Stop on an image-based system that has no 'rpm-ostree' and lacks packages Toshy needs:
+    say what the system is, why the installer will not install packages on it, and the ways
+    forward, with the package list for the image build."""
+    pkg_words = ' '.join(missing_pkgs)
+    print()
+    error("This is an image-based Fedora-family system without 'rpm-ostree' (a bootc image, "
+            "for example). Unable to continue.")
+    error(f"Fedora atomic check: {reason}.")
+    error("The installer does not install native packages here: there is no 'rpm-ostree' to "
+            "layer them, and 'dnf' can only put them in a temporary overlay that is lost at "
+            "the next reboot.")
+    error(f"The image lacks {len(missing_pkgs)} package(s) Toshy needs. Ways forward:")
+    error("  1. Add them to the image build, for example with this Containerfile line:")
+    print(f"       RUN dnf install -y {pkg_words}")
+    error("     Boot the new image (on a bootc system: 'bootc switch' to it, or 'bootc "
+            "upgrade', then reboot) and run the installer again: it finds the packages and "
+            "goes on.")
+    error("  2. If the image provides them in another way (other package names), run the "
+            "installer again with '--skip-native'.")
+    error("Nothing was changed.")
+    safe_shutdown(1)
 
 
 def refuse_missing_fedora_pkg_mgr():
     """Stop before the first change to the system (the GNOME extension step) when the
     package manager the native package step would use on a Fedora-family system is not
-    there, instead of stopping at that step with the extensions already installed."""
+    there, instead of stopping at that step with the extensions already installed. An
+    image-based system without 'rpm-ostree' goes on only when its image already has every
+    package Toshy needs."""
     fedora_family = (distro_groups_map['fedora-based'] +
                         distro_groups_map['fedora-immutables'])
     if cnfg.skip_native or cnfg.unprivileged_user or env_ctx.DISTRO_ID not in fedora_family:
         return
-    atomic, reason = fedora_atomic_check()
-    pkg_mgr_cmd = 'rpm-ostree' if atomic else 'dnf'
+    route, reason = fedora_atomic_check()
+    if route == FEDORA_ROUTE_IMAGE_BUILD:
+        missing_pkgs = pkgs_missing_from_image()
+        if missing_pkgs:
+            exit_with_image_build_guidance(reason, missing_pkgs)
+        return
+    pkg_mgr_cmd = 'rpm-ostree' if route == FEDORA_ROUTE_RPM_OSTREE else 'dnf'
     if shutil.which(pkg_mgr_cmd):
         return
     print()
@@ -4186,18 +4248,90 @@ class PackageManagerGroups:
         }
 
 
+def build_distro_pkg_list(pkg_group: 'str', report=print) -> 'list[str]':
+    """The native package list for 'pkg_group' with the extras and removals for this
+    distro and version applied. 'report' prints the steps (a no-op to build it quietly)."""
+    # Use local variable for pkg list construction, to reduce type ambiguity
+    local_pkgs_for_distro = copy.copy(pkg_groups_map[pkg_group])
+
+    if not isinstance(local_pkgs_for_distro, list):
+        error(f"Expected list for pkgs_for_distro, got "
+                f"{type(local_pkgs_for_distro).__name__}.")
+        safe_shutdown(1)
+
+    # Add extra packages for the distro group and version
+    for version in [env_ctx.distro_mjr_ver, None]:
+        group_key = (pkg_group, version)
+        if group_key in extra_pkgs_for_distro_group_map:
+            report(f"Group key {group_key} matched in 'extra_pkgs_for_distro_group_map'.")
+            local_pkgs_for_distro.extend(extra_pkgs_for_distro_group_map[group_key])
+            report("Added package(s) to queue:")
+            for pkg in extra_pkgs_for_distro_group_map[group_key]:
+                report(f"\t'{pkg}'")
+            report("All necessary extra group packages added to queue. Continuing...")
+
+    # Remove packages for the distro group and version
+    for version in [env_ctx.distro_mjr_ver, None]:
+        group_key = (pkg_group, version)
+        if group_key in remove_pkgs_for_distro_group_map:
+            report(f"Group key {group_key} matched in 'remove_pkgs_for_distro_group_map'.")
+            for pkg in remove_pkgs_for_distro_group_map[group_key]:
+                if pkg in local_pkgs_for_distro:
+                    local_pkgs_for_distro.remove(pkg)
+                    report(f"Removing '{pkg}' from package list.")
+            report("All incompatible group packages removed from package list. Continuing...")
+
+    # Add extra packages for specific distros and versions
+    for version in [env_ctx.distro_mjr_ver, None]:
+        distro_key = (env_ctx.DISTRO_ID, version)
+        if distro_key in extra_pkgs_for_distro_id_map:
+            report(f"Distro key {distro_key} matched in 'extra_pkgs_for_distro_id_map'.")
+            local_pkgs_for_distro.extend(extra_pkgs_for_distro_id_map[distro_key])
+            report("Added package(s) to queue:")
+            for pkg in extra_pkgs_for_distro_id_map[distro_key]:
+                report(f"\t'{pkg}'")
+            report("All necessary extra distro packages added to queue. Continuing...")
+
+    # Remove packages for specific distros and versions
+    for version in [env_ctx.distro_mjr_ver, None]:
+        distro_key = (env_ctx.DISTRO_ID, version)
+        if distro_key in remove_pkgs_for_distro_id_map:
+            report(f"Distro key {distro_key} matched in 'remove_pkgs_for_distro_id_map'.")
+            for pkg in remove_pkgs_for_distro_id_map[distro_key]:
+                if pkg in local_pkgs_for_distro:
+                    local_pkgs_for_distro.remove(pkg)
+                    report(f"Removing '{pkg}' from package list.")
+            report("All incompatible distro packages removed from package list. Continuing...")
+
+    # Filter out systemd packages if systemctl is not present
+    local_pkgs_for_distro = [
+        pkg for pkg in local_pkgs_for_distro
+        if cnfg.systemctl_present or 'systemd' not in pkg
+    ]
+
+    return local_pkgs_for_distro
+
+
 def install_distro_pkgs():
     """Install needed packages from list for distro type"""
     print(f'\n\n§  Installing native packages for this distro type...\n{cnfg.separator}')
 
     # Fedora Atomic desktops keep the 'fedora' distro ID, so the ID alone cannot pick their
     # package list or package manager: fedora_atomic_check() decides for both.
-    fedora_atomic, fedora_atomic_reason = fedora_atomic_check()
-    if env_ctx.DISTRO_ID in (distro_groups_map['fedora-based'] +
-                                distro_groups_map['fedora-immutables']):
-        print(f"Fedora atomic check: {fedora_atomic_reason}.")
+    fedora_route, fedora_route_reason = fedora_atomic_check()
+    if fedora_route != FEDORA_ROUTE_NONE:
+        print(f"Fedora atomic check: {fedora_route_reason}.")
 
-    pkg_group = 'fedora-immutables' if fedora_atomic else None
+    if fedora_route == FEDORA_ROUTE_IMAGE_BUILD:
+        # refuse_missing_fedora_pkg_mgr() stopped earlier unless the image has them all
+        missing_pkgs = pkgs_missing_from_image()
+        if missing_pkgs:
+            exit_with_image_build_guidance(fedora_route_reason, missing_pkgs)
+        print("The image already has every native package Toshy needs. Nothing to install.")
+        show_task_completed_msg()
+        return
+
+    pkg_group = 'fedora-immutables' if fedora_route == FEDORA_ROUTE_RPM_OSTREE else None
     if pkg_group is None:
         for group, distros in distro_groups_map.items():
             if env_ctx.DISTRO_ID in distros:
@@ -4211,66 +4345,7 @@ def install_distro_pkgs():
         print(f'Try some options in "./{this_file_name} --help"')
         safe_shutdown(1)
 
-    # Use local variable for pkg list construction, to reduce type ambiguity
-    local_pkgs_for_distro = copy.copy(pkg_groups_map[pkg_group])
-
-    if not isinstance(local_pkgs_for_distro, list):
-        error(f"Expected list for pkgs_for_distro, got "
-                f"{type(local_pkgs_for_distro).__name__}.")
-        safe_shutdown(1)
-
-    # Add extra packages for the distro group and version
-    for version in [env_ctx.distro_mjr_ver, None]:
-        group_key = (pkg_group, version)
-        if group_key in extra_pkgs_for_distro_group_map:
-            print(f"Group key {group_key} matched in 'extra_pkgs_for_distro_group_map'.")
-            local_pkgs_for_distro.extend(extra_pkgs_for_distro_group_map[group_key])
-            print("Added package(s) to queue:")
-            for pkg in extra_pkgs_for_distro_group_map[group_key]:
-                print(f"\t'{pkg}'")
-            print("All necessary extra group packages added to queue. Continuing...")
-
-    # Remove packages for the distro group and version
-    for version in [env_ctx.distro_mjr_ver, None]:
-        group_key = (pkg_group, version)
-        if group_key in remove_pkgs_for_distro_group_map:
-            print(f"Group key {group_key} matched in 'remove_pkgs_for_distro_group_map'.")
-            for pkg in remove_pkgs_for_distro_group_map[group_key]:
-                if pkg in local_pkgs_for_distro:
-                    local_pkgs_for_distro.remove(pkg)
-                    print(f"Removing '{pkg}' from package list.")
-            print("All incompatible group packages removed from package list. Continuing...")
-
-    # Add extra packages for specific distros and versions
-    for version in [env_ctx.distro_mjr_ver, None]:
-        distro_key = (env_ctx.DISTRO_ID, version)
-        if distro_key in extra_pkgs_for_distro_id_map:
-            print(f"Distro key {distro_key} matched in 'extra_pkgs_for_distro_id_map'.")
-            local_pkgs_for_distro.extend(extra_pkgs_for_distro_id_map[distro_key])
-            print("Added package(s) to queue:")
-            for pkg in extra_pkgs_for_distro_id_map[distro_key]:
-                print(f"\t'{pkg}'")
-            print("All necessary extra distro packages added to queue. Continuing...")
-
-    # Remove packages for specific distros and versions
-    for version in [env_ctx.distro_mjr_ver, None]:
-        distro_key = (env_ctx.DISTRO_ID, version)
-        if distro_key in remove_pkgs_for_distro_id_map:
-            print(f"Distro key {distro_key} matched in 'remove_pkgs_for_distro_id_map'.")
-            for pkg in remove_pkgs_for_distro_id_map[distro_key]:
-                if pkg in local_pkgs_for_distro:
-                    local_pkgs_for_distro.remove(pkg)
-                    print(f"Removing '{pkg}' from package list.")
-            print("All incompatible distro packages removed from package list. Continuing...")
-
-    # Filter out systemd packages if systemctl is not present
-    local_pkgs_for_distro = [
-        pkg for pkg in local_pkgs_for_distro
-        if cnfg.systemctl_present or 'systemd' not in pkg
-    ]
-
-    # Make the rebuilt local variable list available on global 'cnfg' object attribute
-    cnfg.pkgs_for_distro = copy.copy(local_pkgs_for_distro)
+    cnfg.pkgs_for_distro = build_distro_pkg_list(pkg_group)
 
     def call_installer_method(installer_method):
         """Utility function to call the installer function and handle post-call tasks."""
@@ -4284,7 +4359,7 @@ def install_distro_pkgs():
             error(f"The provided installer_method argument is not a callable:\n {obj_name}")
             safe_shutdown(1)
 
-    if fedora_atomic:
+    if fedora_route == FEDORA_ROUTE_RPM_OSTREE:
         call_installer_method(PackageInstallDispatcher.install_on_rpmostree_distro)
         return
 
@@ -5067,10 +5142,10 @@ def create_group(group_name):
     print(f'Creating "{group_name}" group...')
     call_attn_to_pwd_prompt_if_needed()
     # Image-based Fedora systems (fedora_atomic_check() finds those that keep the 'fedora'
-    # distro ID) have split group files: the group may exist only in '/usr/lib/group', so
-    # 'groupadd' fails ("already exists"). A system that fedora_atomic_check() does not
-    # count (a bootc image without 'rpm-ostree', an '--override-distro') still gets this
-    # route when '/usr/lib/group' lists the group.
+    # distro ID, with or without 'rpm-ostree') have split group files: the group may exist
+    # only in '/usr/lib/group', so 'groupadd' fails ("already exists"). A system that
+    # fedora_atomic_check() does not count (an '--override-distro', another distro) still
+    # gets this route when '/usr/lib/group' lists the group.
     lib_lists_group = group_exists_in_usr_lib_group(group_name)
     if not (is_fedora_atomic() or lib_lists_group):
         run_groupadd()

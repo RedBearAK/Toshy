@@ -59,9 +59,12 @@ sys.prefix = _saved_sys_prefix
 
 class _Host:
     """A private folder with the ostree marker (or not) and a folder of stand-in commands,
-    put on PATH for the duration of a 'with' block."""
+    put on PATH for the duration of a 'with' block. A command written 'dnf->dnf5' is a
+    symlink to the stand-in 'dnf5' (Fedora's 'dnf' is such a link). The stand-in 'rpm'
+    answers 'rpm -q' with "installed" for the packages in 'installed' only."""
 
-    def __init__(self, ostree_booted: 'bool', commands: 'list[str]'):
+    def __init__(self, ostree_booted: 'bool', commands: 'list[str]',
+                    installed: 'list[str]' = ()):
         self.scratch = tempfile.mkdtemp(prefix='toshy-fedora-atomic-test-')
         self.marker_path = os.path.join(self.scratch, 'run', 'ostree-booted')
         if ostree_booted:
@@ -71,10 +74,17 @@ class _Host:
         self.tool_dir = os.path.join(self.scratch, 'bin')
         os.makedirs(self.tool_dir)
         for command in commands:
+            command, _, link_target = command.partition('->')
             tool_path = os.path.join(self.tool_dir, command)
+            if link_target:
+                os.symlink(link_target, tool_path)
+                continue
             with open(tool_path, 'w') as tool_file:
-                # 'rpm -q' answers "not installed" for every package
-                tool_file.write('#!/bin/sh\nexit 1\n')
+                tool_file.write('#!/bin/sh\n')
+                if command == 'rpm' and installed:
+                    tool_file.write(f'case "$2" in {"|".join(installed)}) exit 0 ;; esac\n')
+                # 'rpm -q' answers "not installed" for every other package
+                tool_file.write('exit 1\n')
             os.chmod(tool_path, 0o755)
 
     def __enter__(self):
@@ -135,47 +145,66 @@ def _check(distro_id, variant_id, ostree_booted, commands, override=None):
 ########################################################################################
 # fedora_atomic_check()
 
+RPM_OSTREE = installer.FEDORA_ROUTE_RPM_OSTREE
+IMAGE_BUILD = installer.FEDORA_ROUTE_IMAGE_BUILD
+DNF = installer.FEDORA_ROUTE_DNF
+NOT_FEDORA = installer.FEDORA_ROUTE_NONE
+
 # (label, os-release ID, VARIANT_ID, '/run/ostree-booted' exists, commands on PATH,
-#  '--override-distro' value, expected decision, text the reason must contain)
+#  '--override-distro' value, expected route, text the reason must contain)
 PREDICATE_CASES = [
     ('stock Silverblue 45, no dnf', 'fedora', 'silverblue', True, ['rpm-ostree', 'rpm'],
-        None, True, "VARIANT_ID 'silverblue'"),
+        None, RPM_OSTREE, "VARIANT_ID 'silverblue'"),
     ('stock Kinoite with a dnf', 'fedora', 'kinoite', True, ['rpm-ostree', 'dnf', 'rpm'],
-        None, True, "'rpm-ostree' is at"),
+        None, RPM_OSTREE, "'rpm-ostree' is at"),
     ('a variant name in no list', 'fedora', 'cosmic-atomic', True, ['rpm', 'rpm-ostree'],
-        None, True, "VARIANT_ID 'cosmic-atomic'"),
+        None, RPM_OSTREE, "VARIANT_ID 'cosmic-atomic'"),
     ('Fedora CoreOS', 'fedora', 'coreos', True, ['rpm-ostree'],
-        None, True, 'image-based'),
+        None, RPM_OSTREE, 'image-based'),
     ('Bazzite by its own ID, no markers', 'bazzite', 'bazzite-gnome-nvidia', False, [],
-        None, True, "'bazzite' is in the Fedora atomic list"),
+        None, RPM_OSTREE, "'bazzite' is in the Fedora atomic list"),
     ('Fedora Workstation with rpm-ostree installed', 'fedora', 'workstation', False,
-        ['dnf', 'rpm', 'rpm-ostree'], None, False, 'package-based'),
-    ('Fedora with a stray marker, no rpm-ostree', 'fedora', 'workstation', True,
-        ['dnf', 'rpm'], None, False, "no 'rpm-ostree' command"),
+        ['dnf', 'rpm', 'rpm-ostree'], None, DNF, 'package-based'),
+    ('bootc image with dnf, no rpm-ostree', 'fedora', 'none_detected', True,
+        ['bootc', 'dnf5', 'dnf->dnf5', 'rpm'], None, IMAGE_BUILD, "'bootc' is at"),
+    ('bootc image with rpm-ostree and dnf', 'fedora', 'none_detected', True,
+        ['dnf', 'rpm', 'bootc', 'rpm-ostree'], None, RPM_OSTREE, "'rpm-ostree' is at"),
+    ('bootc image without dnf or rpm-ostree', 'fedora', 'none_detected', True,
+        ['rpm', 'bootc'], None, IMAGE_BUILD, 'only come from its image build'),
+    ('ostree without bootc or rpm-ostree', 'fedora', 'iot', True, ['dnf', 'rpm'],
+        None, IMAGE_BUILD, "exists and no 'rpm-ostree'"),
+    ('Ultramarine bootc image, no rpm-ostree', 'ultramarine', 'flagship', True,
+        ['bootc', 'rpm'], None, IMAGE_BUILD, "distro ID 'ultramarine'"),
     ('Nobara booted from ostree', 'nobara', 'none_detected', True, ['rpm-ostree'],
-        None, True, "distro ID 'nobara'"),
+        None, RPM_OSTREE, "distro ID 'nobara'"),
     ('Ultramarine, package-based', 'ultramarine', 'flagship', False, ['dnf'],
-        None, False, "distro ID 'ultramarine'"),
+        None, DNF, "distro ID 'ultramarine'"),
     ('Endless OS, ostree without rpm-ostree', 'endless', 'none_detected', True, [],
-        None, False, 'not a Fedora-family ID'),
+        None, NOT_FEDORA, 'not a Fedora-family ID'),
     ('openSUSE with ostree and rpm-ostree', 'opensuse-tumbleweed', 'none_detected', True,
-        ['rpm-ostree', 'zypper'], None, False, 'not a Fedora-family ID'),
+        ['rpm-ostree', 'zypper'], None, NOT_FEDORA, 'not a Fedora-family ID'),
     ('override to silverblue on Workstation', 'fedora', 'workstation', False, ['dnf'],
-        'Silverblue', True, "'silverblue' is in the Fedora atomic list"),
+        'Silverblue', RPM_OSTREE, "'silverblue' is in the Fedora atomic list"),
     ('override to fedora on Silverblue', 'fedora', 'silverblue', True, ['rpm-ostree'],
-        'fedora', False, "'--override-distro'"),
+        'fedora', DNF, "'--override-distro'"),
     ('override to kinoite on Silverblue', 'fedora', 'silverblue', True, ['rpm-ostree'],
-        'kinoite', True, "'kinoite' is in the Fedora atomic list"),
+        'kinoite', RPM_OSTREE, "'kinoite' is in the Fedora atomic list"),
+    ('override to fedora on a bootc image', 'fedora', 'none_detected', True,
+        ['bootc', 'dnf', 'rpm'], 'fedora', DNF, "'--override-distro'"),
+    ('override to silverblue on a bootc image', 'fedora', 'none_detected', True,
+        ['rpm', 'bootc'], 'silverblue', RPM_OSTREE, "'silverblue' is in the Fedora atomic"),
 ]
 
 
 def test_predicate_over_systems():
     for (label, distro_id, variant_id, ostree_booted, commands, override,
             expected, reason_part) in PREDICATE_CASES:
-        decision, reason = _check(distro_id, variant_id, ostree_booted, commands, override)
-        assert decision is expected, (label, decision, reason)
+        route, reason = _check(distro_id, variant_id, ostree_booted, commands, override)
+        assert route == expected, (label, route, reason)
         assert reason_part in reason, (label, reason)
         assert '\n' not in reason, (label, reason)
+        if route == IMAGE_BUILD:
+            assert ("'bootc' is at" in reason) == ('bootc' in commands), (label, reason)
     return True
 
 
@@ -184,8 +213,8 @@ def test_marker_path_named_in_reason():
     env_ctx, cnfg = _env('fedora', 'sericea')
     with _Host(True, ['rpm-ostree']) as host:
         with _Patched(env_ctx=env_ctx, cnfg=cnfg, ostree_booted_path=host.marker_path):
-            decision, reason = installer.fedora_atomic_check()
-            assert decision is True, reason
+            route, reason = installer.fedora_atomic_check()
+            assert route == RPM_OSTREE, reason
             assert f"'{host.marker_path}' exists" in reason, reason
             assert installer.is_fedora_atomic() is True
     return True
@@ -212,21 +241,27 @@ def _fake_pkg_groups():
     return pkg_groups
 
 
-def _install(distro_id, variant_id, ostree_booted, commands, override=None):
+def _install(distro_id, variant_id, ostree_booted, commands, override=None, installed=()):
     """Run install_distro_pkgs() with a recording package installer. Returns
-    (calls to install_pkg_list, printed lines, cnfg.pkgs_for_distro)."""
+    (calls to install_pkg_list, printed and error lines, cnfg.pkgs_for_distro, outcome)
+    where outcome is 'stopped' when it called safe_shutdown(), else 'returned'."""
     env_ctx, cnfg = _env(distro_id, variant_id, override)
     recorder = _InstallRecorder()
     printed = []
-    with _Host(ostree_booted, commands) as host:
+    outcome = 'returned'
+    with _Host(ostree_booted, commands, installed) as host:
         with _Patched(env_ctx=env_ctx, cnfg=cnfg, ostree_booted_path=host.marker_path,
                         native_pkg_installer=recorder, pkg_groups_map=_fake_pkg_groups(),
                         print=lambda *args, **kwargs: printed.append(' '.join(map(str, args))),
+                        error=lambda text, *args, **kwargs: printed.append(text),
                         call_attn_to_pwd_prompt_if_needed=lambda: None,
                         show_task_completed_msg=lambda *args, **kwargs: None,
                         safe_shutdown=_raise_exit):
-            installer.install_distro_pkgs()
-    return recorder.calls, printed, cnfg.pkgs_for_distro
+            try:
+                installer.install_distro_pkgs()
+            except SystemExit:
+                outcome = 'stopped'
+    return recorder.calls, printed, cnfg.pkgs_for_distro, outcome
 
 
 def _raise_exit(code):
@@ -243,8 +278,9 @@ DISPATCH_CASES = [
         'dnf', 'list-for-dnf'),
     ('Bazzite by ID', 'bazzite', 'bazzite-deck', False, ['rpm'], None,
         'rpm-ostree', 'list-for-rpm-ostree'),
-    ('stray marker, no rpm-ostree', 'fedora', 'kde', True, ['rpm', 'dnf'], None,
-        'dnf', 'list-for-dnf'),
+    ('bootc image with rpm-ostree', 'fedora', 'none_detected', True,
+        ['bootc', 'rpm-ostree', 'dnf5', 'dnf->dnf5', 'rpm'], None,
+        'rpm-ostree', 'list-for-rpm-ostree'),
     ('override to fedora on Kinoite', 'fedora', 'kinoite', True, ['rpm-ostree', 'rpm'],
         'fedora', 'dnf', 'list-for-dnf'),
     ('override to silverblue on Workstation', 'fedora', 'workstation', False, ['rpm', 'dnf'],
@@ -255,8 +291,9 @@ DISPATCH_CASES = [
 def test_dispatch_follows_decision():
     for (label, distro_id, variant_id, ostree_booted, commands, override,
             pkg_mgr, list_marker) in DISPATCH_CASES:
-        calls, printed, pkgs = _install(distro_id, variant_id, ostree_booted, commands, override)
-        assert len(calls) == 1, (label, calls, printed)
+        calls, printed, pkgs, outcome = _install(distro_id, variant_id, ostree_booted,
+                                                    commands, override)
+        assert outcome == 'returned' and len(calls) == 1, (label, calls, printed)
         cmd_lst, pkg_lst = calls[0]
         assert pkg_mgr in cmd_lst, (label, cmd_lst)
         other_mgr = 'dnf' if pkg_mgr == 'rpm-ostree' else 'rpm-ostree'
@@ -269,31 +306,79 @@ def test_dispatch_follows_decision():
 
 def test_dispatch_names_what_was_seen():
     """The printed line for a stock Silverblue names the variant and the marker."""
-    calls, printed, pkgs = _install('fedora', 'silverblue', True, ['rpm-ostree', 'rpm'])
+    calls, printed, pkgs, outcome = _install('fedora', 'silverblue', True, ['rpm-ostree', 'rpm'])
     check_line = [line for line in printed if line.startswith('Fedora atomic check: ')][0]
     assert "VARIANT_ID 'silverblue'" in check_line, check_line
     assert "ostree-booted' exists" in check_line, check_line
     return True
 
 
+BOOTC_NOTE_PART = "'bootc upgrade' (and bootc's automatic updates) refuse to run"
+
+
+def test_rpm_ostree_route_notes_bootc():
+    """Layering prints one line about 'bootc upgrade' where a 'bootc' command exists,
+    and none where it does not (or where nothing is left to layer)."""
+    for (label, commands, installed, expect_note) in [
+            ('bootc image with rpm-ostree', ['rpm', 'bootc', 'rpm-ostree'], (), True),
+            ('Silverblue that ships bootc', ['rpm-ostree', 'dnf5', 'bootc', 'rpm'],
+                ('gcc', 'evtest'), True),
+            ('Kinoite without bootc', ['rpm-ostree', 'rpm'], ('zenity',), False),
+            ('bootc image with all packages', ['bootc', 'rpm-ostree', 'rpm'],
+                ('list-for-rpm-ostree', 'evtest', 'gcc', 'unzip'), False)]:
+        calls, printed, pkgs, outcome = _install('fedora', 'none_detected', True, commands,
+                                                    installed=installed)
+        note_lines = [line for line in printed if BOOTC_NOTE_PART in line]
+        assert len(note_lines) == (1 if expect_note else 0), (label, printed)
+        if expect_note:
+            assert "'rpm-ostree upgrade'" in note_lines[0], note_lines
+            layered = calls[0][1]
+            assert set(layered).isdisjoint(installed), (label, layered)
+    return True
+
+
+def test_image_build_route_installs_nothing():
+    """A bootc image without 'rpm-ostree' never gets a package manager call: with every
+    package in the image the step says so and returns; with one missing it stops."""
+    for (label, commands, installed, expected) in [
+            ('every package in the image', ['bootc', 'dnf5', 'dnf->dnf5', 'rpm'],
+                ('unzip', 'list-for-rpm-ostree', 'gcc', 'evtest'), 'returned'),
+            ('one package missing', ['rpm', 'bootc', 'dnf'],
+                ('evtest', 'list-for-rpm-ostree', 'unzip'), 'stopped'),
+            ('nothing in the image, no dnf', ['rpm', 'bootc'], (), 'stopped')]:
+        calls, printed, pkgs, outcome = _install('fedora', 'none_detected', True, commands,
+                                                    installed=installed)
+        assert calls == [], (label, calls)
+        assert outcome == expected, (label, outcome, printed)
+        if expected == 'returned':
+            assert any('Nothing to install' in line for line in printed), (label, printed)
+        else:
+            assert any('Nothing was changed' in line for line in printed), (label, printed)
+    return True
+
+
 ########################################################################################
 # refuse_missing_fedora_pkg_mgr(): before the GNOME extension step
 
-def _refuse(distro_id, variant_id, ostree_booted, commands, override=None, **cnfg_values):
-    """Returns ('continued' or 'stopped', error lines)."""
+def _refuse(distro_id, variant_id, ostree_booted, commands, override=None, installed=(),
+                **cnfg_values):
+    """Returns ('continued' or 'stopped', error lines, printed lines)."""
     env_ctx, cnfg = _env(distro_id, variant_id, override)
     for name, value in cnfg_values.items():
         setattr(cnfg, name, value)
     errors = []
-    with _Host(ostree_booted, commands) as host:
+    printed = []
+    with _Host(ostree_booted, commands, installed) as host:
         with _Patched(env_ctx=env_ctx, cnfg=cnfg, ostree_booted_path=host.marker_path,
+                        pkg_groups_map=_fake_pkg_groups(),
                         error=lambda text, *args, **kwargs: errors.append(text),
-                        print=lambda *args, **kwargs: None, safe_shutdown=_raise_exit):
+                        print=lambda *args, **kwargs: printed.append(' '.join(map(str, args))),
+                        safe_shutdown=_raise_exit):
             try:
                 installer.refuse_missing_fedora_pkg_mgr()
-                return 'continued', errors
+                return 'continued', errors, printed
             except SystemExit:
-                return 'stopped', errors
+                return 'stopped', errors, printed
 
 
 def test_early_refusal():
@@ -313,17 +398,71 @@ def test_early_refusal():
             {'unprivileged_user': True}, 'continued', None),
         ('Debian is not checked here', 'debian', 'none_detected', False, [], None, {},
             'continued', None),
-        ('stray marker, no package manager', 'fedora', 'workstation', True, ['rpm'], None, {},
-            'stopped', "'dnf'"),
     ]
     for (label, distro_id, variant_id, ostree_booted, commands, override, cnfg_values,
             expected, named_cmd) in cases:
-        outcome, errors = _refuse(distro_id, variant_id, ostree_booted, commands, override,
-                                    **cnfg_values)
+        outcome, errors, printed = _refuse(distro_id, variant_id, ostree_booted, commands,
+                                            override, **cnfg_values)
         assert outcome == expected, (label, outcome, errors)
         if named_cmd:
             assert named_cmd in errors[0], (label, errors)
             assert any(line.startswith('Fedora atomic check: ') for line in errors), errors
+    return True
+
+
+# (label, ID, VARIANT_ID, marker, commands, override, installed packages, extra cnfg,
+#  outcome, packages the Containerfile line must list, in order, or None)
+IMAGE_BUILD_REFUSAL_CASES = [
+    ('bootc image, dnf is a link to dnf5, nothing installed', 'fedora', 'none_detected', True,
+        ['bootc', 'dnf5', 'dnf->dnf5', 'rpm'], None, (), {},
+        'stopped', ['list-for-rpm-ostree', 'evtest', 'gcc', 'unzip']),
+    ('bootc image, two of four installed', 'fedora', 'none_detected', True,
+        ['rpm', 'dnf', 'bootc'], None, ('gcc', 'list-for-rpm-ostree'), {},
+        'stopped', ['evtest', 'unzip']),
+    ('ostree without bootc or dnf, one missing', 'nobara', 'none_detected', True, ['rpm'],
+        None, ('unzip', 'evtest', 'list-for-rpm-ostree'), {}, 'stopped', ['gcc']),
+    ('bootc image with every package', 'fedora', 'none_detected', True, ['rpm', 'bootc'],
+        None, ('evtest', 'unzip', 'gcc', 'list-for-rpm-ostree'), {}, 'continued', None),
+    ('bootc image, nothing installed, --skip-native', 'fedora', 'none_detected', True,
+        ['bootc'], None, (), {'skip_native': True}, 'continued', None),
+    ('bootc image, unprivileged user', 'fedora', 'none_detected', True, ['bootc', 'rpm'],
+        None, (), {'unprivileged_user': True}, 'continued', None),
+    ('override to fedora on a bootc image with dnf', 'fedora', 'none_detected', True,
+        ['dnf', 'bootc', 'rpm'], 'fedora', (), {}, 'continued', None),
+]
+
+
+def test_image_build_refusal():
+    """An image-based system without 'rpm-ostree' stops before any change unless its image
+    has every package; the message says what the system is, why, the ways forward with the
+    missing packages on a Containerfile line, and that nothing was changed."""
+    for (label, distro_id, variant_id, ostree_booted, commands, override, installed,
+            cnfg_values, expected, listed_pkgs) in IMAGE_BUILD_REFUSAL_CASES:
+        outcome, errors, printed = _refuse(distro_id, variant_id, ostree_booted, commands,
+                                            override, installed, **cnfg_values)
+        assert outcome == expected, (label, outcome, errors)
+        if expected == 'continued':
+            assert errors == [], (label, errors)
+            continue
+        text = '\n'.join(errors)
+        assert 'image-based' in errors[0] and "without 'rpm-ostree'" in errors[0], errors
+        assert 'Fedora atomic check: ' in text, (label, text)
+        assert 'temporary overlay that is lost at the next reboot' in text, (label, text)
+        assert "'--skip-native'" in text, (label, text)
+        assert errors[-1] == 'Nothing was changed.', (label, errors)
+        assert ("'bootc' is at" in text) == ('bootc' in commands), (label, text)
+        run_lines = [line.strip() for line in printed if 'RUN dnf install' in line]
+        assert run_lines == ['RUN dnf install -y ' + ' '.join(listed_pkgs)], (label, printed)
+    return True
+
+
+def test_override_without_rpm_ostree_still_refused():
+    """An override to an atomic ID on a bootc image without 'rpm-ostree' is taken as given,
+    and the missing 'rpm-ostree' stops the install before any change."""
+    outcome, errors, printed = _refuse('fedora', 'none_detected', True, ['bootc', 'rpm', 'dnf'],
+                                        'kinoite')
+    assert outcome == 'stopped', errors
+    assert "'rpm-ostree' not available" in errors[0], errors
     return True
 
 
@@ -353,7 +492,8 @@ def test_group_route_follows_decision():
     for (distro_id, variant_id, ostree_booted, commands, expected_route) in [
             ('fedora', 'onyx', True, ['rpm-ostree'], 'copy'),
             ('fedora', 'workstation', False, ['dnf', 'rpm-ostree'], 'groupadd'),
-            ('fedora', 'workstation', True, ['dnf'], 'groupadd'),
+            ('fedora', 'none_detected', True, ['dnf', 'bootc'], 'copy'),
+            ('fedora', 'workstation', False, ['dnf'], 'groupadd'),
             ('bazzite', 'bazzite-gnome', False, [], 'copy')]:
         env_ctx, cnfg = _env(distro_id, variant_id)
         routes = []
@@ -384,7 +524,11 @@ def main():
         test_marker_path_named_in_reason,
         test_dispatch_follows_decision,
         test_dispatch_names_what_was_seen,
+        test_rpm_ostree_route_notes_bootc,
+        test_image_build_route_installs_nothing,
         test_early_refusal,
+        test_image_build_refusal,
+        test_override_without_rpm_ostree_still_refused,
         test_early_refusal_runs_before_extension_step,
         test_group_route_follows_decision,
     ]
