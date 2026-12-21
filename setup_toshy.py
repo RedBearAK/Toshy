@@ -10189,17 +10189,6 @@ def apply_tweaks_KDE():
         print(f'No tweaks available for KDE {KDE_ver}. Skipping.')
         return
 
-    kstart_cmd          = f'kstart{KDE_ver}'
-
-    if not shutil.which(kstart_cmd):
-        # try just 'kstart' on KDE 6 if there is no 'kstart6'
-        if shutil.which('kstart'):
-            kstart_cmd          = 'kstart'
-        # if no 'kstart', fall back to 'kstart5' if it exists
-        elif shutil.which('kstart5'):
-            kstart_cmd          = 'kstart5'
-
-    kquitapp_cmd        = f'kquitapp{KDE_ver}'
     kwriteconfig_cmd    = f'kwriteconfig{KDE_ver}'
 
     # Documentation on the use of Meta key in KDE:
@@ -10224,16 +10213,6 @@ def apply_tweaks_KDE():
             subprocess.run(fix_task_switcher_cmd, check=True)
         except subprocess.CalledProcessError as proc_err:
             error(f'Problem fixing the Plasma task switcher via script.\n\t{proc_err}')
-
-        do_kwin_reconfigure()
-
-        fix_task_switcher_cmd = [
-            os.path.join(this_file_dir, 'scripts', 'plasma-task-switcher-fixer.sh')]
-        try:
-            subprocess.run(fix_task_switcher_cmd, check=True)
-        except subprocess.CalledProcessError as proc_err:
-            error(f'Problem fixing the Plasma task switcher via script.\n\t{proc_err}')
-
 
         # Disable single click to open/launch files/folders:
         # kwriteconfig5 --file kdeglobals --group KDE --key SingleClick false
