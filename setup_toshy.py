@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261220'                        # CLI option "--version" will print this out.
+__version__ = '20261221'                        # CLI option "--version" will print this out.
 
 import os
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'     # prevent this script from creating cache files
@@ -42,6 +42,7 @@ from toshy_common.stdio_fence import harden_stdio
 harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
 from toshy_common import logger
 from toshy_common import gnome_ext_install
+from toshy_common import cosmic_xkb_config
 from toshy_common.env_context import EnvironmentContext, detect_environment, detect_own_session
 from toshy_common.logger import debug, error, warn, info
 
@@ -323,6 +324,10 @@ class InstallerSettings:
         self.polo_helper_ready      = None      # True once the helper and its autostart entry are in place
         self.polo_entries_reconciled = False    # True once this command set the user's Polo entries
         self.polo_relogin_needed    = None      # True when the helper starts only at the next login
+
+        # Take the Compose key off Right Ctrl in COSMIC's keyboard settings (asked up front).
+        # None: ask, True/False: pre-answered on the command line ('--remove-cosmic-compose-key').
+        self.cosmic_compose_removal_wanted = None
 
         self.tweak_applied          = None
         self.remind_extensions      = None
@@ -1659,6 +1664,164 @@ def check_polo_window_info():
     else:
         error("Invalid input. Run the installer and try again.")
         safe_shutdown(1)
+
+
+# How often the Compose key question asks again after an answer it does not take; then the
+# settings are left as they are.
+COSMIC_COMPOSE_ANSWER_TRIES     = 3
+
+
+def cosmic_compose_answer(response: 'str'):
+    """The Compose key question's answer: True for Enter, 'y' or 'yes' (remove it), False for
+    'n' or 'no' (any case, blanks around ignored), None for anything else (ask again)."""
+    word = response.strip().casefold()
+    if word in ('', 'y', 'yes'):
+        return True
+    if word in ('n', 'no'):
+        return False
+    return None
+
+
+def ask_cosmic_compose_removal(user_path: 'str', source_path: 'str') -> 'bool':
+    """Say what was found and ask whether to take the Compose key off Right Ctrl. Returns True
+    to remove it (Enter accepts), False to leave the settings as they are (also when there is
+    no answer to read, or after too many answers it does not take)."""
+    print()
+    print(cnfg.separator)
+    print(f"COSMIC's keyboard settings put the Compose key on Right Ctrl (XKB option "
+            f"'{cosmic_xkb_config.COMPOSE_RCTRL_OPTION}'),")
+    print(f"in {message_path(source_path)}.")
+    print("The Pop!_OS installer sets this for every new user. Toshy needs Right Ctrl as a")
+    print("modifier: with the Compose key there, the shortcuts Toshy sends through Right Ctrl")
+    print("(such as Cmd+A, Cmd+C, Cmd+V or Cmd+S in apps, and Cmd+T in a terminal) do not work.")
+    print("Removing it changes only that one option, and Right Ctrl works as Ctrl again.")
+    if source_path == user_path:
+        print("A copy of the file as it is now is kept next to it.")
+    else:
+        print("You have no settings file of your own yet. One will be written from that file,")
+        print(f"with everything else kept, in {message_path(user_path)}.")
+    print("To use a Compose key, choose another key afterwards in COSMIC Settings: Input devices >")
+    print("Keyboard > Special Character Entry > Compose key (the Menu key is free with Toshy).")
+    print()
+    for _attempt in range(COSMIC_COMPOSE_ANSWER_TRIES):
+        try:
+            response = input("Remove the Compose key from Right Ctrl? [Y/n]: ")
+        except EOFError:
+            print()
+            print("No answer could be read, so COSMIC's keyboard settings are left as they are")
+            print("('--remove-cosmic-compose-key=yes' or '=no' answers this question in advance).")
+            return False
+        answer = cosmic_compose_answer(response)
+        if answer is not None:
+            return answer
+        print()
+        error("Response invalid. Valid responses are 'y' or 'n' (or Enter for 'y').")
+        print()
+    print()
+    error("Response invalid. Max attempts reached, so COSMIC's keyboard settings are left as they are.")
+    return False
+
+
+def write_cosmic_xkb_config(user_path: 'str', source_path: 'str', new_text: 'str') -> 'bool':
+    """Write 'new_text' to the user's COSMIC keyboard settings file: first a copy of the file
+    as it is (when the user has one) under a name no earlier copy has, then the new text to a
+    temporary file in the same folder, renamed over the file. Reads the file back. Returns True
+    when the file now holds 'new_text'."""
+    folder = os.path.dirname(user_path)
+    try:
+        if source_path == user_path:
+            stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
+            backup_path = free_sibling_path(f'{user_path}.toshy-backup-{stamp}')
+            shutil.copy2(user_path, backup_path)
+            print(f"Kept a copy of the file as it was: {message_path(backup_path)}")
+            file_mode = stat.S_IMODE(os.stat(user_path).st_mode)
+        else:
+            os.makedirs(folder, exist_ok=True)
+            file_mode = 0o644
+        # COSMIC's own writes use the same prefix: its file watcher ignores such names.
+        tmp_fd, tmp_path = tempfile.mkstemp(prefix='.atomicwrite-toshy-', dir=folder)
+        try:
+            with os.fdopen(tmp_fd, 'wb') as tmp_file:
+                tmp_file.write(new_text.encode('utf-8'))
+                tmp_file.flush()
+                os.fsync(tmp_file.fileno())
+            os.chmod(tmp_path, file_mode)
+            os.replace(tmp_path, user_path)
+        except BaseException:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+            raise
+        with open(user_path, 'r', encoding='utf-8', newline='') as check_file:
+            written_text = check_file.read()
+    except OSError as os_err:
+        error(f"Could not write COSMIC's keyboard settings file {message_path(user_path)}: {os_err}")
+        return False
+    if written_text != new_text:
+        error(f"COSMIC's keyboard settings file {message_path(user_path)} does not hold what was "
+                f"written; check it in COSMIC Settings (Input devices > Keyboard).")
+        return False
+    return True
+
+
+def cosmic_compose_key_step():
+    """On COSMIC: when the keyboard settings that apply to this user put the Compose key on
+    Right Ctrl ('compose:rctrl'; Pop!_OS's installer sets it for every new user), say so and
+    offer to remove that one option (default yes), before anything else is installed. Only the
+    user's own file under '~/.config/cosmic' is written, never a system file: when the user has
+    no file of their own, it is written from COSMIC's default file without the option (when that
+    one holds it; Pop!_OS's copy in '/etc/cosmic' is not read by the compositor).
+    COSMIC applies the change at once. On a 'no' the settings stay as they are, and the
+    config service's XKB warning still tells about the option when Toshy starts."""
+    if env_ctx.DESKTOP_ENV != 'cosmic':
+        return
+    option = cosmic_xkb_config.COMPOSE_RCTRL_OPTION
+    user_path = cosmic_xkb_config.user_xkb_config_path()
+    if os.path.lexists(user_path):
+        if os.path.islink(user_path) or not os.path.isfile(user_path):
+            print()
+            print(f"COSMIC's keyboard settings {message_path(user_path)} are a link or not a plain file")
+            print("(managed by another tool?), so the installer does not check or change them.")
+            return
+        source_path = user_path
+    else:
+        source_path = next((path for path in cosmic_xkb_config.default_xkb_config_paths()
+                            if os.path.isfile(path)), None)
+        if source_path is None:
+            return
+    try:
+        with open(source_path, 'r', encoding='utf-8', newline='') as source_file:
+            text = source_file.read()
+    except (OSError, UnicodeDecodeError) as read_err:
+        print()
+        error(f"Could not read COSMIC's keyboard settings file {message_path(source_path)}: {read_err}")
+        return
+    result, new_text, detail = cosmic_xkb_config.remove_xkb_option(text, option)
+    if result == cosmic_xkb_config.RESULT_UNEXPECTED:
+        print()
+        print(f"COSMIC's keyboard settings file {message_path(source_path)} is not in the form the")
+        print(f"installer knows ({detail}), so it was not checked for '{option}' and was left as it is.")
+        return
+    if result != cosmic_xkb_config.RESULT_REMOVED:
+        debug(f"COSMIC's keyboard settings in {message_path(source_path)} do not set '{option}' ({detail}).")
+        return
+
+    if cnfg.cosmic_compose_removal_wanted is not None:
+        answer_str = 'yes' if cnfg.cosmic_compose_removal_wanted else 'no'
+        print()
+        print(f"Compose key on Right Ctrl in COSMIC: found in {message_path(source_path)}; "
+                f"pre-answered '{answer_str}' on the command line.")
+        wanted = cnfg.cosmic_compose_removal_wanted
+    else:
+        wanted = ask_cosmic_compose_removal(user_path, source_path)
+    if not wanted:
+        print()
+        print(f"Leaving '{option}' in COSMIC's keyboard settings. Toshy warns about it when it starts;")
+        print("'toshy-xkb-check' shows the details.")
+        return
+    print()
+    if write_cosmic_xkb_config(user_path, source_path, new_text):
+        print(f"Removed '{option}' from COSMIC's keyboard settings in {message_path(user_path)}.")
+        print("COSMIC applies the change at once; no logout is needed.")
 
 
 def ask_admin_capability():
@@ -10697,6 +10860,17 @@ def stop_nonsystemd_dbus_services():
                     f"{os.path.join(cnfg.toshy_dir_path, script_rel_path)!a}.")
 
 
+def print_cosmic_compose_backup_note():
+    """At the end of the uninstall: when the installer took the Compose key off Right Ctrl in
+    COSMIC (a backup of the keyboard settings exists), say that it stays off and name the first
+    backup, the settings as they were before Toshy."""
+    cosmic_backups = sorted(glob.glob(glob.escape(cosmic_xkb_config.user_xkb_config_path())
+                                        + '.toshy-backup-*'))
+    if cosmic_backups:
+        print("The Compose key the installer took off Right Ctrl in COSMIC stays off. The keyboard")
+        print(f"settings as they were before are kept in {message_path(cosmic_backups[0])}.")
+
+
 def uninstall_toshy():
     print(f'\n\n§  Uninstalling Toshy...\n{cnfg.separator}')
 
@@ -10871,6 +11045,7 @@ def uninstall_toshy():
     else:
         print('Toshy uninstall complete. Reboot if indicated above with ASCII banner.')
     print("The '~/.config/toshy' folder with your settings has NOT been removed.")
+    print_cosmic_compose_backup_note()
     print('Please report any problems or leftover files/commands on the GitHub repo:')
     print('  https://github.com/RedBearAK/toshy/issues/')
     print(cnfg.separator)
@@ -11064,6 +11239,8 @@ def run_install_sequence(cnfg: InstallerSettings):
 
         gnome_extensions_step()
 
+        cosmic_compose_key_step()
+
         app_switcher_kwin_compat = env_ctx.DESKTOP_ENV == 'kde' and env_ctx.DE_MAJ_VER in ['5', '6']
         if app_switcher_kwin_compat and not cnfg.fancy_pants:
             # Need to limit this check to the versions of KDE Plasma
@@ -11147,6 +11324,8 @@ def ask_user_files_questions():
     get_environment_info() to have run first."""
 
     gnome_extensions_step()
+
+    cosmic_compose_key_step()
 
     app_switcher_kwin_compat = env_ctx.DESKTOP_ENV == 'kde' and env_ctx.DE_MAJ_VER in ['5', '6']
     if app_switcher_kwin_compat and not cnfg.fancy_pants:
@@ -11326,7 +11505,8 @@ def run_user_files_sequence(cnfg: InstallerSettings):
 
 # Options that "install", "install-user-files" and "nix-install" all take, so that advice
 # naming one of these commands after another can carry them over.
-SHARED_INSTALL_OPTIONS = ('--barebones-config', '--fancy-pants', '--skip-gnome-extensions')
+SHARED_INSTALL_OPTIONS = ('--barebones-config', '--fancy-pants', '--skip-gnome-extensions',
+                            '--remove-cosmic-compose-key')
 
 
 def given_cli_options(args):
@@ -11350,6 +11530,8 @@ def given_cli_options(args):
         given_options.append(('--skip-gnome-extensions', None))
     if getattr(args, 'polo_window_info', None):
         given_options.append(('--polo-window-info', args.polo_window_info))
+    if getattr(args, 'remove_cosmic_compose_key', None):
+        given_options.append(('--remove-cosmic-compose-key', args.remove_cosmic_compose_key))
     return given_options
 
 
@@ -11732,6 +11914,11 @@ def main():
         help='Do not ask GNOME Shell to install or enable the GNOME Shell extensions Toshy uses.'
     )
     subparser_install.add_argument(
+        '--remove-cosmic-compose-key',
+        choices=['yes', 'no'],
+        help=argparse.SUPPRESS      # pre-answers the COSMIC Compose key question (unattended installs)
+    )
+    subparser_install.add_argument(
         '--skip-update-check',
         action='store_true',
         help=argparse.SUPPRESS,     # internal handshake from bootstrap.sh (hidden)
@@ -11769,6 +11956,11 @@ def main():
         action='store_true',
         help='Do not ask GNOME Shell to install or enable the GNOME Shell extensions Toshy uses.'
     )
+    subparser_user_files.add_argument(
+        '--remove-cosmic-compose-key',
+        choices=['yes', 'no'],
+        help=argparse.SUPPRESS      # pre-answers the COSMIC Compose key question (unattended installs)
+    )
 
     nix_install_desc            = (
         'For Nix on a distro other than NixOS: needs the runtime link from the Toshy '
@@ -11797,6 +11989,11 @@ def main():
         '--skip-gnome-extensions',
         action='store_true',
         help='Do not ask GNOME Shell to install or enable the GNOME Shell extensions Toshy uses.'
+    )
+    subparser_nix_install.add_argument(
+        '--remove-cosmic-compose-key',
+        choices=['yes', 'no'],
+        help=argparse.SUPPRESS      # pre-answers the COSMIC Compose key question (unattended installs)
     )
 
     subparser_list_distros      = subparsers.add_parser(
@@ -11900,6 +12097,9 @@ def main():
 
         if args.skip_gnome_extensions:
             cnfg.skip_gnome_exts = True
+
+        if args.remove_cosmic_compose_key:
+            cnfg.cosmic_compose_removal_wanted = args.remove_cosmic_compose_key == 'yes'
         run_install_sequence(cnfg)
         safe_shutdown(0)    # redundant, but that's OK
 
@@ -11912,6 +12112,9 @@ def main():
 
         if args.skip_gnome_extensions:
             cnfg.skip_gnome_exts = True
+
+        if args.remove_cosmic_compose_key:
+            cnfg.cosmic_compose_removal_wanted = args.remove_cosmic_compose_key == 'yes'
 
         run_user_files_sequence(cnfg)
         safe_shutdown(0)    # redundant, but that's OK
@@ -11927,6 +12130,9 @@ def main():
 
         if args.skip_gnome_extensions:
             cnfg.skip_gnome_exts = True
+
+        if args.remove_cosmic_compose_key:
+            cnfg.cosmic_compose_removal_wanted = args.remove_cosmic_compose_key == 'yes'
 
         run_nix_install_sequence(cnfg)
         safe_shutdown(0)    # redundant, but that's OK
