@@ -10408,13 +10408,17 @@ def plasma_launcher_meta_route():
     Returns (route, current keys of plasmashell's 'activate application launcher'):
     - LAUNCHER_ROUTE_SHORTCUT: Meta is one of that shortcut's DEFAULT keys (Plasma 6.2 and
       later); the keys are its current keys;
-    - LAUNCHER_ROUTE_KWINRC: the defaults were read and hold no bare Meta (Plasma 5, 6.0 and
-      6.1, where KWin's '[ModifierOnlyShortcuts]' key decides); the keys are empty;
+    - LAUNCHER_ROUTE_KWINRC: Plasma 5, without asking the service; or the defaults were read
+      and hold no bare Meta (Plasma 6.0 and 6.1). KWin's '[ModifierOnlyShortcuts]' key
+      decides there; the keys are empty;
     - LAUNCHER_ROUTE_UNREADABLE: the shortcut service or the helper could not be read (no
       session bus, no D-Bus tool), so either could be true; the keys are empty.
 
     The default keys are the test, not the current ones: after the tweak the current keys
     no longer hold Meta, and the removal must still know that Meta belongs here."""
+    # Plasma 5's Meta key is KWin's modifier-only shortcut in 'kwinrc' (launcher route: 6.2+).
+    if env_ctx.DE_MAJ_VER == '5':
+        return LAUNCHER_ROUTE_KWINRC, []
     status, default_keys_lst, _ = run_plasma_shortcut_keys(
         'get-default', PLASMA_LAUNCHER_COMPONENT, PLASMA_LAUNCHER_ACTION)
     if status != 0:

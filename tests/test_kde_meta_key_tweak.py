@@ -7,8 +7,10 @@ Checks the Meta key tweak in apply_tweaks_KDE() and its removal in remove_tweaks
 - where a tap of Meta is one of the DEFAULT keys of plasmashell's 'activate application
   launcher' shortcut (Plasma 6.2 and later), the tweak removes just that key in the shortcut
   service and keeps the others in their order, and the removal puts Meta back;
-- where it is not (Plasma 5, 6.0 and 6.1: the action has no Meta key or is absent), the
+- where it is not (Plasma 6.0 and 6.1: the action has no Meta key or is absent), the
   tweak writes '[ModifierOnlyShortcuts] Meta=' to 'kwinrc' as before and calls no setter;
+- on Plasma 5 the helper is never run, whatever the service would answer: both functions run
+  the same 'kwriteconfig5' commands and print the same lines as before the launcher route;
 - where the service or the helper cannot be read, both still do the 'kwinrc' step, and
   neither claims that Meta was disabled or re-enabled: a warning names the shortcut instead;
 - "Re-enabled" is printed only when the launcher shortcut holds Meta again, or on the
@@ -80,12 +82,41 @@ OTHER = {'kwin|Kill Window': [[352321536, 0, 0, 0]]}
 META_LINE = 'Disabled Meta key opening application menu.'
 REENABLED_LINE = 'Re-enabled Meta key opening application menu.'
 
+# What the base version (before the launcher route) runs and prints on Plasma 5, with the
+# switcher steps off: the program calls in order, and the whole printed text.
+PLASMA_5_APPLY_CALLS = [
+    ['kwriteconfig5', '--file', 'kwinrc', '--group', 'ModifierOnlyShortcuts',
+        '--key', 'Meta', ''],
+    ['kwin reconfigure'],
+]
+PLASMA_5_APPLY_PRINTED = 'Disabled Meta key opening application menu. (Use Cmd+Space instead.)\n'
+PLASMA_5_REMOVE_CALLS = [
+    ['kwriteconfig5', '--file', 'kwinrc', '--group', 'ModifierOnlyShortcuts',
+        '--key', 'Meta', '--delete'],
+    ['kwriteconfig5', '--file', 'kwinrc', '--group', 'TabBox',
+        '--key', 'ApplicationsMode', '--delete'],
+    ['kwin reconfigure'],
+]
+PLASMA_5_REMOVE_PRINTED = ('Re-enabled Meta key opening application menu.\n'
+                            'Disabled "Only one window per application" task switcher option.\n')
+
+# Plasma 5 surroundings: a service that would answer with Meta as a launcher default, every
+# D-Bus tool failing, and no D-Bus tool at all.
+PLASMA_5_SURROUNDINGS = (
+    {'keys': {LAUNCHER: [META, ALT_F1]}, 'defaults': {LAUNCHER: [META, ALT_F1]}},
+    {'keys': {LAUNCHER: [CTRL_ESC]}, 'defaults': {LAUNCHER: [META, ALT_F1]},
+        'FAKE_FAIL_TOOLS': 'gdbus,busctl,python3'},
+    {'keys': {}, 'defaults': {}, 'tools': ()},
+)
+
 
 @contextlib.contextmanager
-def _fake_kde(keys=None, defaults=None, tools=standins.STANDIN_TOOLS, **env_extra):
+def _fake_kde(keys=None, defaults=None, tools=standins.STANDIN_TOOLS, plasma_major='6',
+                **env_extra):
     """Point the installer at a temporary repo folder holding the real shortcut helper,
     with the stand-ins as the whole PATH and the given registry; record the KWin reconfigure
-    and collect printed text, error lines and program calls."""
+    and every run of the shortcut helper, and collect printed text, error lines and program
+    calls."""
     work_dir = tempfile.mkdtemp(prefix='toshy-kde-meta-test-')
     scripts_dir = os.path.join(work_dir, 'scripts')
     os.mkdir(scripts_dir)
@@ -102,16 +133,25 @@ def _fake_kde(keys=None, defaults=None, tools=standins.STANDIN_TOOLS, **env_extr
 
     saved_environ = dict(os.environ)
     saved_attrs = {name: getattr(installer, name) for name in (
-        'env_ctx', 'this_file_dir', 'error', 'warn', 'do_kwin_reconfigure')}
+        'env_ctx', 'this_file_dir', 'error', 'warn', 'do_kwin_reconfigure',
+        'run_plasma_shortcut_keys')}
     if not hasattr(installer, 'cnfg'):
         installer.cnfg = installer.InstallerSettings()
     saved_cnfg = installer.cnfg
     saved_skipped = list(installer.skipped_tasks_lst)
     errors_lst = []
-    outcome = {'printed': '', 'errors': errors_lst, 'calls': [], 'state_path': state_path}
+    helper_runs_lst = []
+    outcome = {'printed': '', 'errors': errors_lst, 'calls': [], 'state_path': state_path,
+                'helper_runs': helper_runs_lst}
+    real_helper_runner = installer.run_plasma_shortcut_keys
+
+    def _recorded_helper_runner(*args, **kwargs):
+        helper_runs_lst.append(args)
+        return real_helper_runner(*args, **kwargs)
     os.environ.clear()
     os.environ.update(standins.standin_env(bin_dir, state_path, log_path, **env_extra))
-    installer.env_ctx = installer.env_ctx.replace(DESKTOP_ENV='kde', DE_MAJ_VER='6')
+    installer.env_ctx = installer.env_ctx.replace(DESKTOP_ENV='kde', DE_MAJ_VER=plasma_major)
+    installer.run_plasma_shortcut_keys = _recorded_helper_runner
     installer.this_file_dir = work_dir
     installer.error = lambda *args, **kwargs: errors_lst.append(' '.join(map(str, args)))
     installer.warn = lambda *args, **kwargs: errors_lst.append(' '.join(map(str, args)))
@@ -307,6 +347,28 @@ def test_busctl_alone_does_the_same():
     return True
 
 
+def test_plasma_5_apply_runs_only_the_kwinrc_step_as_before():
+    for surroundings in PLASMA_5_SURROUNDINGS:
+        with _fake_kde(plasma_major='5', **surroundings) as out:
+            _run(installer.apply_tweaks_KDE)
+        assert out['helper_runs'] == [], (surroundings, out['helper_runs'])
+        assert out['calls'] == PLASMA_5_APPLY_CALLS, (surroundings, out['calls'])
+        assert out['printed'] == PLASMA_5_APPLY_PRINTED, (surroundings, out['printed'])
+        assert out['errors'] == [], (surroundings, out['errors'])
+    return True
+
+
+def test_plasma_5_removal_runs_only_the_kwinrc_steps_as_before():
+    for surroundings in PLASMA_5_SURROUNDINGS:
+        with _fake_kde(plasma_major='5', **surroundings) as out:
+            _run(installer.remove_tweaks_KDE)
+        assert out['helper_runs'] == [], (surroundings, out['helper_runs'])
+        assert out['calls'] == PLASMA_5_REMOVE_CALLS, (surroundings, out['calls'])
+        assert out['printed'] == PLASMA_5_REMOVE_PRINTED, (surroundings, out['printed'])
+        assert out['errors'] == [], (surroundings, out['errors'])
+    return True
+
+
 def main() -> int:
     test_fns = [
         test_plasma_62_and_later_removes_meta_and_keeps_alt_f1,
@@ -318,6 +380,8 @@ def main() -> int:
         test_removal_with_a_set_that_does_not_take_reports_it_and_does_not_claim_meta_is_back,
         test_a_set_that_does_not_take_is_reported,
         test_busctl_alone_does_the_same,
+        test_plasma_5_apply_runs_only_the_kwinrc_step_as_before,
+        test_plasma_5_removal_runs_only_the_kwinrc_steps_as_before,
     ]
     results_lst = []
     for test_fn in test_fns:
