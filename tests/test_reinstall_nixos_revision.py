@@ -24,16 +24,18 @@ Each case runs the real script in bash, the way 'tests/test_reinstall_link_parit
     (prints a tarball of a stand-in source tree whose 'setup_toshy.py' records that
     'install-user-files' ran, with a 'nix/toshy-runtime.nix' as the case needs, or fails);
   - "y" on stdin for the question.
+The copy makes its source folder in a 'tmp' folder of the case's own scratch folder instead of
+'/tmp', so a case finds and removes only the folder its own run made, also while another run
+of these tests (another worktree's suite) makes and uses its folders at the same time.
 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261213'
+__version__ = '20261221'
 
 import io
 import os
 import sys
-import glob
 import json
 import shutil
 import tarfile
@@ -50,7 +52,7 @@ INSTALL_RAN_TEXT = 'STAND-IN install-user-files ran'
 STOP_TEXT = 'The user files were not updated.'
 PREDATES_TEXT = 'predates the runtime revision check'
 UNREADABLE_TEXT = 'could not\nbe read'
-SOURCE_DIR_GLOB = '/tmp/toshy-reinstall-src-*'
+SOURCE_DIR_TEMPLATE = '/tmp/toshy-reinstall-src-XXXXXX'
 
 # 'nix/toshy-runtime.nix' as this tree has it (writes the revision file, with the line the
 # script looks for), and the same with that line and its use removed, as a revision from
@@ -124,9 +126,9 @@ def _run_case(case_name, revision_bytes, locked_rev=LOCKED_REV, locked_node=None
     bash_path = shutil.which('bash')
     assert bash_path, 'no bash on PATH'
     scratch_path = tempfile.mkdtemp(prefix='toshy-nixos-rev-test-')
-    source_dirs_before = set(glob.glob(SOURCE_DIR_GLOB))
-    new_source_dirs = []
+    source_parent = os.path.join(scratch_path, 'tmp')
     try:
+        os.makedirs(source_parent)
         home_path = os.path.join(scratch_path, home_name)
         runtime_target = os.path.join(scratch_path, 'store', 'abc123-toshy-runtime-main-1.30.1')
         os.makedirs(os.path.join(runtime_target, 'bin'))
@@ -164,6 +166,9 @@ def _run_case(case_name, revision_bytes, locked_rev=LOCKED_REV, locked_node=None
         _write_file(flake_copy, '{ inputs.toshy.url = "github:RedBearAK/toshy/main"; }\n')
         script_text = script_text.replace('/etc/os-release', os_release_copy)
         script_text = script_text.replace('/etc/nixos/flake.nix', flake_copy)
+        assert script_text.count(SOURCE_DIR_TEMPLATE) == 1, 'the source folder template moved'
+        script_text = script_text.replace(
+            SOURCE_DIR_TEMPLATE, os.path.join(source_parent, os.path.basename(SOURCE_DIR_TEMPLATE)))
         if shadow_modules:
             # Modules in the folder the script runs from, named like those the runtime's
             # python imports for its '-c' calls.
@@ -183,14 +188,14 @@ def _run_case(case_name, revision_bytes, locked_rev=LOCKED_REV, locked_node=None
         if os.path.exists(call_log):
             with open(call_log) as log_file:
                 calls_lst = log_file.read().splitlines()
-        new_source_dirs = sorted(set(glob.glob(SOURCE_DIR_GLOB)) - source_dirs_before)
+        new_source_dirs = sorted(
+            os.path.join(source_parent, entry_name) for entry_name in os.listdir(source_parent)
+            if entry_name.startswith('toshy-reinstall-src-'))
         if after_run is not None:
             after_run(proc.stdout + proc.stderr, new_source_dirs)
         return proc.returncode, proc.stdout + proc.stderr, runtime_target, calls_lst
     finally:
-        # The script leaves the source folder in /tmp when it stops; remove it.
-        for source_dir in new_source_dirs:
-            shutil.rmtree(source_dir, ignore_errors=True)
+        # The source folder the script leaves when it stops is inside the scratch folder.
         shutil.rmtree(scratch_path, ignore_errors=True)
 
 
