@@ -2,7 +2,7 @@
 
 # Script to change the function keys mode of keyboards that use `hid_apple` device driver
 
-SCRIPT_VERSION='20261001'
+SCRIPT_VERSION='20261220'
 
 
 safe_shutdown() {
@@ -33,6 +33,8 @@ fi
 modprobe_dir="/etc/modprobe.d"
 conf_file="$modprobe_dir/hid_apple.conf"
 fnmode_file="/sys/module/hid_apple/parameters/fnmode"
+os_release_file="/etc/os-release"
+ostree_booted_file="/run/ostree-booted"
 
 if [[ -f "$fnmode_file" ]]; then
     curr_fnmode=$(<${fnmode_file})
@@ -108,54 +110,84 @@ fn_show_info() {
     echo -e "Current contents of '${conf_file}':\n${conf_file_txt}"
 }
 
-fn_msg_distro_type() {
-    echo "Trying initramfs update command(s) for distro type: '$1'."
+fn_msg_initramfs_tool() {
+    echo "Trying initramfs update with '$1' (distro ID: '$2')."
 }
 
+fn_msg_initramfs_not_updated() {
+    echo "The setting was written to '${conf_file}', but the initramfs image was not"
+    echo "updated, so the setting may not apply at boot until the initramfs is regenerated."
+}
+
+fn_write_dracut_conf() {
+    local dracut_conf_dir="/etc/dracut.conf.d"
+    local drct_hidapple_conf_file="${dracut_conf_dir}/hid_apple.conf"
+    if [[ ! -d "$dracut_conf_dir" ]]; then
+        ${sudo_cmd} mkdir -p "$dracut_conf_dir"
+    fi
+    # dracut parser wants spaces around the " <value> " given to 'install_items+='
+    local drct_ins_str='install_items+=" /etc/modprobe.d/hid_apple.conf "'
+    echo "${drct_ins_str}" | ${sudo_cmd} tee "$drct_hidapple_conf_file" > /dev/null
+}
+
+# The initramfs tool is chosen by what the system has, not by distro ID: lists of IDs kept
+# missing distros (CachyOS, Garuda, Artix), and Fedora Atomic desktops keep 'ID=fedora'.
+# The distro ID is read only to show it in the messages.
 fn_update_initramfs() {
-    # Get the distribution id
     local dist_id
-    # do not forget to strip any quotes around distro ID, or case match will fail
-    dist_id=$(awk -F= '/^ID=/ { gsub(/"/, "", $2); print tolower($2)}' /etc/os-release)
+    # do not forget to strip any quotes around distro ID
+    dist_id=$(awk -F= '/^ID=/ { gsub(/"/, "", $2); print tolower($2)}' "$os_release_file" 2> /dev/null)
     wait_msg="Please WAIT (initramfs update can take some time to complete)..."
-    case "$dist_id" in
-        debian|ubuntu|peppermint)
-            echo -e "\n$(fn_msg_distro_type 'Debian/Ubuntu')"
-            echo -e "\n${wait_msg}\n"
-            # redirect stdout but not stderr to quiet this down
-            ${sudo_cmd} update-initramfs -u > /dev/null
-            ;;
-        fedora|opensuse*|centos|ultramarine|almalinux|rocky)
-            dracut_conf_dir="/etc/dracut.conf.d"
-            drct_hidapple_conf_file="${dracut_conf_dir}/hid_apple.conf"
-            if [[ ! -d "$dracut_conf_dir" ]]; then
-                ${sudo_cmd} mkdir -p "$dracut_conf_dir"
-            fi
-            # dracut parser wants spaces around the " <value> " given to 'install_items+='
-            drct_ins_str='install_items+=" /etc/modprobe.d/hid_apple.conf "'
-            echo "${drct_ins_str}" | ${sudo_cmd} tee "$drct_hidapple_conf_file" > /dev/null
-            echo -e "\n$(fn_msg_distro_type 'Fedora/RHEL/openSUSE')"
-            echo -e "\n${wait_msg}\n"
-            # dracut log level 3 = show only warnings or errors/failures
-            ${sudo_cmd} dracut -L3 --force
-            ;;
-        silverblue)
-            echo -e "\n$(fn_msg_distro_type 'Fedora Silverblue')"
-            echo -e "\n${wait_msg}\n"
-            ${sudo_cmd} rpm-ostree initramfs --enable --arg=-I --arg=/etc/modprobe.d/hid_apple.conf
-            ;;
-        arch*|arcolinux|manjaro|endeavouros)
-            echo -e "\n$(fn_msg_distro_type 'Arch')"
-            echo -e "\n${wait_msg}\n"
-            ${sudo_cmd} mkinitcpio -P
-            ;;
-        *)
+    if [[ -e "$ostree_booted_file" ]]; then
+        # Image-based (ostree) system, such as a Fedora Atomic desktop or Bazzite: the initramfs
+        # belongs to the deployment and 'dracut --force' cannot replace it. 'rpm-ostree' builds
+        # one for a new deployment, which takes effect at the next reboot. Without 'rpm-ostree'
+        # (a bootc image, for example) the initramfs comes only from the image build.
+        if ! command -v rpm-ostree > /dev/null; then
             echo ""
-            echo "Unknown distribution ID: '$dist_id'"
-            echo "Please manually update your initramfs image."
+            echo "This system boots from an ostree image ('${ostree_booted_file}' exists),"
+            echo "but no 'rpm-ostree' command was found to update its initramfs."
+            fn_msg_initramfs_not_updated
             return 1
-            ;;
-    esac
+        fi
+        echo -e "\n$(fn_msg_initramfs_tool 'rpm-ostree' "$dist_id")"
+        echo -e "\n${wait_msg}\n"
+        ${sudo_cmd} rpm-ostree initramfs --enable --arg=-I --arg=/etc/modprobe.d/hid_apple.conf
+    elif command -v update-initramfs > /dev/null; then
+        # Debian family. Checked first: it is the command the distro's own kernel packages call,
+        # whether initramfs-tools or dracut builds the image, while a 'dracut' command can be
+        # installed there without being the builder. In case dracut is behind it, dracut is
+        # given the same config file as in the dracut branch below.
+        if command -v dracut > /dev/null; then
+            fn_write_dracut_conf
+        fi
+        echo -e "\n$(fn_msg_initramfs_tool 'update-initramfs' "$dist_id")"
+        echo -e "\n${wait_msg}\n"
+        # redirect stdout but not stderr to quiet this down
+        ${sudo_cmd} update-initramfs -u > /dev/null
+    elif command -v mkinitcpio > /dev/null; then
+        # Arch family. Checked before dracut: an installed mkinitcpio brings its own pacman hooks,
+        # which rebuild the boot images on every kernel update, so it is the builder even when
+        # dracut is installed too. Arch-based distros that build with dracut (EndeavourOS)
+        # do not install mkinitcpio.
+        echo -e "\n$(fn_msg_initramfs_tool 'mkinitcpio' "$dist_id")"
+        echo -e "\n${wait_msg}\n"
+        ${sudo_cmd} mkinitcpio -P
+    elif command -v dracut > /dev/null; then
+        # Fedora/RHEL, openSUSE, and the Arch-based distros that build with dracut.
+        fn_write_dracut_conf
+        echo -e "\n$(fn_msg_initramfs_tool 'dracut' "$dist_id")"
+        echo -e "\n${wait_msg}\n"
+        # dracut log level 3 = show only warnings or errors/failures
+        ${sudo_cmd} dracut -L3 --force
+    else
+        echo ""
+        echo "No initramfs tool was found (looked for 'update-initramfs', 'mkinitcpio'"
+        echo "and 'dracut'; distro ID: '${dist_id}')."
+        fn_msg_initramfs_not_updated
+        echo "Please manually update your initramfs image."
+        return 1
+    fi
     return 0
 }
 
@@ -245,6 +277,9 @@ fn_check_preconditions() {
         safe_shutdown 1
     fi
 }
+
+# Stop here when sourced: the tests source this script to call its functions
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return 0; fi
 
 while (( $# )); do
     case "$1" in
