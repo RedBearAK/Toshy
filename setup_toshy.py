@@ -10397,23 +10397,35 @@ def run_plasma_shortcut_keys(mode: 'str', component: 'str', action: 'str',
     return proc.returncode, keys_out_lst, proc.stderr.strip()
 
 
-def plasma_launcher_keys_if_meta_is_a_shortcut():
-    """The current keys of plasmashell's 'activate application launcher' shortcut, when a
-    tap of Meta is one of that shortcut's DEFAULT keys on this system (Plasma 6.2 and
-    later). None when it is not (Plasma 5, 6.0 and 6.1, where KWin's '[ModifierOnlyShortcuts]'
-    key decides what Meta does) or when the shortcut service cannot be read.
+# Where the Meta key tweak belongs on this system, as plasma_launcher_meta_route() finds it.
+LAUNCHER_ROUTE_SHORTCUT     = 'launcher-shortcut'       # Meta is a default launcher key
+LAUNCHER_ROUTE_KWINRC       = 'kwinrc-key'              # it is not: older Plasma
+LAUNCHER_ROUTE_UNREADABLE   = 'shortcut-unreadable'     # the shortcut could not be read
+
+
+def plasma_launcher_meta_route():
+    """Where a tap of Meta opening the application launcher is decided on this system.
+    Returns (route, current keys of plasmashell's 'activate application launcher'):
+    - LAUNCHER_ROUTE_SHORTCUT: Meta is one of that shortcut's DEFAULT keys (Plasma 6.2 and
+      later); the keys are its current keys;
+    - LAUNCHER_ROUTE_KWINRC: the defaults were read and hold no bare Meta (Plasma 5, 6.0 and
+      6.1, where KWin's '[ModifierOnlyShortcuts]' key decides); the keys are empty;
+    - LAUNCHER_ROUTE_UNREADABLE: the shortcut service or the helper could not be read (no
+      session bus, no D-Bus tool), so either could be true; the keys are empty.
 
     The default keys are the test, not the current ones: after the tweak the current keys
     no longer hold Meta, and the removal must still know that Meta belongs here."""
     status, default_keys_lst, _ = run_plasma_shortcut_keys(
         'get-default', PLASMA_LAUNCHER_COMPONENT, PLASMA_LAUNCHER_ACTION)
-    if status != 0 or QT_KEY_META_ALONE not in default_keys_lst:
-        return None
+    if status != 0:
+        return LAUNCHER_ROUTE_UNREADABLE, []
+    if QT_KEY_META_ALONE not in default_keys_lst:
+        return LAUNCHER_ROUTE_KWINRC, []
     status, current_keys_lst, _ = run_plasma_shortcut_keys(
         'get', PLASMA_LAUNCHER_COMPONENT, PLASMA_LAUNCHER_ACTION)
     if status != 0:
-        return None
-    return current_keys_lst
+        return LAUNCHER_ROUTE_UNREADABLE, []
+    return LAUNCHER_ROUTE_SHORTCUT, current_keys_lst
 
 
 def apply_tweaks_KDE():
@@ -10449,8 +10461,10 @@ def apply_tweaks_KDE():
     # Plasma 5, 6.0 and 6.1: KWin's modifier-only shortcut, cleared in 'kwinrc'.
     # Documentation on the use of Meta key in KDE:
     # https://userbase.kde.org/Plasma/Tips#Windows.2FMeta_Key
-    launcher_keys_lst = plasma_launcher_keys_if_meta_is_a_shortcut()
-    if launcher_keys_lst is not None:
+    # When the shortcut cannot be read, the 'kwinrc' key is still written (right on older
+    # Plasma), and the message says that Plasma 6.2 and later may need another run.
+    meta_route, launcher_keys_lst = plasma_launcher_meta_route()
+    if meta_route == LAUNCHER_ROUTE_SHORTCUT:
         keys_without_meta_lst = [key for key in launcher_keys_lst if key != QT_KEY_META_ALONE]
         if keys_without_meta_lst == launcher_keys_lst:
             print('Meta key already does not open application menu. (Use Cmd+Space instead.)')
@@ -10464,10 +10478,24 @@ def apply_tweaks_KDE():
                         f"'{PLASMA_LAUNCHER_ACTION}' shortcut (helper exit status {status}).")
                 if messages:
                     error(f'\t{messages}')
-    elif run_unless_missing(subprocess.run, [kwriteconfig_cmd, '--file', 'kwinrc',
-                            '--group', 'ModifierOnlyShortcuts',
-                            '--key', 'Meta', ''], 'the KDE Meta key tweak', check=True):
-        print(f'Disabled Meta key opening application menu. (Use Cmd+Space instead.)')
+    else:
+        kwinrc_written = run_unless_missing(subprocess.run, [kwriteconfig_cmd,
+                            '--file', 'kwinrc', '--group', 'ModifierOnlyShortcuts',
+                            '--key', 'Meta', ''], 'the KDE Meta key tweak', check=True)
+        if meta_route == LAUNCHER_ROUTE_KWINRC:
+            if kwinrc_written:
+                print(f'Disabled Meta key opening application menu. (Use Cmd+Space instead.)')
+        else:
+            written_note = ''
+            if kwinrc_written:
+                written_note = ("Wrote the Meta key setting to 'kwinrc' (read by Plasma 6.1 "
+                                "and earlier), but ")
+            warn(f"{written_note}Plasma's '{PLASMA_LAUNCHER_ACTION}' shortcut could not be "
+                    f"read (no session bus, or no D-Bus tool).")
+            print('On Plasma 6.2 and later, a tap of Meta keeps opening the application '
+                    'launcher until the tweaks are applied again from inside the desktop '
+                    'session, by running this from the Toshy download folder:')
+            print(f'    ./{this_file_name} apply-tweaks')
 
     # Run reconfigure command
     do_kwin_reconfigure()
@@ -10521,15 +10549,22 @@ def remove_tweaks_KDE():
     # among the keys of plasmashell's 'activate application launcher' shortcut, first as in
     # its defaults, keeping the other keys (see apply_tweaks_KDE). The 'kwinrc' key below is
     # deleted on every version: older Plasma reads it, and on 6.2 and later it is a leftover.
-    launcher_keys_lst = plasma_launcher_keys_if_meta_is_a_shortcut()
-    if launcher_keys_lst is not None and QT_KEY_META_ALONE not in launcher_keys_lst:
-        status, _, messages = run_plasma_shortcut_keys('set', PLASMA_LAUNCHER_COMPONENT,
-                        PLASMA_LAUNCHER_ACTION, [QT_KEY_META_ALONE] + launcher_keys_lst)
-        if status != 0:
-            error(f"Could not put the Meta key back on Plasma's "
-                    f"'{PLASMA_LAUNCHER_ACTION}' shortcut (helper exit status {status}).")
-            if messages:
-                error(f'\t{messages}')
+    # "Re-enabled" is printed only when the shortcut holds Meta, or on the 'kwinrc' route.
+    meta_route, launcher_keys_lst = plasma_launcher_meta_route()
+    meta_on_launcher = False
+    if meta_route == LAUNCHER_ROUTE_SHORTCUT:
+        if QT_KEY_META_ALONE in launcher_keys_lst:
+            meta_on_launcher = True
+        else:
+            status, _, messages = run_plasma_shortcut_keys('set', PLASMA_LAUNCHER_COMPONENT,
+                            PLASMA_LAUNCHER_ACTION, [QT_KEY_META_ALONE] + launcher_keys_lst)
+            if status == 0:
+                meta_on_launcher = True
+            else:
+                error(f"Could not put the Meta key back on Plasma's "
+                        f"'{PLASMA_LAUNCHER_ACTION}' shortcut (helper exit status {status}).")
+                if messages:
+                    error(f'\t{messages}')
     meta_reset = run_unless_missing(subprocess.run, [kwriteconfig_cmd,
                     '--file', 'kwinrc',
                     '--group', 'ModifierOnlyShortcuts',
@@ -10544,8 +10579,20 @@ def remove_tweaks_KDE():
 
     # Run reconfigure command
     do_kwin_reconfigure()
-    if meta_reset:
+    if meta_on_launcher or (meta_route == LAUNCHER_ROUTE_KWINRC and meta_reset):
         print(f'Re-enabled Meta key opening application menu.')
+    elif meta_route == LAUNCHER_ROUTE_UNREADABLE:
+        removed_note = ''
+        if meta_reset:
+            removed_note = ("Removed the Meta key setting from 'kwinrc' (read by Plasma 6.1 "
+                            "and earlier), but ")
+        warn(f"{removed_note}Plasma's '{PLASMA_LAUNCHER_ACTION}' shortcut could not be read "
+                f"(no session bus, or no D-Bus tool), so Meta was not put back on it.")
+        print("On Plasma 6.2 and later, if a tap of Meta does not open the application "
+                "launcher, add Meta back to 'Activate Application Launcher' in System Settings "
+                "> Keyboard > Shortcuts, or run this from the Toshy download folder inside the "
+                "desktop session:")
+        print(f'    ./{this_file_name} remove-tweaks')
     if switcher_reset:
         print(f'Disabled "Only one window per application" task switcher option.')
 

@@ -7,9 +7,17 @@ Checks the Meta key tweak in apply_tweaks_KDE() and its removal in remove_tweaks
 - where a tap of Meta is one of the DEFAULT keys of plasmashell's 'activate application
   launcher' shortcut (Plasma 6.2 and later), the tweak removes just that key in the shortcut
   service and keeps the others in their order, and the removal puts Meta back;
-- where it is not (Plasma 5, 6.0 and 6.1: the action has no Meta key or is absent) or the
-  service cannot be read, the tweak writes '[ModifierOnlyShortcuts] Meta=' to 'kwinrc' as
-  before and calls no setter.
+- where it is not (Plasma 5, 6.0 and 6.1: the action has no Meta key or is absent), the
+  tweak writes '[ModifierOnlyShortcuts] Meta=' to 'kwinrc' as before and calls no setter;
+- where the service or the helper cannot be read, both still do the 'kwinrc' step, and
+  neither claims that Meta was disabled or re-enabled: a warning names the shortcut instead;
+- "Re-enabled" is printed only when the launcher shortcut holds Meta again, or on the
+  'kwinrc' route.
+
+Nothing here reaches a real path: the functions under test read 'this_file_dir' (pointed at
+the temporary folder), 'env_ctx' and 'cnfg' (replaced, with the switcher steps off), and run
+'kwriteconfig6' and the D-Bus tools from PATH, which holds only recorders and stand-ins; HOME
+and XDG_RUNTIME_DIR point into the temporary folder too.
 
 The installer runs the real 'scripts/plasma-shortcut-keys.sh' (copied into a temporary folder
 that stands in for the repo) against the stand-in gdbus/busctl/python3 of
@@ -70,6 +78,7 @@ META_K_META_L = [268435531, 268435532, 0, 0]    # a two-chord key, Meta+K then M
 OTHER = {'kwin|Kill Window': [[352321536, 0, 0, 0]]}
 
 META_LINE = 'Disabled Meta key opening application menu.'
+REENABLED_LINE = 'Re-enabled Meta key opening application menu.'
 
 
 @contextlib.contextmanager
@@ -194,11 +203,14 @@ def test_removal_puts_meta_back_once_and_deletes_the_kwinrc_key():
     kwinrc_calls = _kwinrc_meta_calls(out['calls'])
     assert [call[-1] for call in kwinrc_calls] == ['--delete'], out['calls']
     assert out['errors'] == [], out['errors']
+    assert REENABLED_LINE in out['printed'], out['printed']
 
-    # Meta present already: no setter call.
+    # Meta present already: no setter call, and Meta is on the launcher.
     with _fake_kde(keys={LAUNCHER: [META, ALT_F1]}, defaults={LAUNCHER: [META, ALT_F1]}) as out:
         _run(installer.remove_tweaks_KDE)
     assert _launcher_sets(out['calls']) == [], out['calls']
+    assert REENABLED_LINE in out['printed'], out['printed']
+    assert out['errors'] == [], out['errors']
     return True
 
 
@@ -218,17 +230,57 @@ def test_older_plasma_writes_kwinrc_and_sets_no_shortcut():
             _run(installer.remove_tweaks_KDE)
         assert _launcher_sets(out['calls']) == [], out['calls']
         assert [call[-1] for call in _kwinrc_meta_calls(out['calls'])] == ['--delete'], out['calls']
+        assert REENABLED_LINE in out['printed'], out['printed']
+        assert out['errors'] == [], out['errors']
     return True
 
 
-def test_unreadable_service_falls_back_to_kwinrc_without_an_error():
-    with _fake_kde(keys={LAUNCHER: [META, ALT_F1]}, defaults={LAUNCHER: [META, ALT_F1]},
-                    FAKE_FAIL_TOOLS='gdbus,busctl,python3') as out:
-        _run(installer.apply_tweaks_KDE)
-    assert _launcher_sets(out['calls']) == [], out['calls']
-    assert len(_kwinrc_meta_calls(out['calls'])) == 1, out['calls']
-    assert out['errors'] == [], out['errors']
-    assert out['state']['keys'][LAUNCHER] == [META, ALT_F1], out['state']
+def test_unreadable_service_writes_kwinrc_and_says_the_shortcut_was_not_read():
+    # The service unreachable (every tool fails: helper exit 4) and no D-Bus tool at all
+    # (helper exit 2).
+    for fake_options in ({'FAKE_FAIL_TOOLS': 'gdbus,busctl,python3'}, {'tools': ()}):
+        with _fake_kde(keys={LAUNCHER: [META, ALT_F1]}, defaults={LAUNCHER: [META, ALT_F1]},
+                        **fake_options) as out:
+            _run(installer.apply_tweaks_KDE)
+        assert _launcher_sets(out['calls']) == [], out['calls']
+        assert len(_kwinrc_meta_calls(out['calls'])) == 1, out['calls']
+        assert out['state']['keys'][LAUNCHER] == [META, ALT_F1], out['state']
+        assert META_LINE not in out['printed'], out['printed']
+        assert len(out['errors']) == 1, out['errors']
+        assert "Wrote the Meta key setting to 'kwinrc'" in out['errors'][0], out['errors']
+        assert "'activate application launcher' shortcut could not be read" in out['errors'][0]
+        assert 'keeps opening the application launcher' in out['printed'], out['printed']
+        assert 'setup_toshy.py apply-tweaks' in out['printed'], out['printed']
+    return True
+
+
+def test_removal_with_an_unreadable_service_deletes_kwinrc_and_does_not_claim_meta_is_back():
+    for fake_options in ({'FAKE_FAIL_TOOLS': 'gdbus,busctl,python3'}, {'tools': ()}):
+        with _fake_kde(keys={LAUNCHER: [ALT_F1]}, defaults={LAUNCHER: [META, ALT_F1]},
+                        **fake_options) as out:
+            _run(installer.remove_tweaks_KDE)
+        assert _launcher_sets(out['calls']) == [], out['calls']
+        assert [call[-1] for call in _kwinrc_meta_calls(out['calls'])] == ['--delete'], out['calls']
+        assert out['state']['keys'][LAUNCHER] == [ALT_F1], out['state']
+        assert REENABLED_LINE not in out['printed'], out['printed']
+        assert len(out['errors']) == 1, out['errors']
+        assert "Removed the Meta key setting from 'kwinrc'" in out['errors'][0], out['errors']
+        assert "'activate application launcher' shortcut could not be read" in out['errors'][0]
+        assert "'Activate Application Launcher' in System Settings" in out['printed']
+        assert 'setup_toshy.py remove-tweaks' in out['printed'], out['printed']
+    return True
+
+
+def test_removal_with_a_set_that_does_not_take_reports_it_and_does_not_claim_meta_is_back():
+    with _fake_kde(keys={LAUNCHER: [CTRL_ESC, ALT_F1]}, defaults={LAUNCHER: [META, ALT_F1]},
+                    FAKE_IGNORE_SET='activate application launcher') as out:
+        _run(installer.remove_tweaks_KDE)
+    assert len(_launcher_sets(out['calls'])) == 1, out['calls']
+    assert out['state']['keys'][LAUNCHER] == [CTRL_ESC, ALT_F1], out['state']
+    assert "Could not put the Meta key back" in out['errors'][0], out['errors']
+    assert 'exit status 3' in out['errors'][0], out['errors']
+    assert REENABLED_LINE not in out['printed'], out['printed']
+    assert [call[-1] for call in _kwinrc_meta_calls(out['calls'])] == ['--delete'], out['calls']
     return True
 
 
@@ -261,7 +313,9 @@ def main() -> int:
         test_three_keys_with_meta_in_the_middle_keep_the_other_two_in_order,
         test_removal_puts_meta_back_once_and_deletes_the_kwinrc_key,
         test_older_plasma_writes_kwinrc_and_sets_no_shortcut,
-        test_unreadable_service_falls_back_to_kwinrc_without_an_error,
+        test_unreadable_service_writes_kwinrc_and_says_the_shortcut_was_not_read,
+        test_removal_with_an_unreadable_service_deletes_kwinrc_and_does_not_claim_meta_is_back,
+        test_removal_with_a_set_that_does_not_take_reports_it_and_does_not_claim_meta_is_back,
         test_a_set_that_does_not_take_is_reported,
         test_busctl_alone_does_the_same,
     ]
