@@ -6,7 +6,7 @@
 # (this exercises the detector and analyzer behind the context module)
 
 # shellcheck disable=SC2034
-VERSION='20260727'
+VERSION='20261220'
 
 # Check if the script is being run as root
 if [[ $EUID -eq 0 ]]; then
@@ -26,7 +26,7 @@ fi
 source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 1
 
 # Need PYTHONPATH update to allow absolute imports from "toshy_common" package
-export PYTHONPATH="${HOME}/.config/toshy:${PYTHONPATH}"
+toshy_prepend_pythonpath "${HOME}/.config/toshy"
 
 # Launched as a module (-m) rather than by file path: with the package root on
 # PYTHONPATH this runs with proper package context, so only real "toshy_common.*"

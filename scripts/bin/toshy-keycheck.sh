@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034
-VERSION='20260727'
+VERSION='20261220'
 
 
 # Run the Toshy keycheck module: interactively show the identity of
@@ -25,6 +25,6 @@ fi
 source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 1
 
 # Need PYTHONPATH update to allow absolute imports from "toshy_common" package
-export PYTHONPATH="${HOME}/.config/toshy:${PYTHONPATH}"
+toshy_prepend_pythonpath "${HOME}/.config/toshy"
 
 exec "${TOSHY_PYTHON}" "${HOME}/.config/toshy/toshy_common/keycheck.py" "$@"

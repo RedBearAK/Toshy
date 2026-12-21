@@ -22,6 +22,6 @@ fi
 source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 1
 
 # Fix the PYTHONPATH so 'toshy_common' module is found (prevent ModuleNotFoundError)
-export PYTHONPATH="${HOME}/.config/toshy:${PYTHONPATH}"
+toshy_prepend_pythonpath "${HOME}/.config/toshy"
 
 exec "${TOSHY_PYTHON}" "$HOME/.config/toshy/toshy_common/machine_context.py"

@@ -21,6 +21,6 @@ fi
 source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 1
 
 # Need PYTHONPATH update to allow absolute imports from "toshy_common" package
-export PYTHONPATH="${HOME}/.config/toshy:${PYTHONPATH}"
+toshy_prepend_pythonpath "${HOME}/.config/toshy"
 
 exec "${TOSHY_PYTHON}" "${HOME}/.config/toshy/toshy_common/env_context.py"
