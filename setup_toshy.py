@@ -1763,6 +1763,41 @@ def write_cosmic_xkb_config(user_path: 'str', source_path: 'str', new_text: 'str
     return True
 
 
+def find_cosmic_compose_option(user_path: 'str', option: 'str'):
+    """Read the COSMIC keyboard settings that apply to this user and look for 'option': the
+    user's own file when there is one (refused when it is a link or not a plain file), or else
+    the first of COSMIC's default files that exists. Returns None when the settings cannot be
+    used (a link, an unreadable file, a file of another shape; the reason is printed here).
+    Otherwise returns (source_path, result, new_text, detail) as remove_xkb_option() gives them,
+    with 'source_path' None (and RESULT_NO_OPTIONS) when there is no file at all."""
+    if os.path.lexists(user_path):
+        if os.path.islink(user_path) or not os.path.isfile(user_path):
+            print()
+            print(f"COSMIC's keyboard settings {message_path(user_path)} are a link or not a plain file")
+            print("(managed by another tool?), so the installer does not check or change them.")
+            return None
+        source_path = user_path
+    else:
+        source_path = next((path for path in cosmic_xkb_config.default_xkb_config_paths()
+                            if os.path.isfile(path)), None)
+        if source_path is None:
+            return (None, cosmic_xkb_config.RESULT_NO_OPTIONS, None, 'no settings file')
+    try:
+        with open(source_path, 'r', encoding='utf-8', newline='') as source_file:
+            text = source_file.read()
+    except (OSError, UnicodeDecodeError) as read_err:
+        print()
+        error(f"Could not read COSMIC's keyboard settings file {message_path(source_path)}: {read_err}")
+        return None
+    result, new_text, detail = cosmic_xkb_config.remove_xkb_option(text, option)
+    if result == cosmic_xkb_config.RESULT_UNEXPECTED:
+        print()
+        print(f"COSMIC's keyboard settings file {message_path(source_path)} is not in the form the")
+        print(f"installer knows ({detail}), so it was not checked for '{option}' and was left as it is.")
+        return None
+    return (source_path, result, new_text, detail)
+
+
 def cosmic_compose_key_step():
     """On COSMIC: when the keyboard settings that apply to this user put the Compose key on
     Right Ctrl ('compose:rctrl'; Pop!_OS's installer sets it for every new user), say so and
@@ -1770,39 +1805,22 @@ def cosmic_compose_key_step():
     user's own file under '~/.config/cosmic' is written, never a system file: when the user has
     no file of their own, it is written from COSMIC's default file without the option (when that
     one holds it; Pop!_OS's copy in '/etc/cosmic' is not read by the compositor).
+    The settings are read again right before the write, so a change made in COSMIC Settings
+    while the question was open is kept (and a user file that appeared meanwhile is edited,
+    with a copy kept, not replaced).
     COSMIC applies the change at once. On a 'no' the settings stay as they are, and the
     config service's XKB warning still tells about the option when Toshy starts."""
     if env_ctx.DESKTOP_ENV != 'cosmic':
         return
     option = cosmic_xkb_config.COMPOSE_RCTRL_OPTION
     user_path = cosmic_xkb_config.user_xkb_config_path()
-    if os.path.lexists(user_path):
-        if os.path.islink(user_path) or not os.path.isfile(user_path):
-            print()
-            print(f"COSMIC's keyboard settings {message_path(user_path)} are a link or not a plain file")
-            print("(managed by another tool?), so the installer does not check or change them.")
-            return
-        source_path = user_path
-    else:
-        source_path = next((path for path in cosmic_xkb_config.default_xkb_config_paths()
-                            if os.path.isfile(path)), None)
-        if source_path is None:
-            return
-    try:
-        with open(source_path, 'r', encoding='utf-8', newline='') as source_file:
-            text = source_file.read()
-    except (OSError, UnicodeDecodeError) as read_err:
-        print()
-        error(f"Could not read COSMIC's keyboard settings file {message_path(source_path)}: {read_err}")
+    found = find_cosmic_compose_option(user_path, option)
+    if found is None:
         return
-    result, new_text, detail = cosmic_xkb_config.remove_xkb_option(text, option)
-    if result == cosmic_xkb_config.RESULT_UNEXPECTED:
-        print()
-        print(f"COSMIC's keyboard settings file {message_path(source_path)} is not in the form the")
-        print(f"installer knows ({detail}), so it was not checked for '{option}' and was left as it is.")
-        return
+    source_path, result, _new_text, detail = found
     if result != cosmic_xkb_config.RESULT_REMOVED:
-        debug(f"COSMIC's keyboard settings in {message_path(source_path)} do not set '{option}' ({detail}).")
+        if source_path is not None:
+            debug(f"COSMIC's keyboard settings in {message_path(source_path)} do not set '{option}' ({detail}).")
         return
 
     if cnfg.cosmic_compose_removal_wanted is not None:
@@ -1817,6 +1835,19 @@ def cosmic_compose_key_step():
         print()
         print(f"Leaving '{option}' in COSMIC's keyboard settings. Toshy warns about it when it starts;")
         print("'toshy-xkb-check' shows the details.")
+        return
+
+    # Read again: the settings may have been changed in COSMIC Settings while the question
+    # was open, and only that fresh text is written back.
+    found = find_cosmic_compose_option(user_path, option)
+    if found is None:
+        return
+    source_path, result, new_text, detail = found
+    if result != cosmic_xkb_config.RESULT_REMOVED:
+        print()
+        print("COSMIC's keyboard settings changed in the meantime and no longer hold "
+                f"'{option}' ({detail}),")
+        print("so they were left as they are.")
         return
     print()
     if write_cosmic_xkb_config(user_path, source_path, new_text):

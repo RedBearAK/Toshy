@@ -18,12 +18,16 @@ Tests for the COSMIC Compose key step of 'setup_toshy.py' and the module it uses
   '$XDG_DATA_DIRS' point into the scratch folder) and the user file written from it, the
   default file untouched; a copy in an '/etc'-like folder outside those is not read; a link is
   not followed.
+- The settings are read again right before the write: a change made while the question is open
+  (another field, more options, the option removed, a user file that appears, a link, another
+  shape) is kept or refused, never overwritten with what the first read found.
 - The warning path after the step: with only the Compose option, a yes leaves nothing for the XKB
   check; with a second option that takes Right Ctrl, the XKB check still reports that one.
 - The step runs after the GNOME extension step in "install" and in the questions of
   "install-user-files" and "nix-install"; the pre-answer option is on all three commands.
 - 'toshy-xkb-check' with no desktop detected says that it could not check the desktop's settings
-  instead of reporting no problem, and still reads COSMIC's file in the home folder.
+  instead of reporting no problem, and still reads COSMIC's file in the home folder; with no
+  user file it reads COSMIC's default file; a file that is not UTF-8 is reported as unreadable.
 - The note at the end of the uninstall names the first backup (only the note is run here: the
   uninstall itself acts on the real home folder).
 
@@ -41,9 +45,9 @@ import glob
 import stat
 import types
 import shutil
+import argparse
 import builtins
 import tempfile
-import argparse
 import contextlib
 
 REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
@@ -341,6 +345,8 @@ def _run_step(answers=None, desktop='cosmic', pre_answer=None):
         answer = answers.pop(0)
         if isinstance(answer, BaseException):
             raise answer
+        if callable(answer):        # the user changes something while the question is open
+            return answer()
         return answer
 
     errors = []
@@ -468,6 +474,100 @@ def test_step_leaves_other_cases_alone():
         asked, text = _run_step([])
         assert asked == [] and scratch.read(target_path) == POP_FILE and os.path.islink(scratch.user_path)
         assert 'are a link or not a plain file' in text, text
+    return True
+
+
+# Options the user sets in COSMIC Settings while the question is open: a near name of the
+# target first, one option repeated after a gap, the target in the middle
+CHANGED_OPTIONS = 'Some("compose:rctrl-altgr,lv3:ralt_switch,compose:rctrl,caps:escape,lv3:ralt_switch,eurosign:e")'
+CHANGED_KEPT = 'Some("compose:rctrl-altgr,lv3:ralt_switch,caps:escape,lv3:ralt_switch,eurosign:e")'
+
+
+def test_step_reads_again_after_the_question():
+    # Another field and more options changed while the question is open: the change is kept,
+    # only the target option goes, and the backup holds the changed file
+    changed_text = _with_options(CHANGED_OPTIONS).replace('layout: "us"', 'layout: "us,de"')
+    with _Scratch() as scratch:
+        scratch.put(scratch.user_path, POP_FILE)
+        def edit_then_yes():
+            scratch.put(scratch.user_path, changed_text)
+            return ''
+        asked, text = _run_step([edit_then_yes])
+        assert asked == [QUESTION], asked
+        assert scratch.read(scratch.user_path) == changed_text.replace(CHANGED_OPTIONS, CHANGED_KEPT), text
+        backups = scratch.backups()
+        assert len(backups) == 1 and scratch.read(backups[0]) == changed_text, backups
+    # The option removed by the user meanwhile: nothing written, no backup
+    removed_text = _with_options('Some("caps:escape,lv3:ralt_switch,eurosign:e")')
+    with _Scratch() as scratch:
+        scratch.put(scratch.user_path, POP_FILE)
+        def remove_then_yes():
+            scratch.put(scratch.user_path, removed_text)
+            return 'y'
+        asked, text = _run_step([remove_then_yes])
+        assert scratch.read(scratch.user_path) == removed_text and scratch.backups() == []
+        assert scratch.folder_names() == ['xkb_config'], scratch.folder_names()
+        assert "changed in the meantime and no longer hold 'compose:rctrl'" in text, text
+        assert 'Removed ' not in text, text
+    return True
+
+
+def test_step_user_file_appears_during_the_question():
+    # Only COSMIC's default file at first; a user file holding the option and a second layout
+    # appears meanwhile: that file is edited (not replaced by the default file's text), with a copy
+    appeared_text = (POP_FILE.replace('layout: "us"', 'layout: "us,ru"')
+                        .replace('Some("lv3:ralt_switch,compose:rctrl")', 'Some("grp:win_space_toggle,compose:rctrl,caps:escape")'))
+    with _Scratch() as scratch:
+        scratch.put(scratch.system_path, POP_FILE)
+        def appear_then_yes():
+            scratch.put(scratch.user_path, appeared_text)
+            return ''
+        asked, text = _run_step([appear_then_yes])
+        assert asked == [QUESTION], asked
+        assert "You have no settings file of your own yet." in text, text
+        assert scratch.read(scratch.user_path) == appeared_text.replace(
+            'Some("grp:win_space_toggle,compose:rctrl,caps:escape")', 'Some("grp:win_space_toggle,caps:escape")'), text
+        backups = scratch.backups()
+        assert len(backups) == 1 and scratch.read(backups[0]) == appeared_text, backups
+        assert scratch.read(scratch.system_path) == POP_FILE
+    # A user file without the option appears meanwhile: nothing written, no backup
+    own_text = _with_options('Some("caps:escape,eurosign:e,caps:escape")').replace('layout: "us"', 'layout: "fi"')
+    with _Scratch() as scratch:
+        scratch.put(scratch.system_path, POP_FILE)
+        def appear_without_then_yes():
+            scratch.put(scratch.user_path, own_text)
+            return 'yes'
+        asked, text = _run_step([appear_without_then_yes])
+        assert scratch.read(scratch.user_path) == own_text and scratch.backups() == []
+        assert "changed in the meantime and no longer hold 'compose:rctrl'" in text, text
+    return True
+
+
+def test_step_refuses_a_link_or_shape_that_appears_during_the_question():
+    # The user file becomes a link meanwhile: refused, nothing written through it
+    with _Scratch() as scratch:
+        scratch.put(scratch.user_path, POP_FILE)
+        target_path = os.path.join(scratch.root, 'dotfiles-xkb_config')
+        scratch.put(target_path, POP_FILE)
+        def link_then_yes():
+            os.remove(scratch.user_path)
+            os.symlink(target_path, scratch.user_path)
+            return ''
+        asked, text = _run_step([link_then_yes])
+        assert asked == [QUESTION]
+        assert os.path.islink(scratch.user_path) and scratch.read(target_path) == POP_FILE
+        assert scratch.backups() == [] and 'are a link or not a plain file' in text, text
+        assert 'Removed ' not in text, text
+    # The file takes another shape meanwhile: left alone, the shape named
+    odd_text = '(options: Some("compose:rctrl"), layout: "us", options: None)\n'
+    with _Scratch() as scratch:
+        scratch.put(scratch.user_path, POP_FILE)
+        def reshape_then_yes():
+            scratch.put(scratch.user_path, odd_text)
+            return 'y'
+        asked, text = _run_step([reshape_then_yes])
+        assert scratch.read(scratch.user_path) == odd_text and scratch.backups() == []
+        assert f"'{scratch.user_path}' is not in the form the" in text and "2 'options' fields" in text, text
     return True
 
 
@@ -607,12 +707,15 @@ def test_option_on_three_commands():
 
 # ── toshy-xkb-check outside a desktop session ──────────────────────────────
 
-def _report(desktop, user_text=None, x_server_options=None):
+def _report(desktop, user_text=None, x_server_options=None, prepare=None):
     """Run the check and its report against a scratch HOME; 'x_server_options' stands for
-    what 'setxkbmap -query' answers (None: no X server answers)."""
+    what 'setxkbmap -query' answers (None: no X server answers). 'prepare' gets the scratch
+    folder before the check, to put other files there."""
     with _Scratch() as scratch:
         if user_text is not None:
             scratch.put(scratch.user_path, user_text)
+        if prepare is not None:
+            prepare(scratch)
         fake_env = types.SimpleNamespace(DESKTOP_ENV=desktop, SESSION_TYPE='none_detected' if desktop == 'none_detected' else 'wayland',
                                         WINDOW_MGR='none_detected')
         with _StandIn(xkb_check, detect_environment=lambda: fake_env):
@@ -657,6 +760,37 @@ def test_xkb_check_without_a_session():
     return True
 
 
+def test_xkb_check_reads_the_default_file():
+    """No user file: COSMIC's default file (from the XDG data folders) is the one checked."""
+    for desktop in ('cosmic', 'none_detected'):
+        seen = []
+        def put_default(scratch):
+            scratch.put(scratch.system_path, _with_options('Some("caps:escape,compose:rctrl,eurosign:e")'))
+            seen.append(scratch.system_path)
+        checker, text, user_path = _report(desktop, prepare=put_default)
+        assert not os.path.lexists(user_path)
+        assert [finding['option'] for finding in checker.get_findings()] == ['compose:rctrl'], desktop
+        assert f'Found in:     {seen[0]}' in text, text
+    return True
+
+
+def test_xkb_check_file_that_is_not_utf8():
+    """Bytes that are not UTF-8 in COSMIC's file: no exception, reported as unreadable, and no
+    all-clear, in a COSMIC session and with no desktop detected."""
+    for desktop in ('cosmic', 'none_detected'):
+        def put_bytes(scratch):
+            os.makedirs(os.path.dirname(scratch.user_path), exist_ok=True)
+            with open(scratch.user_path, 'wb') as file:
+                file.write(POP_FILE.encode('utf-8').replace(b'layout: "us"', b'layout: "\xff\xfe\x80us"'))
+        checker, text, user_path = _report(desktop, prepare=put_bytes)
+        assert checker.get_findings() == [], desktop
+        assert checker.sources_unreadable == [user_path], checker.sources_unreadable
+        assert f"Could not read COSMIC's keyboard settings file '{user_path}'" in text, text
+        assert "Result: The desktop's keyboard settings could not be checked" in text, text
+        assert 'No problematic XKB options detected' not in text, text
+    return True
+
+
 def test_uninstall_names_the_first_backup():
     with _Scratch() as scratch:
         scratch.put(scratch.user_path, POP_FILE)
@@ -697,10 +831,15 @@ def main():
         test_step_pre_answer_is_not_asked,
         test_step_writes_user_file_from_system_file,
         test_step_leaves_other_cases_alone,
+        test_step_reads_again_after_the_question,
+        test_step_user_file_appears_during_the_question,
+        test_step_refuses_a_link_or_shape_that_appears_during_the_question,
         test_warning_path_after_the_step,
         test_step_order_in_both_sequences,
         test_option_on_three_commands,
         test_xkb_check_without_a_session,
+        test_xkb_check_reads_the_default_file,
+        test_xkb_check_file_that_is_not_utf8,
         test_uninstall_names_the_first_backup,
     ]
     results_lst = []

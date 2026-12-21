@@ -67,6 +67,8 @@ class XKBOptionsCheck:
         self.notes: 'list[str]' = []
         # The files and commands that were read (each one, whether it held an issue or not)
         self.sources_read: 'list[str]' = []
+        # Files that hold keyboard settings but could not be read (no result from them)
+        self.sources_unreadable: 'list[str]' = []
         self.desktop_detected = self.env_ctx.DESKTOP_ENV not in (None, '', 'none_detected')
         # False when no desktop was detected and no X server answered (over ssh, on a text
         # console): the session's own keyboard settings were not checked.
@@ -77,6 +79,7 @@ class XKBOptionsCheck:
         self.findings.clear()
         self.notes.clear()
         self.sources_read.clear()
+        self.sources_unreadable = []
 
         self._check_etc_default_keyboard()
 
@@ -170,9 +173,13 @@ class XKBOptionsCheck:
             return
 
         try:
-            with open(config_path, 'r') as f:
+            with open(config_path, 'r', encoding='utf-8') as f:
                 content = f.read()
-        except OSError:
+        except (OSError, UnicodeDecodeError) as read_err:
+            self.sources_unreadable.append(config_path)
+            self.notes.append(
+                f"Could not read COSMIC's keyboard settings file '{config_path}': {read_err}"
+            )
             return
 
         self.sources_read.append(config_path)
@@ -283,9 +290,12 @@ class XKBOptionsCheck:
         print(f'  Window manager:   {self.env_ctx.WINDOW_MGR}')
         print()
 
-        if not self.findings and not self.session_checked:
+        if not self.findings and (not self.session_checked or self.sources_unreadable):
             print("  Result: The desktop's keyboard settings could not be checked")
-            print('  (no desktop session detected; see the note below).')
+            if not self.session_checked:
+                print('  (no desktop session detected; see the note below).')
+            else:
+                print('  (a settings file could not be read; see the note below).')
             print()
             if self.sources_read:
                 print('  No problematic XKB options in what could be read here:')
