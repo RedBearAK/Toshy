@@ -7,10 +7,21 @@
 # and "Alternative" in-app task switching shortcuts. So that in-app shortcuts
 # can utilize a different UI choice (e.g. "Thumbnail Grid" vs "Large Icons").
 
-# WARNING: Currently the D-Bus commands cause the in-app shortcuts to 
-# malfunction a bit, until Shortuts settings or Task Switcher settings
-# are used to "Apply" some change (any change). This seems to "reset"
-# something and get the new shortcut reassignments to work correctly. 
+# The shortcuts are changed with 'setForeignShortcutKeys', the call System Settings makes
+# on "Apply", and they work at once, without a logout.
+#
+# An earlier version used 'setShortcutKeys' with flag 4 (NoAutoloading). That call changes
+# the shortcut service's registry and 'kglobalshortcutsrc', but it does not send the
+# 'yourShortcutsChanged' signal to KWin, which owns these actions. KWin's task switcher keeps
+# its own copy of the keys and refreshes it only on that signal, so it went on with stale
+# (empty) keys, took the shortcut for one without a modifier and skipped the switcher
+# window: each press jumped straight to the next window. An "Apply" in System Settings on
+# these actions cured it because Apply sends 'setForeignShortcutKeys'. Details, with the
+# KDE source references: 'scripts/plasma-shortcuts-dbus.md'.
+#
+# Keys are cleared with an empty list, not a key of zeros (Plasma 6.6 stores '[0, 0, 0, 0]'
+# as a key). Every key is four integers: a shorter key struct aborts 'kwin_wayland' on KDE
+# Frameworks before the fix of bug 524700 (https://bugs.kde.org/show_bug.cgi?id=524700).
 
 
 # blank line before any output, for readability in the terminal
@@ -49,6 +60,10 @@ if ((BASH_VERSINFO[0] < 4)); then
     echo "This script requires Bash version 4.0 or higher."
     exit 1
 fi
+
+
+# The folder of this script, so 'kglobalaccel-dbus.sh' next to it is found from any folder
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 
 run_tmp_dir="/tmp"
@@ -93,7 +108,7 @@ fetch_and_process_shortcuts() {
     local temp_file=$1  # Pass the temp file path as a parameter
 
     # Run the pipeline and return its exit status directly
-    ./kglobalaccel-dbus.sh allActionsForComponent "['kwin']" | \
+    "${script_dir}/kglobalaccel-dbus.sh" allActionsForComponent "['kwin']" | \
     sed -e 's/\[\[/\[/g' -e 's/\]\]/\]/g' -e 's/\], /\]\n/g' | \
     grep "Current Application" > "$temp_file"
 }
@@ -117,8 +132,8 @@ fi
 
 sc_wtwoca="Walk Through Windows of Current Application"
 
-# Array of ints argument to disable a shortcut
-ai_disable_sc="([0, 0, 0, 0],)"
+# To disable a shortcut: no keys at all (an empty 'a(ai)' list), not a key of zeros
+ai_disable_sc=""
 
 ai_Alt_Grave="([134217824, 0, 0, 0],)"
 ai_Alt_Tilde="([134217854, 0, 0, 0],)"
@@ -205,13 +220,17 @@ process_line() {
     IFS=',' read -r component action <<< "$clean_line"
     local unique_action_ids="${component},${action}"
 
-    if [[ ${actions["$unique_action_ids"]} ]]; then
+    if [[ -v actions["$unique_action_ids"] ]]; then
         local shortcut_keys_int_array=${actions["$unique_action_ids"]}
         echo "Match found: $line"
-        echo "Associated shortcut integer array(s): $shortcut_keys_int_array"
-        # Example of using the setShortcutKeys method
-        # ./kglobalaccel-dbus.sh setShortcutKeys "$line" "[$shortcut_keys_int_array]" 4
-        ./kglobalaccel-dbus.sh setShortcutKeys "$line" "[$shortcut_keys_int_array]" 4
+        echo "Associated shortcut integer array(s): ${shortcut_keys_int_array:-none}"
+        # 'setForeignShortcutKeys' (no flags argument), never 'setShortcutKeys': see the header.
+        # An empty list needs its type spelled out for gdbus: '@a(ai) []'.
+        local keys_arg="[$shortcut_keys_int_array]"
+        if [ -z "$shortcut_keys_int_array" ]; then
+            keys_arg='@a(ai) []'
+        fi
+        "${script_dir}/kglobalaccel-dbus.sh" setForeignShortcutKeys "$line" "$keys_arg"
     fi
 }
 
