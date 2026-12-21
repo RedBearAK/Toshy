@@ -509,6 +509,7 @@ terminals = [
     ".*ghostty.*",
     # "ghostty",                        # Replaced with double-wildcard ghostty pattern
     # "ghostty-debug",                  # Replaced with double-wildcard ghostty pattern
+    ".*dnkl.foot.*",                    # foot with a reverse-DNS app class, such as the Flatpak's 'page.codeberg.dnkl.foot'
     "foot",
     "footclient",
     "gnome-terminal",
@@ -518,14 +519,15 @@ terminals = [
     "io.elementary.terminal",
     "kinto-gui.py",
     "kitty",
-    "kitty-quick-access",               # kitty's quick access terminal kitten (X11)
+    "kitty-.*",                         # kitty windows with a suffixed class, such as the quick access terminal's 'kitty-quick-access' or a user's '--class kitty-dropdown'
+    # "kitty-quick-access",             # Replaced with wildcard kitty pattern
     "Kgx",
     "konsole",
     "kwi",                              # KDE's Kwi terminal (X11)
     "lxterminal",
     "mate-terminal",
     "MateTerminal",
-    "org.codeberg.dnkl.foot.desktop",
+    # "org.codeberg.dnkl.foot.desktop", # Replaced with double-wildcard foot pattern
     "org.communitybig.ashyterm",        # Ashy Terminal
     "org.contourterminal.Contour",      # Contour's default app class
     "org.gnome.Console",
@@ -535,7 +537,7 @@ terminals = [
     "org.kde.kwi",                      # KDE's Kwi terminal (Wayland)
     "org.kde.yakuake",
     "org.wezfurlong.wezterm",
-    "page.codeberg.dnkl.foot",          # foot, Flatpak
+    # "page.codeberg.dnkl.foot",        # Replaced with double-wildcard foot pattern
     ".*Ptyxis.*",
     "rio",
     "roxterm",
@@ -5333,7 +5335,7 @@ tab_UI_fix_CtrlShiftTab_lst = [
     "org.gnome.Console|Console",
     "deepin-terminal",
     "hyper",
-    "kitty",
+    "kitty(-.*)?",                      # kitty, and kitty windows with a suffixed class ('kitty-quick-access')
     "Kgx",
 ]
 tab_UI_fix_CtrlShiftTab_Str = toRgxStr(tab_UI_fix_CtrlShiftTab_lst)
@@ -5346,7 +5348,7 @@ tab_UI_fix_CtrlShiftTab_arrows_lst = [
     "org.gnome.Console|Console",
     "deepin-terminal",
     "hyper",
-    "kitty",
+    "kitty(-.*)?",                      # kitty, and kitty windows with a suffixed class ('kitty-quick-access')
     "Kgx",
 ]
 tab_UI_fix_CtrlShiftTab_arrows_Str = toRgxStr(tab_UI_fix_CtrlShiftTab_arrows_lst)
@@ -5427,7 +5429,7 @@ keymap("Konsole tab switching", {
     ctx_ovl_terminal_ergo and
     hmp_is_term_konsole(ctx) )
 
-hmp_is_term_elem_term_kitty     = matchProps(clas="^Io.elementary.terminal$|^kitty$")
+hmp_is_term_elem_term_kitty     = matchProps(clas="^Io.elementary.terminal$|^kitty(-.*)?$")
 keymap("Elementary Terminal tab switching", {
     # Ctrl Tab - In App Tab Switching
     C("Shift-LC-Tab") :        [bind,C("Shift-C-Left")],        # Go to prior tab (Left)
@@ -5528,7 +5530,7 @@ keymap("Alacritty terminal", {
     ctx_ovl_terminal_ergo and
     hmp_is_term_alacritty(ctx) )
 
-hmp_is_term_contour             = matchProps(clas="^contour$")
+hmp_is_term_contour             = matchProps(clas="^contour$|^org.contourterminal.Contour$")
 keymap("Contour terminal overrides", {
     C("RC-minus"):              C("Shift-C-minus"),             # Decrease font size (override general terminals remap)
 }, when = lambda ctx:
@@ -5581,7 +5583,7 @@ keymap("Hyper terminal tab switching", {
     ctx_ovl_terminal_ergo and
     hmp_is_term_hyper_term(ctx) )
 
-hmp_is_term_kitty               = matchProps(clas="^kitty$")
+hmp_is_term_kitty               = matchProps(clas="^kitty(-.*)?$")
 keymap("Kitty terminal - not tab nav", {
     C("RC-L"):                  C("C-L"),                       # Clear log
     C("RC-K"):                  C("C-L"),                       # Clear log (macOS)
