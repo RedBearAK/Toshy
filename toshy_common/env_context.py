@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261220'
+__version__ = '20261221'
 
 import os
 import re
@@ -161,6 +161,7 @@ ARCH_DISTRO_IDS = [
     'endeavouros',
     'garuda',
     'manjaro',
+    'omarchy',
 ]
 
 
