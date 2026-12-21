@@ -8,7 +8,8 @@ its own stand-in or home; this module holds the pieces, so 'tests/test_home_fenc
 drive each of them with a fake "real home" in a scratch folder.
 
 Nothing here writes outside the run's own root folder, except the removal of the root folder
-of an earlier run that is provably over (its lock is free).
+of an earlier run that is provably over (its lock is free) or older than an hour without a
+lock file. The folder that holds the roots is never changed.
 """
 __version__ = '20261221'
 
@@ -18,11 +19,13 @@ import sys
 import stat
 import time
 import fcntl
+import shlex
 import shutil
 import tempfile
 
 RUN_ROOT_PREFIX = 'toshy-test-run-'
 LOCK_FILE_NAME = 'run.lock'
+NEW_LOCK_SUFFIX = '.new'        # the lock's name until it is held
 VIOLATION_LOG_NAME = 'fence-violations.log'
 STALE_UNLOCKED_SECS = 3600      # a root with no lock file yet is left alone for this long
 GUARD_EXIT_CODE = 97
@@ -69,6 +72,57 @@ EXEC_EVENTS = frozenset(('subprocess.Popen', 'os.exec', 'os.posix_spawn', 'os.sp
                          'os.system'))
 WATCHED_EVENTS = frozenset(set(WRITE_PATH_EVENTS) | set(EXEC_EVENTS) | {'open', 'socket.connect'})
 WRITE_OPEN_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+
+
+SHELL_NAMES = frozenset(('sh', 'bash', 'dash', 'zsh', 'ksh', 'mksh', 'ash', 'yash'))
+# Words of a shell command line after which the next word is a program again.
+SHELL_COMMAND_STARTERS = frozenset((';', '&', '&&', '|', '||', '|&', '(', '((', '!', 'then',
+                                    'do', 'else', 'elif', 'if', 'while', 'until', 'exec',
+                                    'command', 'nohup', 'env', 'time', '{', '$', '$(', '`'))
+
+
+def _shell_script(program: 'str | None', words: 'list[str]') -> 'str | None':
+    """The command string of 'sh -c <string>' (any shell in SHELL_NAMES, the option '-c'
+    alone or in a group such as '-ec'), or None for any other command."""
+    if not program or os.path.basename(program) not in SHELL_NAMES:
+        return None
+    for index, word in enumerate(words[1:], start=1):
+        if word == '--' or not word.startswith('-'):
+            return None
+        if not word.startswith('--') and 'c' in word[1:]:
+            return words[index + 1] if index + 1 < len(words) else None
+    return None
+
+
+def _shell_words(text: 'str') -> 'list[str]':
+    """The words of a shell command line, with ';', '&&', '|', '(' and redirections as words
+    of their own; split at white space when the line cannot be parsed."""
+    try:
+        lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        return list(lexer)
+    except ValueError:
+        return text.split()
+
+
+def _shell_command_words(words: 'list[str]') -> 'list[str]':
+    """The words of a shell command line that stand where a program name stands: the first,
+    the first after a command separator or a word such as 'exec' or 'then', each after any
+    'NAME=value' assignments."""
+    found = []
+    expect_program = True
+    for word in words:
+        if word in SHELL_COMMAND_STARTERS:
+            expect_program = True
+            continue
+        if expect_program:
+            if '=' in word and not word.startswith(('=', '/')):
+                continue                # an assignment before the program
+            if word.startswith('-'):
+                continue                # an option of 'env', 'time' or 'nohup'
+            found.append(word.lstrip('$(`'))
+            expect_program = False
+    return found
 
 
 class FenceViolation(PermissionError):
@@ -243,7 +297,7 @@ class Fence:
     def _check_exec(self, event: 'str', args: 'tuple') -> None:
         if event == 'os.system':
             command = _as_text(args[0]) or ''
-            self._check_words(command.split(), command)
+            self._check_shell_text(command, None)
             return
         if event == 'subprocess.Popen':
             executable, argv, _cwd, env = (tuple(args) + (None,) * 4)[:4]
@@ -258,8 +312,22 @@ class Fence:
         if program:
             self._check_program(program, env)
         self._check_words(words, ' '.join(words))
+        shell_text = _shell_script(program, words)
+        if shell_text is not None:
+            self._check_shell_text(shell_text, env)
         if isinstance(env, dict):
             self._check_child_env(env)
+
+    def _check_shell_text(self, text: 'str', env) -> None:
+        """The words of a shell command line: the paths it names, the program of each
+        command in it, and any guarded tool it names by absolute path."""
+        words = _shell_words(text)
+        self._check_words(words, text)
+        for word in _shell_command_words(words):
+            self._check_program(word, env)
+        for word in words:
+            if word.startswith('/') and os.path.basename(word) in self.guarded_tools:
+                self._check_program(word, env)
 
     def _check_program(self, program: 'str', env) -> None:
         name = os.path.basename(program)
@@ -343,26 +411,88 @@ def _try_lock(lock_path: 'str') -> 'int | None':
     return lock_fd
 
 
-def _remove_tree(path: 'str') -> None:
-    """Remove a run root, making read-only folders a test left writable first. Never
-    follows a symbolic link out of the tree."""
+REMOVAL_FUNCS = (os.unlink, os.remove, os.rmdir)
+
+
+def _create_held_lock(run_root: 'str') -> 'int':
+    """The open descriptor of 'run.lock' in 'run_root', locked, kept for the run's life.
+    The file is made and locked under another name and only then renamed to 'run.lock', so
+    a sweep by another run sees either no 'run.lock' (a fresh root, which its age rule keeps)
+    or a held one. Raises RuntimeError when the lock cannot be made or held."""
+    lock_path = os.path.join(run_root, LOCK_FILE_NAME)
+    new_lock_path = os.path.join(run_root, LOCK_FILE_NAME + NEW_LOCK_SUFFIX)
+    try:
+        lock_fd = os.open(new_lock_path, os.O_CREAT | os.O_EXCL | os.O_RDWR | os.O_NOFOLLOW
+                          | os.O_CLOEXEC, 0o600)
+    except OSError as error:
+        raise RuntimeError(f"test fence: could not make the lock file '{new_lock_path}': "
+                           f"{error}") from error
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.rename(new_lock_path, lock_path)
+    except OSError as error:
+        os.close(lock_fd)
+        raise RuntimeError(f"test fence: could not hold the lock '{lock_path}' of this run's "
+                           f"root: {error}") from error
+    return lock_fd
+
+
+def _remove_tree(path: 'str') -> 'bool':
+    """Remove a run root, making read-only or unreadable folders a test left inside it
+    writable first. Never follows a symbolic link out of the tree, and never changes the mode
+    of anything outside it (the folder that holds the root is left as it is). A root that
+    still cannot be removed gets one line on stderr naming it. True when the root is gone."""
+    top = os.path.abspath(path)
+    inside_prefix = top.rstrip('/') + '/'
+    retried_folders = set()
+
+    def _inside(candidate: 'str') -> 'bool':
+        return os.path.abspath(candidate).startswith(inside_prefix)
+
     def _on_error(func, failed_path, _exc_info):
+        if not _inside(failed_path):
+            return                      # the root itself, or the folder that holds it
+        failed_path = os.path.abspath(failed_path)
         try:
             parent = os.path.dirname(failed_path)
-            os.chmod(parent, stat.S_IRWXU)
-            if not os.path.islink(failed_path) and os.path.isdir(failed_path):
+            if (parent == top or _inside(parent)) and not os.path.islink(parent):
+                os.chmod(parent, stat.S_IRWXU)
+            if (failed_path not in retried_folders and not os.path.islink(failed_path)
+                    and os.path.isdir(failed_path)):
+                retried_folders.add(failed_path)        # once per folder: no endless retry
                 os.chmod(failed_path, stat.S_IRWXU)
-            func(failed_path)
+                _rmtree(failed_path)
+            elif func in REMOVAL_FUNCS:
+                func(failed_path)
         except OSError:
             pass
-    shutil.rmtree(path, onerror=_on_error)
+
+    def _rmtree(tree_path: 'str') -> None:
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(tree_path, onexc=_on_error)
+        else:
+            shutil.rmtree(tree_path, onerror=_on_error)
+
+    try:
+        if not os.path.islink(top) and os.path.isdir(top):
+            os.chmod(top, stat.S_IRWXU)
+        _rmtree(top)
+    except OSError:
+        pass
+    if not os.path.lexists(top):
+        return True
+    print(f"test fence: could not remove the run root '{top}'; it can be removed by hand",
+          file=sys.stderr)
+    return False
 
 
 def sweep_stale_roots(parent: 'str', now: 'float | None' = None) -> 'list[str]':
     """Remove the root folders of earlier runs in 'parent' that are over: a folder named
     'toshy-test-run-*', a real folder owned by this user, whose lock file nobody holds (a live
-    run holds its lock until it exits). A folder with no lock file yet is removed only when
-    older than STALE_UNLOCKED_SECS. Returns the removed paths."""
+    run holds its lock until it exits). A folder with no 'run.lock' yet (a run that is
+    starting holds its lock under a temporary name until it renames it) is removed only when
+    its modification time is older than STALE_UNLOCKED_SECS; the time is set when the folder
+    is made and only moves forward as entries are added. Returns the removed paths."""
     removed = []
     try:
         entries = list(os.scandir(parent))
@@ -399,14 +529,14 @@ def sweep_stale_roots(parent: 'str', now: 'float | None' = None) -> 'list[str]':
 GUARD_SCRIPT = """#!/bin/sh
 # Written by the Toshy test fence ('tests/home_fence.py'): refuses to run the real tool.
 printf "test fence: a test tried to run the real '%s'\\n" "${{0##*/}}" >&2
-printf '%s %s\\n' "${{0##*/}}" "$*" >> '{log_path}'
+printf '%s %s\\n' "${{0##*/}}" "$*" >> {log_path}
 exit {exit_code}
 """
 
 
 def write_guard_folder(guard_dir: 'str', log_path: 'str') -> None:
     os.makedirs(guard_dir, exist_ok=True)
-    script_text = GUARD_SCRIPT.format(log_path=log_path.replace("'", ''),
+    script_text = GUARD_SCRIPT.format(log_path=shlex.quote(log_path),
                                       exit_code=GUARD_EXIT_CODE)
     for tool_name in GUARDED_TOOLS:
         tool_path = os.path.join(guard_dir, tool_name)
@@ -449,9 +579,7 @@ def start_run(checkout_dir: 'str') -> 'RunState':
 
     state.run_root = _real(tempfile.mkdtemp(prefix=f'{RUN_ROOT_PREFIX}{os.getpid()}-',
                                             dir=state.real_tmp_parent))
-    lock_path = os.path.join(state.run_root, LOCK_FILE_NAME)
-    os.close(os.open(lock_path, os.O_CREAT | os.O_WRONLY | os.O_CLOEXEC, 0o600))
-    state.lock_fd = _try_lock(lock_path)
+    state.lock_fd = _create_held_lock(state.run_root)
 
     state.home = os.path.join(state.run_root, 'home')
     state.runtime_dir = os.path.join(state.run_root, 'runtime')

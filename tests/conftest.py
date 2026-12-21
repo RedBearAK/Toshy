@@ -14,9 +14,15 @@ What the fence does (the mechanics are in 'tests/home_fence.py'):
     with. HOME, XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_CACHE_HOME, XDG_STATE_HOME,
     XDG_RUNTIME_DIR and TMPDIR point inside it ('home/', 'runtime/', 'tmp/'), and so do
     tempfile.gettempdir() and pytest's 'tmp_path'. Two runs never share a root. The root is
-    removed at the end of the session (also after Ctrl+C). A killed run leaves its root
-    behind; the next run removes such a root once its 'run.lock' is free, which it is only
-    when the run that made it has ended.
+    removed at the end of the session (also after Ctrl+C); folders a test left unreadable or
+    read-only inside it are opened for that, nothing outside the root is changed, and a root
+    that still cannot be removed is named in one line. A killed run leaves its root behind;
+    the next run removes such a root once its 'run.lock' is free, which it is only when the
+    run that made it has ended. A run locks its lock file under a temporary name and only
+    then renames it to 'run.lock', holding it for its life, and does not start without it; a
+    root without 'run.lock' is removed only when it is more than an hour old.
+    '--basetemp' under the real home or a shared temporary folder is refused; left unset,
+    'tmp_path' stays in the run root.
   - The session. DBUS_SESSION_BUS_ADDRESS and DBUS_SYSTEM_BUS_ADDRESS name sockets that do
     not exist, and DISPLAY, WAYLAND_DISPLAY, SSH_AUTH_SOCK, SUDO_ASKPASS, XDG_CURRENT_DESKTOP,
     KDE_SESSION_VERSION and the other variables in home_fence.SESSION_VARS are removed.
@@ -31,8 +37,13 @@ What the fence does (the mechanics are in 'tests/home_fence.py'):
     link or mode change under the real home, the real runtime folder or the shared temporary
     folders (outside the checkout, the test venv and the run root), a connect to a unix
     socket outside the run root, the start of a guarded tool found outside the run root, and
-    a command whose arguments or HOME name a path there. The refused call raises
-    home_fence.FenceViolation, and the test fails even when the code under test catches it.
+    a command whose arguments or HOME name a path there. The words of an 'sh -c' string and
+    of an os.system() line are checked the same way, and a guarded tool named there by
+    absolute path is refused too. The refused call raises home_fence.FenceViolation, and the
+    test fails even when the code under test catches it.
+  - Refusals outside a test. A refused call or a stand-in run while the test modules are
+    imported, or in a fixture of module or session scope, fails no single test: the run
+    names it at the end of collection or of the session, and the run fails.
   - The after-test check. Before the session, the Toshy paths of the REAL home are recorded
     (names, sizes, modification times, link targets of '~/.config/autostart', the top of
     '~/.config/toshy', 'toshy*' entries in '~/.local/bin', '~/.config/systemd/user' and
@@ -77,6 +88,10 @@ FENCE_STATE = home_fence.start_run(CHECKOUT_DIR)
 atexit.register(home_fence.end_run, FENCE_STATE)
 SNAPSHOT_STATE = {'before': home_fence.take_snapshot(FENCE_STATE.real_home)}
 REPORTED_GLOBALS = set()
+# How far the refused calls and the guard log have been looked at, and what was found outside
+# a test (at import, in a fixture of wider scope); the session fails for the latter.
+FENCE_LEDGER = {'violations_seen': 0, 'log_seen': 0}
+OUTSIDE_TEST_LINES = []
 # Importing 'setup_toshy.py' installs its own SIGINT and SIGTERM handlers, which turn Ctrl+C
 # into a SystemExit that pytest reports as one failed test and then carries on. The handlers
 # pytest started with are put back after each test module is imported and before each test,
@@ -129,6 +144,23 @@ def _guard_log_size() -> 'int':
         return 0
 
 
+def _unattributed_since_last_look() -> 'list[str]':
+    """Refused calls and guard stand-in runs since the last look that no test has reported
+    (an import during collection, a fixture of module or session scope, a hook): one line
+    each, and the look moves on."""
+    violations = FENCE_STATE.fence.violations
+    seen_count = min(FENCE_LEDGER['violations_seen'], len(violations))
+    log_offset = min(FENCE_LEDGER['log_seen'], _guard_log_size())
+    lines = list(violations[seen_count:]) + _guard_log_since(log_offset)
+    _ledger_up_to_date()
+    return lines
+
+
+def _ledger_up_to_date() -> None:
+    FENCE_LEDGER['violations_seen'] = len(FENCE_STATE.fence.violations)
+    FENCE_LEDGER['log_seen'] = _guard_log_size()
+
+
 def _guard_log_since(offset: 'int') -> 'list[str]':
     try:
         with open(FENCE_STATE.violation_log, 'rb') as log_file:
@@ -153,11 +185,13 @@ def home_fence_check():
     if before_lines:
         pytest.fail('test fence: found before this test (left by a module import or an '
                     'earlier test):\n  ' + '\n  '.join(before_lines), pytrace=False)
+    OUTSIDE_TEST_LINES.extend(_unattributed_since_last_look())
     log_offset = _guard_log_size()
     refused_count = len(fence.violations)
     yield
     after_lines = list(fence.violations[refused_count:])
     after_lines += _guard_log_since(log_offset)
+    _ledger_up_to_date()
     snapshot_after = home_fence.take_snapshot(FENCE_STATE.real_home)
     changes = home_fence.snapshot_changes(SNAPSHOT_STATE['before'], snapshot_after)
     if changes:
@@ -178,19 +212,46 @@ def pytest_collectreport(report):
     _starting_handlers_back()
 
 
+def _write_lines(session, heading: 'str', lines: 'list[str]') -> None:
+    reporter = session.config.pluginmanager.get_plugin('terminalreporter')
+    for text in [heading] + [f'  {line}' for line in lines]:
+        if reporter is not None:
+            reporter.write_line(text)
+        else:
+            print(text, file=sys.stderr)
+
+
+def _fail_session(session) -> None:
+    if session.exitstatus in (pytest.ExitCode.OK, pytest.ExitCode.NO_TESTS_COLLECTED):
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+def pytest_collection_finish(session):
+    """Refused calls and guard stand-in runs while the test modules were imported: no test
+    reports them, so they are named here and the session fails at its end."""
+    lines = _unattributed_since_last_look()
+    if lines:
+        OUTSIDE_TEST_LINES.extend(lines)
+        _write_lines(session, 'test fence: refused while the test modules were imported:',
+                     lines)
+
+
 def pytest_sessionfinish(session, exitstatus):
-    """Compare the real Toshy paths once more for the whole session (collection included)."""
+    """Compare the real Toshy paths once more for the whole session (collection included),
+    and fail the session for refused calls and guard stand-in runs that no test reported."""
     changes = home_fence.snapshot_changes(SNAPSHOT_STATE['before'],
                                           home_fence.take_snapshot(FENCE_STATE.real_home))
-    reporter = session.config.pluginmanager.get_plugin('terminalreporter')
-    if changes and reporter is not None:
-        reporter.write_line('test fence: a real path changed outside a test:')
-        for line in changes:
-            reporter.write_line(f'  {line}')
-        session.exitstatus = pytest.ExitCode.TESTS_FAILED
-    if FENCE_STATE.swept_roots and reporter is not None:
-        for path in FENCE_STATE.swept_roots:
-            reporter.write_line(f"test fence: removed the root of an earlier run: '{path}'")
+    if changes:
+        _write_lines(session, 'test fence: a real path changed outside a test:', changes)
+        _fail_session(session)
+    OUTSIDE_TEST_LINES.extend(_unattributed_since_last_look())
+    if OUTSIDE_TEST_LINES:
+        _write_lines(session, 'test fence: refused outside a test (at import, or in a fixture '
+                     'of module or session scope), so the run fails:', OUTSIDE_TEST_LINES)
+        _fail_session(session)
+    if FENCE_STATE.swept_roots:
+        _write_lines(session, 'test fence: removed the roots of earlier runs:',
+                     [f"'{path}'" for path in FENCE_STATE.swept_roots])
 
 
 def pytest_unconfigure(config):

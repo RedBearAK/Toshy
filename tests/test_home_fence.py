@@ -6,9 +6,10 @@ Proves each layer of the test fence in 'tests/conftest.py' (mechanics in
 'tests/home_fence.py'): the environment points into this run's root folder, the session bus
 address is dead, a refusing stand-in is what PATH finds for a guarded tool, the in-process
 guard refuses writes, removals, connects and commands that reach outside, the after-test
-check names a changed path, the module globals check names a protected path, and two runs
-get different roots that are removed when the run ends, also after Ctrl+C, while a killed
-run's root is removed by a later sweep only once its lock is free.
+check names a changed path, the module globals check names a protected path, a refusal
+outside any test fails the run, and two runs get different roots that are removed when the
+run ends, also after Ctrl+C and with unreadable folders left inside, while a killed run's
+root is removed by a later sweep only once its lock is free.
 
 None of these tests touches the real home: a refusal is proved against a fake "real home"
 in a scratch folder, or against a path that does not exist.
@@ -20,6 +21,7 @@ __version__ = '20261221'
 import io
 import os
 import sys
+import stat
 import time
 import types
 import pytest
@@ -150,6 +152,19 @@ def test_guard_stand_in_refuses_and_is_logged():
         os.truncate(STATE.violation_log, log_size)
 
 
+def test_guard_stand_in_logs_with_quote_in_folder_name(tmp_path):
+    """A temporary folder whose name holds a single quote: the stand-in still logs to the
+    right file."""
+    quoted_folder = tmp_path / "it's a run root"
+    guard_dir = quoted_folder / 'guard-bin'
+    log_path = quoted_folder / 'fence-violations.log'
+    home_fence.write_guard_folder(str(guard_dir), str(log_path))
+    result = subprocess.run([str(guard_dir / 'sudo'), '-n', 'true'], capture_output=True,
+                            text=True, timeout=20)
+    assert result.returncode == home_fence.GUARD_EXIT_CODE, result
+    assert log_path.read_text() == 'sudo -n true\n'
+
+
 def test_own_stand_in_ahead_of_guard_is_used(tmp_path, monkeypatch):
     own_bin = tmp_path / 'own-bin'
     own_bin.mkdir()
@@ -266,6 +281,64 @@ def test_real_tool_outside_run_root_refused(tmp_path):
     assert len(fence.violations) == 3, fence.violations
 
 
+def test_shell_command_strings_are_checked(tmp_path):
+    """The words of an 'sh -c' string and of an os.system() line: protected paths, and the
+    program of each command (a guarded tool by name through the child's PATH, or by absolute
+    path anywhere). A separate Fence: nothing is run, only checked."""
+    fake_home = tmp_path / 'fake-real-home'
+    system_bin = tmp_path / 'system-bin'
+    run_root = tmp_path / 'fake-run-root'
+    for folder in (fake_home / '.config', system_bin, run_root):
+        folder.mkdir(parents=True)
+    for tool_name in ('systemctl', 'sudo', 'kwriteconfig6'):
+        (system_bin / tool_name).write_text('#!/bin/sh\nexit 0\n')
+        (system_bin / tool_name).chmod(0o755)
+    fence =home_fence.Fence([fake_home], [CHECKOUT_DIR], str(run_root), '')
+    system_path = {'PATH': str(system_bin)}
+    refused = [
+        ('subprocess.Popen', ('/bin/sh', ['/bin/sh', '-c', f'rm -rf {fake_home}/.config'],
+                              None, None)),
+        ('subprocess.Popen', ('/bin/sh', ['/bin/sh', '-c',
+                                          f'{system_bin}/systemctl --user stop toshy-config'],
+                              None, None)),
+        ('subprocess.Popen', (None, ['bash', '-ec', 'cd /opt && QT_QPA=offscreen kwriteconfig6 '
+                                     '--file kwinrc'], None, system_path)),
+        ('subprocess.Popen', (None, ['sh', '-c', f'echo hello >{fake_home}/.config/out'], None,
+                              None)),
+        ('subprocess.Popen', (None, ['dash', '-c', 'true; ( sudo -n true )'], None,
+                              system_path)),
+        ('subprocess.Popen', (None, ['sh', '-c', f'cp x "{fake_home}/.config/y" && echo "oops'],
+                              None, None)),
+        ('os.system', (f'true && {system_bin}/sudo -n true',)),
+        ('os.system', (f'touch {fake_home}/.config/marker',)),
+    ]
+    for event, args in refused:
+        with pytest.raises(home_fence.FenceViolation, match='test fence:'):
+            fence.check(event, args)
+    allowed = [
+        ('subprocess.Popen', (None, ['/bin/sh', '-c', 'printf "%s|%s" "$HOME" "$TMPDIR"'], None,
+                              None)),
+        ('subprocess.Popen', (None, ['sh', '-c', f'ls {run_root} | sort -r'], None, None)),
+        ('subprocess.Popen', (None, ['sh', '-c', 'echo systemctl sudo'], None, system_path)),
+        ('subprocess.Popen', (None, ['sh', str(run_root / 'script.sh')], None, system_path)),
+        ('os.system', (f'ls -l {run_root} > /dev/null',)),
+    ]
+    for event, args in allowed:
+        fence.check(event, args)
+    assert len(fence.violations) == len(refused), fence.violations
+
+
+def test_shell_true_command_refused_in_process(tmp_path):
+    fake_home = tmp_path / 'fake-real-home'
+    (fake_home / '.config').mkdir(parents=True)
+    kept_file = fake_home / '.config' / 'kwinrc'
+    kept_file.write_text('[Plugins]\n')
+    with _live_fence_with([fake_home], [CHECKOUT_DIR, sys.prefix]):
+        with pytest.raises(home_fence.FenceViolation, match='test fence:'):
+            subprocess.run(f'rm -f {kept_file}', shell=True, timeout=20)
+    assert kept_file.read_text() == '[Plugins]\n'
+
+
 # ---------------------------------------------------------------------- the after-test check
 
 def _write(path, text):
@@ -343,14 +416,23 @@ def test_installer_globals_point_into_fence_home():
             setattr(fake_logger, name, lambda *args, **kwargs: None)
         fake_logger.VERBOSE = False
         fake_logger.FLUSH = False
-        sys.modules.setdefault('toshy_common.logger', fake_logger)
+        # In place outright: another test file's stub logger may lack names the installer
+        # imports. The old entry goes back afterwards.
+        saved_logger = sys.modules.get('toshy_common.logger')
+        sys.modules['toshy_common.logger'] = fake_logger
         saved = (dict(os.environ), list(sys.path), sys.prefix)
-        with contextlib.redirect_stdout(io.StringIO()):
-            import setup_toshy                  # noqa: F401
-        os.environ.clear()
-        os.environ.update(saved[0])
-        sys.path[:] = saved[1]
-        sys.prefix = saved[2]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                import setup_toshy              # noqa: F401
+        finally:
+            os.environ.clear()
+            os.environ.update(saved[0])
+            sys.path[:] = saved[1]
+            sys.prefix = saved[2]
+            if saved_logger is None:
+                sys.modules.pop('toshy_common.logger', None)
+            else:
+                sys.modules['toshy_common.logger'] = saved_logger
     installer = sys.modules['setup_toshy']
     assert installer.home_dir == STATE.home, installer.home_dir
     for name in ('autostart_dir_path', 'trash_dir', 'home_local_bin'):
@@ -405,6 +487,53 @@ def test_fixture_fails_tests_that_reach_out(tmp_path):
     assert not (fake_real_home / 'swallowed').exists()
 
 
+OUTSIDE_TEST_PROBE = """
+import os, subprocess, pytest
+try:
+    open(os.path.join(os.environ['FENCE_PROBE_REAL'], 'import-swallowed'), 'w')
+except Exception:
+    pass
+subprocess.run(['pkill', '-f', 'toshy-probe-import'])
+@pytest.fixture(scope='module')
+def module_fixture():
+    yield
+    try:
+        os.mkdir(os.path.join(os.environ['FENCE_PROBE_REAL'], 'teardown-swallowed'))
+    except Exception:
+        pass
+def test_inside(module_fixture, tmp_path):
+    (tmp_path / 'own-file').write_text('fine')
+def test_also_inside(tmp_path):
+    (tmp_path / 'other-file').write_text('also fine')
+"""
+
+
+def test_refusals_outside_tests_fail_the_run(tmp_path):
+    """A refusal swallowed at import, a guard stand-in run at import, and a refusal swallowed
+    in a module fixture's teardown: no test fails for them, so the run names them and fails."""
+    fake_real_home = tmp_path / 'child-real-home'
+    (fake_real_home / '.config').mkdir(parents=True)
+    test_file = tmp_path / 'outside_test_probe.py'
+    test_file.write_text(OUTSIDE_TEST_PROBE)
+    env = dict(os.environ, HOME=str(fake_real_home), FENCE_PROBE_REAL=str(fake_real_home),
+               PYTHONDONTWRITEBYTECODE='1')
+    result = subprocess.run([PYTHON, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '-p',
+                             'tests.conftest', '--rootdir', str(tmp_path), str(test_file)],
+                            cwd=CHECKOUT_DIR, env=env, capture_output=True, text=True,
+                            timeout=120)
+    output = result.stdout + result.stderr
+    assert result.returncode == pytest.ExitCode.TESTS_FAILED, output
+    assert '2 passed' in output, output
+    for line in ('test fence: refused while the test modules were imported:',
+                 f"a test tried to open '{fake_real_home}/import-swallowed' for writing",
+                 "a test ran the guard's stand-in for the real tool: "
+                 "'pkill -f toshy-probe-import'",
+                 f"a test tried 'os.mkdir' on '{fake_real_home}/teardown-swallowed'",
+                 'test fence: refused outside a test'):
+        assert line in output, (line, output)
+    assert os.listdir(fake_real_home) == ['.config']
+
+
 # ---------------------------------------------------------- run roots, parallel and leftovers
 
 CHILD_RUN = """
@@ -441,17 +570,25 @@ def test_parallel_runs_get_own_roots_and_sweep_is_safe(tmp_path):
         # Decoys: one fresh root without a lock (a run between its mkdtemp and its lock), one
         # old one, a name of another kind, and a link with the run-root name.
         fresh_unlocked = os.path.join(parent, home_fence.RUN_ROOT_PREFIX + 'fresh')
+        fresh_new_lock = os.path.join(parent, home_fence.RUN_ROOT_PREFIX + 'starting')
         old_unlocked = os.path.join(parent, home_fence.RUN_ROOT_PREFIX + 'old')
         other_name = os.path.join(parent, 'toshy-kde-fixer-test-kept')
         link_name = os.path.join(parent, home_fence.RUN_ROOT_PREFIX + 'link')
-        for folder in (fresh_unlocked, old_unlocked, other_name):
+        for folder in (fresh_unlocked, fresh_new_lock, old_unlocked, other_name):
             os.mkdir(folder)
+        # A run that has made its lock under the temporary name and not yet renamed it.
+        open(os.path.join(fresh_new_lock, home_fence.LOCK_FILE_NAME
+                          + home_fence.NEW_LOCK_SUFFIX), 'w').close()
         os.symlink(other_name, link_name)
         two_hours_ago = time.time() - 7200
         os.utime(old_unlocked, (two_hours_ago, two_hours_ago))
 
         removed = home_fence.sweep_stale_roots(parent)
         assert removed == [old_unlocked], removed
+        # The age rule by its limit: a root just younger than it is kept.
+        assert home_fence.sweep_stale_roots(
+            parent, now=os.stat(fresh_new_lock).st_mtime
+            + home_fence.STALE_UNLOCKED_SECS - 5) == []
         assert os.path.isdir(first_root) and os.path.isdir(second_root)
 
         second.kill()
@@ -460,7 +597,7 @@ def test_parallel_runs_get_own_roots_and_sweep_is_safe(tmp_path):
         removed = home_fence.sweep_stale_roots(parent)
         assert removed == [second_root], removed
         assert os.path.isdir(first_root)
-        for kept in (fresh_unlocked, other_name, link_name):
+        for kept in (fresh_unlocked, fresh_new_lock, other_name, link_name):
             assert os.path.lexists(kept), kept
 
         first.stdin.write('\n')
@@ -473,6 +610,125 @@ def test_parallel_runs_get_own_roots_and_sweep_is_safe(tmp_path):
             if child.poll() is None:
                 child.kill()
                 child.wait(timeout=20)
+
+
+def _mode(path):
+    return stat.S_IMODE(os.stat(path).st_mode)
+
+
+def test_remove_tree_unsealed_folders_and_never_the_parent(tmp_path, capsys):
+    """Unreadable and read-only folders a test left inside a root are opened and removed;
+    the folder that holds the root (a user-owned TMPDIR here) keeps its mode, also when the
+    root is missing or cannot be removed."""
+    parent = tmp_path / 'fake-tmp-parent'
+    parent.mkdir()
+    parent.chmod(0o755)
+
+    assert home_fence._remove_tree(str(parent / 'toshy-test-run-gone')) is True
+    assert _mode(parent) == 0o755
+
+    root = parent / 'toshy-test-run-sealed'
+    sealed = root / 'tmp' / 'sealed'
+    (sealed / 'inner' / 'deeper').mkdir(parents=True)
+    (sealed / 'inner' / 'deeper' / 'file').write_text('deep')
+    (sealed / 'note').write_text('sealed')
+    (root / 'read-only').mkdir()
+    (root / 'read-only' / 'kept').write_text('ro')
+    (root / 'home').mkdir()
+    (sealed / 'inner').chmod(0)
+    sealed.chmod(0)
+    (root / 'read-only').chmod(0o555)
+    assert home_fence._remove_tree(str(root)) is True
+    assert not os.path.lexists(root)
+    assert _mode(parent) == 0o755
+
+    stuck_root = parent / 'toshy-test-run-stuck'
+    stuck_root.mkdir()
+    (stuck_root / 'file').write_text('x')
+    parent.chmod(0o555)                         # the root's own entry cannot be removed
+    try:
+        assert home_fence._remove_tree(str(stuck_root)) is False
+        assert _mode(parent) == 0o555
+    finally:
+        parent.chmod(0o755)
+    assert os.path.isdir(stuck_root)
+    error_text = capsys.readouterr().err
+    assert error_text == (f"test fence: could not remove the run root '{stuck_root}'; it can "
+                          "be removed by hand\n"), error_text
+
+
+START_RUN_PROBE = """
+import os, sys, types, fcntl
+sys.path.insert(0, sys.argv[1])
+from tests import home_fence
+mode, parent = sys.argv[2], sys.argv[3]
+real_flock = fcntl.flock
+calls = []
+def injected_flock(fd, operation):
+    if not calls:
+        calls.append(fd)
+        if mode == 'sweep-at-lock':
+            # Another run that starts at this instant sweeps the shared temporary folder.
+            print('swept', home_fence.sweep_stale_roots(parent), flush=True)
+        elif mode == 'lock-refused':
+            raise BlockingIOError(11, 'Resource temporarily unavailable')
+    return real_flock(fd, operation)
+if mode != 'plain':
+    home_fence.fcntl = types.SimpleNamespace(flock=injected_flock, LOCK_EX=fcntl.LOCK_EX,
+                                             LOCK_NB=fcntl.LOCK_NB)
+try:
+    state = home_fence.start_run(sys.argv[1])
+except RuntimeError as error:
+    print('start_run raised:', error, flush=True)
+    sys.exit(3)
+print('root', state.run_root, 'kept', os.path.isdir(state.run_root),
+      'swept', state.swept_roots, flush=True)
+home_fence.end_run(state)
+print('ended, root gone', not os.path.exists(state.run_root), flush=True)
+"""
+
+
+def _run_start_probe(tmp_path, mode, parent):
+    script = tmp_path / 'start_run_probe.py'
+    script.write_text(START_RUN_PROBE)
+    env = dict(os.environ, TMPDIR=str(parent))
+    return subprocess.run([PYTHON, '-I', str(script), CHECKOUT_DIR, mode, str(parent)],
+                          env=env, capture_output=True, text=True, timeout=60)
+
+
+def test_start_run_removes_leftover_with_unreadable_folder(tmp_path):
+    parent = tmp_path / 'fake-tmp-parent'
+    leftover = parent / (home_fence.RUN_ROOT_PREFIX + '4242-leftover')
+    sealed = leftover / 'tmp' / 'pytest-of-user' / 'sealed'
+    (sealed / 'inner').mkdir(parents=True)
+    (sealed / 'inner' / 'file').write_text('left')
+    (leftover / home_fence.LOCK_FILE_NAME).write_text('')
+    sealed.chmod(0)
+    result = _run_start_probe(tmp_path, 'plain', parent)
+    assert result.returncode == 0, result
+    assert 'Traceback' not in result.stderr, result.stderr
+    assert f"'{leftover}'" in result.stdout and 'ended, root gone True' in result.stdout, result
+    assert not os.path.lexists(leftover)
+    assert os.listdir(parent) == []
+
+
+def test_sweep_between_lock_creation_and_locking_keeps_root(tmp_path):
+    """Another run sweeps at the instant this run locks its lock file: it sees no 'run.lock'
+    yet (a fresh root, kept) and the starting run keeps its root."""
+    parent = tmp_path / 'fake-tmp-parent'
+    parent.mkdir()
+    result = _run_start_probe(tmp_path, 'sweep-at-lock', parent)
+    assert result.returncode == 0, result
+    assert 'swept []' in result.stdout and ' kept True ' in result.stdout, result
+    assert 'ended, root gone True' in result.stdout, result
+
+
+def test_start_run_refuses_to_go_on_without_its_lock(tmp_path):
+    parent = tmp_path / 'fake-tmp-parent'
+    parent.mkdir()
+    result = _run_start_probe(tmp_path, 'lock-refused', parent)
+    assert result.returncode == 3, result
+    assert 'start_run raised: test fence: could not hold the lock' in result.stdout, result
 
 
 INTERRUPTED_TEST = """
