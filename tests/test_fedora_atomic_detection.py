@@ -28,6 +28,7 @@ import os
 import ast
 import sys
 import types
+import time
 import shutil
 import builtins
 import tempfile
@@ -61,10 +62,11 @@ class _Host:
     """A private folder with the ostree marker (or not) and a folder of stand-in commands,
     put on PATH for the duration of a 'with' block. A command written 'dnf->dnf5' is a
     symlink to the stand-in 'dnf5' (Fedora's 'dnf' is such a link). The stand-in 'rpm'
-    answers 'rpm -q' with "installed" for the packages in 'installed' only."""
+    answers 'rpm -q' with "installed" for the packages in 'installed' only. A command named
+    in 'scripts' runs that shell text first (a stand-in 'rpm-ostree status --json')."""
 
     def __init__(self, ostree_booted: 'bool', commands: 'list[str]',
-                    installed: 'list[str]' = ()):
+                    installed: 'list[str]' = (), scripts: 'dict[str, str]' = None):
         self.scratch = tempfile.mkdtemp(prefix='toshy-fedora-atomic-test-')
         self.marker_path = os.path.join(self.scratch, 'run', 'ostree-booted')
         if ostree_booted:
@@ -81,6 +83,8 @@ class _Host:
                 continue
             with open(tool_path, 'w') as tool_file:
                 tool_file.write('#!/bin/sh\n')
+                if scripts and command in scripts:
+                    tool_file.write(scripts[command])
                 if command == 'rpm' and installed:
                     tool_file.write(f'case "$2" in {"|".join(installed)}) exit 0 ;; esac\n')
                 # 'rpm -q' answers "not installed" for every other package
@@ -241,7 +245,8 @@ def _fake_pkg_groups():
     return pkg_groups
 
 
-def _install(distro_id, variant_id, ostree_booted, commands, override=None, installed=()):
+def _install(distro_id, variant_id, ostree_booted, commands, override=None, installed=(),
+                scripts=None):
     """Run install_distro_pkgs() with a recording package installer. Returns
     (calls to install_pkg_list, printed and error lines, cnfg.pkgs_for_distro, outcome)
     where outcome is 'stopped' when it called safe_shutdown(), else 'returned'."""
@@ -249,7 +254,7 @@ def _install(distro_id, variant_id, ostree_booted, commands, override=None, inst
     recorder = _InstallRecorder()
     printed = []
     outcome = 'returned'
-    with _Host(ostree_booted, commands, installed) as host:
+    with _Host(ostree_booted, commands, installed, scripts) as host:
         with _Patched(env_ctx=env_ctx, cnfg=cnfg, ostree_booted_path=host.marker_path,
                         native_pkg_installer=recorder, pkg_groups_map=_fake_pkg_groups(),
                         print=lambda *args, **kwargs: printed.append(' '.join(map(str, args))),
@@ -316,24 +321,102 @@ def test_dispatch_names_what_was_seen():
 BOOTC_NOTE_PART = "'bootc upgrade' (and bootc's automatic updates) refuse to run"
 
 
+def _status_script(json_text, exit_code=0):
+    """Shell text for a stand-in 'rpm-ostree' that prints json_text for 'status --json'.
+    Shell builtins only: PATH holds just the stand-in commands."""
+    assert "'" not in json_text
+    return (f"if [ \"$1 $2\" = 'status --json' ]; then\nprintf '%s\\n' '{json_text}'\n"
+            f"exit {exit_code}\nfi\n")
+
+
+# The booted deployment of stock Silverblue 45 installed from its ISO, as 'rpm-ostree status
+# --json' printed it there for an ordinary user (trimmed): an ostree ref in 'origin'.
+SILVERBLUE_STATUS = """{"deployments": [{"unlocked": "none", "requested-local-packages": [],
+  "osname": "fedora", "origin": "fedora:fedora/45/x86_64/silverblue",
+  "checksum": "a205a59a6a05aa4b443269d2e92cbba9eb03f62ffd78db18730062eefe10c90b",
+  "version": "45.1.4", "requested-packages": [], "staged": false, "booted": true,
+  "packages": []}], "transaction": null, "cached-update": null, "update-driver": null}"""
+
+# A system booted from a container image, with an older ostree-ref deployment kept for rollback
+# listed first and a staged container deployment that is not booted.
+CONTAINER_STATUS = """{"deployments": [
+  {"osname": "fedora", "staged": true, "booted": false,
+   "container-image-reference": "ostree-image-signed:docker://quay.io/fedora/fedora-bootc:45"},
+  {"osname": "fedora", "origin": "fedora:fedora/44/x86_64/silverblue", "booted": false},
+  {"osname": "fedora", "staged": false, "booted": true, "requested-packages": [],
+   "container-image-reference": "ostree-unverified-registry:quay.io/example/desktop:latest",
+   "container-image-reference-digest": "sha256:5e0b"}], "transaction": null}"""
+
+# Booted from an ostree ref, with a container image staged for the next boot (not yet booted).
+REBASE_STAGED_STATUS = """{"deployments": [
+  {"staged": true, "booted": false,
+   "container-image-reference": "ostree-image-signed:docker://quay.io/fedora/fedora-silverblue:45"},
+  {"origin": "fedora:fedora/45/x86_64/silverblue", "booted": true, "packages": ["evtest"]}]}"""
+
+
 def test_rpm_ostree_route_notes_bootc():
-    """Layering prints one line about 'bootc upgrade' where a 'bootc' command exists,
-    and none where it does not (or where nothing is left to layer)."""
-    for (label, commands, installed, expect_note) in [
-            ('bootc image with rpm-ostree', ['rpm', 'bootc', 'rpm-ostree'], (), True),
+    """Layering prints one line about 'bootc upgrade' only where a 'bootc' command exists and
+    the booted deployment comes from a container image; a Silverblue that ships 'bootc' but
+    boots an ostree ref gets none, and neither does a run with nothing left to layer."""
+    for (label, commands, installed, status_json, expect_note) in [
+            ('bootc image with rpm-ostree', ['rpm', 'bootc', 'rpm-ostree'], (),
+                CONTAINER_STATUS, True),
             ('Silverblue that ships bootc', ['rpm-ostree', 'dnf5', 'bootc', 'rpm'],
-                ('gcc', 'evtest'), True),
-            ('Kinoite without bootc', ['rpm-ostree', 'rpm'], ('zenity',), False),
+                ('gcc', 'evtest'), SILVERBLUE_STATUS, False),
+            ('container image staged, ostree ref booted', ['bootc', 'rpm', 'rpm-ostree'],
+                ('unzip',), REBASE_STAGED_STATUS, False),
+            ('container image without bootc', ['rpm-ostree', 'rpm'], ('zenity',),
+                CONTAINER_STATUS, False),
+            ('Kinoite without bootc', ['rpm-ostree', 'rpm'], ('evtest',),
+                SILVERBLUE_STATUS, False),
             ('bootc image with all packages', ['bootc', 'rpm-ostree', 'rpm'],
-                ('list-for-rpm-ostree', 'evtest', 'gcc', 'unzip'), False)]:
-        calls, printed, pkgs, outcome = _install('fedora', 'none_detected', True, commands,
-                                                    installed=installed)
+                ('list-for-rpm-ostree', 'evtest', 'gcc', 'unzip'), CONTAINER_STATUS, False)]:
+        calls, printed, pkgs, outcome = _install(
+            'fedora', 'none_detected', True, commands, installed=installed,
+            scripts={'rpm-ostree': _status_script(status_json)})
         note_lines = [line for line in printed if BOOTC_NOTE_PART in line]
         assert len(note_lines) == (1 if expect_note else 0), (label, printed)
         if expect_note:
             assert "'rpm-ostree upgrade'" in note_lines[0], note_lines
+            assert 'boots from a container image' in note_lines[0], note_lines
             layered = calls[0][1]
             assert set(layered).isdisjoint(installed), (label, layered)
+        elif set(pkgs) - set(installed):
+            # the note is gone, the layering is not
+            assert len(calls) == 1 and 'rpm-ostree' in calls[0][0], (label, calls)
+    return True
+
+
+def test_bootc_note_probe_failures():
+    """An 'rpm-ostree status --json' that fails, prints something unreadable, hangs past the
+    timeout or lacks the expected keys leaves the note out, and the layering still runs."""
+    cases = [
+        ('exits non-zero after printing a container status',
+            _status_script(CONTAINER_STATUS, exit_code=1)),
+        ('prints garbage', "printf 'error: \\377 not json {\\n'\nexit 0\n"),
+        ('hangs past the timeout', 'while :; do :; done\n'),     # no 'sleep' on PATH
+        ('JSON without deployments', _status_script('{"transaction": null}')),
+        ('deployments is not a list', _status_script('{"deployments": {"booted": true}}')),
+        ('top level is a list', _status_script('[{"booted": true}]')),
+        ('booted deployment without an image key', _status_script(
+            '{"deployments": [{"booted": true, "osname": "fedora"}, "stray"]}')),
+        ('image reference is null', _status_script(
+            '{"deployments": [{"booted": true, "container-image-reference": null}]}')),
+        ('booted given as a string', _status_script(
+            '{"deployments": [{"booted": "true", '
+            '"container-image-reference": "ostree-unverified-registry:quay.io/example/os"}]}')),
+    ]
+    for label, script in cases:
+        started = time.monotonic()
+        with _Patched(rpm_ostree_status_timeout_s=1):
+            calls, printed, pkgs, outcome = _install(
+                'fedora', 'none_detected', True, ['bootc', 'rpm-ostree', 'rpm'],
+                installed=('gcc',), scripts={'rpm-ostree': script})
+        elapsed = time.monotonic() - started
+        assert elapsed < 10, (label, elapsed)
+        assert not any(BOOTC_NOTE_PART in line for line in printed), (label, printed)
+        assert outcome == 'returned' and len(calls) == 1, (label, calls, printed)
+        assert 'rpm-ostree' in calls[0][0] and 'gcc' not in calls[0][1], (label, calls)
     return True
 
 
@@ -525,6 +608,7 @@ def main():
         test_dispatch_follows_decision,
         test_dispatch_names_what_was_seen,
         test_rpm_ostree_route_notes_bootc,
+        test_bootc_note_probe_failures,
         test_image_build_route_installs_nothing,
         test_early_refusal,
         test_image_build_refusal,
