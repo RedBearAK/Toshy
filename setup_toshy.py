@@ -3693,12 +3693,15 @@ class PackageInstallDispatcher:
                     print_skipping_installed_pkg(pkg)
 
             if filtered_pkg_lst:
-                if shutil.which('bootc'):
+                if shutil.which('bootc') and booted_from_container_image():
                     # bootc marks a deployment with layered packages "incompatible" and its
-                    # 'upgrade' (also the one its automatic update timer runs) then refuses
-                    print("Note: once packages are layered, 'bootc upgrade' (and bootc's "
-                            "automatic updates) refuse to run until 'rpm-ostree reset' removes "
-                            "them. Update this system with 'rpm-ostree upgrade' instead.")
+                    # 'upgrade' (also the one its automatic update timer runs) then refuses.
+                    # A deployment from an ostree ref (stock Silverblue) is never bootc's to
+                    # upgrade, so the note would only confuse there.
+                    print("Note: this system boots from a container image. Once packages are "
+                            "layered, 'bootc upgrade' (and bootc's automatic updates) refuse to "
+                            "run until 'rpm-ostree reset' removes them. Update this system with "
+                            "'rpm-ostree upgrade' instead.")
                 cmd_lst = [cnfg.priv_elev_cmd, 'rpm-ostree', 'install', '--idempotent',
                             '--allow-inactive', '--apply-live', '-y']
                 native_pkg_installer.install_pkg_list(cmd_lst, filtered_pkg_lst)
@@ -4094,6 +4097,38 @@ def is_fedora_atomic() -> 'bool':
     """True when fedora_atomic_check() finds an image-based Fedora system, whether its
     packages are layered with 'rpm-ostree' or come only from the image build."""
     return fedora_atomic_check()[0] in (FEDORA_ROUTE_RPM_OSTREE, FEDORA_ROUTE_IMAGE_BUILD)
+
+
+# Seconds 'rpm-ostree status' gets to answer before booted_from_container_image() gives up.
+# A module value so tests can shorten it.
+rpm_ostree_status_timeout_s = 10
+
+
+def booted_from_container_image() -> 'bool':
+    """True when 'rpm-ostree status --json' says the booted deployment comes from a container
+    image (it has a 'container-image-reference'). Only such a deployment is one 'bootc upgrade'
+    and bootc's automatic update timer can upgrade, and layering packages makes bootc refuse
+    it. A deployment from an ostree ref (stock Silverblue 45 installed from its ISO, which
+    ships 'bootc') has an 'origin' instead, and 'bootc upgrade' refuses it with "No image
+    source specified", layered or not. Readable without root, unlike 'bootc status'.
+    No answer in time, a non-zero exit or output that is not the expected JSON counts as
+    False: the note this decides is advice, and bootc's own refusal names 'rpm-ostree reset'.
+    """
+    try:
+        result = subprocess.run(['rpm-ostree', 'status', '--json'], stdout=PIPE,
+                                stderr=DEVNULL, timeout=rpm_ostree_status_timeout_s)
+        if result.returncode != 0:
+            return False
+        status = json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    if not isinstance(status, dict) or not isinstance(status.get('deployments'), list):
+        return False
+    for deployment in status['deployments']:
+        if isinstance(deployment, dict) and deployment.get('booted') is True:
+            image_ref = deployment.get('container-image-reference')
+            return isinstance(image_ref, str) and bool(image_ref.strip())
+    return False
 
 
 def pkgs_missing_from_image() -> 'list[str]':
