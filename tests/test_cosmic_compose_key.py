@@ -3,7 +3,7 @@
 tests/test_cosmic_compose_key.py
 
 Tests for the COSMIC Compose key step of 'setup_toshy.py' and the module it uses,
-'toshy_common/cosmic_xkb_config.py':
+'toshy_common/cosmic_xkb_config.py', and for 'toshy-xkb-check' outside a desktop session:
 
 - remove_xkb_option() takes 'compose:rctrl' out of the 'options' value of COSMIC's RON file and
   leaves every other byte as it was: the option alone (then 'None'), first, in the middle, last,
@@ -22,6 +22,8 @@ Tests for the COSMIC Compose key step of 'setup_toshy.py' and the module it uses
   check; with a second option that takes Right Ctrl, the XKB check still reports that one.
 - The step runs after the GNOME extension step in "install" and in the questions of
   "install-user-files" and "nix-install"; the pre-answer option is on all three commands.
+- 'toshy-xkb-check' with no desktop detected says that it could not check the desktop's settings
+  instead of reporting no problem, and still reads COSMIC's file in the home folder.
 - The note at the end of the uninstall names the first backup (only the note is run here: the
   uninstall itself acts on the real home folder).
 
@@ -475,7 +477,8 @@ def test_warning_path_after_the_step():
     def findings():
         checker = xkb_check.XKBOptionsCheck.__new__(xkb_check.XKBOptionsCheck)
         checker.env_ctx = types.SimpleNamespace(DESKTOP_ENV='cosmic', SESSION_TYPE='wayland', WINDOW_MGR='cosmic-comp')
-        checker.findings, checker.notes = [], []
+        checker.findings, checker.notes, checker.sources_read = [], [], []
+        checker.desktop_detected = True
         checker._check_etc_default_keyboard = lambda: None     # the host's own file
         checker.check_for_issues()
         return [finding['option'] for finding in checker.get_findings()]
@@ -602,6 +605,58 @@ def test_option_on_three_commands():
     return True
 
 
+# ── toshy-xkb-check outside a desktop session ──────────────────────────────
+
+def _report(desktop, user_text=None, x_server_options=None):
+    """Run the check and its report against a scratch HOME; 'x_server_options' stands for
+    what 'setxkbmap -query' answers (None: no X server answers)."""
+    with _Scratch() as scratch:
+        if user_text is not None:
+            scratch.put(scratch.user_path, user_text)
+        fake_env = types.SimpleNamespace(DESKTOP_ENV=desktop, SESSION_TYPE='none_detected' if desktop == 'none_detected' else 'wayland',
+                                        WINDOW_MGR='none_detected')
+        with _StandIn(xkb_check, detect_environment=lambda: fake_env):
+            checker = xkb_check.XKBOptionsCheck()
+        checker._check_etc_default_keyboard = lambda: None     # the host's own file
+        def fake_query():
+            if x_server_options is not None:
+                checker.sources_read.append('setxkbmap -query')
+                checker._analyze_options(x_server_options, 'setxkbmap -query')
+        checker._check_setxkbmap_query = fake_query             # not the host's own X server
+        fake_which = lambda name: '/usr/bin/setxkbmap' if name == 'setxkbmap' else None
+        with _StandIn(xkb_check, shutil=types.SimpleNamespace(which=fake_which)):
+            checker.check_for_issues()
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            checker.print_report()
+        return checker, printed.getvalue(), scratch.user_path
+
+
+def test_xkb_check_without_a_session():
+    checker, text, user_path = _report('none_detected', _with_options('Some("caps:escape")'))
+    assert 'No problematic XKB options detected' not in text, text
+    assert "Result: The desktop's keyboard settings could not be checked" in text, text
+    assert f"    '{user_path}'" in text and 'No desktop session was detected' in text, text
+    # COSMIC's file in the home folder is read anyway, and an issue there is reported
+    checker, text, user_path = _report('none_detected', POP_FILE)
+    assert [finding['option'] for finding in checker.get_findings()] == ['compose:rctrl']
+    assert 'Found 1 issue(s)!' in text and f'Found in:     {user_path}' in text, text
+    assert 'No desktop session was detected' in text
+    # Nothing readable at all
+    _checker, text, _user_path = _report('none_detected')
+    assert 'Nothing else could be read here.' in text, text
+    # No desktop detected, but an X server answered (a window manager env_context does not
+    # know): its answer is the session's, so the old result line stays and COSMIC's file is
+    # not read
+    _checker, text, user_path = _report('none_detected', POP_FILE, x_server_options='grp:alt_shift_toggle')
+    assert 'Result: No problematic XKB options detected.' in text and 'No desktop session' not in text, text
+    assert user_path not in text, text
+    # In a session the old result line stays
+    _checker, text, _user_path = _report('cosmic', _with_options('Some("caps:escape")'))
+    assert 'Result: No problematic XKB options detected.' in text and 'No desktop session' not in text, text
+    return True
+
+
 def test_uninstall_names_the_first_backup():
     with _Scratch() as scratch:
         scratch.put(scratch.user_path, POP_FILE)
@@ -645,6 +700,7 @@ def main():
         test_warning_path_after_the_step,
         test_step_order_in_both_sequences,
         test_option_on_three_commands,
+        test_xkb_check_without_a_session,
         test_uninstall_names_the_first_backup,
     ]
     results_lst = []
