@@ -64,9 +64,9 @@ Signatures (introspection, the same on 6.6.6 and 6.8.4):
 
 Both setters change the service's registry and make it rewrite `kglobalshortcutsrc` (a few seconds
 later). Only `setForeignShortcutKeys` sends the `yourShortcutsChanged` signal to the program that
-owns the action (kglobalacceld `src/kglobalacceld.cpp` lines 577 to 589); the KDE Frameworks
-client library turns that signal into `KGlobalAccel::globalShortcutChanged` (frameworks
-kglobalaccel `src/kglobalaccel.cpp` lines 171 to 173). System Settings' Shortcuts page sends
+owns the action (kglobalacceld `src/kglobalacceld.cpp` lines 557 to 569 at tag v6.8.4); the KDE
+Frameworks client library turns that signal into `KGlobalAccel::globalShortcutChanged`
+(frameworks kglobalaccel `src/kglobalaccel.cpp` lines 171 to 173). System Settings' Shortcuts page sends
 `setForeignShortcutKeys` on Apply (plasma-desktop `kcms/keys/globalaccelmodel.cpp` line 273).
 
 Why it matters for the task switcher: KWin's TabBox keeps its own copy of the keys of its actions
@@ -101,21 +101,275 @@ on each:
   uses `setForeignShortcutKeys`. This is what was verified live and after a reboot on Plasma
   6.6.6 and 6.8.4.
 
-### An action the service does not know, or whose owner is not running
+### Creating a shortcut that does not exist yet
+
+Run on Fedora 45 KDE with Plasma 6.8.4 (kf6-kglobalaccel 6.33.0, Qt 6.12.1) in a Wayland session,
+where `kwin_wayland` owns the service, in December 2026. "Fired" below means a key press sent to
+the guest ran the command. A statement read from the source and not seen in behaviour says "from
+the source". Line numbers in this section are those of tag v6.8.4.
 
 Neither setter creates an action. Both begin by looking the action up and return without storing
-anything when the service does not know it (kglobalacceld `src/kglobalacceld.cpp`,
-`setShortcutKeys` lines 511 to 521 and `setForeignShortcutKeys` lines 577 to 589); only
-`doRegister` (lines 370 to 382), which a program's own KGlobalAccel code calls when it sets up
-its actions, adds one. That is the silent no-op on a wrong name described under "Arguments".
+anything when the service does not know it (kglobalacceld `src/kglobalacceld.cpp` at tag v6.8.4:
+`setShortcutKeys` lines 495 to 544, the lookup at 502 to 505; `setForeignShortcutKeys` lines 557
+to 569, the lookup at 561 to 564); only `doRegister` (lines 360 to 385) adds one. That is the
+silent no-op on a wrong name described under "Arguments". `setForeignShortcutKeys` also never
+makes an action present: it calls `setShortcutKeys` with `NoAutoloading` alone (line 566). On an
+action that a running program owns it changes the keys live, as above; on an action of one's own
+that is not present it stores keys that do not fire (seen).
 
-Reported by two third-party projects in 2026 and not tested here: for an action that is
-registered but whose owner is not present (a program's own new action, or a program that is not
-running), `setForeignShortcutKeys` stores the keys but the key does not fire until the next
-login; they have the owner set the keys itself with `setShortcutKeys` and its "set present" flag.
-Toshy changes only actions that a running KWin or plasmashell owns, so this was not tried in the
-guests. Before relying on either setter for another kind of action, test it and read the keys
-back.
+Three routes gave a key that fired live, from a script alone, with no logout:
+
+| Route | What it needs | After logout | After reboot | Removal |
+|---|---|---|---|---|
+| Command | a desktop file with `X-KDE-Shortcuts=` in `~/.local/share/applications/`, nothing else | fired | fired | `cleanUp` on the component, then delete the file |
+| KWin script | a KWin script that calls `registerShortcut`, the `<id>Enabled` key in `kwinrc` `[Plugins]`, then `org.kde.KWin.reconfigure` | fired | fired | `unloadScript`, delete the `Enabled` key, `unregister kwin <action>`, delete the files |
+| Listener | `doRegister`, then `setShortcutKeys` with flag 2 (`SetPresent`), and a running program of one's own that listens for `globalShortcutPressed` on `/component/<name>` | dormant until the flag 2 call again | dormant until the flag 2 call again | `unregister <component> <action>` |
+
+#### The command route
+
+This is the route for a key that runs a command. Writing the file is all it takes: the key fired
+about 3 s later, with no D-Bus call and no `kbuildsycoca6`, and nothing has to keep running. The
+KSycoca cache in `~/.cache/` was rebuilt about 2 s after the file was written, and the service
+registered the component then (from the source: the registry listens to `KSycoca::databaseChanged`,
+`src/globalshortcutsregistry.cpp` line 233, and adds applications whose desktop file has
+`X-KDE-Shortcuts`). The component is named after the file (`net.local.toshy-example.desktop`) and
+has the action `_launch`, plus one per `[Desktop Action]` of the file (from the source:
+`KServiceActionComponent::loadSettings`, `src/kserviceactioncomponent.cpp` line 130).
+`X-KDE-Shortcuts` takes KDE key names, comma-separated for more than one key.
+
+```
+mkdir -p ~/.local/share/applications
+cat > ~/.local/share/applications/net.local.toshy-example.desktop <<'EOT'
+[Desktop Entry]
+Type=Application
+Name=Toshy example marker
+Exec=/home/user/bin/mark service-example
+NoDisplay=true
+StartupNotify=false
+X-KDE-GlobalAccel-CommandShortcut=true
+X-KDE-Shortcuts=Meta+Shift+F10
+EOT
+for try in 1 2 3 4 5 6 7 8 9 10; do
+    keys=$(gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel \
+        --method org.kde.KGlobalAccel.shortcutKeys \
+        "['net.local.toshy-example.desktop', '_launch', '', '']")
+    [ "$keys" != '(@a(ai) [],)' ] && break
+    sleep 1
+done
+echo "after $try s: $keys"
+```
+
+Output: `after 3 s: ([([318767161, 0, 0, 0],)],)`. `mark` is a two-line script that appends a time
+and its argument to a file; the run gave its full path in `Exec=`.
+
+System Settings' own command shortcuts take another path (from the source: plasma-desktop
+`kcms/keys/kcm_keys.cpp` `addCommand`, line 240; the page itself was not driven). It writes
+`~/.local/share/applications/net.local.<program>.desktop` with
+`X-KDE-GlobalAccel-CommandShortcut=true` and no `X-KDE-Shortcuts`, calls `doRegister` with
+`[<file name>, <display name>, '', '']`, and on Apply `setForeignShortcutKeys` on `_launch`. That
+sequence, run by hand, fired and survived a logout and a reboot. `setForeignShortcutKeys` alone on
+such a file, with no `doRegister`, stored nothing and did not fire.
+
+A desktop file in `~/.local/share/kglobalaccel/` instead is not picked up live, not even after
+`kbuildsycoca6`; `doRegister` with the file name as the component loads it. At the next start the
+service reads that folder but skips a file with `NoDisplay=true` (from the source:
+`src/globalshortcutsregistry.cpp` line 772; seen: with `NoDisplay=true` the read-back after a
+reboot was empty, without it the key fired).
+
+#### The KWin script route
+
+```
+mkdir -p ~/.local/share/kwin/scripts/toshyexample/contents/code
+cat > ~/.local/share/kwin/scripts/toshyexample/metadata.json <<'EOT'
+{
+    "KPlugin": {
+        "Id": "toshyexample",
+        "Name": "Toshy example",
+        "Description": "A global shortcut that writes a marker line",
+        "Authors": [{"Name": "example"}],
+        "License": "GPL",
+        "Version": "1"
+    },
+    "X-Plasma-API": "javascript",
+    "KPackageStructure": "KWin/Script"
+}
+EOT
+cat > ~/.local/share/kwin/scripts/toshyexample/contents/code/main.js <<'EOT'
+registerShortcut("ToshyExampleMarker", "Toshy example: write a marker line", "Meta+Alt+F11", function () {
+    callDBus("org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+             "org.freedesktop.systemd1.Manager", "StartUnit",
+             "toshytest-mark@example.service", "replace");
+});
+EOT
+kwriteconfig6 --file kwinrc --group Plugins --key toshyexampleEnabled true
+gdbus call --session --dest org.kde.KWin --object-path /KWin --method org.kde.KWin.reconfigure
+sleep 1
+gdbus call --session --dest org.kde.KWin --object-path /Scripting \
+    --method org.kde.kwin.Scripting.isScriptLoaded toshyexample
+gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel \
+    --method org.kde.KGlobalAccel.shortcutKeys "['kwin', 'ToshyExampleMarker', '', '']"
+```
+
+Output: `()`, `(true,)`, `([([419430458, 0, 0, 0],)],)`. The key fired at once. The folder name,
+`KPlugin.Id` and the `kwinrc` key prefix are the same word. The callback runs inside KWin and
+reaches the outside only through `callDBus`; here it starts a user unit (`Type=oneshot`, its
+`ExecStart` runs the marker script), which needs no listener. The action belongs to component
+`kwin` under the name given as `registerShortcut`'s first argument, and its default keys read back
+as empty.
+
+The key given to `registerShortcut` applies only when the action is new: after the key was changed
+in `main.js` and the script reloaded, the stored key stayed. `org.kde.KWin.reconfigure` loads a
+newly enabled script and unloads a disabled one (from the source: `Workspace::configChanged` runs
+`Scripting::start`, kwin `src/scripting/scripting.cpp` line 672). A script loaded with `/Scripting`
+`loadScript` and not enabled in `kwinrc` fired, but the next `reconfigure` or `/Scripting` `start`
+unloaded it and it was not loaded after a reboot. `kpackagetool6 --type KWin/Script --install
+<folder>` only copies the package to `~/.local/share/kwin/scripts/`. Fedora 45 has `qdbus-qt6` and
+no `qdbus6`; `qdbus-qt6 org.kde.KWin /KWin reconfigure` exits 0.
+
+#### The listener route
+
+The service only emits the D-Bus signal `globalShortcutPressed`; a program of one's own must be
+running to act on it. The registration is the same two calls at the first run and after every
+login:
+
+```
+gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel \
+    --method org.kde.KGlobalAccel.doRegister \
+    "['toshyexample', 'marker', 'Toshy Example', 'Write a marker line']"
+gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel \
+    --method org.kde.KGlobalAccel.setShortcutKeys \
+    "['toshyexample', 'marker', 'Toshy Example', 'Write a marker line']" \
+    "[([352321592, 0, 0, 0],)]" 2
+gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel \
+    --method org.kde.KGlobalAccel.shortcutKeys \
+    "['toshyexample', 'marker', '', '']"
+```
+
+Output: `()`, then `([([352321592, 0, 0, 0],)],)` twice. A listener in shell, which must keep
+running:
+
+```
+gdbus monitor --session --dest org.kde.kglobalaccel --object-path /component/toshyexample |
+while read -r line; do
+    case $line in
+        *globalShortcutPressed*"'marker'"*) "$HOME/bin/mark" "dbus-shell-listener" ;;
+    esac
+done
+```
+
+`gdbus monitor` prints `/component/toshyexample: org.kde.kglobalaccel.Component.globalShortcutPressed
+('toshyexample', 'marker', int64 0)` and a matching `globalShortcutReleased` line per press. The
+object path is the component's unique name with `.` and `-` turned into `_`
+(`net.local.toshytest-kcm.desktop` is `/component/net_local_toshytest_kcm_desktop`);
+`getComponent <name>` returns it. A dbus-python listener with `add_signal_receiver(...,
+signal_name='globalShortcutPressed', dbus_interface='org.kde.kglobalaccel.Component')` worked the
+same. `doRegister` ignores an action ID shorter than four strings (from the source, line 366). A
+component whose unique name ends in `.desktop` is a desktop-file component, not a listener one: the
+service looks the file up and launches it on a press (from the source: `getOrCreateComponent`,
+`src/globalshortcutsregistry.cpp` line 306).
+
+What each call after `doRegister` gave:
+
+| Call | Read back | Fired live | After logout | After reboot |
+|---|---|---|---|---|
+| `setShortcutKeys` flag 0 (new action) | keys stored | no | not tried | not tried |
+| `setShortcutKeys` flag 2 (`SetPresent`) | keys stored | yes | no, until flag 2 again | no, until flag 2 again |
+| `setShortcutKeys` flag 4 (`NoAutoloading`) | keys stored | no | not tried | not tried |
+| `setShortcutKeys` flag 6 (both) | keys stored | yes | not pressed before flag 2 again; fired after it | no, until flag 2 again |
+| `setForeignShortcutKeys` | keys stored | no | not tried | not tried |
+| any of the silent ones, then `setShortcutKeys` flag 2 | stored keys kept | yes | as above | as above |
+
+- Every `gdbus call` is its own connection, which ends at once; the flag 2 registration kept firing
+  all the same. With no listener running, a key press still emits `globalShortcutPressed` (seen in
+  `dbus-monitor`) and nothing happens. `/component/<name>` `invokeShortcut <action>` emits the same
+  signal without a key press.
+- After a logout or a reboot the action and its keys are still in the registry and the rc file,
+  `/component/<name>` `isActive` is `false`, and the key does nothing even with the listener
+  running. `setShortcutKeys` with flag 2 makes it fire again whatever keys it carries: an empty list
+  and a different key list both left the stored keys in place. A key the user changed with
+  `setForeignShortcutKeys` survived a re-run of the whole sequence with the original key in it.
+
+#### Changing the key later
+
+`setForeignShortcutKeys` re-keyed a present action of each of the three kinds live: the old key
+stopped and the new one fired. For the command route the action is `_launch` of the file's
+component, for the KWin script route `['kwin', '<action>', '', '']`:
+
+```
+gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel \
+    --method org.kde.KGlobalAccel.setForeignShortcutKeys \
+    "['net.local.toshy-example.desktop', '_launch', '', '']" \
+    "[([184549428, 0, 0, 0],)]"
+```
+
+For a command, the rc file then holds `[services][<file name>]` `_launch=<keys>`; a key equal to
+the file's `X-KDE-Shortcuts` is not written there.
+
+#### Removing it
+
+The block below ran in two parts (the first five commands, then the four KWin lines); afterwards no
+line with the test names was left in `kglobalshortcutsrc` or `kwinrc`, and the keys did nothing:
+
+```
+gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel \
+    --method org.kde.KGlobalAccel.unregister toshyexample marker
+component=$(gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel \
+    --method org.kde.KGlobalAccel.getComponent net.local.toshy-example.desktop |
+    sed -n "s/^(objectpath '\(.*\)',)$/\1/p")
+gdbus call --session --dest org.kde.kglobalaccel --object-path "$component" \
+    --method org.kde.kglobalaccel.Component.cleanUp
+rm ~/.local/share/applications/net.local.toshy-example.desktop
+gdbus call --session --dest org.kde.KWin --object-path /Scripting \
+    --method org.kde.kwin.Scripting.unloadScript toshyexample
+kwriteconfig6 --file kwinrc --group Plugins --key toshyexampleEnabled --delete
+gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel \
+    --method org.kde.KGlobalAccel.unregister kwin ToshyExampleMarker
+rm -r ~/.local/share/kwin/scripts/toshyexample
+```
+
+- `unregister <component> <action>` removes the action from the registry and the rc file at once
+  and returns `true`; the component goes with its last action.
+- `/component/<name>` `cleanUp` removes only actions that are not present: on a listener component
+  it kept the present action and dropped the others. On a desktop-file component it removes every
+  action (from the source: `KServiceActionComponent::cleanUp`, `src/kserviceactioncomponent.cpp`
+  line 81, marks them all absent first), which is what System Settings does before it deletes a
+  command's file.
+- Deleting a command's desktop file alone also removes the component live and the key stops, but a
+  key changed with `setForeignShortcutKeys` stays in the rc file as `[services][<file name>]`
+  `_launch=...`, and a new file of the same name later got that old key back. So: `cleanUp` first,
+  then delete the file.
+- Deleting a KWin script's files right after `reconfigure` left the script loaded (the reconfigure
+  is applied a moment later and then no longer finds the package); `unloadScript` first avoids that.
+  Disabling the script (`Enabled false` and `reconfigure`) also unloads it. The action stays in the
+  registry until `unregister kwin <action>`.
+- `~/.local/state/kglobalshortcutsstaterc` keeps a `[services][<file name>]` serial line for a
+  desktop file whose component went away with its file. It holds no keys.
+
+#### Failure signs
+
+| What the read-back shows | Meaning |
+|---|---|
+| `shortcutKeys` gives `(@a(ai) [],)` | the service does not know the action: no `doRegister`, a wrong name, or a desktop file it has not picked up (yet) |
+| keys read back, the key does nothing, `/component/<name>` `isActive` is `(false,)` | listener route: no action of the component is present; call `setShortcutKeys` with flag 2 |
+| keys read back, the signal shows in `gdbus monitor`, nothing happens | listener route: no listener running |
+| `allMainComponents` lacks the desktop file name | command route: the file is not in `applications/` or has no `X-KDE-Shortcuts`; in `kglobalaccel/` it needs `doRegister` |
+| `isScriptLoaded` gives `(false,)` after `reconfigure` | KWin script: missing `"X-Plasma-API": "javascript"`, an `Id` that differs from the folder name, or the `Enabled` key not `true` |
+
+Nothing crashed: no core dumps, and the journals of `kwin_wayland`, `plasmashell` and `kded6`
+showed nothing from these calls, apart from one line per key press of a file in
+`~/.local/share/kglobalaccel/`: `Access to "<path>" denied, not owned by root and executable flag
+not set.` from `kwin_wayland`, after which the command ran anyway.
+
+#### Not established
+
+- Plasma 5, Plasma before 6.8, X11 sessions and other distributions: only Plasma 6.8.4 on Wayland
+  was run.
+- Whether listener-route components and desktop files in `~/.local/share/kglobalaccel/` show up in
+  System Settings' Shortcuts page, and the page's own "Add Command" (read from the source, not
+  driven).
+- The logout test covered one present listener action, two command files and one KWin script; the
+  other rows of the tables were checked after a reboot only, or not at all where a table says so.
+- A key already held by another action, for any of the routes.
 
 ### Where this is written down (checked 2026-12-21)
 
@@ -215,8 +469,12 @@ Listing what exists:
 gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel --method org.kde.KGlobalAccel.allMainComponents
 gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel --method org.kde.KGlobalAccel.allActionsForComponent "['kwin']"
 gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel --method org.kde.KGlobalAccel.defaultShortcutKeys "['plasmashell', 'activate application launcher', '', '']"
-gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel --method org.kde.KGlobalAccel.globalShortcutsByKey '([134217824, 0, 0, 0],)' 0
+gdbus call --session --dest org.kde.kglobalaccel --object-path /kglobalaccel --method org.kde.KGlobalAccel.globalShortcutsByKey '([134217824, 0, 0, 0],)' '(0,)'
 ```
+
+`globalShortcutsByKey` takes the match type as a struct, `'(0,)'`, and gives `(@a(ssssssaiai) [],)`
+when no action holds the key; a bare `0` as the second argument fails with `Error parsing parameter
+2 of type "(i)"` (Fedora 6.8.4).
 
 `plasma-shortcut-keys.sh get|get-default|set <component> <action> [<key> ...]` wraps these, tries
 gdbus, then busctl, then Python, pads every key to four integers, and reads back after a set.
