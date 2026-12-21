@@ -35,7 +35,7 @@ after the import. Not run as root: importing the installer as root makes it exit
 Runnable standalone (accumulates a score in main) and collectable by pytest (bool-returning test
 functions).
 """
-__version__ = '20261219'
+__version__ = '20261220'
 
 import os
 import sys
@@ -431,6 +431,7 @@ def test_install_sequence_calls_the_step():
         'dot_Xmodmap_warning':          lambda: None,
         'get_environment_info':         lambda: None,
         'get_supported_distro_ids_lst': lambda: ['fedora', 'ubuntu', 'arch'],
+        'refuse_missing_fedora_pkg_mgr': lambda: None,    # reads the host's PATH
         'gnome_extensions_step':        lambda: None,
         'check_kde_app_switcher':       _stop,
         'check_polo_window_info':       _stop,
@@ -667,6 +668,7 @@ def test_prompt_at_both_call_sites():
         'dot_Xmodmap_warning':          lambda: None,
         'get_environment_info':         lambda: None,
         'get_supported_distro_ids_lst': lambda: ['fedora', 'ubuntu', 'arch'],
+        'refuse_missing_fedora_pkg_mgr': lambda: None,    # reads the host's PATH
         'check_kde_app_switcher':       _stop,
         'check_polo_window_info':       _stop,
         'elevate_privileges':           _stop,
