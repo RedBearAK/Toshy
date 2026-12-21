@@ -4,7 +4,8 @@ tests/test_fnmode_initramfs_tool.py
 
 Checks how 'scripts/bin/toshy-fnmode.sh' picks the initramfs tool when it makes the
 function keys mode persistent: by what the system has ('/run/ostree-booted' with
-'rpm-ostree', then 'update-initramfs', 'mkinitcpio', 'dracut'), not by distro ID.
+'rpm-ostree', then 'update-initramfs', 'mkinitcpio', 'dracut-rebuild', 'dracut'), not by
+distro ID.
 
 The script is sourced in bash (it stops after its function definitions when sourced), its
 path variables for os-release, the ostree marker and the tool folders searched after PATH
@@ -132,10 +133,21 @@ def test_mkinitcpio_only_on_cachyos():
     return True
 
 
-def test_dracut_only_on_garuda():
-    out, calls = _run(['dracut'], 'ID="garuda"\nID_LIKE=arch\nPRETTY_NAME="Garuda Linux"\n')
+def test_dracut_rebuild_on_garuda():
+    """An Arch-based distro that builds with dracut ships 'dracut-rebuild', which writes the
+    images its boot loader loads; it is run instead of a plain 'dracut --force'."""
+    out, calls = _run(['dracut', 'dracut-rebuild'],
+                        'ID="garuda"\nID_LIKE=arch\nPRETTY_NAME="Garuda Linux"\n')
+    assert calls == [DRACUT_CONF_LINE, DRACUT_CONF_TEXT, 'sudo <work>/bin/dracut-rebuild'], calls
+    assert "'<work>/bin/dracut-rebuild' (distro ID: 'garuda')" in out, out
+    assert 'rc=0' in out, out
+    return True
+
+
+def test_dracut_only_on_fedora():
+    out, calls = _run(['dracut'], 'NAME="Fedora Linux"\nID=fedora\nVERSION_ID=45\n')
     assert calls == [DRACUT_CONF_LINE, DRACUT_CONF_TEXT, 'sudo <work>/bin/dracut -L3 --force'], calls
-    assert "'<work>/bin/dracut' (distro ID: 'garuda')" in out, out
+    assert "'<work>/bin/dracut' (distro ID: 'fedora')" in out, out
     assert 'rc=0' in out, out
     return True
 
@@ -194,6 +206,8 @@ def test_failed_tool_returns_nonzero_on_each_branch():
             ['sudo <work>/bin/mkinitcpio -P']),
         (['dracut'], 'ID="opensuse-leap"\nVERSION_ID="16.1"\n', 'dracut',
             [DRACUT_CONF_LINE, DRACUT_CONF_TEXT, 'sudo <work>/bin/dracut -L3 --force']),
+        (['dracut-rebuild', 'dracut'], 'ID=endeavouros\nID_LIKE=arch\n', 'dracut-rebuild',
+            [DRACUT_CONF_LINE, DRACUT_CONF_TEXT, 'sudo <work>/bin/dracut-rebuild']),
     ]
     for tools, os_release_text, fail_tool, expected_calls in cases:
         out, calls = _run(tools, os_release_text, fail_tool=fail_tool)
@@ -266,6 +280,8 @@ def test_each_tool_found_in_sbin_folder_off_path():
         ('mkinitcpio', False, 'ID=artix\nID_LIKE=arch\n', ['sudo <work>/usr-sbin/mkinitcpio -P']),
         ('dracut', False, 'ID="opensuse-tumbleweed"\n',
             [DRACUT_CONF_LINE, DRACUT_CONF_TEXT, 'sudo <work>/usr-sbin/dracut -L3 --force']),
+        ('dracut-rebuild', False, 'ID=garuda\n',
+            [DRACUT_CONF_LINE, DRACUT_CONF_TEXT, 'sudo <work>/usr-sbin/dracut-rebuild']),
     ]
     for tool, ostree_booted, os_release_text, expected_calls in cases:
         out, calls = _run([], os_release_text, ostree_booted=ostree_booted,
@@ -292,7 +308,7 @@ def test_debian_with_dracut_on_path_and_update_initramfs_in_sbin():
 def test_tool_only_on_user_path_in_odd_folder():
     """A tool in a folder that only the user's PATH names is found there, before the
     search folders, which hold another copy."""
-    out, calls = _run([], 'ID=endeavouros\nID_LIKE=arch\n',
+    out, calls = _run([], 'ID="almalinux"\nID_LIKE="rhel centos fedora"\n',
                         folder_tools={'/opt/initramfs tools': ['dracut'], 'usr-sbin': ['dracut']},
                         path_folders=('/opt/initramfs tools',), search_folders=('usr-sbin',))
     assert calls == [DRACUT_CONF_LINE, DRACUT_CONF_TEXT,
@@ -330,7 +346,8 @@ def test_script_still_runs_when_executed():
 def main() -> int:
     test_fns = [
         test_mkinitcpio_only_on_cachyos,
-        test_dracut_only_on_garuda,
+        test_dracut_rebuild_on_garuda,
+        test_dracut_only_on_fedora,
         test_mkinitcpio_wins_over_dracut,
         test_update_initramfs_with_dracut_behind_it,
         test_update_initramfs_only_on_debian,

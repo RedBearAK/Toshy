@@ -206,8 +206,18 @@ fn_update_initramfs() {
         echo -e "\n$(fn_msg_initramfs_tool "$tool_path" "$dist_id")"
         echo -e "\n${wait_msg}\n"
         ${sudo_cmd} "$tool_path" -P || { echo ""; fn_msg_initramfs_not_updated; return 1; }
+    elif tool_path=$(fn_find_tool dracut-rebuild); then
+        # Arch-based distros that build with dracut (EndeavourOS's 'eos-dracut', Garuda's
+        # 'garuda-dracut-support'): their pacman hook writes '/boot/initramfs-<pkgbase>.img' for
+        # each kernel, the files the boot loader loads, while a plain 'dracut --force' would
+        # write '/boot/initramfs-<kernel version>.img', which nothing boots. 'dracut-rebuild'
+        # runs that hook for every installed kernel. It reads the same dracut config file.
+        fn_write_dracut_conf
+        echo -e "\n$(fn_msg_initramfs_tool "$tool_path" "$dist_id")"
+        echo -e "\n${wait_msg}\n"
+        ${sudo_cmd} "$tool_path" || { echo ""; fn_msg_initramfs_not_updated; return 1; }
     elif tool_path=$(fn_find_tool dracut); then
-        # Fedora/RHEL, openSUSE, and the Arch-based distros that build with dracut.
+        # Fedora/RHEL and openSUSE.
         fn_write_dracut_conf
         echo -e "\n$(fn_msg_initramfs_tool "$tool_path" "$dist_id")"
         echo -e "\n${wait_msg}\n"
