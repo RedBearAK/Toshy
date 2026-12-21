@@ -16,12 +16,13 @@ Can be used as a library from the config file:
 Or run standalone via the 'toshy-xkb-check' command for a detailed report.
 """
 
-__version__ = '20261213'
+__version__ = '20261221'
 
 import os
 import shutil
 import subprocess
 
+from toshy_common import cosmic_xkb_config
 from toshy_common.env_context import detect_environment
 
 from toshy_common.xkb_check_patterns import (
@@ -64,11 +65,21 @@ class XKBOptionsCheck:
 
         self.findings: 'list[dict]' = []
         self.notes: 'list[str]' = []
+        # The files and commands that were read (each one, whether it held an issue or not)
+        self.sources_read: 'list[str]' = []
+        # Files that hold keyboard settings but could not be read (no result from them)
+        self.sources_unreadable: 'list[str]' = []
+        self.desktop_detected = self.env_ctx.DESKTOP_ENV not in (None, '', 'none_detected')
+        # False when no desktop was detected and no X server answered (over ssh, on a text
+        # console): the session's own keyboard settings were not checked.
+        self.session_checked = True
 
     def check_for_issues(self) -> bool:
         """Primary method for config file usage. Returns True if issues found."""
         self.findings.clear()
         self.notes.clear()
+        self.sources_read.clear()
+        self.sources_unreadable = []
 
         self._check_etc_default_keyboard()
 
@@ -85,6 +96,16 @@ class XKBOptionsCheck:
                 f"No XKB check available for this environment "
                 f"(DE: '{self.env_ctx.DESKTOP_ENV}', session: '{self.env_ctx.SESSION_TYPE}'). "
                 f"Could not find 'setxkbmap' command as fallback."
+            )
+
+        self.session_checked = self.desktop_detected or 'setxkbmap -query' in self.sources_read
+        if not self.session_checked:
+            # COSMIC keeps its keyboard settings in a file, which needs no session to be read
+            self._check_cosmic_xkb_config()
+            self.notes.append(
+                "No desktop session was detected (over ssh, or on a text console?), so the "
+                "desktop's own keyboard settings could not be checked. Run 'toshy-xkb-check' "
+                "in a terminal inside the desktop session for a full check."
             )
 
         return len(self.findings) > 0
@@ -107,6 +128,7 @@ class XKBOptionsCheck:
         except OSError:
             return
 
+        self.sources_read.append(kb_path)
         match = etc_default_kb_options_rgx.search(content)
         if not match:
             return
@@ -132,6 +154,7 @@ class XKBOptionsCheck:
         if result.returncode != 0:
             return
 
+        self.sources_read.append('setxkbmap -query')
         for line in result.stdout.splitlines():
             if line.strip().startswith('options:'):
                 options_str = line.split(':', 1)[1].strip()
@@ -140,20 +163,26 @@ class XKBOptionsCheck:
                 break
 
     def _check_cosmic_xkb_config(self):
-        """Check COSMIC compositor's xkb_config file for problematic options."""
-        home = os.path.expanduser('~')
-        config_path = os.path.join(
-            home, '.config', 'cosmic',
-            'com.system76.CosmicComp', 'v1', 'xkb_config',
-        )
-        if not os.path.isfile(config_path):
+        """Check COSMIC compositor's xkb_config file for problematic options: the user's own
+        file, or while there is none, the default file COSMIC uses instead."""
+        config_path = cosmic_xkb_config.user_xkb_config_path()
+        if not os.path.lexists(config_path):
+            config_path = next((path for path in cosmic_xkb_config.default_xkb_config_paths()
+                                if os.path.isfile(path)), None)
+        if config_path is None or not os.path.isfile(config_path):
             return
 
         try:
-            with open(config_path, 'r') as f:
+            with open(config_path, 'r', encoding='utf-8') as f:
                 content = f.read()
-        except OSError:
+        except (OSError, UnicodeDecodeError) as read_err:
+            self.sources_unreadable.append(config_path)
+            self.notes.append(
+                f"Could not read COSMIC's keyboard settings file '{config_path}': {read_err}"
+            )
             return
+
+        self.sources_read.append(config_path)
 
         match = cosmic_xkb_options_rgx.search(content)
         if not match:
@@ -184,6 +213,7 @@ class XKBOptionsCheck:
             return
 
         output = result.stdout.strip()
+        self.sources_read.append('gsettings (GNOME)')
 
         # gsettings returns something like: ['compose:rctrl', 'grp:toggle']
         # or @as [] for empty
@@ -212,6 +242,7 @@ class XKBOptionsCheck:
         except OSError:
             return
 
+        self.sources_read.append(config_path)
         in_layout_section = False
         for line in lines:
             stripped = line.strip()
@@ -259,7 +290,21 @@ class XKBOptionsCheck:
         print(f'  Window manager:   {self.env_ctx.WINDOW_MGR}')
         print()
 
-        if not self.findings:
+        if not self.findings and (not self.session_checked or self.sources_unreadable):
+            print("  Result: The desktop's keyboard settings could not be checked")
+            if not self.session_checked:
+                print('  (no desktop session detected; see the note below).')
+            else:
+                print('  (a settings file could not be read; see the note below).')
+            print()
+            if self.sources_read:
+                print('  No problematic XKB options in what could be read here:')
+                for source in self.sources_read:
+                    print(f"    '{source}'")
+            else:
+                print('  Nothing else could be read here.')
+
+        elif not self.findings:
             print('  Result: No problematic XKB options detected.')
             print()
             print('  All modifier keys used by Toshy appear to have')
@@ -315,11 +360,12 @@ class XKBOptionsCheck:
             print(f'  ~/.Xmodmap, ~/.xprofile, or /etc/default/keyboard.')
 
         elif 'cosmic' in source.casefold() and 'CosmicComp' in source:
-            print(f'  Fix: Open COSMIC Settings > Input Devices > Keyboard')
-            print(f'  and change or disable the Compose key setting.')
-            print(f'  Alternatively, edit the file directly:')
+            print('  Fix: Open COSMIC Settings > Input devices > Keyboard >')
+            print('  Special Character Entry, and change or disable the')
+            print('  Compose key setting. Alternatively, edit the file directly:')
             print(f'    {source}')
-            print(f'  Change the options line to: options: None')
+            print(f'  Remove \'{option}\' from the options line, keeping the')
+            print('  other options (with none left, write: options: None).')
 
         elif source == 'gsettings (GNOME)':
             print(f'  Fix: Open GNOME Settings > Keyboard, or run:')
