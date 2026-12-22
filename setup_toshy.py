@@ -4856,6 +4856,44 @@ def install_distro_pkgs():
 #####################################################################################################
 
 
+# The folder whose files '/etc/rc.modules' (run by 'rc.sysinit') reads, with '/etc/modprobe.preload',
+# to load modules at boot on PCLinuxOS (SysVinit, Mandriva lineage); no boot script there reads
+# '/etc/modules'. A stock PCLinuxOS initrd loads uinput already (its mkinitrd loads every module
+# listed in 'modules.devname'); this file keeps the boot load from depending on how the initrd
+# was built. Module-level so tests can point it at a scratch folder.
+modprobe_preload_dir            = '/etc/modprobe.preload.d'
+
+
+def configure_uinput_preload(preload_dir_path: 'str') -> 'bool':
+    """Name 'uinput' in a file of its own, 'uinput', in 'preload_dir_path' (see
+    'modprobe_preload_dir'). Returns True when that file names the module afterwards, False
+    when the folder is missing or the file could not be checked or written. Checks and writes
+    through the privilege command; changes nothing when the file already names the module."""
+    if not isinstance(preload_dir_path, str) or not os.path.isdir(preload_dir_path):
+        return False
+    preload_conf_path = os.path.join(preload_dir_path, 'uinput')
+    call_attn_to_pwd_prompt_if_needed()
+    # List-form, NOT 'shell=True', to keep the doas 'persist' ticket valid (see comment in
+    # file_contains_uinput in setup_uinput_module).
+    try:
+        check_result = subprocess.run([cnfg.priv_elev_cmd, 'grep', '-q', '-x', 'uinput',
+                                        preload_conf_path], stdout=DEVNULL, stderr=DEVNULL)
+    except OSError as os_err:
+        error(f"Could not check '{preload_conf_path}':\n\t{os_err}")
+        return False
+    if check_result.returncode == 0:
+        print(f"Already configured for modprobe.preload: '{preload_conf_path}'")
+        return True
+    try:
+        subprocess.run([cnfg.priv_elev_cmd, 'tee', preload_conf_path], input='uinput\n',
+                        universal_newlines=True, stdout=DEVNULL, check=True)
+    except (subprocess.CalledProcessError, OSError) as write_err:
+        error(f"Failed to write '{preload_conf_path}':\n\t{write_err}")
+        return False
+    print(f"Configured uinput for modprobe.preload: '{preload_conf_path}'")
+    return True
+
+
 def setup_uinput_module():
     """Load the uinput module and ensure it's persistent across reboots"""
     print(f'\n\n§  Checking status of "uinput" kernel module...\n{cnfg.separator}')
@@ -4986,8 +5024,13 @@ def setup_uinput_module():
                 except subprocess.CalledProcessError as proc_err:
                     error(f"Failed to update {etc_modules_path}:\n\t{proc_err}")
 
+    # PCLinuxOS reads '/etc/modprobe.preload.d' at boot, not '/etc/modules' (see modprobe_preload_dir)
+    preload_configured  = False
+    if not systemd_available:
+        preload_configured = configure_uinput_preload(modprobe_preload_dir)
+
     # Step 4: Report final status
-    if systemd_configured or sysvinit_configured:
+    if systemd_configured or sysvinit_configured or preload_configured:
         print("Module is available now and configured to load automatically after reboots.")
         if is_dual_init:
             configured_locations = []
