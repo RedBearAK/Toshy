@@ -145,6 +145,7 @@ harden_stdio()      # first, before any output: no message can raise UnicodeEnco
 
 # Local imports after path has been set
 from toshy_common.builtin_input_devices import builtin_devices_to_ignore, merged_device_list
+from toshy_common                       import dialog_helper
 from toshy_common.env_context           import detect_environment, unidentified_env_parts
 from toshy_common.kblayout_setup        import current_layout_name, start_kblayout_correction
 from toshy_common.machine_context       import get_machine_id_hash
@@ -791,64 +792,39 @@ def is_valid_command(command):
     return command and os.path.isfile(command) and os.access(command, os.X_OK)
 
 
-# Result will be None if DE is not in list OR if 'kdialog' not available.
-# kdialog_cmd = shutil.which('kdialog') if DESKTOP_ENV.casefold() in ['kde', 'lxqt'] else None
-# DISABLING KDIALOG BECAUSE IT KIND OF SUCKS QUITE A BIT COMPARED TO ZENITY/QARMA
-kdialog_cmd = shutil.which('kdialog') if DESKTOP_ENV.casefold() in ['kdialog_is_lame'] else None
-
-
-zenity_is_qarma = False
-
-zenity_cmd = shutil.which('zenity-gtk')
-if not zenity_cmd:
-    zenity_cmd = shutil.which('qarma')
-    if zenity_cmd:
-        zenity_is_qarma = True
-if not zenity_cmd:
-    zenity_cmd = shutil.which('zenity')
-
-debug(f"Zenity command path: '{zenity_cmd}'")
-
-zenity_icon_option = None
-
-if zenity_cmd:
-    try:
-        zenity_help_output = subprocess.check_output([zenity_cmd, '--help-info'])
-        help_text = str(zenity_help_output)
-        if '--icon=' in help_text:
-            zenity_icon_option = '--icon=toshy_app_icon_rainbow'
-        elif '--icon-name=' in help_text:
-            zenity_icon_option = '--icon-name=toshy_app_icon_rainbow'
-    except subprocess.CalledProcessError:
-        pass  # zenity --help-info failed, assume icon is not supported
+# Dialogs go through 'toshy_common/dialog_helper.py', which picks the tool (zenity-gtk,
+# zenity, qarma, kdialog, xmessage) for each dialog. Probe the zenity-family tools here,
+# once and bounded, so a dialog from a key combo never waits for a probe.
+_dialog_tool = dialog_helper.prepare_dialog_tools()
+if _dialog_tool:
+    debug(f"Dialog tool for the diagnostic dialog: '{_dialog_tool.path}'")
 else:
-    error('ERR: Zenity command is missing! Diagnostic dialog not available!')
+    error('ERR: No dialog tool (zenity, qarma, xmessage)! Diagnostic dialog not available!')
+
+# Older names, kept for user code in the slices below that may still read them. Toshy's own
+# dialogs no longer use them. ('kdialog_cmd' was always None: kdialog was disabled here.)
+# They follow the helper's order (zenity-gtk, zenity, qarma), so they name the tool its
+# dialogs use, and 'zenity_is_qarma' is the helper's answer for that program (True for a
+# 'zenity' that is really qarma).
+kdialog_cmd = None
+zenity_cmd, zenity_is_qarma, zenity_icon_option = dialog_helper.legacy_zenity_names(
+    'toshy_app_icon_rainbow')
 
 
 def notify_context():
     """pop up a dialog with context info"""
     def _notify_context(ctx: KeyContext):
 
-        dialog_cmd              = None
-        nwln_str                = '\n'
+        # Outside values (window class and title, device name, detected environment) are
+        # made ASCII first where the locale needs it (that maps arrows and guillemets to
+        # '->', '<<' and so on), then escaped, cut to length and made printable for every
+        # dialog tool, so nothing after the escaping can put a raw '<' or '&' into markup.
+        def esc(value):
+            if isinstance(value, str):
+                value = sanitize_text(value)
+            return dialog_helper.escape_markup(value)
 
-        if kdialog_cmd:
-            dialog_cmd          = kdialog_cmd
-            nwln_str            = '<br>'
-        elif zenity_cmd:
-            dialog_cmd          = zenity_cmd
-            nwln_str            = '<br>' if zenity_is_qarma else '\n'
-        elif not zenity_cmd and not kdialog_cmd:
-            error('ERR: Diagnostic dialog not available. Necessary commands missing.')
-            return
-
-        if not is_valid_command(dialog_cmd):
-            error(f"ERR: Dialog command not valid: '{dialog_cmd}'")
-            return
-
-        # fix a problem with zenity and <tags> in text
-        def escape_markup(text: str):
-            return text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+        nwln_str        = '\n'
 
         ctx_clas        = ctx.wm_class
         ctx_name        = ctx.wm_name
@@ -856,21 +832,21 @@ def notify_context():
 
         message         = (
             f"<tt>"
-            f"<b>Class:</b> '{escape_markup(ctx_clas)}' {nwln_str}"
-            f"<b>Title:</b> '{escape_markup(ctx_name)}' {nwln_str}"
+            f"<b>Class:</b> '{esc(ctx_clas)}' {nwln_str}"
+            f"<b>Title:</b> '{esc(ctx_name)}' {nwln_str}"
             f"{nwln_str}"
-            f"<b>Input keyboard name:</b> '{ctx_devn}' {nwln_str}"
-            f"<b>Device seen as type:</b> '{KBTYPE}' {nwln_str}"
-            f"<b>Active keybd layout:</b> '{current_layout_name()}' {nwln_str}"
+            f"<b>Input keyboard name:</b> '{esc(ctx_devn)}' {nwln_str}"
+            f"<b>Device seen as type:</b> '{esc(KBTYPE)}' {nwln_str}"
+            f"<b>Active keybd layout:</b> '{esc(current_layout_name())}' {nwln_str}"
             f"{nwln_str}"
             f"<b>Toshy (barebones) config sees this environment:</b>  {nwln_str}"
-            f"<b> • DISTRO_ID ____________</b> '{DISTRO_ID      }' {nwln_str}"
-            f"<b> • DISTRO_VER ___________</b> '{DISTRO_VER     }' {nwln_str}"
-            f"<b> • VARIANT_ID ___________</b> '{VARIANT_ID     }' {nwln_str}"
-            f"<b> • SESSION_TYPE _________</b> '{SESSION_TYPE   }' {nwln_str}"
-            f"<b> • DESKTOP_ENV __________</b> '{DESKTOP_ENV    }' {nwln_str}"
-            f"<b> • DE_MAJ_VER ___________</b> '{DE_MAJ_VER     }' {nwln_str}"
-            f"<b> • WINDOW_MGR ___________</b> '{WINDOW_MGR     }' {nwln_str}"
+            f"<b> • DISTRO_ID ____________</b> '{esc(DISTRO_ID)}' {nwln_str}"
+            f"<b> • DISTRO_VER ___________</b> '{esc(DISTRO_VER)}' {nwln_str}"
+            f"<b> • VARIANT_ID ___________</b> '{esc(VARIANT_ID)}' {nwln_str}"
+            f"<b> • SESSION_TYPE _________</b> '{esc(SESSION_TYPE)}' {nwln_str}"
+            f"<b> • DESKTOP_ENV __________</b> '{esc(DESKTOP_ENV)}' {nwln_str}"
+            f"<b> • DE_MAJ_VER ___________</b> '{esc(DE_MAJ_VER)}' {nwln_str}"
+            f"<b> • WINDOW_MGR ___________</b> '{esc(WINDOW_MGR)}' {nwln_str}"
             f"{nwln_str}"
             f"<b> __________________________________________________ </b>{nwln_str}"
             f"<i>Keyboard shortcuts (Ctrl+C/Cmd+C) may not work here.</i>{nwln_str}"
@@ -879,29 +855,19 @@ def notify_context():
             f"</tt>"
         )
 
-        # Sanitize Unicode characters in dialog text if locale does not support
+        # Sanitize Unicode characters in dialog text if locale does not support. The values
+        # are done already; this is for the fixed text, which must not use a character that
+        # sanitize_text() turns into '<', '>' or '&' (tests/test_dialog_helper.py checks).
         sane_message = sanitize_text(message)
 
-        zenity_cmd_lst = [  zenity_cmd, '--info', '--no-wrap',
-                            '--title=Toshy Context Info',
-                            '--text=' + sane_message ]
-
-        # insert the icon argument if it's supported
-        if zenity_icon_option is not None:
-            zenity_cmd_lst.insert(3, zenity_icon_option)
-
-        kdialog_cmd_lst = [kdialog_cmd, '--msgbox', sane_message, '--title', 'Toshy Context Info']
-        # Add icon if needed: kdialog_cmd_lst += ['--icon', '/path/to/icon']
-        # Figure out why icon argument doesn't work. Need a proper icon theme folder?
-        # DONE: Figured out that Kdialog does not support custom icons at all!
-        kdialog_cmd_lst += ['--icon', 'toshy_app_icon_rainbow']
-
-        if dialog_cmd == kdialog_cmd:
-            # subprocess.Popen(kdialog_cmd_lst, cwd=icons_dir, stderr=DEVNULL, stdout=DEVNULL)
-            launch_detached(kdialog_cmd_lst, cwd=icons_dir, stderr=DEVNULL, stdout=DEVNULL)
-        elif dialog_cmd == zenity_cmd:
-            # subprocess.Popen(zenity_cmd_lst, cwd=icons_dir, stderr=DEVNULL, stdout=DEVNULL)
-            launch_detached(zenity_cmd_lst, cwd=icons_dir, stderr=DEVNULL, stdout=DEVNULL)
+        # Detached: returns at once and never raises; how the dialog ended is logged.
+        dialog_result = dialog_helper.show_dialog(
+            dialog_helper.KIND_INFO, 'Toshy Context Info', sane_message, markup=True,
+            no_wrap=True, icon_name='toshy_app_icon_rainbow', cwd=icons_dir)
+        if dialog_result.status == dialog_helper.STATUS_NO_TOOL:
+            error('ERR: Diagnostic dialog not available. Necessary commands missing.')
+        elif not dialog_result.dialog_started:
+            error('ERR: Diagnostic dialog could not be started. The terminal log has the content.')
 
         # Also send diagnostics to verbose debug logging, in case the dialog doesn't work.
         # Trim the last 4 lines (dialog-only hints) for terminal output

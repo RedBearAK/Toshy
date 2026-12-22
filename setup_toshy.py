@@ -41,6 +41,7 @@ from subprocess import DEVNULL, PIPE
 from toshy_common.stdio_fence import harden_stdio
 harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
 from toshy_common import logger
+from toshy_common import dialog_helper
 from toshy_common import gnome_ext_install
 from toshy_common import cosmic_xkb_config
 from toshy_common import desktop_session_startup
@@ -11282,16 +11283,10 @@ def _show_cinnamon_menu_hotkey_reminder():
     print('=' * 60)
     print()
 
-    # Show zenity dialog (non-blocking, don't wait for user)
-    if shutil.which('zenity'):
-        try:
-            subprocess.Popen(
-                ['zenity', '--info', '--title=Toshy Setup', '--text=' + reminder_text,
-                    '--width=450', '--height=300'],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-            )
-        except OSError:
-            pass  # zenity failed, terminal reminder is enough
+    # Show a dialog too (detached, never raises): zenity, or another dialog tool where
+    # zenity is missing. Without one, the terminal reminder above is enough.
+    dialog_helper.show_dialog(  dialog_helper.KIND_INFO, 'Toshy Setup', reminder_text,
+                                width=450, height=300)
 
 
 ###################################################################################################
