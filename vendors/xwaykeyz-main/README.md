@@ -49,7 +49,7 @@ Supported standalone, with no Toshy components (the keymapper queries these dire
 
 Requiring Toshy components (D-Bus services, shell extensions, or KWin scripts that feed window context to the keymapper's providers):
 
-- **Wayland compositors with the `zwlr_foreign_toplevel_manager_v1` interface** (via the Toshy Wlroots D-Bus service): Hyprland, labwc, Miracle-WM, Miriway, Niri, Qtile, River, Sway, Wayfire, and other compatible compositors
+- **Wayland compositors with the `zwlr_foreign_toplevel_manager_v1` interface** (via the Toshy Wlroots D-Bus service): Hyprland, labwc, Miracle-WM, Miriway, Niri, Qtile, River, Sway, Wayfire, xfwl4 (Xfce 4.22), and other compatible compositors
 - **GNOME 3.38 or later** (needs a third-party shell extension)
 - **Plasma 5 and Plasma 6 (KDE)** (Toshy KWin script and D-Bus service)
 - **Cinnamon 6.0 or later** (Toshy custom shell extension)

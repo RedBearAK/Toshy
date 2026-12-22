@@ -976,8 +976,6 @@ class EnvironmentInfo:
             'unity':            ['compiz'],
             'wayfire':          ['wayfire'],
             'wmaker':           ['wmaker'],
-            # TODO: xfwl4 may not supported by keymapper yet (as of 2026-11-14). Remove this comment
-            # when it is supported. 
             'xfce':             ['xfwm4', 'labwc', 'wayfire', 'xfwl4'],
 
         }
