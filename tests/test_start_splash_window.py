@@ -24,6 +24,14 @@ modules that record every call (no display is used):
     click writes 'closed'. Nothing else goes into the status file.
   - The application id and class (APP_ID, the desktop entry's name): GLib's program name
     before the GTK4 window is made, Tk's class name, and the entry in 'desktop/'.
+  - Focus (Tk FocusIn/FocusOut, GTK4 'is-active') serves the click line only. On a desktop
+    whose provider needs an activation (a stand-in answer), a
+    window never focused for 2 s adds the click line and logs KWin's focus stealing level;
+    the first click after the line does not close the window, whether the focus comes
+    before it (GTK4: focus on the press, the click on the release) or after it; focus
+    removes the line, a further click closes it. Focused in time, or another desktop: no
+    line. The compositor list is held equal to the names the keymapper's provider registry,
+    resolved after every class is defined, gives to its wlroots provider.
   - Dark or light: the stored 'gui_theme_mode' when it is light or dark, drawn before the
     window shows and with no portal read; else the window opens at once in the toolkit's
     own colours and the portal's 'color-scheme' (stand-in 'busctl'/'gdbus' answers: dark,
@@ -40,6 +48,7 @@ __version__ = '20261222'
 import os
 import re
 import sys
+import json
 import types
 import pytest
 import sqlite3
@@ -130,6 +139,10 @@ def fake_tkinter(clock, calls, widgets, broken=False):
                 raise TclError('no display name and no $DISPLAY environment variable')
             super().__init__(*args, **kwargs)
             self.mapped = False
+            self.has_focus = False
+
+        def focus_displayof(self):
+            return self if self.has_focus else None
 
         def after(self, delay, callback):
             clock.add(delay, callback)
@@ -225,6 +238,12 @@ def fake_gi(clock, calls, widgets, can_start=True, display=True, color_scheme=Fa
             calls.append(('set_text', (text,), {}))
 
     class Window(Widget):
+        active = False
+
+        def get_property(self, name):
+            assert name == 'is-active', name
+            return self.active
+
         def present(self):
             calls.append(('present', (), {}))
             self.signals['map'](self)
@@ -311,8 +330,9 @@ class Answer:
 
 
 def _run(tmp_path, monkeypatch, capsys, lines=b'', close_pipe=True, on_tick=None,
-         toolkits=('tk',), broken=(), portal='v u 1', color_scheme=False, writes=(),
-         extra_args=(), portal_at=None, theme_name=None, gtk_theme=None):
+         toolkits=('tk',), broken=(), portal='v u 1', activation=None, kwin_level='1\n',
+         color_scheme=False, writes=(), extra_args=(), portal_at=None, theme_name=None,
+         gtk_theme=None):
     """Run main() with the stand-in toolkits named in 'toolkits' (in order); 'broken' ones
     fail to start. The portal's answer is there at once, or from 'portal_at' ms on the
     clock ('never': it never comes). 'theme_name' is GTK's 'gtk-theme-name', 'gtk_theme' the
@@ -369,6 +389,8 @@ def _run(tmp_path, monkeypatch, capsys, lines=b'', close_pipe=True, on_tick=None
     def fake_run(command, **kwargs):
         if command[0] == 'xrandr':
             return Answer(XRANDR_ANSWER)
+        if command[0].endswith('kreadconfig6'):
+            return Answer(kwin_level)
         return Answer(portal)
     # The portal read, run in the background by the program: here at once, or when the
     # clock reaches 'portal_at'.
@@ -385,6 +407,7 @@ def _run(tmp_path, monkeypatch, capsys, lines=b'', close_pipe=True, on_tick=None
                     portal_work.pop(0)()
                 tick_before_portal()
             clock.on_tick = portal_on_tick
+    monkeypatch.setattr(module, 'needs_activation', lambda environ, **kwargs: activation)
     monkeypatch.setattr(module.subprocess, 'run', fake_run)
     monkeypatch.setattr(module.shutil, 'which', lambda name: f'/usr/bin/{name}')
     monkeypatch.setenv('HOME', str(tmp_path / 'home'))
@@ -568,7 +591,7 @@ def test_gtk4_window(tmp_path, monkeypatch, capsys):
     key_controllers = [widget for widget in result.widgets if 'key-pressed' in widget.signals]
     assert len(key_controllers) == 1 and key_controllers[0].signals['key-pressed']() is True
     assert [widget for widget in result.widgets if 'released' in widget.signals]
-    assert 'close-request' in window.signals
+    assert 'close-request' in window.signals and 'notify::is-active' in window.signals
     assert not [name for name in names if name in ('grab_focus', 'set_focus')], names
     # The application id: GLib's program name, set before GTK starts and the window maps.
     app_id = result.module.APP_ID
@@ -1081,6 +1104,239 @@ def test_real_gtk_color_scheme_setting(tmp_path):
         assert name == 'gtk-interface-color-scheme', line
         assert value_type == 'GtkInterfaceColorScheme', line
         assert int(value) == (2 if scheme == 'dark' else 3), line
+
+
+def _script(actions):
+    """An on_tick that runs each (time in ms, action) once, when the clock reaches it."""
+    pending = sorted(actions, key=lambda action: action[0])
+
+    def on_tick(clock, widgets):
+        while pending and clock.now >= pending[0][0]:
+            pending.pop(0)[1](widgets)
+    return on_tick
+
+
+def _tk_focus(has_focus):
+    def act(widgets):
+        widgets[0].has_focus = has_focus
+        widgets[0].bindings['<FocusIn>' if has_focus else '<FocusOut>']()
+    return act
+
+
+def _gtk_focus(has_focus):
+    def act(widgets):
+        widgets[0].active = has_focus
+        widgets[0].signals['notify::is-active'](widgets[0], None)
+    return act
+
+
+def _tk_click(widgets):
+    widgets[0].bindings['<Button-1>']()
+
+
+def _gtk_click(widgets):
+    [widget for widget in widgets if 'released' in widget.signals][0].signals['released']()
+
+
+TOOLKIT_ACTIONS = {'tk': (_tk_focus, _tk_click), 'gtk4': (_gtk_focus, _gtk_click)}
+
+
+def test_focus_is_not_written(tmp_path, monkeypatch, capsys):
+    for toolkit, (focus, click) in TOOLKIT_ACTIONS.items():
+        actions = [(300, focus(True)), (700, focus(False)), (900, focus(False)),
+                   (1300, focus(True)), (1900, click)]
+        result = _run(tmp_path, monkeypatch, capsys, close_pipe=False, toolkits=(toolkit,),
+                      on_tick=_script(actions), activation='kwin_wayland')
+        assert result.words == ['shown', 'closed'], toolkit
+        assert _texts(result) == [], toolkit
+
+
+def test_click_line_when_never_focused_on_a_provider_desktop(tmp_path, monkeypatch, capsys):
+    module = _load()
+    hint_text = f'{TEXT_STARTING}\n\n{module.TEXT_CLICK_HINT}'
+    for toolkit, (focus, click) in TOOLKIT_ACTIONS.items():
+        # The answering click keeps it open; the focus it brings removes the line; a
+        # further click closes it.
+        actions = [(2600, click), (2800, focus(True)), (3300, click)]
+        result = _run(tmp_path, monkeypatch, capsys, close_pipe=False, toolkits=(toolkit,),
+                      on_tick=_script(actions), activation='kwin_wayland', kwin_level='2\n')
+        assert _texts(result) == [hint_text, TEXT_STARTING], toolkit
+        assert result.words == ['shown', 'closed'], toolkit
+        assert 3300 <= result.clock.now < 3500, result.clock.now
+        assert ("no keyboard focus after 2 s on 'kwin_wayland'; asking for a click; "
+                "KWin focus stealing prevention: 'Medium' (2).") in result.log
+        # GTK4's order: the focus comes with the press, the click with the release; the
+        # click still answers the line and does not close the window.
+        actions = [(2600, focus(True)), (2700, click), (3400, click)]
+        result = _run(tmp_path, monkeypatch, capsys, close_pipe=False, toolkits=(toolkit,),
+                      on_tick=_script(actions), activation='kwin_wayland')
+        assert _texts(result) == [hint_text, TEXT_STARTING], toolkit
+        assert result.words == ['shown', 'closed'], toolkit
+        assert 3400 <= result.clock.now < 3600, (toolkit, result.clock.now)
+        # No focus ever comes: the second click closes it.
+        actions = [(2600, click), (2900, click)]
+        result = _run(tmp_path, monkeypatch, capsys, close_pipe=False, toolkits=(toolkit,),
+                      on_tick=_script(actions), activation='labwc')
+        assert _texts(result) == [hint_text] and result.words[-1] == 'closed', toolkit
+        assert 2900 <= result.clock.now < 3100
+        assert "on 'labwc'; asking for a click." in result.log
+        assert 'KWin' not in result.log
+
+
+def test_outcome_after_the_click_line(tmp_path):
+    """'ready' replaces the click line; the first click after the line still only answers
+    it, the next one closes the window. No click line once an outcome shows."""
+    module = _load()
+    closed = []
+    backend = types.SimpleNamespace(set_text=lambda text: None, after=lambda delay, call: None,
+                                    close=lambda: closed.append(True), name='stand-in')
+    splash = module.Splash(str(tmp_path / 'status'), TEXTS, 'labwc', log=lambda text: None)
+    splash.backend = backend
+    splash.maybe_hint()
+    assert splash.text.endswith(module.TEXT_CLICK_HINT)
+    splash.handle('ready')
+    assert splash.text == TEXT_READY
+    splash.on_click()
+    assert closed == []
+    splash.on_click()
+    assert closed == [True]
+    assert (tmp_path / 'status').read_text() == 'closed\n'
+    # A new start after the outcome: the click line comes back while the window has never
+    # had the focus, and not once it has had it.
+    splash = module.Splash(str(tmp_path / 'status-again'), TEXTS, 'labwc',
+                           log=lambda text: None)
+    splash.backend = backend
+    splash.maybe_hint()
+    splash.handle('failed')
+    splash.handle('starting')
+    assert splash.text == splash.hint_text()
+    splash.handle('ready')
+    splash.on_focus(True)
+    splash.handle('starting')
+    assert splash.text == TEXT_STARTING
+    # A window that starts with the ready text (an outcome known before it opened) never asks
+    # for a click.
+    splash = module.Splash(str(tmp_path / 'status-ready'), TEXTS, 'labwc', log=lambda text: None,
+                           initial='ready')
+    splash.backend = backend
+    splash.handle('ready')
+    splash.maybe_hint()
+    assert splash.text == TEXT_READY and not splash.hint_shown
+
+
+def test_no_click_line_when_focused_or_not_needed(tmp_path, monkeypatch, capsys):
+    for toolkit, (focus, click) in TOOLKIT_ACTIONS.items():
+        for activation, actions in (('kwin_wayland', [(1500, focus(True)), (4000, click)]),
+                                    ('niri', [(300, focus(True)), (900, focus(False)),
+                                                  (4000, click)]),
+                                    (None, [(4000, click)])):
+            result = _run(tmp_path, monkeypatch, capsys, close_pipe=False,
+                          toolkits=(toolkit,), on_tick=_script(actions),
+                          activation=activation)
+            assert _texts(result) == [], (toolkit, activation)
+            assert result.words[-1] == 'closed' and 4000 <= result.clock.now < 4200
+            assert 'asking for a click' not in result.log
+
+
+def test_needs_activation(tmp_path):
+    module = _load()
+    cases = [
+        ('wayland', {'812': 'kwin_wayland_wrapper', '813': 'kwin_wayland'}, 'kwin_wayland'),
+        ('Wayland', {'40': 'Hyprland', '41': 'waybar'}, None),
+        ('wayland', {'52': 'sway', '53': 'swaybar'}, None),
+        ('Wayland', {'60': 'waybar', '61': 'labwc'}, 'labwc'),
+        ('wayland', {'77': 'gnome-shell', '78': 'Xwayland', '79': 'kwin_wayland_wrapper'},
+         None),
+        ('x11', {'90': 'sway'}, None),
+        ('wayland', {'self': 'sway', '5x': 'sway', '1203': 'niri'}, 'niri'),
+        ('', {'91': 'labwc'}, None),
+    ]
+    for number, (session, processes, expected) in enumerate(cases):
+        proc_dir = tmp_path / f'proc{number}'
+        for pid, comm in processes.items():
+            (proc_dir / pid).mkdir(parents=True)
+            (proc_dir / pid / 'comm').write_text(comm + '\n')
+        found = module.needs_activation({'XDG_SESSION_TYPE': session}, str(proc_dir))
+        assert found == expected, (session, processes, found)
+    assert module.needs_activation({'XDG_SESSION_TYPE': 'wayland'},
+                                   str(tmp_path / 'missing')) is None
+
+
+def test_needs_activation_says_when_the_scan_was_cut(tmp_path, monkeypatch):
+    module = _load()
+    monkeypatch.setattr(module, 'PROC_SCAN_LIMIT', 4)
+    proc_dir = tmp_path / 'proc'
+    for pid, comm in (('301', 'bash'), ('17', 'waybar'), ('2204', 'foot'), ('88', 'mako'),
+                      ('9', 'pipewire'), ('1450', 'niri')):
+        (proc_dir / pid).mkdir(parents=True)
+        (proc_dir / pid / 'comm').write_text(comm + '\n')
+    lines = []
+    module.needs_activation({'XDG_SESSION_TYPE': 'wayland'}, str(proc_dir), log=lines.append)
+    assert lines == [f"more than 4 processes in '{proc_dir}'; only that many were looked at "
+                     "for the compositor."]
+    lines.clear()
+    monkeypatch.setattr(module, 'PROC_SCAN_LIMIT', 6)
+    assert module.needs_activation({'XDG_SESSION_TYPE': 'wayland'}, str(proc_dir),
+                                   log=lines.append) == 'niri'
+    assert lines == []
+
+
+REGISTRY_PROBE = """
+import sys, json
+sys.path.insert(0, sys.argv[1])
+from xwaykeyz.lib import window_context
+registry = window_context.WindowContextProviderInterface._environment_registry
+print(json.dumps(sorted([env[0], env[1], cls.__name__] for env, cls in registry.items())))
+"""
+
+
+def test_compositor_list_matches_the_keymapper(tmp_path):
+    """The list is the names that the provider registry of each vendored keymapper, after
+    every class is defined (a later class takes a name over), gives to the wlroots provider;
+    with KWin on Wayland, whose provider runs the kickstart."""
+    module = _load()
+    repo = os.path.dirname(TESTS_DIR)
+    environ = {'PATH': '/usr/bin:/bin', 'HOME': str(tmp_path), 'PYTHONDONTWRITEBYTECODE': '1'}
+    for vendor in ('xwaykeyz-main', 'xwaykeyz-dev_beta'):
+        probe = subprocess.run([sys.executable, '-I', '-B', '-c', REGISTRY_PROBE,
+                                os.path.join(repo, 'vendors', vendor, 'src')],
+                               capture_output=True, text=True, timeout=60, cwd=tmp_path,
+                               env=environ, stdin=subprocess.DEVNULL)
+        assert probe.returncode == 0, (vendor, probe.stderr)
+        registry = {(session, name): provider
+                    for session, name, provider in json.loads(probe.stdout)}
+        wlroots = tuple(sorted(name for (session, name), provider in registry.items()
+                               if provider == 'Wl_Wlroots_WindowContext'
+                               and session == 'wayland' and name != 'wlroots'))
+        assert wlroots == module.WLROOTS_COMPOSITORS, vendor
+        assert registry[('wayland', 'kwin_wayland')] == 'Wl_KWin_WindowContext', vendor
+        # Taken over by later classes, which read the window themselves.
+        assert registry[('wayland', 'sway')] == 'Wl_sway_WindowContext', vendor
+        assert registry[('wayland', 'hyprland')] == 'Wl_Hyprland_WindowContext', vendor
+    assert module.ACTIVATION_COMPOSITORS == ('kwin_wayland',) + module.WLROOTS_COMPOSITORS
+
+
+def test_kwin_focus_stealing_level():
+    module = _load()
+    for stdout, expected in (('0\n', "'None' (0)"), ('1\n', "'Low' (1)"),
+                             ('4\n', "'Extreme' (4)"), ('9\n', 'unknown (9)'),
+                             ('', 'unknown (could not be read)'),
+                             ('Medium\n', 'unknown (could not be read)')):
+        def run(command, stdout=stdout, **kwargs):
+            assert command[1:] == ['--file', 'kwinrc', '--group', 'Windows', '--key',
+                                   'FocusStealingPreventionLevel', '--default', '1']
+            return Answer(stdout)
+        assert module.kwin_focus_stealing_level(lambda name: f'/usr/bin/{name}', run) == \
+            expected, stdout
+    tools = []
+    assert module.kwin_focus_stealing_level(
+        lambda name: tools.append(name) or None, None).startswith('unknown (no ')
+    assert tools == ['kreadconfig6', 'kreadconfig5']
+
+    def hang(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, 1.5)
+    assert module.kwin_focus_stealing_level(lambda name: f'/usr/bin/{name}', hang) == \
+        'unknown (could not be read)'
 
 
 # End of File #

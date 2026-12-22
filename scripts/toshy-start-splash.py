@@ -55,7 +55,18 @@ An --initial of 'ready' or 'failed' is that outcome from the start. It writes th
 'shown' to the status file once the toolkit reports the window mapped, and 'closed' when a
 click (or the window's close button) closed it; '--status-file=-' writes them to stdout. The
 texts come from the service (--text-starting, --text-ready, --text-failed), which holds them
-for the notifications too.
+for the notifications too; only the click line is kept here.
+
+The click line: on a desktop whose window context provider needs a window activation to
+start (KWin on Wayland, and the compositors that the keymapper's registry gives to its
+wlroots provider; see needs_activation()), a window that has been on screen for
+HINT_AFTER_MS without ever having the focus (focus stealing prevention, or focus under the
+mouse) adds TEXT_CLICK_HINT, for the user to see where the window is visible: with KWin's
+focus stealing prevention at 'Medium' or 'High' it can open behind the active window. The
+first click after the line was shown only gives the window the focus (its close then hands
+the focus back, the event the provider needs), whether the focus comes before the click
+(GTK4 gives it on the press and the click on the release) or after it; later clicks close it
+as usual. The cause goes to the log: on KWin, its focus stealing prevention level.
 
 The window's application id (Wayland) and class (X11) are APP_ID, the name of the desktop
 entry Toshy installs for it (NoDisplay), so that a task bar shows Toshy's icon and name.
@@ -93,6 +104,9 @@ TITLE = 'Toshy'
 # window.
 APP_ID = 'app.toshy.startsplash'
 ICON_NAME = 'toshy_app_icon_rainbow'
+# The owner's to change, like the other texts (those are in 'toshy-start-notice.py').
+TEXT_CLICK_HINT = 'Click this window once, so Toshy can see which window is active.'
+HINT_AFTER_MS = 2000
 CLOSE_AFTER_MS = {'ready': 2000, 'failed': 10000}
 POLL_MS = 100
 STDIN_FD = 0                    # the service's pipe (a test sets another)
@@ -112,6 +126,21 @@ SCHEME_READ_SECS = 1.5          # each portal call ('ReadOne', then 'Read' on ol
 PREFS_DB_SECS = 1               # the preferences database's busy wait
 PORTAL_ARGS = ('org.freedesktop.portal.Desktop', '/org/freedesktop/portal/desktop',
                'org.freedesktop.portal.Settings')
+# Compositors that the keymapper gives to its wlroots window context provider: the names
+# whose entry in the provider registry of xwaykeyz 'window_context.py', once every provider
+# class is defined, is 'Wl_Wlroots_WindowContext', less the generic 'wlroots' (a test holds
+# this list equal to that registry). Later classes take some of that class's own names
+# (sway, Hyprland), and read the window from the compositor themselves. Compositors a user
+# adds in the config ('wlroots_compositors') are not known here. With 'kwin_wayland', the
+# process names of the desktops whose provider runs 'toshy-kwin-script-kickstart.sh'.
+WLROOTS_COMPOSITORS = ('labwc', 'miracle-wm', 'miriway', 'miriway-shell', 'niri', 'qtile',
+                       'river', 'treeland', 'wayfire', 'xfwl4')
+ACTIVATION_COMPOSITORS = ('kwin_wayland',) + WLROOTS_COMPOSITORS
+PROC_SCAN_LIMIT = 4096
+# KWin's 'FocusStealingPreventionLevel' (kwinrc, group 'Windows'): 0 to 4, default 1
+# (KWin's 'kwin.kcfg').
+KWIN_FSP_LEVELS = ('None', 'Low', 'Medium', 'High', 'Extreme')
+KWIN_FSP_DEFAULT = 1
 
 
 class BackendError(Exception):
@@ -283,6 +312,35 @@ def load_css(provider, css):
         provider.load_from_data(css, -1)
 
 
+def needs_activation(environ, proc_dir='/proc', log=None):
+    """The compositor's process name when this is a Wayland session whose window context
+    provider needs a window activation (a process of this user named as in
+    ACTIVATION_COMPOSITORS), else None. A bounded scan of the process folder: when it has
+    more than PROC_SCAN_LIMIT processes, the rest are not looked at, and 'log' says so."""
+    if (environ.get('XDG_SESSION_TYPE') or '').strip().lower() != 'wayland':
+        return None
+    try:
+        entries = [name for name in os.listdir(proc_dir) if name.isdigit()]
+    except OSError:
+        return None
+    if len(entries) > PROC_SCAN_LIMIT and log is not None:
+        log(f"more than {PROC_SCAN_LIMIT} processes in '{proc_dir}'; only that many were "
+            f"looked at for the compositor.")
+    own_uid = os.getuid()
+    for name in entries[:PROC_SCAN_LIMIT]:
+        try:
+            if os.stat(os.path.join(proc_dir, name)).st_uid != own_uid:
+                continue
+            with open(os.path.join(proc_dir, name, 'comm'), encoding='utf-8',
+                      errors='replace') as comm_file:
+                comm = comm_file.read(64).strip().lower()
+        except OSError:
+            continue
+        if comm in ACTIVATION_COMPOSITORS:
+            return comm
+    return None
+
+
 def color_scheme_setting(gtk_module, scheme):
     """The GtkSettings property and value that ask GTK's theme for the scheme, for the parts
     the theme still draws: from GTK 4.20 'gtk-interface-color-scheme' (a
@@ -300,13 +358,34 @@ def color_scheme_setting(gtk_module, scheme):
     return None
 
 
+def kwin_focus_stealing_level(which=None, run=None):
+    """KWin's focus stealing prevention level as text for the log, read with 'kreadconfig6'
+    (or 'kreadconfig5') under a short limit, or a reason it is not known."""
+    which = which or shutil.which
+    run = run or subprocess.run
+    tool = which('kreadconfig6') or which('kreadconfig5')
+    if not tool:
+        return "unknown (no 'kreadconfig6' or 'kreadconfig5')"
+    try:
+        answer = run([tool, '--file', 'kwinrc', '--group', 'Windows', '--key',
+                      'FocusStealingPreventionLevel', '--default', str(KWIN_FSP_DEFAULT)],
+                     capture_output=True, text=True, timeout=SCHEME_READ_SECS,
+                     stdin=subprocess.DEVNULL)
+        level = int((answer.stdout or '').strip())
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 'unknown (could not be read)'
+    if 0 <= level < len(KWIN_FSP_LEVELS):
+        return f"'{KWIN_FSP_LEVELS[level]}' ({level})"
+    return f'unknown ({level})'
+
+
 class Backend:
     """What a toolkit provides. 'build' shows the window with 'events.text', and raises
     BackendError when the toolkit is missing or cannot start."""
     name = ''
 
     def build(self, icon_path, scheme, events):
-        """'events' has 'text' (to show first) and on_click(), for the backend to call."""
+        """'events' has on_click() and on_focus(has_focus), for the backend to call."""
         raise NotImplementedError
 
     def set_text(self, text):
@@ -397,6 +476,10 @@ class TkBackend(Backend):
             self.set_scheme(scheme)
         for widget in (root, frame, self.message):
             widget.bind('<Button-1>', lambda _event=None: on_click())
+        # Focus changes: asked again a moment later, when Tk has settled who has it.
+        for event_name in ('<FocusIn>', '<FocusOut>'):
+            root.bind(event_name, lambda _event=None: root.after(
+                10, lambda: events.on_focus(root.focus_displayof() is not None)))
         root.update_idletasks()
         width, height = root.winfo_reqwidth(), root.winfo_reqheight()
         mon_x, mon_y, mon_width, mon_height = primary_monitor(root.winfo_screenwidth(),
@@ -474,6 +557,8 @@ class Gtk4Backend(Backend):
         window.set_resizable(False)
         window.set_icon_name(ICON_NAME)
         window.connect('map', lambda *_args: setattr(self, 'mapped', True))
+        window.connect('notify::is-active', lambda win, *_args: events.on_focus(
+            bool(win.get_property('is-active'))))
         # The close button: the same as a click; True keeps GTK from closing it by itself.
         window.connect('close-request', lambda *_args: on_click() or True)
         keys = Gtk.EventControllerKey()
@@ -571,9 +656,11 @@ def choose_backend(icon_path, events, backends, scheme):
 class Splash:
     """The window's logic, the same for every backend."""
 
-    def __init__(self, status_path, texts, log=None, rearm=None, initial='starting'):
+    def __init__(self, status_path, texts, activation_by=None, log=None, rearm=None,
+                 initial='starting'):
         self.status_path = status_path
         self.texts = texts                      # 'starting', 'ready', 'failed'
+        self.activation_by = activation_by      # the compositor that needs an activation
         self.log = log or (lambda text: print(f'Toshy start splash: {text}', file=sys.stderr,
                                               flush=True))
         self.rearm = rearm or (lambda: None)    # starts the hard limit again
@@ -586,6 +673,9 @@ class Splash:
         self.text = texts[self.initial]
         self.outcome = None             # 'ready' or 'failed' while one shows
         self.generation = 0             # a scheduled close counts only for its own outcome
+        self.ever_focused = False       # for the click line only
+        self.hint_shown = False
+        self.hint_clicked = False
         self.scheme = None              # the splash's own colours drawn now, if any
         self.scheme_answer = None       # (scheme, why) from the portal, once it answered
         self.scheme_watched = False
@@ -668,6 +758,29 @@ class Splash:
         self.text = text
         self.backend.set_text(text)
 
+    def hint_text(self):
+        return f"{self.texts['starting']}\n\n{TEXT_CLICK_HINT}"
+
+    def on_focus(self, has_focus):
+        if self.closing or self.backend is None or not has_focus:
+            return
+        self.ever_focused = True
+        if self.hint_shown and self.text == self.hint_text():
+            self.set_text(self.texts['starting'])
+
+    def maybe_hint(self):
+        """Add the click line when the window has never had the focus."""
+        if (self.closing or self.ever_focused or self.hint_shown
+                or self.outcome is not None or self.text != self.texts['starting']):
+            return
+        self.hint_shown = True
+        self.set_text(self.hint_text())
+        cause = ''
+        if self.activation_by == 'kwin_wayland':
+            cause = f'; KWin focus stealing prevention: {kwin_focus_stealing_level()}'
+        self.log(f"no keyboard focus after {HINT_AFTER_MS // 1000} s on "
+                 f"'{self.activation_by}'; asking for a click{cause}.")
+
     def start(self, backend):
         self.backend = backend
         if self.initial in CLOSE_AFTER_MS:
@@ -685,6 +798,8 @@ class Splash:
             write_status(self.status_path, 'shown')
             # An outcome that came before the window was on screen shows its full time now.
             self.schedule_close()
+            if self.activation_by:
+                self.backend.after(HINT_AFTER_MS, self.maybe_hint)
             return
         self.backend.after(POLL_MS, self.check_shown)
 
@@ -695,6 +810,12 @@ class Splash:
         self.backend.after(CLOSE_AFTER_MS[self.outcome], lambda: self.close_for(generation))
 
     def on_click(self):
+        # The first click after the click line was shown answers it: it gives the focus only.
+        # Decided from that fact, not from the text shown, which the focus (GTK4 gives it on
+        # the press, before the click on the release) may have changed back already.
+        if self.hint_shown and not self.hint_clicked:
+            self.hint_clicked = True
+            return
         if self.backend is not None and not self.closing:
             write_status(self.status_path, 'closed')
             self.close()
@@ -717,7 +838,9 @@ class Splash:
                 return
             self.generation += 1            # the outcome's close no longer counts
             self.outcome = None
-            self.set_text(self.texts['starting'])
+            # The click line stays while the window has never had the focus.
+            unanswered = self.hint_shown and not self.ever_focused
+            self.set_text(self.hint_text() if unanswered else self.texts['starting'])
         elif word == 'stopped':
             self.close()
 
@@ -774,6 +897,7 @@ def main(argv=None, backends=None):
         backends = [backend_class() for backend_class in BACKENDS]
     splash = Splash(args.status_file, texts, rearm=lambda: signal.alarm(limit_secs),
                     initial=args.initial)
+    splash.activation_by = needs_activation(os.environ, log=splash.log)
     scheme, scheme_reason, ask_portal = initial_scheme(os.environ)
     if ask_portal:
         environ = dict(os.environ)
