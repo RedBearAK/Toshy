@@ -4773,11 +4773,31 @@ def reload_udev_rules():
         enable_prompt_for_reboot('udev')
 
 
+def read_file_with_privileges(file_path: 'str') -> 'tuple[bytes | None, str]':
+    """Read a file the user cannot read (a folder only root may search, such as the
+    'drwx------' '/etc/udev/rules.d' of antiX, or a file only root may read) through the
+    privilege command. Returns (content, error text); content is None when the file is
+    missing or cannot be read even with privileges, which a caller never takes as "the
+    content is right"."""
+    call_attn_to_pwd_prompt_if_needed()
+    # List-form, NOT 'shell=True', to keep the doas 'persist' ticket valid (see comment
+    # in file_contains_uinput in setup_uinput_module).
+    cmd_lst = [cnfg.priv_elev_cmd, 'cat', file_path]
+    result = subprocess.run(cmd_lst, stdout=PIPE, stderr=PIPE)
+    if result.returncode != 0:
+        return None, result.stderr.decode('utf-8', errors='replace').strip()
+    return result.stdout, ''
+
+
+# The udev rules folder, module-level so tests can point it at a scratch folder.
+udev_rules_dir                  = '/etc/udev/rules.d'
+
+
 def install_udev_rules():
     """Set up `udev` rules file to give user/keymapper process access to uinput"""
     print(f'\n\n§  Installing "udev" rules file for keymapper...\n{cnfg.separator}')
 
-    rules_dir                   = '/etc/udev/rules.d'
+    rules_dir                   = udev_rules_dir
 
     # systemd init systems can use the 'uaccess' tag to set owner of device to current user,
     # but this also requires the rules file to be lexically earlier than '73-'. Trying '70-'.
@@ -4810,15 +4830,23 @@ def install_udev_rules():
         f'TAG+="uaccess"{acl_rule}\n'
     )
 
-    def rules_file_missing_or_content_differs():
-        if not os.path.exists(rules_file_path):
-            return True
+    def rules_file_missing_or_content_differs(after_write=False):
         try:
             with open(rules_file_path, 'r') as file:
                 return file.read() != new_rules_content
-        except PermissionError as perm_err:
-            error(f"Permission denied when accessing '{rules_file_path}':\n\t{perm_err}")
-            safe_shutdown(1)
+        except (FileNotFoundError, NotADirectoryError):
+            return True
+        except PermissionError:
+            # The user may not search the folder (antiX ships it 'drwx------ root root')
+            # or read the file, so 'missing' and 'unreadable' look the same from here.
+            # Read it with privileges; a file that cannot be read even so "differs".
+            rules_bytes, err_text = read_file_with_privileges(rules_file_path)
+            if rules_bytes is None:
+                if after_write:
+                    error(f"Could not read '{rules_file_path}' back with "
+                            f"'{cnfg.priv_elev_cmd}':\n\t{err_text or 'No error output'}")
+                return True
+            return rules_bytes != new_rules_content.encode()
         except IOError as io_err:
             error(f"Error reading file '{rules_file_path}':\n\t{io_err}")
             error("Rules file exists but cannot be read. File corrupted?")
@@ -4836,7 +4864,7 @@ def install_udev_rules():
             print(f'Using these "udev" rules for "uinput" device: ')
             print()
             subprocess.run(cmd_lst, input=new_rules_content.encode(), check=True)
-            if not rules_file_missing_or_content_differs():
+            if not rules_file_missing_or_content_differs(after_write=True):
                 print()
                 print(f'Toshy "udev" rules file successfully installed.')
                 reload_udev_rules()
