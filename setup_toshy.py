@@ -5730,6 +5730,150 @@ def warn_if_missing_input_group():
     return False
 
 
+# SteamOS keeps only the files of '/etc' that a keep list names when it applies an update
+# (Valve's '/usr/lib/rauc/atomic-update-keep.conf', and '*.conf' drop-ins in this folder).
+# Toshy's files there would be gone after each update: the keymapper still works without
+# them (the "input" group lives in '/etc/group', which is kept, and SteamOS's own rules give
+# the session user access to '/dev/uinput'), but the libinput quirk and the rest would be
+# lost. None of these files belongs to a package, so keeping them shadows no update.
+steamos_keep_list_path      = '/etc/atomic-update.conf.d/toshy.conf'
+steamos_kept_files          = [
+    '/etc/udev/rules.d/70-toshy-keymapper-input.rules',
+    '/etc/modules-load.d/uinput.conf',
+    '/etc/libinput/local-overrides.quirks',
+]
+
+
+def steamos_keep_list_text():
+    """The text of Toshy's SteamOS keep list file: a comment, then one path per line."""
+    return (
+        '# Written by the Toshy installer ("nix-install"). Keeps these Toshy files in /etc\n'
+        '# when SteamOS applies an update. Removing this file lets the next update drop them.\n'
+        + ''.join(f'{kept_path}\n' for kept_path in steamos_kept_files)
+    )
+
+
+def install_steamos_keep_list():
+    """On SteamOS, write Toshy's keep list ('steamos_keep_list_path') so that an OS update keeps
+    the files the system steps wrote into '/etc'. Elsewhere, do nothing. A failure is reported
+    and the install goes on: Toshy works without the list, and only those files would be lost
+    at the next update. Returns True when the file holds the list afterwards."""
+    if env_ctx.DISTRO_ID not in distro_groups_map['steamos-based']:
+        return False
+    print(f'\n\n§  Keeping the Toshy files in /etc across SteamOS updates...\n{cnfg.separator}')
+    keep_text = steamos_keep_list_text()
+
+    def keep_list_matches():
+        try:
+            with open(steamos_keep_list_path, 'r', encoding='utf-8') as keep_file:
+                return keep_file.read() == keep_text
+        except (OSError, UnicodeDecodeError):
+            return False
+
+    if keep_list_matches():
+        print(f'The keep list {message_path(steamos_keep_list_path)} is already in place.')
+        return True
+    call_attn_to_pwd_prompt_if_needed()
+    try:
+        subprocess.run([cnfg.priv_elev_cmd, 'mkdir', '-p', os.path.dirname(steamos_keep_list_path)],
+                        check=True)
+        subprocess.run([cnfg.priv_elev_cmd, 'tee', steamos_keep_list_path], input=keep_text.encode(),
+                        stdout=DEVNULL, check=True)
+    except (subprocess.CalledProcessError, OSError) as write_err:
+        error(f'Could not write the keep list {message_path(steamos_keep_list_path)}: {write_err}')
+    if keep_list_matches():
+        print(f'Wrote {message_path(steamos_keep_list_path)}: a SteamOS update keeps these files:')
+        for kept_path in steamos_kept_files:
+            print(f'    {message_path(kept_path)}')
+        return True
+    warn(f'The keep list {message_path(steamos_keep_list_path)} is not in place. Toshy works '
+            'without it, but the next SteamOS update removes the Toshy files in /etc (the '
+            'libinput quirk among them); running "nix-install" again after an update puts '
+            'them back.')
+    return False
+
+
+def remove_steamos_keep_list():
+    """On SteamOS, remove Toshy's keep list file ('steamos_keep_list_path') and nothing else
+    (not its folder, which SteamOS owns). Elsewhere, do nothing. A failure is reported."""
+    if env_ctx.DISTRO_ID not in distro_groups_map['steamos-based']:
+        return
+    was_there = os.path.lexists(steamos_keep_list_path)
+    try:
+        subprocess.run([cnfg.priv_elev_cmd, 'rm', '-f', steamos_keep_list_path], check=True)
+    except (subprocess.CalledProcessError, OSError) as proc_err:
+        error(f'Problem removing the Toshy keep list {message_path(steamos_keep_list_path)}:'
+                f'\n\t{proc_err}')
+        return
+    if was_there and not os.path.lexists(steamos_keep_list_path):
+        print(f'Removed the SteamOS keep list {message_path(steamos_keep_list_path)} with the '
+                'rules file.')
+
+
+def report_steamos_keep_list_kept():
+    """On SteamOS, when the uninstall keeps the udev rules file: one line saying that the keep
+    list stays with it (when it is there). Elsewhere, nothing."""
+    if env_ctx.DISTRO_ID not in distro_groups_map['steamos-based']:
+        return
+    if os.path.lexists(steamos_keep_list_path):
+        print(f'Kept the SteamOS keep list {message_path(steamos_keep_list_path)}, with the '
+                'rules file it keeps across updates.')
+
+
+def print_uninstall_leftovers():
+    """After an uninstall where a Home Manager runtime link exists (any distro) or on SteamOS:
+    what the uninstall did not remove, with the command for each. It runs none of them.
+    Elsewhere (an ordinary venv install), nothing."""
+    link_path, link_state = runtime_link_state()
+    on_steamos = env_ctx.DISTRO_ID in distro_groups_map['steamos-based']
+    if link_state == 'absent' and not on_steamos:
+        return
+    xdg_config_home = os.environ.get('XDG_CONFIG_HOME', '')
+    config_home = (xdg_config_home if os.path.isabs(xdg_config_home)
+                    else os.path.join(home_dir, '.config'))
+    hm_dir = os.path.join(config_home, 'home-manager')
+
+    def show_text(text, first='    '):
+        print(textwrap.fill(text, width=80, initial_indent=first, subsequent_indent='    ',
+                            break_long_words=False, break_on_hyphens=False))
+
+    def show_command(command_text):
+        print(f'        {command_text}')
+
+    print()
+    print('Not removed by this uninstall (nothing below was run for you):')
+    show_text(f"The Toshy lines of your Home Manager configuration, in "
+                f"{message_path(os.path.join(hm_dir, 'flake.nix'))} and "
+                f"{message_path(os.path.join(hm_dir, 'home.nix'))}: the 'toshy' input (with "
+                f"'toshy.homeModules.toshy') and 'services.toshy.enable'. Remove them, then run:",
+                first='  - ')
+    show_command('home-manager switch')
+    if link_state != 'absent':
+        show_text(f'That also removes the runtime link {message_path(link_path)}.')
+    show_text('The Toshy runtime in the Nix store. After the switch above, this frees what '
+                'nothing else uses:', first='  - ')
+    show_command('nix-collect-garbage -d')
+    show_text("Removing Nix itself is the Nix installer's own uninstall procedure.")
+    if on_steamos:
+        libinput_script = os.path.join(cnfg.toshy_dir_path, 'scripts', 'bin',
+                                        'toshy-libinput.sh')
+        show_text(f"The 'uinput' line in {message_path('/etc/modules-load.d/uinput.conf')} "
+                    f"and the '[XWayKeyz Virtual Keyboard]' section in "
+                    f"{message_path('/etc/libinput/local-overrides.quirks')}, which the "
+                    f"uninstall leaves on every distro. The section, with the script still in "
+                    f"the Toshy folder:", first='  - ')
+        show_command(f"bash '{libinput_script}' remove-quirk")
+        show_text("The module file, if 'uinput' is its only line:")
+        show_command("sudo rm '/etc/modules-load.d/uinput.conf'")
+        if os.path.lexists(steamos_keep_list_path):
+            show_text(f'The keep list {message_path(steamos_keep_list_path)} keeps these files '
+                        'across SteamOS updates, with the rules file. To let the next update '
+                        'drop them:')
+            show_command(f"sudo rm '{steamos_keep_list_path}'")
+        else:
+            show_text('No keep list names them now, so the next SteamOS update removes them.')
+
+
 def verify_user_groups():
     """
     Check if the 'input' group exists and user is in group.
@@ -11443,9 +11587,19 @@ def uninstall_toshy():
             subprocess.run([cnfg.priv_elev_cmd, 'rm', '-f', udev_rules_file], check=True)
         except subprocess.CalledProcessError as proc_err:
             error(f'Problem removing Toshy udev rules file:\n\t{proc_err}')
+        # On SteamOS, also the keep list that kept the rules file across OS updates
+        remove_steamos_keep_list()
         # refresh the active 'udev' rules
         reload_udev_rules()
+    else:
+        report_steamos_keep_list_kept()
 
+    print_uninstall_closing(skipped_count)
+
+
+def print_uninstall_closing(skipped_count):
+    """The closing lines of an uninstall: how it went (with the tasks skipped since
+    'skipped_count'), what stays, and where to report problems."""
     print()
     print()
     print(cnfg.separator)
@@ -11457,6 +11611,7 @@ def uninstall_toshy():
     else:
         print('Toshy uninstall complete. Reboot if indicated above with ASCII banner.')
     print("The '~/.config/toshy' folder with your settings has NOT been removed.")
+    print_uninstall_leftovers()
     print_cosmic_compose_backup_note()
     print('Please report any problems or leftover files/commands on the GitHub repo:')
     print('  https://github.com/RedBearAK/toshy/issues/')
@@ -12268,6 +12423,7 @@ def run_nix_install_sequence(cnfg: InstallerSettings):
     install_libinput_dwt_quirk()
     install_udev_rules()
     verify_user_groups()
+    install_steamos_keep_list()
 
     install_user_files_steps()
 

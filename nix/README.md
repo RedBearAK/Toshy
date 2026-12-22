@@ -253,6 +253,13 @@ the Toshy folder it runs from: the runtime (the flake's Toshy input) and the use
 The generated flake follows `nixos-unstable` for nixpkgs (as Toshy's own flake does) and
 Home Manager's `master` branch. Use `--dev-beta` for the `dev_beta` branch of Toshy.
 
+On SteamOS, `nix-install` also writes `/etc/atomic-update.conf.d/toshy.conf`, SteamOS's
+own way to keep named files of `/etc` across an update. It names the udev rules, the
+`uinput` module file and the libinput quirk that `nix-install` writes. Toshy works
+without them too: the "input" group membership is kept in `/etc/group`, and SteamOS's own
+rules give the session user access to `/dev/uinput`. Removing the udev rules when
+uninstalling removes the keep list as well.
+
 Tested in a virtual machine of Valve's recovery image (SteamOS 3.8.14, then updated to
 3.9.10, with Python going from 3.13 to 3.14), not on a Steam Deck. In that VM the
 install used about 4 GB in `/nix` and took a few minutes, most of it the Home Manager
