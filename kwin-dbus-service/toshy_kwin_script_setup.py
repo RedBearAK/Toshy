@@ -357,7 +357,8 @@ def main():
     kickstart_cmd       = os.path.join(home_dir, '.config', 'toshy', 'scripts', kickstart_script)
     print(f"{LOG_PFX}: Running the kickstart script '{kickstart_cmd}'", flush=True)
     try:
-        subprocess.Popen([kickstart_cmd], stderr=DEVNULL, stdout=DEVNULL)
+        # 'kwin': the context service the kickstart asks whether it already holds a window
+        subprocess.Popen([kickstart_cmd, 'kwin'], stderr=DEVNULL, stdout=DEVNULL)
     except OSError as kickstart_err:
         error(f"{LOG_PFX}: Could not run the kickstart script '{kickstart_cmd}': {kickstart_err}")
 
