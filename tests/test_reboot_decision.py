@@ -35,7 +35,7 @@ The installer is imported through 'test_runtime_link_state.py', which stubs the 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261219'
+__version__ = '20261221'
 
 import io
 import ast
@@ -193,8 +193,10 @@ class _FakeSubprocess:
     Answers the commands the reboot decision runs. 'active_answers' are the 'is-active'
     answers in turn (the last one repeats), 'restart_answers' the NRestarts answers in turn,
     'environment' the 'show-environment' text (None: exit code 1), 'udev_db' the
-    'udevadm info --export-db' text (None: exit code 1). 'systemctl' or 'udevadm' named in
-    'missing' raises FileNotFoundError; named in 'timing_out' raises TimeoutExpired.
+    'udevadm info --export-db' text (None: exit code 1), 'exit_props' the answer to the
+    'show' of the last exit (None: exit code 1; by default a plain failure, status 1).
+    'systemctl' or 'udevadm' named in 'missing' raises FileNotFoundError; named in
+    'timing_out' raises TimeoutExpired.
     """
     SubprocessError     = subprocess.SubprocessError
     CalledProcessError  = subprocess.CalledProcessError
@@ -202,8 +204,10 @@ class _FakeSubprocess:
 
     def __init__(self, active_answers=('active',), restart_answers=('0',),
                  environment='WAYLAND_DISPLAY=wayland-0\nDISPLAY=:0\n', udev_db='',
-                 missing=(), timing_out=()):
+                 missing=(), timing_out=(),
+                 exit_props='Result=exit-code\nExecMainCode=1\nExecMainStatus=1\n'):
         self.active_answers = list(active_answers)
+        self.exit_props = exit_props
         self.restart_answers = list(restart_answers)
         self.environment = environment
         self.udev_db = udev_db
@@ -239,6 +243,8 @@ class _FakeSubprocess:
         if cmd_lst[2] == 'show' and 'NRestarts' in cmd_lst:
             restart_text = self._next(self.restart_answers)
             return self._answer(None if restart_text is None else restart_text + '\n')
+        if cmd_lst[2] == 'show' and 'ExecMainStatus' in cmd_lst:
+            return self._answer(self.exit_props)
         if cmd_lst[2] == 'show-environment':
             return self._answer(self.environment)
         raise AssertionError(f'unexpected command {cmd_lst!r}')
