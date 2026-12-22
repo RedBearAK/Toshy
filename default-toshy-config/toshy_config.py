@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '20261217'
+__version__ = '20261221'
 ###############################################################################
 ############################   Welcome to Toshy!   ############################
 ###
@@ -5898,7 +5898,8 @@ if DISTRO_ID in ['almalinux', 'rhel', 'rocky'] and DESKTOP_ENV == 'xfce':
         not ctx_app_is_remote
     )
 
-if DISTRO_ID == 'debian' and DESKTOP_ENV == 'xfce':
+# antiX and MX Linux were detected as 'debian' until they got their own IDs, so they keep this
+if DISTRO_ID in ['debian', 'antix', 'mxlinux'] and DESKTOP_ENV == 'xfce':
     keymap("GenGUI overrides: Debian Xfce4", {
         C("RC-Space"):             [iEF2NT(),C("Alt-F1")],     # Launch Application Menu xfce4 (Debian)
     }, when = lambda ctx:

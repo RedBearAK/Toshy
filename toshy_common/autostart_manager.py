@@ -1,4 +1,4 @@
-__version__ = '20261107'
+__version__ = '20261221'
 
 import os
 import shutil
@@ -6,6 +6,7 @@ import subprocess
 from subprocess import DEVNULL
 
 from toshy_common.logger import debug, error
+from toshy_common import desktop_session_startup
 from toshy_common.runtime_utils import ToshyRuntime
 
 
@@ -72,11 +73,18 @@ def set_tray_icon_autostart(enable: bool, runtime: ToshyRuntime):
 
 def set_config_autostart(enable: bool, runtime: ToshyRuntime):
     """Create or remove the config autostart entry for systems without systemd
-    (~/.config/autostart/Toshy_Config_Autostart.desktop)."""
+    (~/.config/autostart/Toshy_Config_Autostart.desktop), and Toshy's block in the
+    antiX desktop-session startup script (~/.desktop-session/startup) when there is one."""
     target_path = os.path.join(runtime.config_dir, 'desktop', CONFIG_AUTOSTART_DT_FILE_NAME)
     link_path   = os.path.join(runtime.home_dir, '.config', 'autostart',
                                 CONFIG_AUTOSTART_DT_FILE_NAME)
     _set_autostart_link(enable, target_path, link_path, 'Config')
+    # antiX's desktop-session runs the user's startup script instead of XDG autostart entries
+    outcome, message = desktop_session_startup.sync_startup_block(enable, runtime.home_dir)
+    if outcome == desktop_session_startup.REFUSED:
+        error(message)
+    elif outcome != desktop_session_startup.ABSENT:
+        debug(message)
 
 
 # End of file #

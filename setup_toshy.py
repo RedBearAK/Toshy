@@ -43,6 +43,7 @@ harden_stdio()      # first, before any output: no message can raise UnicodeEnco
 from toshy_common import logger
 from toshy_common import gnome_ext_install
 from toshy_common import cosmic_xkb_config
+from toshy_common import desktop_session_startup
 from toshy_common.env_context import EnvironmentContext, detect_environment, detect_own_session
 from toshy_common.logger import debug, error, warn, info
 
@@ -2039,12 +2040,14 @@ distro_groups_map = {
     # The 'linuxmint' distro ID will not be shown by `toshy-env`, environment module
     # normalizes to 'mint' for matching in the config file.
     'debian-based': [
+        'antix',                # Debian, but no systemd (os-release says 'debian')
         'debian',
         'deepin',
         'devuan',               # Debian, but no systemd
         'kali',
         'linuxmint',
         'lmde',
+        'mxlinux',              # Debian, systemd optional (os-release says 'debian')
         'peppermint',
         'pikaos',               # Debian-based gaming distro
         'q4os',
@@ -3496,8 +3499,9 @@ class DistroQuirksHandler:
                                                         "the KWin script install tool")
 
         # This quirk is just for stock Debian with KDE, so it only checks for 'debian' as
-        # distro ID, instead of DISTRO_ID in "debian-based".
-        if env_ctx.DISTRO_ID == 'debian' and env_ctx.DESKTOP_ENV == 'kde':
+        # distro ID, instead of DISTRO_ID in "debian-based". antiX and MX Linux use Debian's
+        # own KDE packages and were detected as 'debian' until they got their own IDs.
+        if env_ctx.DISTRO_ID in ['debian', 'antix', 'mxlinux'] and env_ctx.DESKTOP_ENV == 'kde':
             # Need to add 'kwin-addons' package to get "Large Icons" task switcher UI in KDE
             cnfg.pkgs_for_distro += ['kwin-addons']
 
@@ -9918,7 +9922,21 @@ def autostart_config_nonsystemd():
         except subprocess.CalledProcessError as proc_err:
             error(f'Problem removing config autostart entry:\n\t{proc_err}')
 
+    # antiX's desktop-session runs no XDG autostart entries unless the user turns them on,
+    # but runs the user's '~/.desktop-session/startup' script: add or remove Toshy's block there.
+    report_desktop_session_startup(
+        *desktop_session_startup.sync_startup_block(autostart_preference, home_dir))
+
     show_task_completed_msg()
+
+
+def report_desktop_session_startup(outcome: 'str', message: 'str'):
+    """Show the outcome of desktop_session_startup.sync_startup_block(), unless there is no
+    desktop-session startup script at all (every system but antiX and its kin)."""
+    if outcome == desktop_session_startup.REFUSED:
+        warn(message)
+    elif outcome != desktop_session_startup.ABSENT:
+        print(message)
 
 
 def autostart_tray_icon():
@@ -11170,6 +11188,9 @@ def uninstall_toshy():
         subprocess.run(cfg_autostart_rm_cmd, check=True)
     except subprocess.CalledProcessError as proc_err:
         error(f'Problem removing Toshy config autostart entry:\n\t{proc_err}')
+
+    # remove Toshy's block from antiX's desktop-session startup script
+    report_desktop_session_startup(*desktop_session_startup.sync_startup_block(False, home_dir))
 
     # terminate the tray icon process
     stop_tray_cmd = ['pkill', '-u', cnfg.user_name, '-f', 'toshy_tray']

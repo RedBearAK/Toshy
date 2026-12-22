@@ -164,6 +164,15 @@ ARCH_DISTRO_IDS = [
     'omarchy',
 ]
 
+# Debian derivatives that keep Debian's own '/etc/os-release' ('ID=debian') and name themselves
+# only in '/etc/lsb-release'. Keys are 'DISTRIB_ID' values (case ignored), values the distro ID
+# that replaces 'debian'. Only 'debian' is ever replaced, so an 'lsb-release' with one of these
+# names on any other distro changes nothing. Seen on antiX 26.1 and MX Linux 25.3.
+DEBIAN_LSB_DISTRIB_IDS = {
+    'antix':    'antix',
+    'mx':       'mxlinux',
+}
+
 
 
 #############################  ENVIRONMENT  ##############################
@@ -463,6 +472,28 @@ class EnvironmentInfo:
             debug(f"DISTRO_ID is '{self.DISTRO_ID}' but DISTRO_NAME "
                     f"contains 'nebios'. Overriding DISTRO_ID to 'nebios'.")
             self.DISTRO_ID = 'nebios'
+
+        # antiX and MX Linux ship Debian's os-release unchanged; 'DISTRIB_ID' in
+        # '/etc/lsb-release' is the only file that names them.
+        elif self.DISTRO_ID == 'debian':
+            lsb_distrib_id = self._lsb_release_value('DISTRIB_ID').casefold()
+            if lsb_distrib_id in DEBIAN_LSB_DISTRIB_IDS:
+                debug(f"DISTRO_ID is 'debian' but '/etc/lsb-release' has DISTRIB_ID "
+                        f"'{lsb_distrib_id}'. Overriding DISTRO_ID to "
+                        f"'{DEBIAN_LSB_DISTRIB_IDS[lsb_distrib_id]}'.")
+                self.DISTRO_ID = DEBIAN_LSB_DISTRIB_IDS[lsb_distrib_id]
+
+    def _lsb_release_value(self, key):
+        """The value of the first 'key=' line in '/etc/lsb-release', without the quotes and
+        spaces around it, or '' when there is none."""
+        for line in self.release_files.get('/etc/lsb-release') or []:
+            name, equals_sign, value = line.strip().partition('=')
+            if equals_sign and name.strip() == key:
+                value = value.strip()
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
+                    value = value[1:-1]
+                return value.strip()
+        return ''
 
 ####################################################################################################
 ##                                                                                                ##
