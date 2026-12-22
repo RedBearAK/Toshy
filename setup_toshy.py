@@ -2039,12 +2039,14 @@ distro_groups_map = {
     # The 'linuxmint' distro ID will not be shown by `toshy-env`, environment module
     # normalizes to 'mint' for matching in the config file.
     'debian-based': [
+        'antix',                # Debian, but no systemd (os-release says 'debian')
         'debian',
         'deepin',
         'devuan',               # Debian, but no systemd
         'kali',
         'linuxmint',
         'lmde',
+        'mxlinux',              # Debian, systemd optional (os-release says 'debian')
         'peppermint',
         'pikaos',               # Debian-based gaming distro
         'q4os',
@@ -3496,8 +3498,9 @@ class DistroQuirksHandler:
                                                         "the KWin script install tool")
 
         # This quirk is just for stock Debian with KDE, so it only checks for 'debian' as
-        # distro ID, instead of DISTRO_ID in "debian-based".
-        if env_ctx.DISTRO_ID == 'debian' and env_ctx.DESKTOP_ENV == 'kde':
+        # distro ID, instead of DISTRO_ID in "debian-based". antiX and MX Linux use Debian's
+        # own KDE packages and were detected as 'debian' until they got their own IDs.
+        if env_ctx.DISTRO_ID in ['debian', 'antix', 'mxlinux'] and env_ctx.DESKTOP_ENV == 'kde':
             # Need to add 'kwin-addons' package to get "Large Icons" task switcher UI in KDE
             cnfg.pkgs_for_distro += ['kwin-addons']
 
