@@ -2257,6 +2257,12 @@ distro_groups_map = {
         'nixos',
     ],
 
+    # PCLinuxOS says 'ID_LIKE="mandriva"', but its packages and names are its own (and it
+    # has no systemd), so it has its own group rather than a place in 'mandriva-based'.
+    'pclinuxos-based': [
+        'pclinuxos',
+    ],
+
     # NOTE: RHEL, Fedora standard and Fedora immutables all have separate distro ID lists
     'rhel-based': [
         'almalinux',
@@ -2708,6 +2714,34 @@ pkg_groups_map = {
     # flake through Home Manager. 'install' stops with exit_with_steamos_guidance().
     'steamos-based': [
         'STEAMOS-PKGS-COME-FROM-NIX-FLAKE-SEE-nix-README',
+    ],
+
+    # Names checked against the PCLinuxOS 2026.12 repos with dnf. The AppIndicator, GTK-4 and
+    # libadwaita libraries ship their typelibs in the library package. No 'evtest' package
+    # exists there. 'lib64glib2.0-devel' has 'girepository-2.0.pc' for newer PyGObject builds.
+    'pclinuxos-based': [
+        'gcc',
+        'git',
+        'lib64adwaita1_0',
+        'lib64ayatana-appindicator3_1',
+        'lib64cairo-devel',
+        'lib64dbus-1-devel',
+        'lib64girepository-devel',
+        'lib64glib2.0-devel',
+        'lib64gtk+4_1',
+        'lib64python3-devel',
+        'lib64wayland-devel',
+        'lib64xkbcommon-devel',
+        'libinput-tools',
+        'libnotify',
+        'pkgconf-pkg-config',
+        'python3-dbus',
+        'python3-pip',
+        'tkinter3',
+        'unzip',
+        'wayland-protocols-devel',
+        'xset',
+        'zenity',
     ],
 
     # NOTE: Do not add 'gnome-shell-extension-appindicator' to Fedora/RHELs.
@@ -4129,6 +4163,10 @@ class PackageInstallDispatcher:
             cmd_lst = [cnfg.priv_elev_cmd, 'dnf', 'install', '-y']
             native_pkg_installer.install_pkg_list(cmd_lst, cnfg.pkgs_for_distro)
 
+        def install_on_pclinuxos_based():
+            cmd_lst = [cnfg.priv_elev_cmd, 'dnf', 'install', '-y']
+            native_pkg_installer.install_pkg_list(cmd_lst, cnfg.pkgs_for_distro)
+
         def install_on_rhel_based():
 
             is_CentOS_7         = env_ctx.DISTRO_ID == 'centos' and env_ctx.distro_mjr_ver == '7'
@@ -4183,6 +4221,10 @@ class PackageInstallDispatcher:
             print("Calling installer dispatcher sub-method:"
                     f"\n  {install_on_mandriva_based.__name__}")
             install_on_mandriva_based()
+        elif env_ctx.DISTRO_ID in distro_groups_map['pclinuxos-based']:
+            print("Calling installer dispatcher sub-method:"
+                    f"\n  {install_on_pclinuxos_based.__name__}")
+            install_on_pclinuxos_based()
         elif env_ctx.DISTRO_ID in distro_groups_map['rhel-based']:
             print("Calling installer dispatcher sub-method:"
                     f"\n  {install_on_rhel_based.__name__}")
@@ -4596,7 +4638,7 @@ class PackageManagerGroups:
         # Initialize empty package manager distro lists
         self.apk_distros        = []    # 'apk':                    Alpine/Chimera
         self.apt_distros        = []    # 'apt':                    Debian/Ubuntu
-        self.dnf_distros        = []    # 'dnf':                    Fedora/Mageia/OpenMandriva/RHEL
+        self.dnf_distros        = []    # 'dnf':                    Fedora/Mageia/OpenMandriva/PCLinuxOS/RHEL
         self.emerge_distros     = []    # 'emerge':                 Gentoo
         self.eopkg_distros      = []    # 'eopkg':                  Solus
         self.moss_distros       = []    # 'moss':                   AerynOS (was Serpent OS)
@@ -4625,10 +4667,11 @@ class PackageManagerGroups:
             self.apt_distros            += distro_groups_map['debian-based']
             self.apt_distros            += distro_groups_map['ubuntu-based']
 
-            # 'dnf': Fedora/RHEL/OpenMandriva
+            # 'dnf': Fedora/RHEL/OpenMandriva/PCLinuxOS
             self.dnf_distros            += distro_groups_map['fedora-based']
             self.dnf_distros            += distro_groups_map['mageia-based']
             self.dnf_distros            += distro_groups_map['mandriva-based']
+            self.dnf_distros            += distro_groups_map['pclinuxos-based']
             self.dnf_distros            += distro_groups_map['rhel-based']
 
             # 'emerge': Gentoo
