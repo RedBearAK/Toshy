@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261221'                        # CLI option "--version" will print this out.
+__version__ = '20261222'                        # CLI option "--version" will print this out.
 
 import os
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'     # prevent this script from creating cache files
@@ -2215,6 +2215,14 @@ distro_groups_map = {
         'solus',
     ],
 
+    # Counted as supported, but installed via its own dedicated path: Nix with Home
+    # Manager in the home partition, which a SteamOS update keeps (see nix/README.md).
+    # Not 'arch-based': the pacman route needs the read-only system disabled, and an
+    # update removes what it installed.
+    'steamos-based': [
+        'steamos',
+    ],
+
     # NOTE: Use "leap-based" entry for Leap, "microos-based" for Aeon/Kalpa distro types
     'tumbleweed-based': [
         'opensuse-slowroll',        # minor variation of Tumbleweed with "slow" package updates
@@ -2246,6 +2254,7 @@ distro_groups_map = {
 # footnote in the 'list-distros' index output.
 distros_with_own_install_path_lst = [
     'nixos',
+    'steamos',
 ]
 
 
@@ -2639,6 +2648,12 @@ pkg_groups_map = {
         'NIXOS-PKGS-COME-FROM-NIX-FLAKE-SEE-nix-README',
     ],
 
+    # SteamOS: no native package list, as for NixOS; the runtime comes from the Nix
+    # flake through Home Manager. 'install' stops with exit_with_steamos_guidance().
+    'steamos-based': [
+        'STEAMOS-PKGS-COME-FROM-NIX-FLAKE-SEE-nix-README',
+    ],
+
     # NOTE: Do not add 'gnome-shell-extension-appindicator' to Fedora/RHELs.
     #       This will install extension but requires logging out of GNOME to activate.
     #       Also, installing DE-specific packages is probably a bad idea.
@@ -2992,6 +3007,34 @@ def exit_with_nixos_guidance():
         'Once the runtime and system pieces are in place, set up all of the\n'
         f"user-level files with:  {this_file_word()} install-user-files"
         f"{given_options_text('install-user-files')}\n"
+    )
+    safe_shutdown(1)
+
+
+def exit_with_steamos_guidance():
+    """Show the SteamOS install route and exit, from 'install' on SteamOS (ID 'steamos',
+    not overridden with '--override-distro'). Changes nothing."""
+    scaffold_path = os.path.join(this_file_dir, 'nix', 'steamos-scaffold.sh')
+    readme_path = os.path.join(this_file_dir, 'nix', 'README.md')
+    print()
+    error('ERROR: The standard install sequence does not apply on SteamOS. Nothing was changed.')
+    print()
+    print(
+        "It installs native packages, which on SteamOS needs the read-only system turned\n"
+        "off, and the next SteamOS update removes them again. Toshy installs on SteamOS\n"
+        "with Nix instead: the Toshy runtime, the user files and the services then live in\n"
+        "the home partition, which a SteamOS update keeps, and the read-only system stays\n"
+        "as it is. It needs a password for your user, for sudo (SteamOS has none at first;\n"
+        "set one with 'passwd').\n"
+        "\n"
+        "Start with this script, which writes a Home Manager configuration for Toshy and\n"
+        "prints the remaining steps in order:\n"
+        f"\n    bash {shell_word(scaffold_path)}\n"
+        "\n"
+        "If the Toshy runtime from Home Manager is in place already, the last step is:\n"
+        f"\n    {this_file_word()} nix-install\n"
+        "\n"
+        f"The \"SteamOS\" section of {message_path(readme_path)} has the details.\n"
     )
     safe_shutdown(1)
 
@@ -11494,12 +11537,18 @@ def run_install_sequence(cnfg: InstallerSettings):
     """Main installer function to call specific functions in proper sequence"""
 
     if not cnfg.prep_only:
+        # Before any question, and once for the whole sequence (the prep-only run gets it
+        # further down): on SteamOS this command does not apply, unless the distro is
+        # overridden, which get_environment_info() applies to the ID.
+        get_environment_info()
+        if env_ctx.DISTRO_ID in distro_groups_map['steamos-based']:
+            exit_with_steamos_guidance()
+
         # Before any question: this command builds a venv, and the launchers use the runtime
         # link instead whenever one exists (even a dangling one). Deliberately does not read
         # TOSHY_RUNTIME_DIR, which 'source toshy-venv' exports with the venv's path.
         link_path, link_state = runtime_link_state()
         if link_state != 'absent':
-            get_environment_info()
             if env_ctx.DISTRO_ID == 'nixos':
                 exit_with_nixos_guidance()
             print()
@@ -11526,7 +11575,6 @@ def run_install_sequence(cnfg: InstallerSettings):
 
         if config_folder_state(cnfg.toshy_dir_path)[0] not in ('absent', 'folder'):
             # As above: on NixOS the guidance for NixOS comes first.
-            get_environment_info()
             if env_ctx.DISTRO_ID == 'nixos':
                 exit_with_nixos_guidance()
             refuse_unless_real_config_folder()
@@ -11548,10 +11596,15 @@ def run_install_sequence(cnfg: InstallerSettings):
     else:
         ask_is_distro_updated()
 
-    get_environment_info()
+    if cnfg.prep_only:
+        get_environment_info()
 
     if env_ctx.DISTRO_ID == 'nixos':
         exit_with_nixos_guidance()
+
+    # 'prep-only' reaches this first (a normal install stopped at the top): before elevation.
+    if env_ctx.DISTRO_ID in distro_groups_map['steamos-based']:
+        exit_with_steamos_guidance()
 
     if env_ctx.DISTRO_ID not in get_supported_distro_ids_lst():
         exit_with_invalid_distro_error()
