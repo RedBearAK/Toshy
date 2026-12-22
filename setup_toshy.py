@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261221'                        # CLI option "--version" will print this out.
+__version__ = '20261222'                        # CLI option "--version" will print this out.
 
 import os
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'     # prevent this script from creating cache files
@@ -1066,6 +1066,11 @@ def config_service_restarts():
 # session type and window manager it runs in. The config service unit lists it in
 # 'RestartPreventExitStatus', so systemd leaves the service 'failed' after one start.
 keymapper_unsupported_env_status    = 78
+# The exit status with which the services' launchers say that the Toshy Python runtime does not
+# start (missing, or a venv whose Python a system update replaced), from the runtime helper
+# 'toshy-runtime-env.sh'. Every unit whose launcher sources that helper lists it in
+# 'RestartPreventExitStatus' (a test holds the launchers and units to this value).
+runtime_unusable_status             = 79
 # The properties config_service_exit_props() reads, and the 'ExecMainCode' of a main process
 # that exited on its own (CLD_EXITED), as opposed to one killed by a signal.
 config_service_exit_prop_names      = ('Result', 'ExecMainCode', 'ExecMainStatus')
@@ -1098,17 +1103,41 @@ def config_service_exit_props():
     return exit_props
 
 
+def config_service_exit_status_text():
+    """The exit status of the config service's main process at its last start, as the text
+    'systemctl --user show' prints it, when that process exited on its own with a failure
+    ('Result=exit-code'); None when it did not, or when that cannot be read. Callers compare
+    it as text with str() of a status: systemd prints the status as a plain decimal number
+    without leading zeros, and int() of a very long digit string would raise."""
+    exit_props = config_service_exit_props()
+    if exit_props is None:
+        return None
+    if (exit_props['Result'] != 'exit-code'
+            or exit_props['ExecMainCode'] != exec_main_code_exited):
+        return None
+    return exit_props['ExecMainStatus']
+
+
 def config_service_unsupported_env():
     """True when the config service's last start ended with the keymapper exiting with
     keymapper_unsupported_env_status; False when it did not, or when that cannot be read."""
-    exit_props = config_service_exit_props()
-    if exit_props is None:
-        return False
-    # Compared as text: systemd prints the status as a plain decimal number without leading
-    # zeros, and int() of a very long digit string would raise.
-    return (exit_props['Result'] == 'exit-code'
-            and exit_props['ExecMainCode'] == exec_main_code_exited
-            and exit_props['ExecMainStatus'] == str(keymapper_unsupported_env_status))
+    return config_service_exit_status_text() == str(keymapper_unsupported_env_status)
+
+
+def runtime_unusable_text():
+    """What to tell the user when the config service stopped because the Toshy Python runtime
+    does not start: the service's own message says why, and the fix depends on the runtime."""
+    link_path, link_state = runtime_link_state()
+    if link_state != 'absent':
+        fix_text = (f"The runtime comes from the Toshy runtime {runtime_link_kind(link_path)} at "
+                    f"'{link_path}': run 'home-manager switch' (or rebuild the system "
+                    f"that provides it), then 'toshy-services-restart'.")
+    else:
+        fix_text = ("Run 'toshy-reinstall' (or this installer again) to rebuild the Toshy "
+                    "Python environment.")
+    return (f"Toshy's Python runtime does not start, so the config service "
+            f"('{config_service_name}') stopped. Run 'toshy-services-log' to read the "
+            f"service's message, which says what is wrong. {fix_text}")
 
 
 def unsupported_env_text():
@@ -1138,15 +1167,21 @@ def unsupported_env_text():
 check_kind_service              = 'service'
 check_kind_session              = 'session'
 check_kind_unsupported          = 'unsupported'
+check_kind_runtime              = 'runtime'
 
 
 def stopped_service_result(state_text, failed_text):
     """The result of verify_config_service_stable() for a config service found in state
     'state_text' (not 'active'): the unsupported-session text when the service is 'failed'
-    because the keymapper exited with keymapper_unsupported_env_status, else 'failed_text'
-    as a failure of the service kind."""
-    if state_text == 'failed' and config_service_unsupported_env():
-        return False, unsupported_env_text(), check_kind_unsupported
+    because the keymapper exited with keymapper_unsupported_env_status, the runtime text when
+    it is 'failed' because the launcher exited with runtime_unusable_status, else
+    'failed_text' as a failure of the service kind."""
+    if state_text == 'failed':
+        status_text = config_service_exit_status_text()
+        if status_text == str(keymapper_unsupported_env_status):
+            return False, unsupported_env_text(), check_kind_unsupported
+        if status_text == str(runtime_unusable_status):
+            return False, runtime_unusable_text(), check_kind_runtime
     return False, failed_text, check_kind_service
 
 
@@ -1253,7 +1288,8 @@ def verify_toshy_in_session():
     display variable, the config service keeps running through the watch without a restart,
     and at the end of the watch the keymapper's virtual keyboard exists. Stops at the first
     step that fails. Returns (True, None, None), or (False, a sentence naming what failed, its
-    kind: check_kind_service, check_kind_session or check_kind_unsupported). Anything that
+    kind: check_kind_service, check_kind_session, check_kind_unsupported or
+    check_kind_runtime). Anything that
     cannot be checked fails.
     """
     perms_ok, perms_msg = verify_device_permissions()
@@ -1305,11 +1341,21 @@ def show_unsupported_env_lines(lb, failed_text):
     show_wrapped_alert(lb, failed_text)
 
 
+def show_runtime_unusable_lines(lb, failed_text):
+    """The closing lines for a check that found the Toshy Python runtime does not start: a
+    warning, then what to read and do. A reboot or a new login does not help."""
+    print(f"{lb}  >>  WARNING: Toshy's Python runtime does not start.")
+    show_wrapped_alert(lb, failed_text)
+
+
 def show_failed_check_line(lb, failed_text, failed_kind):
     """Under the reboot banner: what the check in this session found, and for a failure of the
     service kind the commands that show why."""
     if failed_kind == check_kind_unsupported:
         show_unsupported_env_lines(lb, failed_text)
+        return
+    if failed_kind == check_kind_runtime:
+        show_runtime_unusable_lines(lb, failed_text)
         return
     show_wrapped_alert(lb, f'Not confirmed in this session: {failed_text}')
     if failed_kind == check_kind_service:
@@ -1321,6 +1367,9 @@ def show_unconfirmed_lines(lb, failed_text, failed_kind):
     recorded: a reboot is not known to help, so a warning naming what failed and what to do."""
     if failed_kind == check_kind_unsupported:
         show_unsupported_env_lines(lb, failed_text)
+        return
+    if failed_kind == check_kind_runtime:
+        show_runtime_unusable_lines(lb, failed_text)
         return
     print(f'{lb}  >>  WARNING: Could not confirm that Toshy works in this session.')
     show_wrapped_alert(lb, failed_text)
@@ -2215,6 +2264,14 @@ distro_groups_map = {
         'solus',
     ],
 
+    # Counted as supported, but installed via its own dedicated path: Nix with Home
+    # Manager in the home partition, which a SteamOS update keeps (see nix/README.md).
+    # Not 'arch-based': the pacman route needs the read-only system disabled, and an
+    # update removes what it installed.
+    'steamos-based': [
+        'steamos',
+    ],
+
     # NOTE: Use "leap-based" entry for Leap, "microos-based" for Aeon/Kalpa distro types
     'tumbleweed-based': [
         'opensuse-slowroll',        # minor variation of Tumbleweed with "slow" package updates
@@ -2246,6 +2303,7 @@ distro_groups_map = {
 # footnote in the 'list-distros' index output.
 distros_with_own_install_path_lst = [
     'nixos',
+    'steamos',
 ]
 
 
@@ -2639,6 +2697,12 @@ pkg_groups_map = {
         'NIXOS-PKGS-COME-FROM-NIX-FLAKE-SEE-nix-README',
     ],
 
+    # SteamOS: no native package list, as for NixOS; the runtime comes from the Nix
+    # flake through Home Manager. 'install' stops with exit_with_steamos_guidance().
+    'steamos-based': [
+        'STEAMOS-PKGS-COME-FROM-NIX-FLAKE-SEE-nix-README',
+    ],
+
     # NOTE: Do not add 'gnome-shell-extension-appindicator' to Fedora/RHELs.
     #       This will install extension but requires logging out of GNOME to activate.
     #       Also, installing DE-specific packages is probably a bad idea.
@@ -2992,6 +3056,34 @@ def exit_with_nixos_guidance():
         'Once the runtime and system pieces are in place, set up all of the\n'
         f"user-level files with:  {this_file_word()} install-user-files"
         f"{given_options_text('install-user-files')}\n"
+    )
+    safe_shutdown(1)
+
+
+def exit_with_steamos_guidance():
+    """Show the SteamOS install route and exit, from 'install' on SteamOS (ID 'steamos',
+    not overridden with '--override-distro'). Changes nothing."""
+    scaffold_path = os.path.join(this_file_dir, 'nix', 'steamos-scaffold.sh')
+    readme_path = os.path.join(this_file_dir, 'nix', 'README.md')
+    print()
+    error('ERROR: The standard install sequence does not apply on SteamOS. Nothing was changed.')
+    print()
+    print(
+        "It installs native packages, which on SteamOS needs the read-only system turned\n"
+        "off, and the next SteamOS update removes them again. Toshy installs on SteamOS\n"
+        "with Nix instead: the Toshy runtime, the user files and the services then live in\n"
+        "the home partition, which a SteamOS update keeps, and the read-only system stays\n"
+        "as it is. It needs a password for your user, for sudo (SteamOS has none at first;\n"
+        "set one with 'passwd').\n"
+        "\n"
+        "Start with this script, which writes a Home Manager configuration for Toshy and\n"
+        "prints the remaining steps in order:\n"
+        f"\n    bash {shell_word(scaffold_path)}\n"
+        "\n"
+        "If the Toshy runtime from Home Manager is in place already, the last step is:\n"
+        f"\n    {this_file_word()} nix-install\n"
+        "\n"
+        f"The \"SteamOS\" section of {message_path(readme_path)} has the details.\n"
     )
     safe_shutdown(1)
 
@@ -5636,6 +5728,150 @@ def warn_if_missing_input_group():
             nix_install_hint()
         return True
     return False
+
+
+# SteamOS keeps only the files of '/etc' that a keep list names when it applies an update
+# (Valve's '/usr/lib/rauc/atomic-update-keep.conf', and '*.conf' drop-ins in this folder).
+# Toshy's files there would be gone after each update: the keymapper still works without
+# them (the "input" group lives in '/etc/group', which is kept, and SteamOS's own rules give
+# the session user access to '/dev/uinput'), but the libinput quirk and the rest would be
+# lost. None of these files belongs to a package, so keeping them shadows no update.
+steamos_keep_list_path      = '/etc/atomic-update.conf.d/toshy.conf'
+steamos_kept_files          = [
+    '/etc/udev/rules.d/70-toshy-keymapper-input.rules',
+    '/etc/modules-load.d/uinput.conf',
+    '/etc/libinput/local-overrides.quirks',
+]
+
+
+def steamos_keep_list_text():
+    """The text of Toshy's SteamOS keep list file: a comment, then one path per line."""
+    return (
+        '# Written by the Toshy installer ("nix-install"). Keeps these Toshy files in /etc\n'
+        '# when SteamOS applies an update. Removing this file lets the next update drop them.\n'
+        + ''.join(f'{kept_path}\n' for kept_path in steamos_kept_files)
+    )
+
+
+def install_steamos_keep_list():
+    """On SteamOS, write Toshy's keep list ('steamos_keep_list_path') so that an OS update keeps
+    the files the system steps wrote into '/etc'. Elsewhere, do nothing. A failure is reported
+    and the install goes on: Toshy works without the list, and only those files would be lost
+    at the next update. Returns True when the file holds the list afterwards."""
+    if env_ctx.DISTRO_ID not in distro_groups_map['steamos-based']:
+        return False
+    print(f'\n\n§  Keeping the Toshy files in /etc across SteamOS updates...\n{cnfg.separator}')
+    keep_text = steamos_keep_list_text()
+
+    def keep_list_matches():
+        try:
+            with open(steamos_keep_list_path, 'r', encoding='utf-8') as keep_file:
+                return keep_file.read() == keep_text
+        except (OSError, UnicodeDecodeError):
+            return False
+
+    if keep_list_matches():
+        print(f'The keep list {message_path(steamos_keep_list_path)} is already in place.')
+        return True
+    call_attn_to_pwd_prompt_if_needed()
+    try:
+        subprocess.run([cnfg.priv_elev_cmd, 'mkdir', '-p', os.path.dirname(steamos_keep_list_path)],
+                        check=True)
+        subprocess.run([cnfg.priv_elev_cmd, 'tee', steamos_keep_list_path], input=keep_text.encode(),
+                        stdout=DEVNULL, check=True)
+    except (subprocess.CalledProcessError, OSError) as write_err:
+        error(f'Could not write the keep list {message_path(steamos_keep_list_path)}: {write_err}')
+    if keep_list_matches():
+        print(f'Wrote {message_path(steamos_keep_list_path)}: a SteamOS update keeps these files:')
+        for kept_path in steamos_kept_files:
+            print(f'    {message_path(kept_path)}')
+        return True
+    warn(f'The keep list {message_path(steamos_keep_list_path)} is not in place. Toshy works '
+            'without it, but the next SteamOS update removes the Toshy files in /etc (the '
+            'libinput quirk among them); running "nix-install" again after an update puts '
+            'them back.')
+    return False
+
+
+def remove_steamos_keep_list():
+    """On SteamOS, remove Toshy's keep list file ('steamos_keep_list_path') and nothing else
+    (not its folder, which SteamOS owns). Elsewhere, do nothing. A failure is reported."""
+    if env_ctx.DISTRO_ID not in distro_groups_map['steamos-based']:
+        return
+    was_there = os.path.lexists(steamos_keep_list_path)
+    try:
+        subprocess.run([cnfg.priv_elev_cmd, 'rm', '-f', steamos_keep_list_path], check=True)
+    except (subprocess.CalledProcessError, OSError) as proc_err:
+        error(f'Problem removing the Toshy keep list {message_path(steamos_keep_list_path)}:'
+                f'\n\t{proc_err}')
+        return
+    if was_there and not os.path.lexists(steamos_keep_list_path):
+        print(f'Removed the SteamOS keep list {message_path(steamos_keep_list_path)} with the '
+                'rules file.')
+
+
+def report_steamos_keep_list_kept():
+    """On SteamOS, when the uninstall keeps the udev rules file: one line saying that the keep
+    list stays with it (when it is there). Elsewhere, nothing."""
+    if env_ctx.DISTRO_ID not in distro_groups_map['steamos-based']:
+        return
+    if os.path.lexists(steamos_keep_list_path):
+        print(f'Kept the SteamOS keep list {message_path(steamos_keep_list_path)}, with the '
+                'rules file it keeps across updates.')
+
+
+def print_uninstall_leftovers():
+    """After an uninstall where a Home Manager runtime link exists (any distro) or on SteamOS:
+    what the uninstall did not remove, with the command for each. It runs none of them.
+    Elsewhere (an ordinary venv install), nothing."""
+    link_path, link_state = runtime_link_state()
+    on_steamos = env_ctx.DISTRO_ID in distro_groups_map['steamos-based']
+    if link_state == 'absent' and not on_steamos:
+        return
+    xdg_config_home = os.environ.get('XDG_CONFIG_HOME', '')
+    config_home = (xdg_config_home if os.path.isabs(xdg_config_home)
+                    else os.path.join(home_dir, '.config'))
+    hm_dir = os.path.join(config_home, 'home-manager')
+
+    def show_text(text, first='    '):
+        print(textwrap.fill(text, width=80, initial_indent=first, subsequent_indent='    ',
+                            break_long_words=False, break_on_hyphens=False))
+
+    def show_command(command_text):
+        print(f'        {command_text}')
+
+    print()
+    print('Not removed by this uninstall (nothing below was run for you):')
+    show_text(f"The Toshy lines of your Home Manager configuration, in "
+                f"{message_path(os.path.join(hm_dir, 'flake.nix'))} and "
+                f"{message_path(os.path.join(hm_dir, 'home.nix'))}: the 'toshy' input (with "
+                f"'toshy.homeModules.toshy') and 'services.toshy.enable'. Remove them, then run:",
+                first='  - ')
+    show_command('home-manager switch')
+    if link_state != 'absent':
+        show_text(f'That also removes the runtime link {message_path(link_path)}.')
+    show_text('The Toshy runtime in the Nix store. After the switch above, this frees what '
+                'nothing else uses:', first='  - ')
+    show_command('nix-collect-garbage -d')
+    show_text("Removing Nix itself is the Nix installer's own uninstall procedure.")
+    if on_steamos:
+        libinput_script = os.path.join(cnfg.toshy_dir_path, 'scripts', 'bin',
+                                        'toshy-libinput.sh')
+        show_text(f"The 'uinput' line in {message_path('/etc/modules-load.d/uinput.conf')} "
+                    f"and the '[XWayKeyz Virtual Keyboard]' section in "
+                    f"{message_path('/etc/libinput/local-overrides.quirks')}, which the "
+                    f"uninstall leaves on every distro. The section, with the script still in "
+                    f"the Toshy folder:", first='  - ')
+        show_command(f"bash '{libinput_script}' remove-quirk")
+        show_text("The module file, if 'uinput' is its only line:")
+        show_command("sudo rm '/etc/modules-load.d/uinput.conf'")
+        if os.path.lexists(steamos_keep_list_path):
+            show_text(f'The keep list {message_path(steamos_keep_list_path)} keeps these files '
+                        'across SteamOS updates, with the rules file. To let the next update '
+                        'drop them:')
+            show_command(f"sudo rm '{steamos_keep_list_path}'")
+        else:
+            show_text('No keep list names them now, so the next SteamOS update removes them.')
 
 
 def verify_user_groups():
@@ -11351,9 +11587,19 @@ def uninstall_toshy():
             subprocess.run([cnfg.priv_elev_cmd, 'rm', '-f', udev_rules_file], check=True)
         except subprocess.CalledProcessError as proc_err:
             error(f'Problem removing Toshy udev rules file:\n\t{proc_err}')
+        # On SteamOS, also the keep list that kept the rules file across OS updates
+        remove_steamos_keep_list()
         # refresh the active 'udev' rules
         reload_udev_rules()
+    else:
+        report_steamos_keep_list_kept()
 
+    print_uninstall_closing(skipped_count)
+
+
+def print_uninstall_closing(skipped_count):
+    """The closing lines of an uninstall: how it went (with the tasks skipped since
+    'skipped_count'), what stays, and where to report problems."""
     print()
     print()
     print(cnfg.separator)
@@ -11365,6 +11611,7 @@ def uninstall_toshy():
     else:
         print('Toshy uninstall complete. Reboot if indicated above with ASCII banner.')
     print("The '~/.config/toshy' folder with your settings has NOT been removed.")
+    print_uninstall_leftovers()
     print_cosmic_compose_backup_note()
     print('Please report any problems or leftover files/commands on the GitHub repo:')
     print('  https://github.com/RedBearAK/toshy/issues/')
@@ -11401,7 +11648,7 @@ def finish_install_with_reboot_check():
     if systemd_services_in_use():
         print(f'\n\n§  Checking that Toshy works in this session...\n{cnfg.separator}')
         check_passed, failed_text, failed_kind = verify_toshy_in_session()
-        if not check_passed and failed_kind == check_kind_unsupported:
+        if not check_passed and failed_kind in (check_kind_unsupported, check_kind_runtime):
             print(textwrap.fill(failed_text, width=80, break_on_hyphens=False,
                                 break_long_words=False))
         elif not check_passed:
@@ -11494,12 +11741,18 @@ def run_install_sequence(cnfg: InstallerSettings):
     """Main installer function to call specific functions in proper sequence"""
 
     if not cnfg.prep_only:
+        # Before any question, and once for the whole sequence (the prep-only run gets it
+        # further down): on SteamOS this command does not apply, unless the distro is
+        # overridden, which get_environment_info() applies to the ID.
+        get_environment_info()
+        if env_ctx.DISTRO_ID in distro_groups_map['steamos-based']:
+            exit_with_steamos_guidance()
+
         # Before any question: this command builds a venv, and the launchers use the runtime
         # link instead whenever one exists (even a dangling one). Deliberately does not read
         # TOSHY_RUNTIME_DIR, which 'source toshy-venv' exports with the venv's path.
         link_path, link_state = runtime_link_state()
         if link_state != 'absent':
-            get_environment_info()
             if env_ctx.DISTRO_ID == 'nixos':
                 exit_with_nixos_guidance()
             print()
@@ -11526,7 +11779,6 @@ def run_install_sequence(cnfg: InstallerSettings):
 
         if config_folder_state(cnfg.toshy_dir_path)[0] not in ('absent', 'folder'):
             # As above: on NixOS the guidance for NixOS comes first.
-            get_environment_info()
             if env_ctx.DISTRO_ID == 'nixos':
                 exit_with_nixos_guidance()
             refuse_unless_real_config_folder()
@@ -11548,10 +11800,15 @@ def run_install_sequence(cnfg: InstallerSettings):
     else:
         ask_is_distro_updated()
 
-    get_environment_info()
+    if cnfg.prep_only:
+        get_environment_info()
 
     if env_ctx.DISTRO_ID == 'nixos':
         exit_with_nixos_guidance()
+
+    # 'prep-only' reaches this first (a normal install stopped at the top): before elevation.
+    if env_ctx.DISTRO_ID in distro_groups_map['steamos-based']:
+        exit_with_steamos_guidance()
 
     if env_ctx.DISTRO_ID not in get_supported_distro_ids_lst():
         exit_with_invalid_distro_error()
@@ -12166,6 +12423,7 @@ def run_nix_install_sequence(cnfg: InstallerSettings):
     install_libinput_dwt_quirk()
     install_udev_rules()
     verify_user_groups()
+    install_steamos_keep_list()
 
     install_user_files_steps()
 

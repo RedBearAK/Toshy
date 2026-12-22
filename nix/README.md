@@ -215,6 +215,57 @@ it stops before any download or question and prints these steps, along with
 the way back to the normal install (disable `services.toshy` in Home Manager,
 `home-manager switch` so the link is removed, then `toshy-reinstall` again).
 
+## SteamOS
+
+On SteamOS (the Steam Deck's system, in Desktop Mode), Toshy installs with Nix and
+Home Manager, and `./setup_toshy.py install` stops with a pointer here. The normal
+install would need the read-only system turned off, and the next SteamOS update
+removes what it installed. On this route everything Toshy needs lives in the home
+partition, which a SteamOS update keeps: `/nix` on SteamOS is a folder of the home
+partition, and so are the runtime link, the user files and the services. The
+read-only system stays as it is.
+
+Start with the scaffold, from a Toshy checkout or the folder the bootstrap unpacked:
+
+```
+bash ./nix/steamos-scaffold.sh
+```
+
+It writes `~/.config/home-manager/flake.nix` and `home.nix` with the Toshy input and
+`services.toshy.enable = true`, but only when neither file exists. If you already have a
+Home Manager configuration, it writes nothing and prints the lines to add. It never runs
+sudo, never installs Nix and never applies the configuration: it prints those steps, in
+this order:
+
+1. Set a password for your user if you have not (`passwd`): SteamOS has none at
+   first, and sudo needs one.
+2. Install Nix for your user (single-user): `sudo chown -R $USER /nix` (sudo), then
+   the official installer with `--no-daemon`.
+3. Load Nix in the terminal and turn on flakes in `~/.config/nix/nix.conf`.
+4. `nix run github:nix-community/home-manager -- switch`, which builds the runtime
+   and links it.
+5. `./setup_toshy.py nix-install`, which asks for the sudo password.
+
+Steps 2 and 5 are the ones that use sudo. The scaffold also prints the branch and revision of
+the Toshy folder it runs from: the runtime (the flake's Toshy input) and the user files
+(`nix-install` from that folder) must come from the same Toshy revision.
+
+The generated flake follows `nixos-unstable` for nixpkgs (as Toshy's own flake does) and
+Home Manager's `master` branch. Use `--dev-beta` for the `dev_beta` branch of Toshy.
+
+On SteamOS, `nix-install` also writes `/etc/atomic-update.conf.d/toshy.conf`, SteamOS's
+own way to keep named files of `/etc` across an update. It names the udev rules, the
+`uinput` module file and the libinput quirk that `nix-install` writes. Toshy works
+without them too: the "input" group membership is kept in `/etc/group`, and SteamOS's own
+rules give the session user access to `/dev/uinput`. Removing the udev rules when
+uninstalling removes the keep list as well.
+
+Tested in a virtual machine of Valve's recovery image (SteamOS 3.8.14, then updated to
+3.9.10, with Python going from 3.13 to 3.14), not on a Steam Deck. In that VM the
+install used about 4 GB in `/nix` and took a few minutes, most of it the Home Manager
+build. After the update Toshy started and remapped at the next login with no step
+by hand.
+
 ## Upgrading
 
 The flake pins Toshy in `flake.lock` at the revision it first fetched, and

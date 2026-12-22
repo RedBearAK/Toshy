@@ -24,9 +24,10 @@ pkill -f "${FILE_NAME}"
 
 sleep 0.5
 
-# Resolve and activate the Toshy Python runtime (venv or external)
+# Resolve and activate the Toshy Python runtime (venv or external). With no usable runtime the
+# helper says why; exit 79, which the unit lists in RestartPreventExitStatus (no restart loop).
 # shellcheck disable=SC1091
-source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 1
+source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 79
 
 # start the script that will create the D-Bus object/interface
 # use "-u" option on Python to enable unbuffered output mode

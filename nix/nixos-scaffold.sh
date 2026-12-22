@@ -14,10 +14,11 @@
 #
 # NixOS only. On SteamOS (or any other distro), even with the Nix package
 # manager installed, there is no nixos-rebuild and no /etc/nixos, so this
-# scaffold does not apply. See nix/README.md for what does.
+# scaffold does not apply. On SteamOS, nix/steamos-scaffold.sh does the
+# same job for standalone Home Manager; see nix/README.md for the rest.
 
 # shellcheck disable=SC2034
-SCRIPT_VERSION='20260730'
+SCRIPT_VERSION='20261222'
 
 use_dev_keymapper=false
 if [[ "${1:-}" == "--dev-keymapper" ]]; then
@@ -49,7 +50,8 @@ if [[ "$os_release_id" == "steamos" ]]; then
     echo "ERROR: This is SteamOS, not NixOS."
     echo "SteamOS has no nixos-rebuild and no /etc/nixos, so this scaffold does"
     echo "not apply, even with the Nix package manager installed."
-    echo "See nix/README.md in the Toshy repo for what applies on other systems."
+    echo "On SteamOS, use 'nix/steamos-scaffold.sh' instead (see the \"SteamOS\""
+    echo "section of nix/README.md in the Toshy repo)."
     exit 1
 fi
 
