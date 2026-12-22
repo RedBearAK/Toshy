@@ -511,6 +511,7 @@ class Wl_Wlroots_WindowContext(WindowContextProviderInterface):
             ('wayland', 'sway'),
             ('wayland', 'treeland'),
             ('wayland', 'wayfire'),
+            ('wayland', 'xfwl4'),           # Xfce 4.22 and later on Wayland
         ]
 
     def get_window_context(self):
