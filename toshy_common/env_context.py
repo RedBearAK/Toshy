@@ -19,6 +19,42 @@ logger.FLUSH = True
 # Where the process list is read from. A module attribute so that tests can point it at a fake tree.
 PROC_ROOT = '/proc'
 
+# The words detection stores when it found nothing: NONE_DETECTED for any value left empty
+# (get_env_info()), WM_UNIDENTIFIED_BY_LOGIC when no window manager process was found
+# (_get_window_manager()). WINDOW_MGR_PLACEHOLDERS holds every value of WINDOW_MGR that is
+# not the name of a window manager; window_mgr_identified() tells the two apart.
+NONE_DETECTED               = 'none_detected'
+WM_UNIDENTIFIED_BY_LOGIC    = 'wm_unidentified_by_logic'
+WINDOW_MGR_PLACEHOLDERS     = frozenset((NONE_DETECTED, WM_UNIDENTIFIED_BY_LOGIC))
+
+
+def window_mgr_identified(window_mgr) -> "bool":
+    """True when 'window_mgr' names a window manager that detection found: a string that is
+    not empty and not one of WINDOW_MGR_PLACEHOLDERS once stripped and lower-cased. Anything
+    else (None, a non-string, an empty or blank string, a placeholder) is False."""
+    if not isinstance(window_mgr, str):
+        return False
+    wm_name = window_mgr.strip().casefold()
+    return bool(wm_name) and wm_name not in WINDOW_MGR_PLACEHOLDERS
+
+
+def unidentified_env_parts(session_type, window_mgr, check_window_mgr=True) -> "list[str]":
+    """The parts of the environment a config is about to give the keymapper ('environ_api')
+    that were not identified, as words for a message: [] for an x11 session, where the
+    keymapper needs no window manager; otherwise 'session type' when it is not 'wayland', and
+    'window manager' when 'check_window_mgr' and window_mgr_identified() is False. The
+    session type is compared the way the keymapper reads it: lower-cased, not stripped, and a
+    value that is not a string is no session type."""
+    session_word = session_type.casefold() if isinstance(session_type, str) else ''
+    if session_word == 'x11':
+        return []
+    unidentified_parts = []
+    if session_word != 'wayland':
+        unidentified_parts.append('session type')
+    if check_window_mgr and not window_mgr_identified(window_mgr):
+        unidentified_parts.append('window manager')
+    return unidentified_parts
+
 # The problem with the process list that was logged last ('' while it can be read), so that a
 # process asking many times logs each problem once, and again only after it went away.
 _proc_problem_logged = ''
@@ -244,7 +280,7 @@ class EnvironmentInfo:
             attr_value = getattr(self, attr_name)
             attr_value = attr_value.strip().casefold() if isinstance(attr_value, str) else ''
             if not attr_value:
-                attr_value = 'no_mnr_ver' if attr_name == 'distro_mnr_ver' else 'none_detected'
+                attr_value = 'no_mnr_ver' if attr_name == 'distro_mnr_ver' else NONE_DETECTED
             setattr(self, attr_name, attr_value)
 
         # Collect all info into a dictionary
@@ -1004,7 +1040,7 @@ class EnvironmentInfo:
 
         # If nothing found, set a default value
         if not self.WINDOW_MGR:
-            self.WINDOW_MGR = 'wm_unidentified_by_logic'
+            self.WINDOW_MGR = WM_UNIDENTIFIED_BY_LOGIC
 
     def get_lxqt_window_manager(self):
         """Further steps to identify possible LXQt window manager"""

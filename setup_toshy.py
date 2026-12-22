@@ -44,7 +44,8 @@ from toshy_common import logger
 from toshy_common import gnome_ext_install
 from toshy_common import cosmic_xkb_config
 from toshy_common import desktop_session_startup
-from toshy_common.env_context import EnvironmentContext, detect_environment, detect_own_session
+from toshy_common.env_context import (EnvironmentContext, detect_environment, detect_own_session,
+                                        window_mgr_identified)
 from toshy_common.logger import debug, error, warn, info
 
 logger.FLUSH = True
@@ -1061,11 +1062,92 @@ def config_service_restarts():
     return int(count_text)
 
 
+# The exit status with which the keymapper says that it has no window context method for the
+# session type and window manager it runs in. The config service unit lists it in
+# 'RestartPreventExitStatus', so systemd leaves the service 'failed' after one start.
+keymapper_unsupported_env_status    = 78
+# The properties config_service_exit_props() reads, and the 'ExecMainCode' of a main process
+# that exited on its own (CLD_EXITED), as opposed to one killed by a signal.
+config_service_exit_prop_names      = ('Result', 'ExecMainCode', 'ExecMainStatus')
+exec_main_code_exited               = '1'
+
+
+def config_service_exit_props():
+    """The config service's 'Result', 'ExecMainCode' and 'ExecMainStatus' as a dict of the
+    texts 'systemctl --user show' prints, or None when they cannot be read or the answer is
+    anything but one 'Name=value' line for each of them (empty lines aside)."""
+    show_args = ['show']
+    for prop_name in config_service_exit_prop_names:
+        show_args += ['-p', prop_name]
+    answer = systemctl_user_output([*show_args, config_service_name])
+    if answer is None:
+        return None
+    exit_props = {}
+    for answer_line in answer.splitlines():
+        if not answer_line:
+            continue
+        prop_name, equal_sign, prop_value = answer_line.partition('=')
+        if (not equal_sign or prop_name not in config_service_exit_prop_names
+                or prop_name in exit_props):
+            debug(f"Unexpected line from 'systemctl --user show': {answer_line!r}")
+            return None
+        exit_props[prop_name] = prop_value
+    if len(exit_props) != len(config_service_exit_prop_names):
+        debug(f"'systemctl --user show' left out some of {config_service_exit_prop_names!r}")
+        return None
+    return exit_props
+
+
+def config_service_unsupported_env():
+    """True when the config service's last start ended with the keymapper exiting with
+    keymapper_unsupported_env_status; False when it did not, or when that cannot be read."""
+    exit_props = config_service_exit_props()
+    if exit_props is None:
+        return False
+    # Compared as text: systemd prints the status as a plain decimal number without leading
+    # zeros, and int() of a very long digit string would raise.
+    return (exit_props['Result'] == 'exit-code'
+            and exit_props['ExecMainCode'] == exec_main_code_exited
+            and exit_props['ExecMainStatus'] == str(keymapper_unsupported_env_status))
+
+
+def unsupported_env_text():
+    """What to tell the user when the keymapper does not support this session, with the
+    names from the installer's own environment detection. When that detection did not
+    identify the window manager, the text says so instead of naming a placeholder word."""
+    cfg_file_path = os.path.join(cnfg.toshy_dir_path, 'toshy_config.py')
+    if not window_mgr_identified(env_ctx.WINDOW_MGR):
+        return (f"The keymapper has no window context method for the window manager the "
+                f"config service gave it in this '{env_ctx.SESSION_TYPE}' session, so Toshy "
+                f"cannot remap keys in this session. The installer could not identify the "
+                f"window manager itself (detected: '{env_ctx.WINDOW_MGR}'). Run "
+                f"'toshy-services-log' to see the name the keymapper was given.")
+    return (f"The keymapper has no window context method for window manager "
+            f"'{env_ctx.WINDOW_MGR}' in a '{env_ctx.SESSION_TYPE}' session, so Toshy cannot "
+            f"remap keys in this session. If the compositor supports the wlroots "
+            f"foreign-toplevel protocol ('zwlr_foreign_toplevel_manager_v1'), add "
+            f"'{env_ctx.WINDOW_MGR}' to the 'wlroots_compositors' list in the config file "
+            f"'{cfg_file_path}' and restart Toshy with 'toshy-services-restart'. Otherwise "
+            f"the compositor needs support in the keymapper.")
+
+
 # The kinds of a failed check in this session, which decide the advice in the closing lines:
 # 'service' when the config service or the keymapper does not run, 'session' when the session
-# itself is not ready (devices, the display variable) or the check could not be made.
+# itself is not ready (devices, the display variable) or the check could not be made,
+# 'unsupported' when the keymapper has no window context method for this session.
 check_kind_service              = 'service'
 check_kind_session              = 'session'
+check_kind_unsupported          = 'unsupported'
+
+
+def stopped_service_result(state_text, failed_text):
+    """The result of verify_config_service_stable() for a config service found in state
+    'state_text' (not 'active'): the unsupported-session text when the service is 'failed'
+    because the keymapper exited with keymapper_unsupported_env_status, else 'failed_text'
+    as a failure of the service kind."""
+    if state_text == 'failed' and config_service_unsupported_env():
+        return False, unsupported_env_text(), check_kind_unsupported
+    return False, failed_text, check_kind_service
 
 
 def verify_config_service_stable():
@@ -1081,7 +1163,8 @@ def verify_config_service_stable():
     if first_state is None:
         return False, unasked_text, check_kind_session
     if first_state != 'active':
-        return False, f"{service_words} is '{first_state}', not 'active'.", check_kind_service
+        return stopped_service_result(first_state,
+                                      f"{service_words} is '{first_state}', not 'active'.")
     restarts_before = config_service_restarts()
     if restarts_before is None:
         return False, unasked_text, check_kind_session
@@ -1097,9 +1180,9 @@ def verify_config_service_stable():
         if look_state != 'active':
             if look_state is None:
                 return False, unasked_text, check_kind_session
-            return False, (f"{service_words} stopped running during the check (state "
-                            f"'{look_state}' after about {waited_secs} seconds)."), \
-                    check_kind_service
+            return stopped_service_result(look_state, (
+                f"{service_words} stopped running during the check (state "
+                f"'{look_state}' after about {waited_secs} seconds)."))
     restarts_after = config_service_restarts()
     if restarts_after is None:
         return False, unasked_text, check_kind_session
@@ -1170,7 +1253,8 @@ def verify_toshy_in_session():
     display variable, the config service keeps running through the watch without a restart,
     and at the end of the watch the keymapper's virtual keyboard exists. Stops at the first
     step that fails. Returns (True, None, None), or (False, a sentence naming what failed, its
-    kind: check_kind_service or check_kind_session). Anything that cannot be checked fails.
+    kind: check_kind_service, check_kind_session or check_kind_unsupported). Anything that
+    cannot be checked fails.
     """
     perms_ok, perms_msg = verify_device_permissions()
     if not perms_ok:
@@ -1200,8 +1284,10 @@ def verify_toshy_in_session():
 
 
 def show_wrapped_alert(lb, alert_text):
-    """alert_text as closing lines with the '>>' border, wrapped to the width of the others."""
-    for alert_line in textwrap.wrap(alert_text, width=72, break_on_hyphens=False):
+    """alert_text as closing lines with the '>>' border, wrapped to the width of the others.
+    A word longer than the width (a long path) stays whole on a line of its own."""
+    for alert_line in textwrap.wrap(alert_text, width=72, break_on_hyphens=False,
+                                    break_long_words=False):
         print(f'{lb}  >>  {alert_line}')
 
 
@@ -1212,9 +1298,19 @@ def show_service_advice_lines(lb):
     print(f"{lb}  >>  'toshy-debug' to run the keymapper in this terminal with verbose output.")
 
 
+def show_unsupported_env_lines(lb, failed_text):
+    """The closing lines for a check that found the keymapper does not support this session:
+    a warning, then what to do. A reboot, a new login or the service's log does not help."""
+    print(f'{lb}  >>  WARNING: The keymapper does not support this session.')
+    show_wrapped_alert(lb, failed_text)
+
+
 def show_failed_check_line(lb, failed_text, failed_kind):
     """Under the reboot banner: what the check in this session found, and for a failure of the
     service kind the commands that show why."""
+    if failed_kind == check_kind_unsupported:
+        show_unsupported_env_lines(lb, failed_text)
+        return
     show_wrapped_alert(lb, f'Not confirmed in this session: {failed_text}')
     if failed_kind == check_kind_service:
         show_service_advice_lines(lb)
@@ -1223,6 +1319,9 @@ def show_failed_check_line(lb, failed_text, failed_kind):
 def show_unconfirmed_lines(lb, failed_text, failed_kind):
     """The closing lines when the check in this session failed and no reason for a reboot was
     recorded: a reboot is not known to help, so a warning naming what failed and what to do."""
+    if failed_kind == check_kind_unsupported:
+        show_unsupported_env_lines(lb, failed_text)
+        return
     print(f'{lb}  >>  WARNING: Could not confirm that Toshy works in this session.')
     show_wrapped_alert(lb, failed_text)
     if failed_kind == check_kind_service:
@@ -11302,7 +11401,10 @@ def finish_install_with_reboot_check():
     if systemd_services_in_use():
         print(f'\n\n§  Checking that Toshy works in this session...\n{cnfg.separator}')
         check_passed, failed_text, failed_kind = verify_toshy_in_session()
-        if not check_passed:
+        if not check_passed and failed_kind == check_kind_unsupported:
+            print(textwrap.fill(failed_text, width=80, break_on_hyphens=False,
+                                break_long_words=False))
+        elif not check_passed:
             print(textwrap.fill(f'Could not confirm that Toshy works: {failed_text}',
                                 width=80, break_on_hyphens=False))
 

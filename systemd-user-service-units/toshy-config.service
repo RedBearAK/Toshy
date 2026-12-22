@@ -12,6 +12,10 @@ ExecStartPre=%h/.config/toshy/scripts/toshy-service-config-execstartpre.sh
 ExecStart=%h/.config/toshy/scripts/tshysvc-config
 Restart=always
 RestartSec=5
+# Exit status 78 is the keymapper saying that it has no window context method for this
+# session type and window manager. Restarting cannot change that, so leave the service
+# failed after one start. Any other failure still restarts.
+RestartPreventExitStatus=78
 
 [Install]
 # We can't use graphical-session.target here because some 
