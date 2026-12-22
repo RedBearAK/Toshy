@@ -23,6 +23,10 @@
 #
 #   source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 1
 #
+# Launchers of systemd services exit with 79 instead ('|| exit 79'), which their units list
+# in RestartPreventExitStatus, so a runtime that does not start stops them after one start.
+# Other launchers (the tray, the GUI, terminal commands) exit with 1.
+#
 # On success this file will have:
 #   - Put the runtime's bin dir on PATH (via venv activate if present,
 #     otherwise by direct PATH prepend for external runtimes)
@@ -32,7 +36,7 @@
 # Deliberately not named SCRIPT_VERSION: this file is sourced, and
 # assigning SCRIPT_VERSION here would clobber the caller's variable.
 # shellcheck disable=SC2034
-TOSHY_RUNTIME_ENV_VERSION='20261220'
+TOSHY_RUNTIME_ENV_VERSION='20261222'
 
 
 # Guard: this file must be sourced, not executed.
@@ -148,6 +152,118 @@ if [[ ! -x "${_toshy_runtime_dir}/bin/python" ]]; then
     fi
     return 1
 fi
+
+# The interpreter must also start, and a venv must still match it. A venv keeps working only
+# while the Python it was made from is there: after a system update replaces that Python (a
+# SteamOS update, a new Python version on a rolling distro), 'bin/python' is still there but
+# fails to start (status 127: a shared library is missing), or starts as a newer version whose
+# site-packages folder in the venv does not exist, so every import of the venv fails.
+# The interpreter answers for itself, so any layout it uses counts ('lib/python3.13t' of a
+# free-threaded build, 'lib/pypy3.10' of PyPy): with '-I' (no environment, no user site) but
+# with 'site', which is what applies the venv, it prints its version and whether the folder it
+# would read the venv's packages from exists ('unknown' when it does not see a venv or cannot
+# tell). Only a clean "X.Y no" from a venv is refused; any other answer starts as before.
+# The start gets a time limit when 'timeout' is there; an interpreter that does not answer in
+# time is not refused (a slow start is not a broken one), with a message. Any non-zero status
+# at or past the limit counts as that ('timeout' implementations stop the command with
+# different statuses: 124 or 137 from GNU, 143 from BusyBox). The limit is 10 seconds, or the
+# whole number of seconds (1 to 999) in TOSHY_RUNTIME_CHECK_SECS. The digits are listed, not
+# ranged: in some locales a range like 0-9 also matches other scripts' digits.
+_toshy_py_check_secs=10
+if [[ "${TOSHY_RUNTIME_CHECK_SECS:-}" =~ ^[123456789][0123456789]{0,2}$ ]]; then
+    _toshy_py_check_secs="${TOSHY_RUNTIME_CHECK_SECS}"
+fi
+_toshy_py_check_cmd=("${_toshy_runtime_dir}/bin/python" -I -c '
+import sys
+version_text = "%d.%d" % sys.version_info[:2]
+try:
+    import os, sysconfig
+    if sys.prefix == sys.base_prefix:
+        answer = "unknown"
+    elif os.path.isdir(sysconfig.get_path("purelib")):
+        answer = "yes"
+    else:
+        answer = "no"
+except Exception:
+    answer = "unknown"
+print(version_text, answer)
+')
+if command -v timeout >/dev/null 2>&1; then
+    _toshy_py_started=${SECONDS}
+    _toshy_py_answer="$(timeout -k 2 "${_toshy_py_check_secs}" "${_toshy_py_check_cmd[@]}" \
+                        2>/dev/null </dev/null)"
+    _toshy_py_status=$?
+    if [[ ${_toshy_py_status} -ne 0 ]] && {
+            [[ $(( SECONDS - _toshy_py_started )) -ge ${_toshy_py_check_secs} ]] \
+            || [[ ${_toshy_py_status} -eq 124 || ${_toshy_py_status} -eq 137 ]]; }; then
+        echo "Toshy runtime: the Python at '${_toshy_runtime_dir}/bin/python' did not answer" >&2
+        echo "  within ${_toshy_py_check_secs} seconds; starting it anyway."                   >&2
+        _toshy_py_status=0
+        _toshy_py_answer=''
+    fi
+else
+    _toshy_py_answer="$("${_toshy_py_check_cmd[@]}" 2>/dev/null </dev/null)"
+    _toshy_py_status=$?
+fi
+
+# What is known decides the message: the status of a start that failed; for a venv, a link
+# to an interpreter that is gone (a dangling 'bin/python*' link), and the Python version its
+# 'pyvenv.cfg' names ('version' or 'version_info', read from its first 50 lines).
+_toshy_py_problem=''
+_toshy_py_replaced=''
+_toshy_py_is_venv=''
+[[ -f "${_toshy_runtime_dir}/pyvenv.cfg" ]] && _toshy_py_is_venv='yes'
+if [[ -n "${_toshy_py_is_venv}" ]]; then
+    for _toshy_py_link in "${_toshy_runtime_dir}"/bin/python*; do
+        if [[ -L "${_toshy_py_link}" && ! -e "${_toshy_py_link}" ]]; then
+            _toshy_py_replaced='yes'
+        fi
+    done
+fi
+if [[ ${_toshy_py_status} -ne 0 ]]; then
+    _toshy_py_problem="does not start (exit status ${_toshy_py_status})"
+elif [[ -n "${_toshy_py_is_venv}" ]] \
+        && [[ "${_toshy_py_answer}" =~ ^([0123456789]+\.[0123456789]+)\ no$ ]]; then
+    _toshy_py_runs="${BASH_REMATCH[1]}"
+    _toshy_py_made=''
+    _toshy_py_lines=0
+    while IFS= read -r _toshy_py_line && [[ ${_toshy_py_lines} -lt 50 ]]; do
+        _toshy_py_lines=$(( _toshy_py_lines + 1 ))
+        if [[ "${_toshy_py_line}" =~ ^version(_info)?[[:space:]]*=[[:space:]]*([0123456789]+\.[0123456789]+)(\.[0123456789].*)?[[:space:]]*$ ]]; then
+            _toshy_py_made="${BASH_REMATCH[2]}"
+            break
+        fi
+    done < "${_toshy_runtime_dir}/pyvenv.cfg"
+    if [[ -n "${_toshy_py_made}" && "${_toshy_py_made}" != "${_toshy_py_runs}" ]]; then
+        _toshy_py_problem="now runs as Python ${_toshy_py_runs}, but the venv was made for Python ${_toshy_py_made}"
+        _toshy_py_replaced='yes'
+    else
+        _toshy_py_problem="runs as Python ${_toshy_py_runs}, but the venv has no package folder for it"
+    fi
+    unset _toshy_py_runs _toshy_py_made _toshy_py_lines _toshy_py_line
+fi
+if [[ -n "${_toshy_py_problem}" ]]; then
+    echo "Toshy runtime error: the Python at '${_toshy_runtime_dir}/bin/python'"              >&2
+    echo "  ${_toshy_py_problem}."                                                             >&2
+    echo "  Selected via: ${_toshy_runtime_src}"                                               >&2
+    if [[ -n "${_toshy_py_is_venv}" ]]; then
+        if [[ -n "${_toshy_py_replaced}" ]]; then
+            echo "  The venv was made from a Python that this system no longer has, which"     >&2
+            echo "  happens when a system update replaces Python."                             >&2
+        fi
+        echo "  Run the Toshy installer again ('toshy-reinstall') to make a new venv. On"     >&2
+        echo "  SteamOS, the Nix route in the Toshy repo's 'nix/README.md' does not depend"    >&2
+        echo "  on the system's Python."                                                       >&2
+    else
+        echo "  For a runtime from Home Manager, apply your configuration again"               >&2
+        echo "  ('home-manager switch'), then restart Toshy ('toshy-services-restart')."       >&2
+    fi
+    unset _toshy_py_answer _toshy_py_status _toshy_py_problem _toshy_py_check_cmd _toshy_py_check_secs
+    unset _toshy_py_started _toshy_py_replaced _toshy_py_is_venv _toshy_py_link
+    return 1
+fi
+unset _toshy_py_started _toshy_py_replaced _toshy_py_is_venv _toshy_py_link
+unset _toshy_py_answer _toshy_py_status _toshy_py_problem _toshy_py_check_cmd _toshy_py_check_secs
 
 if [[ -f "${_toshy_runtime_dir}/bin/activate" ]]; then
     # Venv-style runtime: activate handles PATH and VIRTUAL_ENV.

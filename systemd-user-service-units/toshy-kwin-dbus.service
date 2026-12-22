@@ -11,6 +11,10 @@ Environment=TERM=xterm
 ExecStart=%h/.config/toshy/scripts/bin/toshy-kwin-dbus-service.sh
 Restart=on-failure
 RestartSec=5
+# Exit status 79 is the launcher saying that the Toshy Python runtime does not start
+# (missing, or a venv whose Python a system update replaced). Restarting cannot fix
+# that, so leave the service failed after one start. Any other failure still restarts.
+RestartPreventExitStatus=79
 
 [Install]
 WantedBy=default.target

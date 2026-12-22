@@ -1066,6 +1066,11 @@ def config_service_restarts():
 # session type and window manager it runs in. The config service unit lists it in
 # 'RestartPreventExitStatus', so systemd leaves the service 'failed' after one start.
 keymapper_unsupported_env_status    = 78
+# The exit status with which the services' launchers say that the Toshy Python runtime does not
+# start (missing, or a venv whose Python a system update replaced), from the runtime helper
+# 'toshy-runtime-env.sh'. Every unit whose launcher sources that helper lists it in
+# 'RestartPreventExitStatus' (a test holds the launchers and units to this value).
+runtime_unusable_status             = 79
 # The properties config_service_exit_props() reads, and the 'ExecMainCode' of a main process
 # that exited on its own (CLD_EXITED), as opposed to one killed by a signal.
 config_service_exit_prop_names      = ('Result', 'ExecMainCode', 'ExecMainStatus')
@@ -1098,17 +1103,41 @@ def config_service_exit_props():
     return exit_props
 
 
+def config_service_exit_status_text():
+    """The exit status of the config service's main process at its last start, as the text
+    'systemctl --user show' prints it, when that process exited on its own with a failure
+    ('Result=exit-code'); None when it did not, or when that cannot be read. Callers compare
+    it as text with str() of a status: systemd prints the status as a plain decimal number
+    without leading zeros, and int() of a very long digit string would raise."""
+    exit_props = config_service_exit_props()
+    if exit_props is None:
+        return None
+    if (exit_props['Result'] != 'exit-code'
+            or exit_props['ExecMainCode'] != exec_main_code_exited):
+        return None
+    return exit_props['ExecMainStatus']
+
+
 def config_service_unsupported_env():
     """True when the config service's last start ended with the keymapper exiting with
     keymapper_unsupported_env_status; False when it did not, or when that cannot be read."""
-    exit_props = config_service_exit_props()
-    if exit_props is None:
-        return False
-    # Compared as text: systemd prints the status as a plain decimal number without leading
-    # zeros, and int() of a very long digit string would raise.
-    return (exit_props['Result'] == 'exit-code'
-            and exit_props['ExecMainCode'] == exec_main_code_exited
-            and exit_props['ExecMainStatus'] == str(keymapper_unsupported_env_status))
+    return config_service_exit_status_text() == str(keymapper_unsupported_env_status)
+
+
+def runtime_unusable_text():
+    """What to tell the user when the config service stopped because the Toshy Python runtime
+    does not start: the service's own message says why, and the fix depends on the runtime."""
+    link_path, link_state = runtime_link_state()
+    if link_state != 'absent':
+        fix_text = (f"The runtime comes from the Toshy runtime {runtime_link_kind(link_path)} at "
+                    f"'{link_path}': run 'home-manager switch' (or rebuild the system "
+                    f"that provides it), then 'toshy-services-restart'.")
+    else:
+        fix_text = ("Run 'toshy-reinstall' (or this installer again) to rebuild the Toshy "
+                    "Python environment.")
+    return (f"Toshy's Python runtime does not start, so the config service "
+            f"('{config_service_name}') stopped. Run 'toshy-services-log' to read the "
+            f"service's message, which says what is wrong. {fix_text}")
 
 
 def unsupported_env_text():
@@ -1138,15 +1167,21 @@ def unsupported_env_text():
 check_kind_service              = 'service'
 check_kind_session              = 'session'
 check_kind_unsupported          = 'unsupported'
+check_kind_runtime              = 'runtime'
 
 
 def stopped_service_result(state_text, failed_text):
     """The result of verify_config_service_stable() for a config service found in state
     'state_text' (not 'active'): the unsupported-session text when the service is 'failed'
-    because the keymapper exited with keymapper_unsupported_env_status, else 'failed_text'
-    as a failure of the service kind."""
-    if state_text == 'failed' and config_service_unsupported_env():
-        return False, unsupported_env_text(), check_kind_unsupported
+    because the keymapper exited with keymapper_unsupported_env_status, the runtime text when
+    it is 'failed' because the launcher exited with runtime_unusable_status, else
+    'failed_text' as a failure of the service kind."""
+    if state_text == 'failed':
+        status_text = config_service_exit_status_text()
+        if status_text == str(keymapper_unsupported_env_status):
+            return False, unsupported_env_text(), check_kind_unsupported
+        if status_text == str(runtime_unusable_status):
+            return False, runtime_unusable_text(), check_kind_runtime
     return False, failed_text, check_kind_service
 
 
@@ -1253,7 +1288,8 @@ def verify_toshy_in_session():
     display variable, the config service keeps running through the watch without a restart,
     and at the end of the watch the keymapper's virtual keyboard exists. Stops at the first
     step that fails. Returns (True, None, None), or (False, a sentence naming what failed, its
-    kind: check_kind_service, check_kind_session or check_kind_unsupported). Anything that
+    kind: check_kind_service, check_kind_session, check_kind_unsupported or
+    check_kind_runtime). Anything that
     cannot be checked fails.
     """
     perms_ok, perms_msg = verify_device_permissions()
@@ -1305,11 +1341,21 @@ def show_unsupported_env_lines(lb, failed_text):
     show_wrapped_alert(lb, failed_text)
 
 
+def show_runtime_unusable_lines(lb, failed_text):
+    """The closing lines for a check that found the Toshy Python runtime does not start: a
+    warning, then what to read and do. A reboot or a new login does not help."""
+    print(f"{lb}  >>  WARNING: Toshy's Python runtime does not start.")
+    show_wrapped_alert(lb, failed_text)
+
+
 def show_failed_check_line(lb, failed_text, failed_kind):
     """Under the reboot banner: what the check in this session found, and for a failure of the
     service kind the commands that show why."""
     if failed_kind == check_kind_unsupported:
         show_unsupported_env_lines(lb, failed_text)
+        return
+    if failed_kind == check_kind_runtime:
+        show_runtime_unusable_lines(lb, failed_text)
         return
     show_wrapped_alert(lb, f'Not confirmed in this session: {failed_text}')
     if failed_kind == check_kind_service:
@@ -1321,6 +1367,9 @@ def show_unconfirmed_lines(lb, failed_text, failed_kind):
     recorded: a reboot is not known to help, so a warning naming what failed and what to do."""
     if failed_kind == check_kind_unsupported:
         show_unsupported_env_lines(lb, failed_text)
+        return
+    if failed_kind == check_kind_runtime:
+        show_runtime_unusable_lines(lb, failed_text)
         return
     print(f'{lb}  >>  WARNING: Could not confirm that Toshy works in this session.')
     show_wrapped_alert(lb, failed_text)
@@ -11444,7 +11493,7 @@ def finish_install_with_reboot_check():
     if systemd_services_in_use():
         print(f'\n\n§  Checking that Toshy works in this session...\n{cnfg.separator}')
         check_passed, failed_text, failed_kind = verify_toshy_in_session()
-        if not check_passed and failed_kind == check_kind_unsupported:
+        if not check_passed and failed_kind in (check_kind_unsupported, check_kind_runtime):
             print(textwrap.fill(failed_text, width=80, break_on_hyphens=False,
                                 break_long_words=False))
         elif not check_passed:

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # -*- mode: sh -*-
 # vim: set ft=sh:
-SCRIPT_VERSION="20261221"
+SCRIPT_VERSION="20261222"
 echo "Toshy Config Service Version: $SCRIPT_VERSION"
 
 
@@ -29,9 +29,13 @@ else
 fi
 
 
-# Resolve and activate the Toshy Python runtime (venv or external)
+# Resolve and activate the Toshy Python runtime (venv or external). When there is no usable
+# runtime (missing, or a venv whose Python a system update replaced), the helper says why
+# and what to do. Restarting cannot fix that, so exit with 79, which the unit lists in
+# RestartPreventExitStatus: the service is left failed after one start instead of looping.
+# (78 is the keymapper's own "unsupported session" status; the installer tells them apart.)
 # shellcheck disable=SC1091
-source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 1
+source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 79
 
 
 # Check if the desktop session is X11
