@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '20261221'
+__version__ = '20261222'
 ###############################################################################
 ############################   Welcome to Toshy!   ############################
 ###
@@ -31,6 +31,7 @@ import subprocess
 from subprocess import DEVNULL
 
 from xwaykeyz.config_api import *
+from xwaykeyz import config_api as xwaykeyz_config_api
 from xwaykeyz.lib.key_context import KeyContext
 from xwaykeyz.lib.logger import debug, error
 from xwaykeyz.models.modifier import Modifier
@@ -143,6 +144,7 @@ from toshy_common.stdio_fence import harden_stdio
 harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
 
 # Local imports after path has been set
+from toshy_common.builtin_input_devices import builtin_devices_to_ignore, merged_device_list
 from toshy_common.env_context           import detect_environment, unidentified_env_parts
 from toshy_common.kblayout_setup        import current_layout_name, start_kblayout_correction
 from toshy_common.machine_context       import get_machine_id_hash
@@ -173,6 +175,44 @@ cnfg.watch_database()           # activate watchdog observer on the sqlite3 db f
 cnfg.watch_shared_devices()     # Look for network KVM apps and watch logs (on server only)
 # debug("")
 debug(cnfg, ctx="CG")
+
+
+###################################################################################################
+# BUILT-IN HANDHELD DEVICES: the built-in controls of handheld PCs (the controller's emulated
+# keyboard, a Steam Deck's power and volume keys) are never grabbed; Toshy is for external
+# keyboards there. The table is in 'toshy_common/builtin_input_devices.py'.
+# This runs after the 'keymapper_api' slice, so it also reaches a config whose slice was carried
+# over from an older version. It keeps the user's own 'only_devices' and 'ignore_devices'
+# entries from the devices_api() call in that slice and adds the built-in names to the ignore
+# list. A built-in name the user put in 'only_devices' themselves (by exact name) is not
+# added: the user's choice wins. The ignore list wins over 'only_devices' in the keymapper.
+# This reads '_DEVICE_ARGS', a private name of the keymapper; a public getter there would
+# replace it. If it cannot be read, the settings are left alone and an error says so.
+# A devices_api() call in a later part of the config replaces these settings, the built-in
+# entries included. A '--devices' argument on the keymapper's command line is not seen here,
+# so a built-in device named only there stays ignored.
+_builtin_ignore_names = builtin_devices_to_ignore()
+if _builtin_ignore_names:
+    _user_device_args = getattr(xwaykeyz_config_api, '_DEVICE_ARGS', None)
+    _user_only_devices = None
+    _merged_ignores = None
+    if isinstance(_user_device_args, dict):
+        _user_only_devices = _user_device_args.get('only_devices', [])
+        _merged_ignores = merged_device_list(_user_device_args.get('ignore_devices', []),
+                                             _builtin_ignore_names, _user_only_devices)
+    if _merged_ignores is not None and isinstance(_user_only_devices, list):
+        for _builtin_name in _builtin_ignore_names:
+            if _builtin_name in _merged_ignores:
+                debug(f"Built-in handheld device will not be grabbed: '{_builtin_name}'",
+                        ctx="CG")
+            else:
+                debug(f"Built-in handheld device kept, because it is listed in only_devices: "
+                        f"'{_builtin_name}'", ctx="CG")
+        devices_api(only_devices = _user_only_devices, ignore_devices = _merged_ignores)
+    else:
+        error(f"Could not read the devices_api() settings. Built-in handheld devices may be "
+                f"grabbed: {', '.join(repr(name) for name in _builtin_ignore_names)}", ctx="CG")
+# END OF BUILT-IN HANDHELD DEVICES
 
 
 
