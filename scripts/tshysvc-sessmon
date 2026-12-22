@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # -*- mode: sh -*-
 # vim: set ft=sh:
-SCRIPT_VERSION="20261129"
+SCRIPT_VERSION="20261222"
 echo "Toshy Session Monitor Service Version: $SCRIPT_VERSION"
 
 
@@ -62,6 +62,74 @@ start_toshy_services() {
     fi
 }
 
+# A gamescope session ("Game Mode" on SteamOS and other handheld systems) is a new logind
+# session whose 'Desktop' names gamescope. When the display session changes, ask once (with
+# 'toshy_common/gamescope_session.py session-desktop') whether the new one is such a session,
+# stop the Toshy services if they run, and leave the start condition's refusal marker (with
+# 'tshysvc-session-check --leave-marker'), so that the login kickstart starts Toshy in the
+# next desktop session. A session's 'Desktop' does not change while it
+# lasts, so a session is judged once; an answer that cannot be read is asked for again on the
+# next loops, up to GAMESCOPE_TRIES_MAX times, and never stops anything. Starting is not done
+# here: the units' start condition skips them in a gamescope session, and the login kickstart
+# starts them in the next desktop session.
+GAMESCOPE_TRIES_MAX=30
+GAMESCOPE_SESSION=''            # the display session judged (or being judged)
+GAMESCOPE_JUDGED='false'        # whether GAMESCOPE_SESSION has an answer
+GAMESCOPE_TRIES=0
+
+ask_session_desktop() {
+    (
+        # shellcheck disable=SC1091
+        # A runtime helper that fails is "no answer" (status 2) with its own message, never a
+        # gamescope session.
+        source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" 2>&1 || exit 2
+        declare -F toshy_gamescope_session >/dev/null || exit 2
+        toshy_gamescope_session session-desktop "$1" 2>&1
+    )
+}
+
+# Judge the display session '$1' once; '$2' is the config service's state.
+check_session_change() {
+    local session_id="$1"
+    local cfg_status="$2"
+    if [[ "$session_id" != "$GAMESCOPE_SESSION" ]]; then
+        GAMESCOPE_SESSION="$session_id"
+        GAMESCOPE_JUDGED='false'
+        GAMESCOPE_TRIES=0
+    fi
+    if [[ "$GAMESCOPE_JUDGED" == "true" || $GAMESCOPE_TRIES -ge $GAMESCOPE_TRIES_MAX ]]; then
+        return 0
+    fi
+    ((GAMESCOPE_TRIES++))
+    local answer
+    answer="$(ask_session_desktop "$session_id")"
+    case $? in
+        0)
+            GAMESCOPE_JUDGED='true'
+            case "$cfg_status" in
+                active|activating|reloading)
+                    stop_toshy_services "the new display session is a gamescope session (${answer:0:300})"
+                    "$HOME/.config/toshy/scripts/tshysvc-session-check" --leave-marker
+                    ;;
+            esac
+            ;;
+        1)
+            GAMESCOPE_JUDGED='true'
+            ;;
+        *)
+            if [[ $GAMESCOPE_TRIES -eq 1 ]]; then
+                echo "SESSMON_SVC: Waiting for an answer whether the new display session" \
+                        "'${session_id}' is a gamescope session ('${answer:0:300}'); asking" \
+                        "again every 2 seconds, up to ${GAMESCOPE_TRIES_MAX} times."
+            elif [[ $GAMESCOPE_TRIES -ge $GAMESCOPE_TRIES_MAX ]]; then
+                echo "SESSMON_SVC: No answer whether display session '${session_id}' is a" \
+                        "gamescope session after ${GAMESCOPE_TRIES} tries ('${answer:0:300}');" \
+                        "Toshy is left as it is in this session."
+            fi
+            ;;
+    esac
+}
+
 # give the session info and config service a bit of time to stabilize
 sleep 2
 
@@ -114,6 +182,7 @@ while true; do
         SESSION_IS_ACTIVE="$(loginctl show-session "$SESSION_ID" -p Active --value 2>/dev/null || echo "no")"
         
         if [[ "$SESSION_IS_ACTIVE" == "yes" ]]; then
+            check_session_change "$SESSION_ID" "$CFG_SERVICE_STATUS"
             # Session is active, start services if they were stopped by us
             if [[ "$CFG_SERVICE_STATUS" == "inactive" ]]; then
                 start_toshy_services

@@ -47,7 +47,9 @@ if [[ "$XDG_SESSION_TYPE" == "x11" ]]; then
             if xset -q &>/dev/null; then
                 break
             else
-                echo "Toshy Config Service: X server not ready?" >&2
+                echo "Toshy Config Service: X server not ready? Waiting for 'xset -q' to" \
+                        "reach DISPLAY '${DISPLAY}'; trying again every 2 seconds until it" \
+                        "answers." >&2
                 # Sleep for a short period before trying again
                 sleep 2
             fi

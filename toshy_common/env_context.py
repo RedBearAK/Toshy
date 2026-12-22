@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261221'
+__version__ = '20261222'
 
 import os
 import re
@@ -36,6 +36,24 @@ def window_mgr_identified(window_mgr) -> "bool":
         return False
     wm_name = window_mgr.strip().casefold()
     return bool(wm_name) and wm_name not in WINDOW_MGR_PLACEHOLDERS
+
+
+# The desktop and window manager names detection gives in a gamescope session ("Game Mode" on
+# SteamOS and other handheld systems), whose session launcher names the desktop 'gamescope'.
+GAMESCOPE_NAME              = 'gamescope'
+# The status a config exits with in a gamescope session: the keymapper's own status for an
+# environment it does not support ('EXIT_UNSUPPORTED_ENVIRONMENT' in xwaykeyz), the only
+# status a config's exit keeps (any other becomes 1 with a traceback). The config service
+# unit lists it in 'RestartPreventExitStatus', so systemd does not restart the service.
+GAMESCOPE_REFUSAL_STATUS    = 78
+
+
+def is_gamescope_env(desktop_env, window_mgr) -> "bool":
+    """True when the desktop or the window manager a config is about to use is 'gamescope'
+    (stripped, any capitals): a session Toshy does not remap in, whatever its session type.
+    Anything that is not a string counts as another name."""
+    return any(isinstance(name, str) and name.strip().casefold() == GAMESCOPE_NAME
+               for name in (desktop_env, window_mgr))
 
 
 def unidentified_env_parts(session_type, window_mgr, check_window_mgr=True) -> "list[str]":
@@ -717,6 +735,7 @@ class EnvironmentInfo:
             'Deepin':                   'deepin',
             'default':                  'trinity',      # strange thing encountered on Q4OS
             'Enlightenment':            'enlightenment',
+            'gamescope':                'gamescope',    # Game Mode session (SteamOS and others)
             'GNOME':                    'gnome',
             'Hyprland':                 'hyprland',
             'i3':                       'i3',
@@ -1015,6 +1034,13 @@ class EnvironmentInfo:
             'xfce':             ['xfwm4', 'labwc', 'wayfire', 'xfwl4'],
 
         }
+
+        # A gamescope session's compositor is gamescope by definition of the session, also
+        # while it is starting or has crashed. Not in de_wm_map: the search over the whole map
+        # below would then name a gamescope window run inside a desktop session.
+        if self.DESKTOP_ENV == GAMESCOPE_NAME:
+            self.WINDOW_MGR = GAMESCOPE_NAME
+            return
 
         # First try to limit search for window managers associated with desktop environment
         if self.DESKTOP_ENV and self.DESKTOP_ENV in de_wm_map:

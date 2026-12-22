@@ -96,6 +96,14 @@ sleep 0.1
 systemctl --user start toshy-session-monitor.service
 show_progress
 
+# The units' start condition skips the config service in a gamescope session ("Game Mode")
+# without a word on this terminal: say so here. The check leaves the marker when it refuses.
+if [[ "$(systemctl --user is-active toshy-config.service 2>/dev/null)" == "inactive" \
+        && -n "${XDG_RUNTIME_DIR}" && -f "${XDG_RUNTIME_DIR}/toshy-gamescope-refusal" ]]; then
+    echo -e "\nThe config service did not start: this looks like a gamescope session ('Game Mode')." \
+            "\nToshy starts at the next login to a desktop session ('toshy-services-log' shows why)."
+fi
+
 # The keymapper's problem with ignoring the first modifier key press after startup
 # was fixed in 'xwaykeyz' 1.5.4, so we don't need to have these reminders anymore!
 # echo -e "\nToshy systemd services restarted.\n\nRemember to tap a modifier key before trying shortcuts!\n"
