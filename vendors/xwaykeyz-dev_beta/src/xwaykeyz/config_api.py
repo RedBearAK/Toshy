@@ -26,6 +26,7 @@ from .lib.conditional_guard import (
     get_broken_conditionals as _get_broken_conditionals,
     set_error_handler as _set_conditional_error_handler,
 )
+from .lib.exit_status import EXIT_UNSUPPORTED_ENVIRONMENT
 from .lib.key_context import KeyContext
 from .lib.window_context import WindowContextProviderInterface as WCPI
 from .models.action import Action
@@ -257,9 +258,14 @@ def environ_api(*, session_type='x11', wl_compositor=None, wl_desktop_env=None):
                 f"\n\tSession type     = '{session_type}'"
                 f"\n\tDesktop env      = '{wl_desktop_env}' (DEPRECATED, use 'wl_compositor' arg)"
                 f"\n")
+        error(
+            f"Restarting will not help: the keymapper needs a window context provider for this pair."
+            f"\n\tToshy users: a compositor with the wlroots foreign-toplevel protocol can be named"
+            f"\n\tin the config's 'wlroots_compositors' list."
+            f"\n\tExiting with status {EXIT_UNSUPPORTED_ENVIRONMENT}.\n")
         debug(f"Supported environments: ('session_type', 'window_mgr')\n\t" +
                 '\n\t'.join(ppf(item) for item in supported_environments) + '\n')
-        sys.exit(1)
+        sys.exit(EXIT_UNSUPPORTED_ENVIRONMENT)
 
     if session_type == 'x11':
         # For 'x11' case, window context provider tuple to match is ('x11', None)

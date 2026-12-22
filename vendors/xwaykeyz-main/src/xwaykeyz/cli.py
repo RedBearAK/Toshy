@@ -1,5 +1,6 @@
 from .lib import logger
 from .lib.logger import debug, error, info, log
+from .lib import exit_status as _exit_status   # module reference: the config runs in this namespace
 from .version import __description__, __name__, __version__
 from typing import List
 
@@ -197,6 +198,13 @@ Please check access permissions for /dev/uinput."""
     # Load configuration file
     try:
         eval_config(args.config)
+    except SystemExit as exit_exc:
+        # An unsupported environment keeps its own status, so a service manager can tell
+        # it from a failure that a restart might cure. The config already logged why.
+        if exit_exc.code == _exit_status.EXIT_UNSUPPORTED_ENVIRONMENT:
+            raise
+        print_config_traceback()
+        exit(1)
     except BaseException:
         print_config_traceback()
         exit(1)

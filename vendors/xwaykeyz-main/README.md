@@ -139,6 +139,10 @@ Devices are grabbed asynchronously, waiting for keys to be released first, hence
 - `--check` - evaluate the config file and check for errors, then exit
 - `--version` - print the version and exit
 
+### Exit status
+
+When the config asks `environ_api()` for a session type and window manager pair that no window context provider supports, the keymapper exits with status 78 (`EX_CONFIG`) instead of 1. Starting it again cannot help, so a systemd unit that restarts the keymapper can stop retrying with `RestartPreventExitStatus=78`.
+
 
 ## Configuration
 
