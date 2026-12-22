@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '20261213'
+__version__ = '20261221'
 ###############################################################################
 ############################   Welcome to Toshy!   ############################
 ###
@@ -143,7 +143,7 @@ from toshy_common.stdio_fence import harden_stdio
 harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
 
 # Local imports after path has been set
-from toshy_common.env_context           import detect_environment
+from toshy_common.env_context           import detect_environment, window_mgr_identified
 from toshy_common.kblayout_setup        import current_layout_name, start_kblayout_correction
 from toshy_common.machine_context       import get_machine_id_hash
 from toshy_common.notification_manager  import NotificationManager
@@ -297,6 +297,14 @@ elif DESKTOP_ENV in known_wlroots_compositors:
 #     _desktop_env = 'wlroots'
 else:
     _wl_compositor = WINDOW_MGR
+    # A window manager that detection could not identify (yet, early in a login) is no verdict
+    # on the session. Exit with status 1, which the config service restarts on, instead of
+    # letting the keymapper call the session unsupported (status 78, which ends the restarts).
+    if SESSION_TYPE != 'x11' and not window_mgr_identified(WINDOW_MGR):
+        error(f"The window manager of this '{SESSION_TYPE}' session could not be identified "
+                f"(yet). Detected: WINDOW_MGR = '{WINDOW_MGR}', DESKTOP_ENV = '{DESKTOP_ENV}'. "
+                f"Exiting with status 1, so that the config service tries again.", ctx="CG")
+        sys.exit(1)
 
 try:
     # Help the keymapper select the correct window context provider object

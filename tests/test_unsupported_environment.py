@@ -18,6 +18,13 @@ method for this session type and window manager":
     passed check, an answer that is not one clean 'Name=value' line per property, a missing
     'systemctl', a failing 'show' and one that times out keep the present warning. Stand-in
     'systemctl' programs in the test's folder answer from files there.
+  - When the installer's own detection did not identify the window manager, the text says so
+    and names no placeholder word to add to the list.
+  - The window manager guard of both configs (the environment section of each, run with
+    stand-ins for detection and the keymapper's 'environ_api'): a window manager that
+    env_context.window_mgr_identified() does not accept, in a session that is not x11, exits
+    with status 1 before 'environ_api'; an identified name, and any x11 session, reach it
+    unchanged. The helper itself for each placeholder and odd value.
   - The closing lines for that result: the new warning and text, without the "Could not
     confirm" warning or the log advice, with and without the reboot banner.
 
@@ -42,6 +49,8 @@ import test_runtime_link_state as link_cases
 import test_reboot_decision as decision_cases
 
 installer = link_cases.installer
+
+from toshy_common import env_context
 
 REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 UNITS_DIR = os.path.join(REPO_DIR, 'systemd-user-service-units')
@@ -247,12 +256,13 @@ class _CheckRun:
     does not sleep. Gives the result, the stand-in's calls and the scratch folder."""
 
     def __init__(self, state='failed', exit_props='', show_code=0, show_sleeps=False,
-                 with_systemctl=True):
+                 with_systemctl=True, window_mgr=WINDOW_MGR_NAME):
         self.state = state
         self.exit_props = exit_props
         self.show_code = show_code
         self.show_sleeps = show_sleeps
         self.with_systemctl = with_systemctl
+        self.window_mgr = window_mgr
 
     def run(self):
         scratch_dir = tempfile.mkdtemp(prefix='toshy-unsupported-check-')
@@ -274,7 +284,7 @@ class _CheckRun:
         saved_cnfg = getattr(installer, 'cnfg', None)
         stand_ins = decision_cases._Patched(
             env_ctx=installer.env_ctx.replace(SESSION_TYPE=SESSION_NAME, DESKTOP_ENV='xfce',
-                                              WINDOW_MGR=WINDOW_MGR_NAME),
+                                              WINDOW_MGR=self.window_mgr),
             config_service_watch_sleep=lambda step_secs: None,
         )
         saved_stdout = sys.stdout
@@ -454,6 +464,136 @@ def test_install_closing_with_status_78():
     return True
 
 
+# A window manager that detection did not identify.
+
+CONFIG_DIR = os.path.join(REPO_DIR, 'default-toshy-config')
+CONFIG_FILES = ('toshy_config.py', 'toshy_config_barebones.py')
+SECTION_START = 'env_ctx         = detect_environment()'
+SECTION_END = '# Global variable to store the local machine ID'
+
+
+def test_window_mgr_identified_helper():
+    """Each placeholder word, in any case and with spaces, and None, a non-string, an empty
+    or blank string are not identified; real names are."""
+    assert env_context.WINDOW_MGR_PLACEHOLDERS == frozenset(
+        ('none_detected', 'wm_unidentified_by_logic')), env_context.WINDOW_MGR_PLACEHOLDERS
+    not_identified = ['wm_unidentified_by_logic', 'none_detected', '  WM_Unidentified_By_Logic ',
+                      'None_Detected', '', '   ', None, 42, ['xfwl4'], b'xfwl4']
+    for odd_value in not_identified:
+        assert env_context.window_mgr_identified(odd_value) is False, odd_value
+    for wm_name in ('xfwl4', 'kwin_wayland', 'Hyprland', 'miriway-shell', 'none'):
+        assert env_context.window_mgr_identified(wm_name) is True, wm_name
+    return True
+
+
+def _config_section(config_name):
+    """The environment section of a config file: from the detection call to the comment
+    after the 'environ_api' call, blank-padded so line numbers stay true."""
+    with open(os.path.join(CONFIG_DIR, config_name), encoding='utf-8') as config_file:
+        config_lines = config_file.read().split('\n')
+    starts = [line_index for line_index, config_line in enumerate(config_lines)
+              if config_line.startswith(SECTION_START)]
+    ends = [line_index for line_index, config_line in enumerate(config_lines)
+            if config_line.startswith(SECTION_END)]
+    assert len(starts) == 1 and len(ends) == 1 and starts[0] < ends[0], (config_name, starts, ends)
+    return '\n' * starts[0] + '\n'.join(config_lines[starts[0]:ends[0]])
+
+
+def _run_config_section(config_name, session_type, desktop_env, window_mgr, user_list=None):
+    """Run a config's environment section with a detected context of these values. Returns
+    (exit code or None, the 'environ_api' calls, the error lines)."""
+    environ_calls = []
+    error_lines = []
+    namespace = {
+        'sys':                      sys,
+        'detect_environment':       lambda: env_context.EnvironmentContext(
+                                        SESSION_TYPE=session_type, DESKTOP_ENV=desktop_env,
+                                        WINDOW_MGR=window_mgr),
+        'window_mgr_identified':    env_context.window_mgr_identified,
+        'environ_api':              lambda **kwargs: environ_calls.append(kwargs),
+        'debug':                    lambda *args, **kwargs: None,
+        'error':                    lambda *args, **kwargs: error_lines.append(' '.join(
+                                        str(arg) for arg in args)),
+    }
+    if user_list is not None:
+        namespace['wlroots_compositors'] = user_list
+    exit_code = None
+    config_path = os.path.join(CONFIG_DIR, config_name)
+    try:
+        exec(compile(_config_section(config_name), config_path, 'exec'), namespace)
+    except SystemExit as exit_err:
+        exit_code = exit_err.code
+    return exit_code, environ_calls, error_lines
+
+
+def test_config_guard_retries_unidentified_wm():
+    """Both configs: in a session that is not x11, a window manager that is not identified
+    exits with status 1 (not 78) before 'environ_api', and the error names the session type
+    and what was detected, quoted."""
+    cases = [
+        ('wayland', 'xfce', 'wm_unidentified_by_logic'),
+        ('wayland', 'none_detected', 'none_detected'),
+        ('wayland', 'gnome', ''),
+        ('wayland', 'kde', None),
+        ('none_detected', 'xfce', '  WM_Unidentified_By_Logic '),
+        ('wayland', 'mate', 42),
+    ]
+    for config_name in CONFIG_FILES:
+        for session_type, desktop_env, window_mgr in cases:
+            label = f'{config_name}: {(session_type, desktop_env, window_mgr)!r}'
+            exit_code, environ_calls, error_lines = _run_config_section(
+                config_name, session_type, desktop_env, window_mgr)
+            assert exit_code == 1, (exit_code, label)
+            assert environ_calls == [], (environ_calls, label)
+            assert len(error_lines) == 1, (error_lines, label)
+            assert f"The window manager of this '{session_type}' session could not be " \
+                   f"identified (yet)." in error_lines[0], (error_lines, label)
+            assert f"WINDOW_MGR = '{window_mgr}'" in error_lines[0], (error_lines, label)
+    return True
+
+
+def test_config_guard_passes_identified_and_x11():
+    """Both configs: an identified name reaches 'environ_api' unchanged (also one the keymapper
+    will refuse), an x11 session reaches it whatever the window manager, and a desktop in the
+    user's 'wlroots_compositors' list still chooses 'wlroots'."""
+    cases = [
+        (('wayland', 'xfce', 'xfwl4', None), ('wayland', 'xfwl4')),
+        (('wayland', 'none_detected', 'obscurewm', None), ('wayland', 'obscurewm')),
+        (('wayland', 'kde', 'kwin_wayland', []), ('wayland', 'kwin_wayland')),
+        (('x11', 'xfce', 'wm_unidentified_by_logic', None), ('x11', 'wm_unidentified_by_logic')),
+        (('x11', 'lxde', None, None), ('x11', None)),
+        (('wayland', 'xfce', 'none_detected', ['Obscure', 'XFCE']), ('wayland', 'wlroots')),
+    ]
+    for config_name in CONFIG_FILES:
+        for (session_type, desktop_env, window_mgr, user_list), expected in cases:
+            label = f'{config_name}: {(session_type, desktop_env, window_mgr, user_list)!r}'
+            exit_code, environ_calls, error_lines = _run_config_section(
+                config_name, session_type, desktop_env, window_mgr, user_list)
+            assert exit_code is None, (exit_code, label)
+            assert environ_calls == [{'session_type': expected[0],
+                                      'wl_compositor': expected[1]}], (environ_calls, label)
+            assert error_lines == [], (error_lines, label)
+    return True
+
+
+def test_installer_text_without_identified_wm():
+    """Status 78 while the installer's own detection has a placeholder (or nothing) for the
+    window manager: the text says the window manager was not identified, quotes what was
+    detected, and does not advise adding a word to the list."""
+    for window_mgr in ('wm_unidentified_by_logic', 'none_detected', 'NONE_DETECTED '):
+        check = _CheckRun(exit_props=_props(), window_mgr=window_mgr).run()
+        passed, failed_text, failed_kind = check.result
+        label = f'{window_mgr!r}: {check.result!r}'
+        assert passed is False and failed_kind == installer.check_kind_unsupported, label
+        assert f"in this '{SESSION_NAME}' session" in failed_text, label
+        assert f"could not identify the window manager itself (detected: '{window_mgr}')" \
+            in failed_text, label
+        assert "'toshy-services-log'" in failed_text, label
+        assert 'wlroots_compositors' not in failed_text, label
+        assert f"add '{window_mgr}'" not in failed_text, label
+    return True
+
+
 def main() -> int:
     test_fns = [
         test_units_stop_restarting_on_status_78,
@@ -464,6 +604,10 @@ def main() -> int:
         test_check_asks_only_when_failed,
         test_closing_lines_for_the_unsupported_session,
         test_install_closing_with_status_78,
+        test_window_mgr_identified_helper,
+        test_config_guard_retries_unidentified_wm,
+        test_config_guard_passes_identified_and_x11,
+        test_installer_text_without_identified_wm,
     ]
     results_lst = []
     for test_fn in test_fns:

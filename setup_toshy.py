@@ -44,7 +44,8 @@ from toshy_common import logger
 from toshy_common import gnome_ext_install
 from toshy_common import cosmic_xkb_config
 from toshy_common import desktop_session_startup
-from toshy_common.env_context import EnvironmentContext, detect_environment, detect_own_session
+from toshy_common.env_context import (EnvironmentContext, detect_environment, detect_own_session,
+                                        window_mgr_identified)
 from toshy_common.logger import debug, error, warn, info
 
 logger.FLUSH = True
@@ -1113,8 +1114,15 @@ def config_service_unsupported_env():
 
 def unsupported_env_text():
     """What to tell the user when the keymapper does not support this session, with the
-    names from the installer's own environment detection."""
+    names from the installer's own environment detection. When that detection did not
+    identify the window manager, the text says so instead of naming a placeholder word."""
     cfg_file_path = os.path.join(cnfg.toshy_dir_path, 'toshy_config.py')
+    if not window_mgr_identified(env_ctx.WINDOW_MGR):
+        return (f"The keymapper has no window context method for the window manager the "
+                f"config service gave it in this '{env_ctx.SESSION_TYPE}' session, so Toshy "
+                f"cannot remap keys in this session. The installer could not identify the "
+                f"window manager itself (detected: '{env_ctx.WINDOW_MGR}'). Run "
+                f"'toshy-services-log' to see the name the keymapper was given.")
     return (f"The keymapper has no window context method for window manager "
             f"'{env_ctx.WINDOW_MGR}' in a '{env_ctx.SESSION_TYPE}' session, so Toshy cannot "
             f"remap keys in this session. If the compositor supports the wlroots "
