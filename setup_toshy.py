@@ -2029,6 +2029,7 @@ distro_groups_map = {
         'endeavouros',
         'garuda',
         'manjaro',
+        'omarchy',
     ],
 
     'chimera-based': [
