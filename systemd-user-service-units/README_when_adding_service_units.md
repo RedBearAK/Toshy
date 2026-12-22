@@ -10,6 +10,8 @@
 #   scripts/bin/toshy-config-start.sh and toshy-config-start-verbose.sh (no-systemd start)
 #   scripts/toshy-bincommands-setup.sh and toshy-bincommands-remove.sh (its launcher command)
 #   scripts/tshysvc-sessmon and scripts/toshy-service-session-monitor-dbus.sh
+#   scripts/toshy-login-kickstart.sh (DBUS_UNITS)
 #   toshy_common/keycheck.py (_COMPANION_DBUS_COMMANDS)
 #   scripts/toshy_versions.py (versions report)
+#   the unit file itself: the ExecCondition= line and its comment, as in the other units
 # 

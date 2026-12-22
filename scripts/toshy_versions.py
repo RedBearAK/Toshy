@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261213'
+__version__ = '20261222'
 
 
 # Script to get and print out the versions of various Toshy components. 
@@ -120,6 +120,8 @@ show_all_modules    = '--all' in user_args or '-a' in user_args
 # These are shell scripts, not Python scripts
 # ~/.config/toshy/scripts/tshysvc-config
 # ~/.config/toshy/scripts/tshysvc-sessmon
+# ~/.config/toshy/scripts/tshysvc-session-check
+# ~/.config/toshy/scripts/toshy-login-kickstart.sh
 # ~/.config/toshy/scripts/toshy-runtime-env.sh
 
 # ~/.config/toshy/cosmic-dbus-service/toshy_cosmic_dbus_service.py
@@ -204,6 +206,8 @@ spotlight_input_pkg_path = os.path.join(toshy_dir_path,
 # These files are shell scripts, not Python scripts:
 config_svc_path         = os.path.join(toshy_dir_path, 'scripts', 'tshysvc-config')
 sessmon_svc_path        = os.path.join(toshy_dir_path, 'scripts', 'tshysvc-sessmon')
+session_check_path      = os.path.join(toshy_dir_path, 'scripts', 'tshysvc-session-check')
+login_kickstart_path    = os.path.join(toshy_dir_path, 'scripts', 'toshy-login-kickstart.sh')
 runtime_env_path        = os.path.join(toshy_dir_path, 'scripts', 'toshy-runtime-env.sh')
 
 cosmic_dbus_path        = os.path.join(toshy_dir_path,
@@ -337,6 +341,8 @@ components = [
     (None, None),                   # Spacing
     ("SysD Svc: Keymapper Config",  config_svc_path),
     ("SysD Svc: Session Monitor",   sessmon_svc_path),
+    ("SysD Svc: Session Check",     session_check_path),
+    ("Login Kickstart",             login_kickstart_path),
     ("Runtime Env Resolver",        runtime_env_path),
     (None, None),                   # Spacing
     ("D-Bus Service: COSMIC",       cosmic_dbus_path),
