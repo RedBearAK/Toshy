@@ -11,7 +11,7 @@ Nothing here writes outside the run's own root folder, except the removal of the
 of an earlier run that is provably over (its lock is free) or older than an hour without a
 lock file. The folder that holds the roots is never changed.
 """
-__version__ = '20261221'
+__version__ = '20261222'
 
 import os
 import pwd
@@ -38,10 +38,10 @@ GUARDED_TOOLS = (
     'dconf', 'dnf', 'dnf5', 'doas', 'dpkg', 'dracut', 'emerge', 'eopkg', 'flatpak', 'gdbus',
     'gnome-extensions', 'gpasswd', 'groupadd', 'gsettings', 'kdialog', 'killall', 'kquitapp5',
     'kquitapp6', 'kwriteconfig5', 'kwriteconfig6', 'loginctl', 'mkinitcpio', 'modprobe',
-    'nix-env', 'notify-send', 'pacman', 'pip', 'pip3', 'pkexec', 'pkill', 'qdbus', 'qdbus-qt5',
-    'qdbus-qt6', 'qdbus6', 'reboot', 'rpm', 'rpm-ostree', 'run0', 'shutdown', 'su', 'sudo',
-    'systemctl', 'systemd-run', 'udevadm', 'update-initramfs', 'usermod', 'xbps-install',
-    'xdg-open', 'yum', 'zenity', 'zypper',
+    'nix-env', 'notify-send', 'pacman', 'pip', 'pip3', 'pkexec', 'pkill', 'qarma', 'qdbus',
+    'qdbus-qt5', 'qdbus-qt6', 'qdbus6', 'reboot', 'rpm', 'rpm-ostree', 'run0', 'shutdown', 'su',
+    'sudo', 'systemctl', 'systemd-run', 'udevadm', 'update-initramfs', 'usermod', 'xbps-install',
+    'xdg-open', 'xmessage', 'yad', 'yum', 'zenity', 'zenity-gtk', 'zypper',
 )
 
 # Variables a program uses to find the desktop session, the user's agents or a way to ask for
