@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '20261221'
+__version__ = '20261222'
 ###############################################################################
 ############################   Welcome to Toshy!   ############################
 ###
@@ -301,6 +301,20 @@ elif DESKTOP_ENV in known_wlroots_compositors:
 else:
     _wl_compositor = WINDOW_MGR
     _wm_passed_through = True
+
+# A gamescope session ("Game Mode" on SteamOS and other handheld systems) is not a session
+# Toshy remaps in: the keymapper would grab the keyboards that the game and Steam read, with
+# no window context to go by. Exit with the keymapper's unsupported-environment status (78),
+# which it passes on and the config service unit does not restart on. The units' start
+# condition ('tshysvc-session-check') skips the service first; this catches a config started
+# another way. Toshy starts again at the next login to a desktop session.
+from toshy_common.env_context           import is_gamescope_env, GAMESCOPE_REFUSAL_STATUS
+if is_gamescope_env(DESKTOP_ENV, WINDOW_MGR):
+    error(f"This is a gamescope session ('Game Mode'), where Toshy does not remap keys. "
+            f"Detected: SESSION_TYPE = '{SESSION_TYPE}', DESKTOP_ENV = '{DESKTOP_ENV}', "
+            f"WINDOW_MGR = '{WINDOW_MGR}'. Exiting with status {GAMESCOPE_REFUSAL_STATUS}; "
+            f"Toshy starts again at the next login to a desktop session.", ctx="CG")
+    sys.exit(GAMESCOPE_REFUSAL_STATUS)
 
 # A session type or window manager that detection could not identify (yet, early in a login)
 # is no verdict on the session. Exit with status 1, which the config service restarts on,

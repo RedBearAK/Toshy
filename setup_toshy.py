@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261221'                        # CLI option "--version" will print this out.
+__version__ = '20261222'                        # CLI option "--version" will print this out.
 
 import os
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'     # prevent this script from creating cache files
@@ -45,7 +45,7 @@ from toshy_common import gnome_ext_install
 from toshy_common import cosmic_xkb_config
 from toshy_common import desktop_session_startup
 from toshy_common.env_context import (EnvironmentContext, detect_environment, detect_own_session,
-                                        window_mgr_identified)
+                                        is_gamescope_env, window_mgr_identified)
 from toshy_common.logger import debug, error, warn, info
 
 logger.FLUSH = True
@@ -1116,6 +1116,10 @@ def unsupported_env_text():
     names from the installer's own environment detection. When that detection did not
     identify the window manager, the text says so instead of naming a placeholder word."""
     cfg_file_path = os.path.join(cnfg.toshy_dir_path, 'toshy_config.py')
+    if is_gamescope_env(env_ctx.DESKTOP_ENV, env_ctx.WINDOW_MGR):
+        return ("This is a gamescope session ('Game Mode'), where Toshy does not remap keys, "
+                "so the config service does not run here. Toshy starts at the next login to "
+                "a desktop session.")
     if not window_mgr_identified(env_ctx.WINDOW_MGR):
         return (f"The keymapper has no window context method for the window manager the "
                 f"config service gave it in this '{env_ctx.SESSION_TYPE}' session, so Toshy "

@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+# -*- mode: sh -*-
+# vim: set ft=sh:
+SCRIPT_VERSION="20261222"
+
+
+# The start condition ('ExecCondition=') of the Toshy config service and the window context
+# D-Bus services: may they start in this session? Exit 0: yes. Exit 1: no; systemd then skips
+# the unit (it ends 'inactive', not 'failed', and 'Restart=' does not start it again).
+#
+# Toshy does not start in a gamescope session ("Game Mode" on SteamOS and other handheld
+# systems). 'toshy_common/gamescope_session.py check-start' decides, from logind's record of
+# the user's display session and from the environment this unit was started with. On a system
+# with no trace of a gamescope session, whose environment does not name gamescope, this script
+# exits 0 at once, without starting Python: nothing changes there.
+#
+# When the check refuses, a marker file is left in XDG_RUNTIME_DIR with the time of the
+# refusal; the login kickstart ('scripts/toshy-login-kickstart.sh') starts Toshy in a desktop
+# session only when the marker is there, and removes it. 'tshysvc-session-check
+# --leave-marker' only writes the marker (the session monitor uses it when it stops Toshy for
+# a gamescope session), so the marker has one writer.
+
+REFUSAL_MARKER_NAME='toshy-gamescope-refusal'
+SESSION_DIRS_LIMIT=16
+
+leave_refusal_marker() {
+    [[ -n "${XDG_RUNTIME_DIR:-}" && -d "${XDG_RUNTIME_DIR}" ]] || return 0
+    local marker_path="${XDG_RUNTIME_DIR}/${REFUSAL_MARKER_NAME}"
+    rm -f "$marker_path" 2>/dev/null
+    ( umask 077 && date '+%s' > "$marker_path" ) 2>/dev/null
+}
+
+if [[ "${1:-}" == "--leave-marker" ]]; then
+    leave_refusal_marker
+    exit 0
+fi
+
+# The data folders searched for session files: the standard ones first, then the first
+# SESSION_DIRS_LIMIT absolute entries of XDG_DATA_DIRS.
+data_dirs=(/usr/local/share /usr/share)
+IFS=':' read -r -a xdg_data_dirs <<< "${XDG_DATA_DIRS:-}"
+for data_dir in "${xdg_data_dirs[@]:0:${SESSION_DIRS_LIMIT}}"; do
+    [[ "$data_dir" == /* ]] && data_dirs+=("$data_dir")
+done
+
+# The folders the user manager loads unit files from (the usual ones of systemd.unit(5)).
+unit_dirs=(
+    "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+    /etc/systemd/user
+    "${XDG_DATA_HOME:-$HOME/.local/share}/systemd/user"
+)
+for data_dir in "${data_dirs[@]}"; do
+    unit_dirs+=("${data_dir}/systemd/user")
+done
+unit_dirs+=(/usr/local/lib/systemd/user /usr/lib/systemd/user /lib/systemd/user)
+
+# The first gamescope session file or user unit file found, or '' when there is none.
+first_trace=''
+shopt -s nullglob
+for data_dir in "${data_dirs[@]}"; do
+    for found_path in "${data_dir}"/wayland-sessions/gamescope*.desktop \
+                        "${data_dir}"/xsessions/gamescope*.desktop; do
+        first_trace="$found_path"
+        break 2
+    done
+done
+if [[ -z "$first_trace" ]]; then
+    for unit_dir in "${unit_dirs[@]}"; do
+        for found_path in "${unit_dir}"/gamescope-session*; do
+            first_trace="$found_path"
+            break 2
+        done
+    done
+fi
+shopt -u nullglob
+
+env_names_gamescope=false
+for env_value in "${XDG_CURRENT_DESKTOP:-}" "${XDG_SESSION_DESKTOP:-}" "${DESKTOP_SESSION:-}"; do
+    if [[ "${env_value,,}" == *gamescope* ]]; then
+        env_names_gamescope=true
+    fi
+done
+
+# The fast path: an ordinary system, as before.
+if [[ -z "$first_trace" && "$env_names_gamescope" == "false" ]]; then
+    exit 0
+fi
+
+# The runtime helper failing (no runtime found, or a runtime that does not work) is no verdict
+# on the session: the check cannot run at all. Its own status, one the check never gives.
+HELPER_FAILED_STATUS=200
+runtime_helper="$HOME/.config/toshy/scripts/toshy-runtime-env.sh"
+check_output="$(
+    # shellcheck disable=SC1090
+    source "$runtime_helper" 2>&1 || exit "$HELPER_FAILED_STATUS"
+    if ! declare -F toshy_gamescope_session >/dev/null; then
+        echo "The runtime helper '${runtime_helper}' has no 'toshy_gamescope_session'."
+        exit "$HELPER_FAILED_STATUS"
+    fi
+    toshy_gamescope_session check-start 2>&1
+)"
+check_status=$?
+
+if [[ $check_status -eq $HELPER_FAILED_STATUS ]]; then
+    # Let the helper's message through, judge nothing, leave no marker: the service's own
+    # start reports the runtime problem (and without a runtime no keymapper can start).
+    [[ -n "$check_output" ]] && echo "${check_output:0:1000}"
+    echo "Toshy session check ($SCRIPT_VERSION): cannot check for a gamescope session" \
+            "without Toshy's Python runtime; leaving the start to the service, which" \
+            "reports the runtime problem."
+    exit 0
+fi
+
+case $check_status in
+    0)
+        echo "Toshy session check ($SCRIPT_VERSION): ${check_output:0:600}"
+        exit 0
+        ;;
+    75)
+        echo "Toshy session check ($SCRIPT_VERSION): ${check_output:0:600}"
+        leave_refusal_marker
+        exit 1
+        ;;
+esac
+
+if [[ -z "$first_trace" ]]; then
+    echo "Toshy session check ($SCRIPT_VERSION): the check could not run (status" \
+            "'${check_status}': '${check_output:0:300}'). This system has no gamescope" \
+            "session files or units, so Toshy starts as before."
+    exit 0
+fi
+echo "Toshy session check ($SCRIPT_VERSION): the check could not run (status" \
+        "'${check_status}': '${check_output:0:300}'), and this system has gamescope" \
+        "sessions ('${first_trace}'), so Toshy does not start now. Toshy starts at the next" \
+        "login to a desktop session (the 'Toshy Systemd Services Kickstart' login entry" \
+        "starts it)."
+leave_refusal_marker
+exit 1
+
+# End of file #

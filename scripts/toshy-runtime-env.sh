@@ -32,7 +32,7 @@
 # Deliberately not named SCRIPT_VERSION: this file is sourced, and
 # assigning SCRIPT_VERSION here would clobber the caller's variable.
 # shellcheck disable=SC2034
-TOSHY_RUNTIME_ENV_VERSION='20261220'
+TOSHY_RUNTIME_ENV_VERSION='20261222'
 
 
 # Guard: this file must be sourced, not executed.
@@ -84,6 +84,21 @@ toshy_prepend_pythonpath() {
 # absolute before this call; none of the '-m' launchers takes one.
 toshy_leave_start_folder() {
     cd / || return 1
+}
+
+# Run the gamescope session check of 'toshy_common/gamescope_session.py' (commands
+# 'check-start' and 'session-desktop ID') with the Toshy Python, from '/' in a subshell, so
+# the caller stays in its own folder, and stopped after 30 seconds when 'timeout' exists. The
+# exit status is the check's (see the module); 124 means it was stopped at the time limit.
+toshy_gamescope_session() {
+    (
+        toshy_prepend_pythonpath "${HOME}/.config/toshy"
+        toshy_leave_start_folder || exit 2
+        if command -v timeout >/dev/null 2>&1; then
+            exec timeout 30 "${TOSHY_PYTHON}" -m toshy_common.gamescope_session "$@"
+        fi
+        exec "${TOSHY_PYTHON}" -m toshy_common.gamescope_session "$@"
+    )
 }
 
 # Same places, in the same order, as runtime_link_places() in setup_toshy.py.
