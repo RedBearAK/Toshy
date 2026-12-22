@@ -43,6 +43,7 @@ harden_stdio()      # first, before any output: no message can raise UnicodeEnco
 from toshy_common import logger
 from toshy_common import gnome_ext_install
 from toshy_common import cosmic_xkb_config
+from toshy_common import desktop_session_startup
 from toshy_common.env_context import EnvironmentContext, detect_environment, detect_own_session
 from toshy_common.logger import debug, error, warn, info
 
@@ -9921,7 +9922,21 @@ def autostart_config_nonsystemd():
         except subprocess.CalledProcessError as proc_err:
             error(f'Problem removing config autostart entry:\n\t{proc_err}')
 
+    # antiX's desktop-session runs no XDG autostart entries unless the user turns them on,
+    # but runs the user's '~/.desktop-session/startup' script: add or remove Toshy's block there.
+    report_desktop_session_startup(
+        *desktop_session_startup.sync_startup_block(autostart_preference, home_dir))
+
     show_task_completed_msg()
+
+
+def report_desktop_session_startup(outcome: 'str', message: 'str'):
+    """Show the outcome of desktop_session_startup.sync_startup_block(), unless there is no
+    desktop-session startup script at all (every system but antiX and its kin)."""
+    if outcome == desktop_session_startup.REFUSED:
+        warn(message)
+    elif outcome != desktop_session_startup.ABSENT:
+        print(message)
 
 
 def autostart_tray_icon():
@@ -11173,6 +11188,9 @@ def uninstall_toshy():
         subprocess.run(cfg_autostart_rm_cmd, check=True)
     except subprocess.CalledProcessError as proc_err:
         error(f'Problem removing Toshy config autostart entry:\n\t{proc_err}')
+
+    # remove Toshy's block from antiX's desktop-session startup script
+    report_desktop_session_startup(*desktop_session_startup.sync_startup_block(False, home_dir))
 
     # terminate the tray icon process
     stop_tray_cmd = ['pkill', '-u', cnfg.user_name, '-f', 'toshy_tray']
