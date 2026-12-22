@@ -509,6 +509,7 @@ You will find these distro groupings in the Wiki article:
     - **Plasma 6 (KDE)** - _[uses custom KWin script and D-Bus service]_
     - **Qtile** - _[via `wlroots` method]_
     - **Sway** - _[currently uses `ipc` Python module]_
+    - **Xfce 4.22 or later** - _[via `wlroots` method for `xfwl4`]_
     - **Wayland compositors with `zwlr_foreign_toplevel_manager_v1` interface**
         - See [Wiki article](https://github.com/RedBearAK/toshy/wiki/Wlroots-Based-Wayland-Compositors) for usage of this method with unknown compositors that may be compatible
 
