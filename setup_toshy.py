@@ -2155,9 +2155,12 @@ distro_groups_map = {
 
     # NOTE:
     # Attempted to add and test KaOS Linux. This was a waste of time.
-    # KaOS is NOT compatible with this project, because:
-    # - The KaOS repos are highly restricted to only Qt/KDE related packages.
-    # - No packages provide 'evtest', 'libappindicator', 'zenity'.
+    # KaOS is NOT compatible with this project, because its repos are limited to a
+    # narrow set of packages. As of December 2026:
+    # - GTK3 and GTK4 are packaged, but no package provides an AppIndicator library
+    #   (tray icon), 'libadwaita' (preferences app), 'zenity' or 'evtest'.
+    # - Its Python is built without Tk, so the Tk preferences app cannot run either.
+    # - The default desktop is now Niri (no longer Plasma) and the init is dinit.
 
     'aerynos-based': [
         'aerynos',
