@@ -46,7 +46,7 @@ The `mru_layouts` table is handled separately (`_save_mru_layouts` plus its own
 query in `load_settings`) and does not follow the four-step pattern above.
 """
 
-__version__ = '20261107'
+__version__ = '20261222'
 
 import os
 import time
@@ -90,6 +90,7 @@ class Settings:
         self.autoload_tray_icon     = True                      # Default: True
         # Start the config process at login on systems without systemd (XDG autostart entry)
         self.autostart_config_nonsystemd = True                 # Default: True
+        self.start_splash           = True                      # Default: True
         self.gui_dark_theme         = True                      # Default: True     # Older tkinter GUI
         self.gui_theme_mode         = 'auto'                    # Default: True     # Newer GTK-4 GUI
         self.override_kbtype        = 'Auto-Adapt'              # Default: 'Auto-Adapt'
@@ -289,6 +290,7 @@ class Settings:
         settings = [
             ('autoload_tray_icon',          str(self.autoload_tray_icon)),
             ('autostart_config_nonsystemd', str(self.autostart_config_nonsystemd)),
+            ('start_splash',                str(self.start_splash)),
             ('gui_dark_theme',              str(self.gui_dark_theme)),
             ('gui_theme_mode',              str(self.gui_theme_mode)),
             ('override_kbtype',             str(self.override_kbtype)),
@@ -341,6 +343,7 @@ class Settings:
                 if True is False: pass  # dummy first `if` line so other rows line up (readability)
                 elif row[0] == 'autoload_tray_icon'     : self.autoload_tray_icon   = setting_value
                 elif row[0] == 'autostart_config_nonsystemd': self.autostart_config_nonsystemd = setting_value
+                elif row[0] == 'start_splash'           : self.start_splash         = setting_value
                 elif row[0] == 'gui_dark_theme'         : self.gui_dark_theme       = setting_value
 
                 elif row[0] == 'gui_theme_mode'         : self.gui_theme_mode       = row[1]
@@ -502,6 +505,7 @@ class Settings:
         ------------------------------------------------------------------------------
         autoload_tray_icon      = {self.autoload_tray_icon}
         autostart_config_nonsystemd = {self.autostart_config_nonsystemd}
+        start_splash            = {self.start_splash}
         gui_dark_theme          = {self.gui_dark_theme}
         gui_theme_mode          = '{self.gui_theme_mode}'
         ------------------------------------------------------------------------------

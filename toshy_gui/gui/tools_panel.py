@@ -212,13 +212,17 @@ class ToolsPanel(Gtk.Box):
         if self.parent_window:
             help_title = "Autostart Settings"
             help_text = (
-                "Control which Toshy components start automatically when you log in:\n\n"
+                "Control what starts automatically when you log in, and what Toshy\n"
+                "shows when it starts:\n\n"
                 "• Autostart Toshy: \n"
                 "    Start Toshy in the background at login. On systemd systems this\n"
                 "    enables the Toshy user services. On other init systems it adds\n"
                 "    an autostart entry that starts the config process (config-only mode).\n\n"
                 "• Autoload Tray Icon: \n"
-                "    Show Toshy indicator app in your system tray"
+                "    Show Toshy indicator app in your system tray\n\n"
+                "• Start Splash: \n"
+                "    Show a splash window when Toshy starts, until the keymapper\n"
+                "    is ready (systemd systems only)"
             )
 
             help_button = Gtk.Button(label="?")
@@ -254,6 +258,18 @@ class ToolsPanel(Gtk.Box):
         self.autoload_tray_checkbox.set_active(initial_tray)
         self.autoload_tray_checkbox.connect('toggled', self.on_autoload_tray_toggled)
         checkboxes_container.append(self.autoload_tray_checkbox)
+        # Start splash checkbox (the window shown while the keymapper starts)
+        self.start_splash_checkbox = Gtk.CheckButton(label="Start Splash")
+        self.start_splash_checkbox.set_active(getattr(self.cnfg, 'start_splash', True))
+        self.start_splash_checkbox.set_tooltip_text(
+            "Show a splash window when Toshy starts")
+        # The config service shows it: systemd only, like the services log button.
+        if not self.runtime.is_systemd:
+            self.start_splash_checkbox.set_sensitive(False)
+            self.start_splash_checkbox.set_tooltip_text(
+                "Start Splash not available (systemd not detected)")
+        self.start_splash_checkbox.connect('toggled', self.on_start_splash_toggled)
+        checkboxes_container.append(self.start_splash_checkbox)
 
         container.append(checkboxes_container)
 
@@ -427,6 +443,15 @@ class ToolsPanel(Gtk.Box):
         import time
         time.sleep(0.5)
 
+    def on_start_splash_toggled(self, checkbox):
+        """Handle "Start Splash" checkbox toggle"""
+        new_value = checkbox.get_active()
+        if new_value == getattr(self.cnfg, 'start_splash', True):
+            return
+        debug(f"Start splash changed to: {new_value}")
+        setattr(self.cnfg, 'start_splash', new_value)
+        self.cnfg.save_settings()
+
     def on_autoload_tray_toggled(self, checkbox):
         """Handle autoload tray icon checkbox toggle"""
         new_value = checkbox.get_active()
@@ -511,6 +536,12 @@ class ToolsPanel(Gtk.Box):
             if self.autoload_tray_checkbox.get_active() != tray_value:
                 debug(f"Updating autoload tray checkbox to {tray_value}")
                 self.autoload_tray_checkbox.set_active(tray_value)
+
+        if hasattr(self, 'start_splash_checkbox'):
+            splash_value = getattr(self.cnfg, 'start_splash', True)
+            if self.start_splash_checkbox.get_active() != splash_value:
+                debug(f"Updating start splash checkbox to {splash_value}")
+                self.start_splash_checkbox.set_active(splash_value)
 
 
         # Update keyboard type dropdown

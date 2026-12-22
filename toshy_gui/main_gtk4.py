@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-__version__ = '20261213'
+__version__ = '20261222'
 
 # Preferences app for Toshy, using GTK-4 and Adwaita
 TOSHY_PART      = 'gui-gtk4'  # Different from tkinter version to avoid lockfile conflicts
@@ -97,6 +97,12 @@ from toshy_gui.gui.settings_panel_gtk4 import SettingsPanel
 # spacing below is the only thing separating the panel sections vertically.
 SECTION_SPACING = 16    # Vertical gap (px) between panel sections in the main window
 WINDOW_MARGIN   = 20    # Outer margin (px) around all content in the main window
+# Window height: the content's natural height, at least WINDOW_MIN_CONTENT_HEIGHT (the
+# old default size), and at most the shortest monitor's height less SCREEN_HEIGHT_ALLOWANCE
+# (title bar, panels); beyond that the content scrolls.
+WINDOW_MIN_CONTENT_HEIGHT   = 650
+SCREEN_HEIGHT_ALLOWANCE     = 160
+SCREEN_HEIGHT_FLOOR         = 300
 
 # Make process manager global
 process_mgr = None
@@ -113,7 +119,9 @@ class ToshyPreferencesWindow(Gtk.ApplicationWindow):
 
         # Window properties
         self.set_title("Toshy Preferences")
-        self.set_default_size(900, 650)  # Match tkinter size better
+        # The width as before; the height follows the content, capped by the screen
+        # (see setup_ui).
+        self.set_default_size(900, -1)
         # self.set_resizable(True)
 
         # Set up the window icon
@@ -194,8 +202,39 @@ class ToshyPreferencesWindow(Gtk.ApplicationWindow):
         self.bottom_panel.set_valign(Gtk.Align.END)
         main_box.append(self.bottom_panel)
 
-        # Set the main container as the window's child
-        self.set_child(main_box)
+        # The content scrolls vertically when the screen is shorter than its natural height:
+        # the scroller asks for the content's natural height up to the cap, so the window
+        # never asks for more height than the shortest monitor has.
+        height_cap = self.screen_height_cap()
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_propagate_natural_height(True)
+        if height_cap > 0:
+            scroller.set_max_content_height(height_cap)
+            scroller.set_min_content_height(min(WINDOW_MIN_CONTENT_HEIGHT, height_cap))
+        else:
+            scroller.set_min_content_height(WINDOW_MIN_CONTENT_HEIGHT)
+        scroller.set_child(main_box)
+        self.set_child(scroller)
+
+    def screen_height_cap(self):
+        """The most height the content may ask for: the shortest monitor's height less
+        SCREEN_HEIGHT_ALLOWANCE (at least SCREEN_HEIGHT_FLOOR), or -1 when no monitor is
+        known. The shortest, because on Wayland the window's monitor is known only once it
+        is shown."""
+        heights = []
+        try:
+            monitors = self.get_display().get_monitors()
+            for index in range(monitors.get_n_items()):
+                height = monitors.get_item(index).get_geometry().height
+                if isinstance(height, int) and height > 0:
+                    heights.append(height)
+        except Exception as monitor_err:     # no display or monitor data: no cap
+            debug(f"Monitor heights could not be read: {monitor_err}")
+            return -1
+        if not heights:
+            return -1
+        return max(SCREEN_HEIGHT_FLOOR, min(heights) - SCREEN_HEIGHT_ALLOWANCE)
 
     def create_middle_section(self):
         """Create the middle section for settings"""
