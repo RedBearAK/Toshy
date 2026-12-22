@@ -37,6 +37,24 @@ def window_mgr_identified(window_mgr) -> "bool":
     wm_name = window_mgr.strip().casefold()
     return bool(wm_name) and wm_name not in WINDOW_MGR_PLACEHOLDERS
 
+
+def unidentified_env_parts(session_type, window_mgr, check_window_mgr=True) -> "list[str]":
+    """The parts of the environment a config is about to give the keymapper ('environ_api')
+    that were not identified, as words for a message: [] for an x11 session, where the
+    keymapper needs no window manager; otherwise 'session type' when it is not 'wayland', and
+    'window manager' when 'check_window_mgr' and window_mgr_identified() is False. The
+    session type is compared the way the keymapper reads it: lower-cased, not stripped, and a
+    value that is not a string is no session type."""
+    session_word = session_type.casefold() if isinstance(session_type, str) else ''
+    if session_word == 'x11':
+        return []
+    unidentified_parts = []
+    if session_word != 'wayland':
+        unidentified_parts.append('session type')
+    if check_window_mgr and not window_mgr_identified(window_mgr):
+        unidentified_parts.append('window manager')
+    return unidentified_parts
+
 # The problem with the process list that was logged last ('' while it can be read), so that a
 # process asking many times logs each problem once, and again only after it went away.
 _proc_problem_logged = ''

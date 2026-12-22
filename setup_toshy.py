@@ -1104,12 +1104,11 @@ def config_service_unsupported_env():
     exit_props = config_service_exit_props()
     if exit_props is None:
         return False
-    status_text = exit_props['ExecMainStatus']
-    if not status_text or any(status_char not in '0123456789' for status_char in status_text):
-        return False
+    # Compared as text: systemd prints the status as a plain decimal number without leading
+    # zeros, and int() of a very long digit string would raise.
     return (exit_props['Result'] == 'exit-code'
             and exit_props['ExecMainCode'] == exec_main_code_exited
-            and int(status_text) == keymapper_unsupported_env_status)
+            and exit_props['ExecMainStatus'] == str(keymapper_unsupported_env_status))
 
 
 def unsupported_env_text():

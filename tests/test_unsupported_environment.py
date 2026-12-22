@@ -20,11 +20,12 @@ method for this session type and window manager":
     'systemctl' programs in the test's folder answer from files there.
   - When the installer's own detection did not identify the window manager, the text says so
     and names no placeholder word to add to the list.
-  - The window manager guard of both configs (the environment section of each, run with
-    stand-ins for detection and the keymapper's 'environ_api'): a window manager that
-    env_context.window_mgr_identified() does not accept, in a session that is not x11, exits
-    with status 1 before 'environ_api'; an identified name, and any x11 session, reach it
-    unchanged. The helper itself for each placeholder and odd value.
+  - The guard of both configs (the environment section of each, run with stand-ins for
+    detection and the keymapper's 'environ_api'): in a session that is not x11 (in any
+    capitals), a session type other than 'wayland' or a window manager that
+    env_context.window_mgr_identified() does not accept exits with status 1 before
+    'environ_api'; an identified pair, and any x11 session, reach it unchanged. The helpers
+    themselves for each placeholder and odd value.
   - The closing lines for that result: the new warning and text, without the "Could not
     confirm" warning or the log advice, with and without the reboot banner.
 
@@ -359,6 +360,10 @@ def test_check_keeps_the_old_warning():
         ('status with a suffix', _CheckRun(exit_props=_props(main_status='78x')), FAILED_PART),
         ('status with a space', _CheckRun(exit_props=_props(main_status=' 78')), FAILED_PART),
         ('status empty', _CheckRun(exit_props=_props(main_status='')), FAILED_PART),
+        ('status of 5000 digits', _CheckRun(exit_props=_props(main_status='7' * 5000)),
+            FAILED_PART),
+        ('status with a leading zero', _CheckRun(exit_props=_props(main_status='078')),
+            FAILED_PART),
         ('status in other digits', _CheckRun(exit_props=_props(main_status='\u0667\u0668')),
             FAILED_PART),
         ('status twice', _CheckRun(exit_props=_props() + 'ExecMainStatus=1\n'), FAILED_PART),
@@ -483,6 +488,21 @@ def test_window_mgr_identified_helper():
         assert env_context.window_mgr_identified(odd_value) is False, odd_value
     for wm_name in ('xfwl4', 'kwin_wayland', 'Hyprland', 'miriway-shell', 'none'):
         assert env_context.window_mgr_identified(wm_name) is True, wm_name
+    parts_cases = [
+        (('x11', 'none_detected'), []),
+        (('X11', None), []),
+        (('X11 ', 'xfwl4'), ['session type']),
+        (('Wayland', 'xfwl4'), []),
+        (('wayland', 'wm_unidentified_by_logic'), ['window manager']),
+        (('tty', 'sway'), ['session type']),
+        ((None, ''), ['session type', 'window manager']),
+        ((b'wayland', 'niri'), ['session type']),
+    ]
+    for (session_type, window_mgr), expected_parts in parts_cases:
+        found_parts = env_context.unidentified_env_parts(session_type, window_mgr)
+        assert found_parts == expected_parts, (session_type, window_mgr, found_parts)
+    assert env_context.unidentified_env_parts('wayland', 'none_detected',
+                                              check_window_mgr=False) == []
     return True
 
 
@@ -509,7 +529,7 @@ def _run_config_section(config_name, session_type, desktop_env, window_mgr, user
         'detect_environment':       lambda: env_context.EnvironmentContext(
                                         SESSION_TYPE=session_type, DESKTOP_ENV=desktop_env,
                                         WINDOW_MGR=window_mgr),
-        'window_mgr_identified':    env_context.window_mgr_identified,
+        'unidentified_env_parts':   env_context.unidentified_env_parts,
         'environ_api':              lambda **kwargs: environ_calls.append(kwargs),
         'debug':                    lambda *args, **kwargs: None,
         'error':                    lambda *args, **kwargs: error_lines.append(' '.join(
@@ -527,28 +547,41 @@ def _run_config_section(config_name, session_type, desktop_env, window_mgr, user
 
 
 def test_config_guard_retries_unidentified_wm():
-    """Both configs: in a session that is not x11, a window manager that is not identified
-    exits with status 1 (not 78) before 'environ_api', and the error names the session type
-    and what was detected, quoted."""
+    """Both configs: in a session that is not x11, a session type that is not 'wayland' (in
+    any capitals) or a window manager that is not identified exits with status 1 (not 78)
+    before 'environ_api', and the error names the unidentified part(s) and quotes what was
+    detected. What main does with each, for comparison: the keymapper rejects every one of
+    these pairs and main exits 1 for all of them, so the head matches main."""
+    session_part, wm_part = 'session type', 'window manager'
+    both_parts = f'{session_part} and {wm_part}'
     cases = [
-        ('wayland', 'xfce', 'wm_unidentified_by_logic'),
-        ('wayland', 'none_detected', 'none_detected'),
-        ('wayland', 'gnome', ''),
-        ('wayland', 'kde', None),
-        ('none_detected', 'xfce', '  WM_Unidentified_By_Logic '),
-        ('wayland', 'mate', 42),
+        (('wayland', 'xfce', 'wm_unidentified_by_logic', None), wm_part),
+        (('wayland', 'none_detected', 'none_detected', None), wm_part),
+        (('wayland', 'gnome', '', None), wm_part),
+        (('wayland', 'kde', None, None), wm_part),
+        (('Wayland', 'xfce', 'wm_unidentified_by_logic', None), wm_part),
+        (('none_detected', 'xfce', '  WM_Unidentified_By_Logic ', None), both_parts),
+        (('wayland', 'mate', 42, None), wm_part),
+        # A trailing space: the keymapper only lower-cases, so 'x11 ' is no x11 session to it.
+        (('X11 ', 'xfce', 'none_detected', None), both_parts),
+        (('none_detected', 'xfce', 'xfwl4', None), session_part),
+        (('tty', 'kde', 'kwin_wayland', None), session_part),
+        ((42, 'gnome', 'mutter', None), session_part),
+        # The user's list picks 'wlroots': the window manager is not checked, the session is.
+        (('tty', 'xfce', 'none_detected', ['Obscure', 'XFCE']), session_part),
     ]
     for config_name in CONFIG_FILES:
-        for session_type, desktop_env, window_mgr in cases:
-            label = f'{config_name}: {(session_type, desktop_env, window_mgr)!r}'
+        for (session_type, desktop_env, window_mgr, user_list), parts_text in cases:
+            label = f'{config_name}: {(session_type, desktop_env, window_mgr, user_list)!r}'
             exit_code, environ_calls, error_lines = _run_config_section(
-                config_name, session_type, desktop_env, window_mgr)
+                config_name, session_type, desktop_env, window_mgr, user_list)
             assert exit_code == 1, (exit_code, label)
             assert environ_calls == [], (environ_calls, label)
             assert len(error_lines) == 1, (error_lines, label)
-            assert f"The window manager of this '{session_type}' session could not be " \
-                   f"identified (yet)." in error_lines[0], (error_lines, label)
-            assert f"WINDOW_MGR = '{window_mgr}'" in error_lines[0], (error_lines, label)
+            assert f"The {parts_text} of this session could not be identified (yet)." \
+                in error_lines[0], (error_lines, label)
+            assert f"SESSION_TYPE = '{session_type}', WINDOW_MGR = '{window_mgr}'" \
+                in error_lines[0], (error_lines, label)
     return True
 
 
@@ -562,6 +595,11 @@ def test_config_guard_passes_identified_and_x11():
         (('wayland', 'kde', 'kwin_wayland', []), ('wayland', 'kwin_wayland')),
         (('x11', 'xfce', 'wm_unidentified_by_logic', None), ('x11', 'wm_unidentified_by_logic')),
         (('x11', 'lxde', None, None), ('x11', None)),
+        # Capitals: the keymapper lower-cases the session type, so main used its x11 provider
+        # here and the head must too.
+        (('X11', 'xfce', 'wm_unidentified_by_logic', None), ('X11', 'wm_unidentified_by_logic')),
+        (('x11', 'kde', 'none_detected', ['kde']), ('x11', 'wlroots')),
+        (('Wayland', 'xfce', 'xfwl4', None), ('Wayland', 'xfwl4')),
         (('wayland', 'xfce', 'none_detected', ['Obscure', 'XFCE']), ('wayland', 'wlroots')),
     ]
     for config_name in CONFIG_FILES:

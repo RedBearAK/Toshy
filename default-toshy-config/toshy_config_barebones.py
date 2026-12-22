@@ -143,7 +143,7 @@ from toshy_common.stdio_fence import harden_stdio
 harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
 
 # Local imports after path has been set
-from toshy_common.env_context           import detect_environment, window_mgr_identified
+from toshy_common.env_context           import detect_environment, unidentified_env_parts
 from toshy_common.kblayout_setup        import current_layout_name, start_kblayout_correction
 from toshy_common.machine_context       import get_machine_id_hash
 from toshy_common.notification_manager  import NotificationManager
@@ -274,6 +274,9 @@ wlroots_compositors_lowered = [
 
 # Direct the keymapper to try to use `wlroots` window context for
 # all DEs/WMs in user list, if list is not empty.
+# True only where the detected window manager itself goes to the keymapper (the last branch).
+_wm_passed_through = False
+
 if wlroots_compositors_lowered and str(WINDOW_MGR).lower() in wlroots_compositors_lowered:
     debug(f"Will use 'wlroots' context provider for '{WINDOW_MGR}' WM", ctx="CG")
     debug("File an issue on GitHub repo if this works for your WM.", ctx="CG")
@@ -297,14 +300,20 @@ elif DESKTOP_ENV in known_wlroots_compositors:
 #     _desktop_env = 'wlroots'
 else:
     _wl_compositor = WINDOW_MGR
-    # A window manager that detection could not identify (yet, early in a login) is no verdict
-    # on the session. Exit with status 1, which the config service restarts on, instead of
-    # letting the keymapper call the session unsupported (status 78, which ends the restarts).
-    if SESSION_TYPE != 'x11' and not window_mgr_identified(WINDOW_MGR):
-        error(f"The window manager of this '{SESSION_TYPE}' session could not be identified "
-                f"(yet). Detected: WINDOW_MGR = '{WINDOW_MGR}', DESKTOP_ENV = '{DESKTOP_ENV}'. "
-                f"Exiting with status 1, so that the config service tries again.", ctx="CG")
-        sys.exit(1)
+    _wm_passed_through = True
+
+# A session type or window manager that detection could not identify (yet, early in a login)
+# is no verdict on the session. Exit with status 1, which the config service restarts on,
+# instead of letting the keymapper call the session unsupported (status 78, which ends the
+# restarts). An x11 session, in any capitals, needs neither and is never stopped here.
+_unidentified_parts = unidentified_env_parts(SESSION_TYPE, WINDOW_MGR,
+                                             check_window_mgr=_wm_passed_through)
+if _unidentified_parts:
+    error(f"The {' and '.join(_unidentified_parts)} of this session could not be identified "
+            f"(yet). Detected: SESSION_TYPE = '{SESSION_TYPE}', WINDOW_MGR = '{WINDOW_MGR}', "
+            f"DESKTOP_ENV = '{DESKTOP_ENV}'. Exiting with status 1, so that the config service "
+            f"tries again.", ctx="CG")
+    sys.exit(1)
 
 try:
     # Help the keymapper select the correct window context provider object
