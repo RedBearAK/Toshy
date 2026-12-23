@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # -*- mode: sh -*-
 # vim: set ft=sh:
-SCRIPT_VERSION="20261222"
+SCRIPT_VERSION="20261223"
 echo "Toshy Config Service Version: $SCRIPT_VERSION"
 
 
@@ -197,6 +197,11 @@ else
     exit 1
 fi
 
+
+# The start splash of a config-only start, if one still shows, stopped before the keymapper:
+# it would show 'did not start' beside this start's own splash (the pattern is the one in
+# 'toshy-config-start').
+pkill -u "$UID" -f '/scripts/toshy-config-start-notice\.py --pid=[0-9]+$'
 
 # shut down any existing xwaykeyz, keyszer or xkeysnail process
 pkill -f "bin/xwaykeyz"

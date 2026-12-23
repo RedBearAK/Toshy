@@ -17,6 +17,14 @@ fi
 
 "$HOME/.local/bin/toshy-services-stop"
 
+# The start splash of an earlier config-only start, if one still shows (see below), stopped
+# before the keymapper: it would show 'did not start' for the keymapper stopped here. Matched
+# by the end of its command line ('<python> -I -u <path> --pid=<pid>'), so that a program with
+# the file open is not signalled; not by the interpreter, which an external runtime's wrapper
+# can name otherwise. The same pattern is in 'toshy-config-start-verbose',
+# 'toshy-config-stop', 'tshysvc-config' and 'toshy_common/keycheck.py' (a test compares them).
+pkill -u "$UID" -f '/scripts/toshy-config-start-notice\.py --pid=[0-9]+$'
+
 pkill -f "bin/xwaykeyz"
 pkill -f "bin/keyszer"
 # systemctl stop xkeysnail.service
@@ -52,6 +60,15 @@ if command xhost &> /dev/null; then
 fi
 
 if command -v xwaykeyz >/dev/null 2>&1; then
+    # The start splash ('start_splash' preference): a program beside the keymapper, never
+    # between it and its output. It is given the process id the keymapper gets here ('exec'
+    # keeps the shell's '$$') and only reads /proc. Started from a subshell, so it is not a
+    # child of the keymapper, with no input; the keymapper's stdout and stderr are not
+    # touched, and nothing here waits for it. Missing or failing, it changes nothing.
+    start_notice="$HOME/.config/toshy/scripts/toshy-config-start-notice.py"
+    if [[ -n "${TOSHY_PYTHON:-}" ]] && [[ -f "$start_notice" ]]; then
+        ( cd / && exec "${TOSHY_PYTHON}" -I -u "$start_notice" --pid="$$" </dev/null & )
+    fi
     exec xwaykeyz -w -c "$HOME/.config/toshy/toshy_config.py"
 else
     echo -e "The \"xwaykeyz\" command was not found in: \n$PATH."

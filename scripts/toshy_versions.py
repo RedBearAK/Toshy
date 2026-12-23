@@ -124,6 +124,7 @@ show_all_modules    = '--all' in user_args or '-a' in user_args
 # ~/.config/toshy/scripts/toshy-login-kickstart.sh
 # ~/.config/toshy/scripts/tshysvc-start-notice
 # ~/.config/toshy/scripts/toshy-start-notice.py
+# ~/.config/toshy/scripts/toshy-config-start-notice.py
 # ~/.config/toshy/scripts/toshy-runtime-env.sh
 
 # ~/.config/toshy/cosmic-dbus-service/toshy_cosmic_dbus_service.py
@@ -214,6 +215,7 @@ session_check_path      = os.path.join(toshy_dir_path, 'scripts', 'tshysvc-sessi
 login_kickstart_path    = os.path.join(toshy_dir_path, 'scripts', 'toshy-login-kickstart.sh')
 notice_svc_path         = os.path.join(toshy_dir_path, 'scripts', 'tshysvc-start-notice')
 start_notice_path       = os.path.join(toshy_dir_path, 'scripts', 'toshy-start-notice.py')
+config_notice_path      = os.path.join(toshy_dir_path, 'scripts', 'toshy-config-start-notice.py')
 start_splash_path       = os.path.join(toshy_dir_path, 'scripts', 'toshy-start-splash.py')
 runtime_env_path        = os.path.join(toshy_dir_path, 'scripts', 'toshy-runtime-env.sh')
 
@@ -354,6 +356,7 @@ components = [
     ("Login Kickstart",             login_kickstart_path),
     ("SysD Svc: Start Notice",      notice_svc_path),
     ("Start Notice Service",        start_notice_path),
+    ("Start Notice (Config-Only)",  config_notice_path),
     ("Start Splash Window",         start_splash_path),
     ("Runtime Env Resolver",        runtime_env_path),
     (None, None),                   # Spacing
