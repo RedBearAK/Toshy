@@ -1,6 +1,6 @@
-#!/usr/bin/bash
+#!/usr/bin/env bash
 # shellcheck disable=SC2034
-VERSION='20261220'
+VERSION='20261223'
 
 
 # Run the Toshy terminal menu: a terminal-based counterpart to the tray
