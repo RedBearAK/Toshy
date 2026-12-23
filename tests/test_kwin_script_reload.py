@@ -64,6 +64,11 @@ SHORT_WAITS = {'CALL_TIMEOUT_S': 0.6, 'SERVICE_WAIT_S': 0.7, 'UNLOAD_WAIT_S': 0.
                'STATUS_EVERY_S': 0.3}
 
 
+class ReloadWaitHung(BaseException):
+    """Raised by Bench.bounded_sleep. Not an Exception, so the reload's own guard against
+    unexpected errors cannot turn a wait that never ends into a plain False."""
+
+
 class Bench:
     """A scratch folder with the stand-ins on PATH, a data folder holding (or not) the
     installed script, and the module's waits shortened. Put everything back with close()."""
@@ -100,12 +105,21 @@ class Bench:
         self.environ = {'XDG_DATA_HOME': self.data_home, 'XDG_DATA_DIRS': self.data_dirs,
                         'HOME': self.scratch, 'XDG_RUNTIME_DIR': self.runtime_dir}
         self.lines = []
+        self.started = time.monotonic()
 
     def reloader(self, tool: 'str' = 'dbus-send'):
         tool_path = os.path.join(self.bin_dir, tool)
         kwargs = {'dbus-send': 'dbus_send_cmd', 'gdbus': 'gdbus_cmd', 'qdbus': 'qdbus_cmd'}
         return reload_mod.KWinScriptReloader(log=self.lines.append, environ=self.environ,
+                                             sleep=self.bounded_sleep,
                                              **{kwargs[tool]: tool_path})
+
+    def bounded_sleep(self, seconds: 'float') -> None:
+        """time.sleep, but a wait that has not ended 10 s into the test fails it instead of
+        hanging the run"""
+        if time.monotonic() - self.started > 10:
+            raise ReloadWaitHung('a wait of the reload did not end')
+        time.sleep(seconds)
 
     def calls(self) -> 'list':
         if not os.path.exists(self.log_path):
@@ -556,6 +570,9 @@ def _run_setup_main(scenario: 'dict') -> 'tuple':
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         module.home_dir = home
+        real_reloader = module.KWinScriptReloader
+        module.KWinScriptReloader = lambda **kwargs: real_reloader(sleep=bench.bounded_sleep,
+                                                                   **kwargs)
         module.is_kwin_script_loaded = lambda: True
         module.print = lambda *args, **kwargs: printed.append(' '.join(map(str, args)))
         module.main()
@@ -795,7 +812,7 @@ def main() -> int:
     for test_fn in test_fns:
         try:
             results_lst.append(bool(test_fn()))
-        except AssertionError as assert_err:
+        except (AssertionError, ReloadWaitHung) as assert_err:
             print(f'FAIL {test_fn.__name__}: {assert_err}')
             results_lst.append(False)
     passed_cnt = sum(1 for result in results_lst if result)
