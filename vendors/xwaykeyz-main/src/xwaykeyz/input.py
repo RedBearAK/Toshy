@@ -45,16 +45,25 @@ def shutdown():
     transform.shutdown()
 
 
+# The exit comes last whatever happens before it: asyncio swallows an exception raised in a signal
+# handler, so a message that failed on a dead stdout used to leave the keymapper running.
+# main_loop() calls shutdown() again on the way out.
 def sig_term():
-    print("signal TERM received", flush=True)
-    shutdown()
-    exit(0)
+    try:
+        logger.safe_print("signal TERM received", flush=True)
+        shutdown()
+    finally:
+        logger.settle_streams()
+        exit(0)
 
 
 def sig_int():
-    print("signal INT received", flush=True)
-    shutdown()
-    exit(0)
+    try:
+        logger.safe_print("signal INT received", flush=True)
+        shutdown()
+    finally:
+        logger.settle_streams()
+        exit(0)
 
 
 def watch_dev_input():
