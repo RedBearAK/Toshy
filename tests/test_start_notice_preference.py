@@ -9,13 +9,14 @@ The start notice's preference 'start_splash' (default on):
     what the class wrote, and reads a damaged or missing database as on.
   - Each surface toggles the stored value: the terminal menu's Services section has the
     toggle item (its model, then the real 'toggle_pref' handler), the tray icon's Autostart
-    Options submenu handler, and the preferences app's checkbox handler. Without systemd
-    the tray does not offer it, and the menu and the app show it disabled. The tray and the
-    app build GTK widgets when imported, so their handler functions are taken from the source
-    and run against a stand-in widget and the real Settings class; that the widgets are
-    built and shown is not exercised here.
+    Options submenu handler, and the preferences app's checkbox handler. All three offer it
+    with and without systemd (the config service and the config-only start both show the
+    splash). The tray and the app build GTK widgets when imported, so their handler functions
+    and the code that builds the switch are taken from the source and run against stand-in
+    widgets and the real Settings class; that real GTK widgets are built and shown is not
+    exercised here.
 """
-__version__ = '20261222'
+__version__ = '20261223'
 
 import os
 import ast
@@ -124,6 +125,37 @@ class _Widget:
         self.active = active
 
 
+class _GtkWidget:
+    """A stand-in for any GTK widget: keeps its label and records each call made on it."""
+    made = []
+
+    def __init__(self, *args, **kwargs):
+        self.label = kwargs.get('label')
+        self.calls = []
+        self.children = []
+        _GtkWidget.made.append(self)
+
+    def append(self, child):
+        self.children.append(child)
+        self.calls.append(('append', (child,)))
+
+    def __getattr__(self, name):
+        if name.startswith('__'):
+            raise AttributeError(name)
+        return lambda *args, **kwargs: self.calls.append((name, args))
+
+    def called(self, name):
+        return [args for call_name, args in self.calls if call_name == name]
+
+
+def _stand_in_gtk():
+    _GtkWidget.made = []
+    return types.SimpleNamespace(
+        Box=_GtkWidget, Label=_GtkWidget, Button=_GtkWidget, CheckButton=_GtkWidget,
+        CheckMenuItem=_GtkWidget, Menu=_GtkWidget, MenuItem=_GtkWidget,
+        Orientation=types.SimpleNamespace(VERTICAL='vertical', HORIZONTAL='horizontal'))
+
+
 def test_terminal_menu_toggle():
     with tempfile.TemporaryDirectory() as folder:
         cnfg = _settings(folder)
@@ -137,7 +169,13 @@ def test_terminal_menu_toggle():
             item = items[0]
             assert item.text == 'Start Splash' and item.checked is True
             assert item.action == 'toggle_pref' and item.payload == 'start_splash'
-            assert item.enabled is is_systemd
+            assert item.enabled is True and item.disabled_reason == ''
+            busy_ctx = tmenu_model.MenuContext(is_systemd=is_systemd, barebones_config=True,
+                                               has_gui_display=False, busy=True)
+            busy_ctx.expanded.add(tmenu_model.SECTION_SERVICES)
+            busy_item = next(entry for entry in tmenu_model.build_visible_items(cnfg, busy_ctx)
+                             if entry.item_id == 'pref_start_splash')
+            assert busy_item.enabled is False and busy_item.disabled_reason
         toggle = _function(os.path.join(REPO_DIR, 'toshy_common', 'terminal_menu',
                                         'tmenu_main.py'), '_do_toggle_pref', 'TerminalMenuApp')
         app = types.SimpleNamespace(cnfg=cnfg)
@@ -173,12 +211,34 @@ def test_tray_handler_toggles():
     assert 'Gtk.CheckMenuItem(label="Start Splash")' in tray_text
     assert 'autostart_submenu.append(start_splash_item)' in tray_text
     assert 'GLib.idle_add(load_start_splash_setting)' in tray_text
-    # Offered on systemd only (the config service shows the splash); the loader then has
-    # no item to sync.
-    assert 'start_splash_item = None\nif runtime.is_systemd:\n    start_splash_item = ' \
-        in tray_text
-    namespace = {'cnfg': None, 'start_splash_item': None}
-    _function(tray_path, 'load_start_splash_setting', namespace=namespace)()
+
+
+def test_tray_offers_the_switch_without_systemd():
+    """The tray's module-level statements that make the item (any top-level statement that
+    names 'start_splash_item', a condition around them included), run without systemd."""
+    tray_path = os.path.join(REPO_DIR, 'toshy_tray.py')
+    with open(tray_path, encoding='utf-8') as tray_file:
+        tree = ast.parse(tray_file.read(), tray_path)
+    found = [node for node in tree.body
+             if not isinstance(node, (ast.FunctionDef, ast.ClassDef))
+             and any(isinstance(name, ast.Name) and name.id == 'start_splash_item'
+                     for name in ast.walk(node))]
+    assert found, 'the tray makes a start splash item'
+    with tempfile.TemporaryDirectory() as folder:
+        cnfg = _settings(folder)
+        cnfg.start_splash = False
+        for is_systemd in (False, True):
+            gtk = _stand_in_gtk()
+            submenu = _GtkWidget()
+            namespace = {'Gtk': gtk, 'cnfg': cnfg, 'autostart_submenu': submenu,
+                         'runtime': types.SimpleNamespace(is_systemd=is_systemd),
+                         'fn_save_start_splash_setting': 'the save handler'}
+            exec(compile(ast.Module(body=found, type_ignores=[]), tray_path, 'exec'), namespace)
+            items = [child for child in submenu.children if child.label == 'Start Splash']
+            assert len(items) == 1, is_systemd
+            assert items[0].called('set_active') == [(False,)]
+            assert items[0].called('connect') == [('toggled', 'the save handler')]
+            assert not items[0].called('set_sensitive')
 
 
 def test_preferences_app_handler_toggles():
@@ -195,10 +255,44 @@ def test_preferences_app_handler_toggles():
     with open(panel_path, encoding='utf-8') as panel_file:
         panel_text = panel_file.read()
     assert 'Gtk.CheckButton(label="Start Splash")' in panel_text
-    # Greyed out without systemd, as the services log button is.
-    block = panel_text[panel_text.index('Gtk.CheckButton(label="Start Splash")'):]
-    block = block[:block.index("connect('toggled', self.on_start_splash_toggled)")]
-    assert 'if not self.runtime.is_systemd:' in block
-    assert 'self.start_splash_checkbox.set_sensitive(False)' in block
+
+
+def test_preferences_app_offers_the_switch_without_systemd():
+    """The app's 'create_autostart_controls', run with stand-in GTK widgets without systemd:
+    the checkbox is sensitive and connected, and its tooltip and the help say nothing of
+    systemd."""
+    panel_path = os.path.join(REPO_DIR, 'toshy_gui', 'gui', 'tools_panel.py')
+    shown_help = []
+    with tempfile.TemporaryDirectory() as folder:
+        cnfg = _settings(folder)
+        cnfg.start_splash = False
+        for is_systemd in (False, True):
+            gtk = _stand_in_gtk()
+            create = _function(panel_path, 'create_autostart_controls', 'ToolsPanel',
+                               namespace={'Gtk': gtk, 'HELP_BUTTON_SIZE': 20})
+            panel = types.SimpleNamespace(
+                cnfg=cnfg, parent_window='a window',
+                runtime=types.SimpleNamespace(is_systemd=is_systemd),
+                get_autostart_toshy_state=lambda: True,
+                on_autostart_services_toggled='autostart handler',
+                on_autoload_tray_toggled='tray handler',
+                on_start_splash_toggled='splash handler',
+                show_help_dialog=lambda title, text: shown_help.append(text))
+            create(panel)
+            boxes = [widget for widget in _GtkWidget.made if widget.label == 'Start Splash']
+            assert len(boxes) == 1 and boxes[0] is panel.start_splash_checkbox
+            box = boxes[0]
+            assert box.called('set_active') == [(False,)]
+            assert box.called('connect') == [('toggled', 'splash handler')]
+            assert not box.called('set_sensitive'), is_systemd
+            assert [args[0] for args in box.called('set_tooltip_text')] == [
+                'Show a splash window when Toshy starts']
+            help_buttons = [widget for widget in _GtkWidget.made if widget.label == '?']
+            assert len(help_buttons) == 1
+            for _signal, handler in help_buttons[0].called('connect'):
+                handler(help_buttons[0])
+    assert len(shown_help) == 2
+    splash_help = shown_help[0][shown_help[0].index('Start Splash'):]
+    assert 'systemd systems only' not in splash_help and 'config-only' in splash_help
 
 # End of File #
