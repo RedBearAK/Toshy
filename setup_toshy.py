@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261222'                        # CLI option "--version" will print this out.
+__version__ = '20261223'                        # CLI option "--version" will print this out.
 
 import os
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'     # prevent this script from creating cache files
@@ -11526,6 +11526,11 @@ def uninstall_toshy():
     get_environment_info()
     skipped_count = len(skipped_tasks_lst)
 
+    pieces_found = toshy_pieces_in_home()
+    if not pieces_found:
+        print("Found no Toshy commands, launchers, autostart entries, services or KWin script "
+                "in this home (already uninstalled?). The steps below make sure.")
+
     remove_desktop_tweaks()     # also removes the Polo helper from Polo's trusted components
 
     uninstall_polo_window_info()    # autostart entry only; the root-owned folders come last
@@ -11565,10 +11570,19 @@ def uninstall_toshy():
         elif shutil.which(kpackagetool_cmd):
             try:
                 cmd_lst = [kpackagetool_cmd, '-t', 'KWin/Script', '-r', kwin_script_name]
-                subprocess.run(cmd_lst, check=True)
+                subprocess.run(cmd_lst, check=True, stderr=PIPE, universal_newlines=True,
+                                errors='replace')
                 print("Successfully removed the Toshy D-Bus NotifyActiveWindow KWin script.")
             except subprocess.CalledProcessError as proc_err:
-                error(f'Problem removing Toshy KWin script {kwin_script_name}:\n\t{proc_err}')
+                # The package tool fails for a script that is not installed (a second
+                # uninstall): with no script folder that is nothing to remove.
+                script_dir = os.path.join(home_dir, '.local', 'share', 'kwin', 'scripts',
+                                            kwin_script_name)
+                if not os.path.lexists(script_dir):
+                    print("The Toshy KWin script is not installed: nothing to remove.")
+                else:
+                    error(f'Problem removing Toshy KWin script {kwin_script_name}:\n\t{proc_err}'
+                            f'\n\t{(proc_err.stderr or "").strip()!a}')
         else:
             # Without the package tool, remove the script folder directly (as the install
             # step does when the tool fails) and reset its "Enabled" key in 'kwinrc'.
@@ -11576,12 +11590,8 @@ def uninstall_toshy():
                                                     f'kwriteconfig{KDE_ver}')
 
         # kill the KDE D-Bus service script
-        try:
-            cmd_lst = ['pkill', '-u', cnfg.user_name, '-f', 'toshy_kwin_dbus_service']
-            run_unless_missing(subprocess.run, cmd_lst,
-                                'terminating the Toshy KWin D-Bus service script', check=True)
-        except subprocess.CalledProcessError as proc_err:
-            error(f'Problem terminating Toshy KWin D-Bus service script:\n\t{proc_err}')
+        cmd_lst = ['pkill', '-u', cnfg.user_name, '-f', 'toshy_kwin_dbus_service']
+        stop_by_pkill(cmd_lst, 'the Toshy KWin D-Bus service script')
 
     # try to remove the KDE D-Bus service autostart file
     # autostart_dir_path  = os.path.join(home_dir, '.config', 'autostart')
@@ -11617,12 +11627,7 @@ def uninstall_toshy():
 
     # terminate the tray icon process
     stop_tray_cmd = ['pkill', '-u', cnfg.user_name, '-f', 'toshy_tray']
-    try:
-        # do not pass as list (brackets) since it is already a list
-        run_unless_missing(subprocess.run, stop_tray_cmd, 'stopping the tray icon process',
-                            check=True)
-    except subprocess.CalledProcessError as proc_err:
-        print(f'Problem stopping the tray icon process:\n\t{proc_err}')
+    stop_by_pkill(stop_tray_cmd, 'the tray icon process')
 
     # remove the tray icon autostart file
     old_tray_autostart_file     = os.path.join(autostart_dir_path, 'Toshy_Tray.desktop')
@@ -11682,12 +11687,62 @@ def uninstall_toshy():
     else:
         report_steamos_keep_list_kept()
 
-    print_uninstall_closing(skipped_count)
+    print_uninstall_closing(skipped_count, nothing_found=not pieces_found)
 
 
-def print_uninstall_closing(skipped_count):
+def toshy_pieces_in_home():
+    """The paths in the home that the uninstall removes and that are there now: the 'toshy-*'
+    commands in '~/.local/bin' (dangling links included), the Toshy autostart entries, app
+    launchers, icons and systemd user units, the KWin script folder, and the antiX startup
+    script when it holds the Toshy block. Not the '~/.config/toshy' folder, which the
+    uninstall keeps."""
+    local_share = os.path.join(home_dir, '.local', 'share')
+    patterns = [os.path.join(home_local_bin, 'toshy-*'),
+                os.path.join(autostart_dir_path, 'Toshy_*.desktop'),
+                os.path.join(local_share, 'applications', 'Toshy_*.desktop'),
+                os.path.join(local_share, 'applications', 'app.toshy.*.desktop'),
+                os.path.join(local_share, 'icons', 'toshy_app_icon_*.svg'),
+                os.path.join(local_share, 'icons', 'hicolor', 'scalable', 'apps',
+                                'toshy_app_icon_*.svg'),
+                os.path.join(home_dir, '.config', 'systemd', 'user', 'toshy-*.service'),
+                os.path.join(local_share, 'kwin', 'scripts', 'toshy-dbus-notifyactivewindow')]
+    found = []
+    for pattern in patterns:
+        found.extend(glob.glob(glob.escape(os.path.dirname(pattern)) + os.sep
+                                + os.path.basename(pattern)))
+    startup_path = desktop_session_startup.startup_file_path(home_dir)
+    try:
+        with open(startup_path, 'r', encoding='utf-8', errors='replace') as startup_file:
+            if desktop_session_startup.BLOCK_BEGIN_PREFIX in startup_file.read():
+                found.append(startup_path)
+    except OSError:
+        pass
+    return found
+
+
+def stop_by_pkill(cmd_lst, what: 'str'):
+    """Run the 'pkill' command 'cmd_lst' that stops 'what', and say in one line how it went:
+    stopped, not running (status 1), or the problem. Without 'pkill', run_unless_missing()
+    reports the step as skipped."""
+    try:
+        result = run_unless_missing(subprocess.run, cmd_lst, f'stopping {what}')
+    except OSError as run_err:
+        error(f"Could not run 'pkill' to stop {what}: {run_err!a}")
+        return
+    if result is None:
+        return
+    if result.returncode == 0:
+        print(f'Stopped {what}.')
+    elif result.returncode == 1:
+        print(f'{what[0].upper()}{what[1:]} was not running.')
+    else:
+        error(f'Problem stopping {what} (pkill exit status {result.returncode}).')
+
+
+def print_uninstall_closing(skipped_count, nothing_found=False):
     """The closing lines of an uninstall: how it went (with the tasks skipped since
-    'skipped_count'), what stays, and where to report problems."""
+    'skipped_count'; 'nothing_found' when toshy_pieces_in_home() found nothing at the start),
+    what stays, and where to report problems."""
     print()
     print()
     print(cnfg.separator)
@@ -11696,6 +11751,8 @@ def print_uninstall_closing(skipped_count):
         print(f'Toshy uninstall finished, but skipped: {"; ".join(skipped)}.')
         print('Install the missing commands named above and run the uninstall again to '
                 'finish those steps. Reboot if indicated above with ASCII banner.')
+    elif nothing_found:
+        print('Toshy uninstall complete: nothing of Toshy was left in this home to remove.')
     else:
         print('Toshy uninstall complete. Reboot if indicated above with ASCII banner.')
     print("The '~/.config/toshy' folder with your settings has NOT been removed.")
