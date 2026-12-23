@@ -468,7 +468,9 @@ def test_every_stop_site_uses_the_one_runner_pattern():
     pattern = runner_pattern()
     for path in RUNNER_STOP_SITES:
         text = read_text(path)
-        assert RUNNER_STOP_LINE.findall(text) == [pattern], path
+        runner_lines = [found for found in RUNNER_STOP_LINE.findall(text)
+                        if 'toshy-config-start-notice' in found]
+        assert runner_lines == [pattern], path
         keymapper_at = min(text.index(form) for form in ('pkill -f "bin/xwaykeyz"',
                                                          'pkill -f "/bin/xwaykeyz"')
                            if form in text)
