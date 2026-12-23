@@ -71,7 +71,7 @@ from toshy_common.keycheck_rgx import (
 )
 
 
-__version__ = '20261213'
+__version__ = '20261223'
 
 
 # ANSI bits (kept minimal; disabled when stdout is not a tty or NO_COLOR set)
@@ -112,6 +112,10 @@ _COMPANION_DBUS_COMMANDS = [
     'toshy-polo-dbus-service',
     'toshy-wlroots-dbus-service',
 ]
+
+# The command line of the config-only start's splash runner, as 'toshy-config-start' starts
+# it: the same 'pkill -f' pattern as there (a test compares them).
+_CONFIG_START_NOTICE_PATTERN = r'/scripts/toshy-config-start-notice\.py --pid=[0-9]+$'
 
 _STALE_KEYMAPPER_PATTERNS = [
     'bin/xwaykeyz',
@@ -388,6 +392,10 @@ def stop_toshy_services():
 
 
 def kill_stale_keymapper_processes():
+    # The start splash of a config-only start, if one still shows, stopped before the
+    # keymapper: it would show 'did not start' for the keymapper stopped here.
+    subprocess.run(['pkill', '-u', str(os.getuid()), '-f', _CONFIG_START_NOTICE_PATTERN],
+                   check=False)
     for pattern in _STALE_KEYMAPPER_PATTERNS:
         subprocess.run(['pkill', '-f', pattern], check=False)
 

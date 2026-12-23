@@ -17,6 +17,11 @@ fi
 
 "$HOME/.local/bin/toshy-services-stop"
 
+# The start splash of a config-only start, if one still shows, stopped before the keymapper:
+# it would show 'did not start' for the keymapper stopped here (the pattern is the one in
+# 'toshy-config-start').
+pkill -u "$UID" -f '/scripts/toshy-config-start-notice\.py --pid=[0-9]+$'
+
 pkill -f "bin/xwaykeyz"
 pkill -f "bin/keyszer"
 # systemctl stop xkeysnail.service

@@ -222,7 +222,7 @@ class ToolsPanel(Gtk.Box):
                 "    Show Toshy indicator app in your system tray\n\n"
                 "• Start Splash: \n"
                 "    Show a splash window when Toshy starts, until the keymapper\n"
-                "    is ready (systemd systems only)"
+                "    is ready (with the services, and with the config-only start)"
             )
 
             help_button = Gtk.Button(label="?")
@@ -261,13 +261,9 @@ class ToolsPanel(Gtk.Box):
         # Start splash checkbox (the window shown while the keymapper starts)
         self.start_splash_checkbox = Gtk.CheckButton(label="Start Splash")
         self.start_splash_checkbox.set_active(getattr(self.cnfg, 'start_splash', True))
+        # Shown by the config service with systemd and by the config-only start without it.
         self.start_splash_checkbox.set_tooltip_text(
             "Show a splash window when Toshy starts")
-        # The config service shows it: systemd only, like the services log button.
-        if not self.runtime.is_systemd:
-            self.start_splash_checkbox.set_sensitive(False)
-            self.start_splash_checkbox.set_tooltip_text(
-                "Start Splash not available (systemd not detected)")
         self.start_splash_checkbox.connect('toggled', self.on_start_splash_toggled)
         checkboxes_container.append(self.start_splash_checkbox)
 

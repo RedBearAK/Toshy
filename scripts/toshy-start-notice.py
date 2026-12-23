@@ -110,6 +110,12 @@ TEXT_FAILED = "Toshy did not start. Run 'toshy-services-log' to see why."
 TEXT_STOPPED = 'Toshy was stopped.'
 TEXTS = {'starting': TEXT_STARTING, 'ready': TEXT_READY, 'failed': TEXT_FAILED,
          'stopped': TEXT_STOPPED}
+# The failure text of the config-only start ('toshy-config-start-notice.py', the start without
+# the systemd unit), which uses the wording choose_texts() picks for the rest. The services log
+# holds nothing of that start (without systemd there is no such log; from the tray the
+# keymapper's output goes to /dev/null), and 'toshy-debug' shows the keymapper's start in a
+# terminal on any system.
+TEXT_FAILED_CONFIG_ONLY = "Toshy did not start. Run 'toshy-debug' to see why."
 NOTICE_TITLE = 'Toshy'
 NOTICE_ICON = 'toshy_app_icon_rainbow'
 

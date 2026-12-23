@@ -744,15 +744,13 @@ def fn_save_autoload_tray_icon_setting(widget):
 
 
 def load_start_splash_setting():
-    """Sync the "Start Splash" item with the stored preference (systemd only: no item)"""
-    if start_splash_item is None:
-        return
+    """Sync the "Start Splash" item with the stored preference"""
     cnfg.load_settings()
     set_item_active_thread_safe(start_splash_item, cnfg.start_splash)
 
 
 def fn_save_start_splash_setting(widget):
-    """Store the start splash preference (read by the config service at each start)"""
+    """Store the start splash preference (read by the splash's runner at each start)"""
     start_splash_bool       = widget.get_active()
     if start_splash_bool == cnfg.start_splash:
         return
@@ -797,14 +795,13 @@ autoload_tray_icon_item.set_active(cnfg.autoload_tray_icon)
 autoload_tray_icon_item.connect("toggled", fn_save_autoload_tray_icon_setting)
 autostart_submenu.append(autoload_tray_icon_item)
 
-# The splash window shown while the keymapper starts ('scripts/toshy-start-notice.py'). The
-# config service shows it, so like "Show Services Log" it is offered on systemd only.
-start_splash_item = None
-if runtime.is_systemd:
-    start_splash_item = Gtk.CheckMenuItem(label="Start Splash")
-    start_splash_item.set_active(cnfg.start_splash)
-    start_splash_item.connect("toggled", fn_save_start_splash_setting)
-    autostart_submenu.append(start_splash_item)
+# The splash window shown while the keymapper starts: the config service shows it with
+# systemd ('scripts/toshy-start-notice.py'), the config-only start without it
+# ('scripts/toshy-config-start-notice.py'), so it is offered on both.
+start_splash_item = Gtk.CheckMenuItem(label="Start Splash")
+start_splash_item.set_active(cnfg.start_splash)
+start_splash_item.connect("toggled", fn_save_start_splash_setting)
+autostart_submenu.append(start_splash_item)
 
 autostart_submenu_item.set_submenu(autostart_submenu)
 main_menu.append(autostart_submenu_item)
