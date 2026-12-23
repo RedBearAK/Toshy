@@ -11,9 +11,10 @@ each call and answer from a scenario: real replies in the form of 'dbus-send', '
 'qdbus', an error reply, a reply that never comes, -1 from loadScript, false from
 unloadScript, text that is no reply, and a service that holds a placeholder for good.
 The checks: the calls come in the order unload, load, start and never as run() on a
-script object; each wait ends at its bound; each failure leaves one log line naming the
-call and its reply; the setup runs the kickstart script only when the service still holds
-a placeholder.
+script object; each wait ends at its bound, counted in time asked to sleep so that the
+start of each stand-in does not shorten it on a busy machine; each failure leaves one log
+line naming the call and its reply; the setup runs the kickstart script only when the
+service still holds a placeholder.
 
 The KWin script itself needs KWin. Here its text is checked (the load report goes through
 the activation handler, the timer has a bound and is built inside try), and when 'node' is
@@ -23,7 +24,7 @@ it the same way is checked only in guests.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261222'
+__version__ = '20261223'
 
 import os
 import re
@@ -58,10 +59,17 @@ UNKNOWN_KWIN = ('Error org.freedesktop.DBus.Error.UnknownObject: No such object 
                 "'/Scripting'")
 NO_SERVICE = ('Error org.freedesktop.DBus.Error.ServiceUnknown: The name org.toshy.Plasma '
               'was not provided by any .service files')
-# Short waits for the tests; the module's own values are put back after each test
-SHORT_WAITS = {'CALL_TIMEOUT_S': 0.6, 'SERVICE_WAIT_S': 0.7, 'UNLOAD_WAIT_S': 0.5,
-               'WINDOW_WAIT_S': 0.8, 'LOCK_WAIT_S': 0.6, 'POLL_S': 0.05,
+# Short waits for the tests; the module's own values are put back after each test.
+# The waits run on the bench's counted clock (time asked to sleep, see Bench.clock), so the
+# start of each stand-in, a whole Python interpreter, does not eat them on a busy machine.
+# The call limit is wall time (subprocess.run's timeout) and stays well above that start cost.
+SHORT_WAITS = {'CALL_TIMEOUT_S': 1.5, 'SERVICE_WAIT_S': 0.7, 'UNLOAD_WAIT_S': 0.5,
+               'WINDOW_WAIT_S': 0.8, 'LOCK_WAIT_S': 0.6, 'POLL_S': 0.2,
                'STATUS_EVERY_S': 0.3}
+# How long a call that never answers may take in wall time beyond its limit (the kill and
+# the reap of the stand-in), and how long a whole reload may take on a busy machine
+CALL_KILL_SLACK_S = 2.0
+WALL_LIMIT_S = 10.0
 
 
 class ReloadWaitHung(BaseException):
@@ -106,20 +114,45 @@ class Bench:
                         'HOME': self.scratch, 'XDG_RUNTIME_DIR': self.runtime_dir}
         self.lines = []
         self.started = time.monotonic()
+        self.slept_s = 0.0
+        self.call_times = []        # (method, wall seconds) of each call through timed_run
 
     def reloader(self, tool: 'str' = 'dbus-send'):
         tool_path = os.path.join(self.bin_dir, tool)
         kwargs = {'dbus-send': 'dbus_send_cmd', 'gdbus': 'gdbus_cmd', 'qdbus': 'qdbus_cmd'}
         return reload_mod.KWinScriptReloader(log=self.lines.append, environ=self.environ,
-                                             sleep=self.bounded_sleep,
+                                             sleep=self.bounded_sleep, clock=self.clock,
+                                             runner=self.timed_run,
                                              **{kwargs[tool]: tool_path})
 
+    def clock(self) -> 'float':
+        """The counted clock of the waits: the sleep asked for so far, not wall time. A wait
+        then ends after the same number of polls however long each stand-in takes to start."""
+        return self.slept_s
+
     def bounded_sleep(self, seconds: 'float') -> None:
-        """time.sleep, but a wait that has not ended 10 s into the test fails it instead of
-        hanging the run"""
-        if time.monotonic() - self.started > 10:
+        """The sleep of the waits: it advances the counted clock and only yields in wall time
+        (the stand-ins answer from their state file, not from the time). A wait that has not
+        ended WALL_LIMIT_S into the test, in either clock, fails it instead of hanging the
+        run."""
+        if (time.monotonic() - self.started > WALL_LIMIT_S
+                or self.slept_s > WALL_LIMIT_S):
             raise ReloadWaitHung('a wait of the reload did not end')
-        time.sleep(seconds)
+        if not isinstance(seconds, (int, float)) or seconds <= 0:
+            raise AssertionError(f'the reload asked to sleep {seconds!r} s')
+        self.slept_s += seconds
+        time.sleep(0)
+
+    def timed_run(self, cmd_lst, **kwargs):
+        """subprocess.run, with the wall time of each call recorded under its method"""
+        started = time.monotonic()
+        try:
+            return subprocess.run(cmd_lst, **kwargs)
+        finally:
+            prefixes = (reload_mod.KWIN_SCRIPTING_IFACE + '.', reload_mod.TOSHY_SVC_IFACE + '.')
+            method = next((arg[len(prefix):] for arg in cmd_lst for prefix in prefixes
+                           if isinstance(arg, str) and arg.startswith(prefix)), None)
+            self.call_times.append((method, time.monotonic() - started))
 
     def calls(self) -> 'list':
         if not os.path.exists(self.log_path):
@@ -224,10 +257,12 @@ def test_service_never_answers():
     """Bounded wait, one line, no call to KWin, kickstart wanted"""
     bench = Bench({'answers': {'GetActiveWindow': [['error', NO_SERVICE]]}})
     try:
-        started = time.monotonic()
+        started, counted_start = time.monotonic(), bench.clock()
         assert bench.reloader().refresh_active_window() is False, bench.lines
-        elapsed = time.monotonic() - started
-        assert SHORT_WAITS['SERVICE_WAIT_S'] <= elapsed < SHORT_WAITS['SERVICE_WAIT_S'] + 2, elapsed
+        elapsed, counted = time.monotonic() - started, bench.clock() - counted_start
+        limit, poll = SHORT_WAITS['SERVICE_WAIT_S'], SHORT_WAITS['POLL_S']
+        assert limit - 1e-9 <= counted < limit + poll + 1e-9, counted
+        assert elapsed < WALL_LIMIT_S, elapsed
         assert set(bench.methods()) == {'GetActiveWindow'}, bench.methods()
         assert len(_lines_naming(bench.lines, 'did not answer')) == 1, bench.lines
     finally:
@@ -241,11 +276,14 @@ def test_placeholder_that_never_changes():
                                                    ['ok', 'NO_DATA']]}})
     try:
         reloader = bench.reloader('qdbus')
-        started = time.monotonic()
+        started, counted_start = time.monotonic(), bench.clock()
         assert reloader.refresh_active_window() is False, bench.lines
-        elapsed = time.monotonic() - started
+        elapsed, counted = time.monotonic() - started, bench.clock() - counted_start
         _assert_reload_order(bench, 'qdbus')
-        assert elapsed < SHORT_WAITS['WINDOW_WAIT_S'] + 3, elapsed
+        # Only the window wait sleeps here: the service answers and the unload is at once
+        limit, poll = SHORT_WAITS['WINDOW_WAIT_S'], SHORT_WAITS['POLL_S']
+        assert limit - 1e-9 <= counted < limit + poll + 1e-9, counted
+        assert elapsed < WALL_LIMIT_S, elapsed
         last_start = len(bench.methods()) - 1 - bench.methods()[::-1].index('start')
         assert bench.methods()[last_start + 1:].count('GetActiveWindow') >= 2, bench.methods()
         assert len(_lines_naming(bench.lines, 'still holds a placeholder')) == 1, bench.lines
@@ -307,9 +345,11 @@ def test_start_without_reply():
     bench = Bench({'answers': {'GetActiveWindow': [['ok', 'NO_DATA']],
                                'start': [['timeout']]}})
     try:
-        started = time.monotonic()
         assert bench.reloader('gdbus').refresh_active_window() is False, bench.lines
-        assert time.monotonic() - started < SHORT_WAITS['CALL_TIMEOUT_S'] + 3
+        start_times = [seconds for method, seconds in bench.call_times if method == 'start']
+        limit = SHORT_WAITS['CALL_TIMEOUT_S']
+        assert len(start_times) == 1, bench.call_times
+        assert limit <= start_times[0] < limit + CALL_KILL_SLACK_S, start_times
         named = _lines_naming(bench.lines, "'start()'")
         assert len(named) == 1 and 'no reply within' in named[0], bench.lines
     finally:
@@ -339,6 +379,9 @@ def test_unloaded_script_that_stays_loaded():
         assert bench.reloader().refresh_active_window() is False, bench.lines
         assert 'loadScript' not in bench.methods(), bench.methods()
         assert _scripting_methods(bench.methods())[-1] == 'start', bench.methods()
+        # The wait polls every 0.1 s of the counted clock until UNLOAD_WAIT_S has passed
+        polls = round(SHORT_WAITS['UNLOAD_WAIT_S'] / 0.1) + 1
+        assert bench.methods().count('isScriptLoaded') in (polls, polls + 1), bench.methods()
         assert len(_lines_naming(bench.lines, "'isScriptLoaded(")) == 1, bench.lines
     finally:
         bench.close()
@@ -572,6 +615,7 @@ def _run_setup_main(scenario: 'dict') -> 'tuple':
         module.home_dir = home
         real_reloader = module.KWinScriptReloader
         module.KWinScriptReloader = lambda **kwargs: real_reloader(sleep=bench.bounded_sleep,
+                                                                   clock=bench.clock,
                                                                    **kwargs)
         module.is_kwin_script_loaded = lambda: True
         module.print = lambda *args, **kwargs: printed.append(' '.join(map(str, args)))
