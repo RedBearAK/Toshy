@@ -29,6 +29,49 @@ else
 fi
 
 
+# The start notice ('toshy-start-notice.service'): a splash window from the keymapper's start
+# until it is ready, shown by a user unit of its own that stays for the session. This block
+# starts that unit when it is not running ('start' returns once the service's poke handler is
+# in place: the unit is Type=notify) and then pokes it (SIGUSR1 to its main process) to say
+# that a start is happening. '--kill-who' is the spelling every systemd takes (252 added
+# '--kill-whom' and still reads the old one). It runs in the background, detached (the
+# subshell ends at once, so it is never a child of the keymapper); each call has a time
+# limit and leaves a line here when the start gets no splash, and this script goes straight
+# on to the start and never waits for it. It comes before the checks below that can end
+# this script before the keymapper starts (the X server wait, an empty session type, a
+# missing keymapper), so the notice service follows such a start too and says that Toshy did
+# not start (a restart loop not up at its limit, or the unit failed). With no usable Python
+# runtime (exit 79) the notice service, which needs the same runtime, does not start either.
+# It follows the first-start pause, so the window is not asked for any earlier at a login.
+START_NOTICE_UNIT='toshy-start-notice.service'
+start_notice_poke() {
+    local output call_status
+    if ! command -v systemctl >/dev/null 2>&1 || ! command -v timeout >/dev/null 2>&1; then
+        echo "Toshy start notice: no 'systemctl' or 'timeout'; no splash for this start."
+        return 0
+    fi
+    output="$(timeout -k 2 20 systemctl --user start "$START_NOTICE_UNIT" 2>&1 \
+                | head -c 400; exit "${PIPESTATUS[0]}")"
+    call_status=$?
+    if [[ $call_status -ne 0 ]]; then
+        echo "Toshy start notice: '${START_NOTICE_UNIT}' could not be started (status" \
+                "${call_status}, 124 when it took over 20 s: '${output}'); no splash for this" \
+                "start."
+        return 0
+    fi
+    output="$(timeout -k 2 5 systemctl --user kill --kill-who=main --signal=SIGUSR1 \
+                "$START_NOTICE_UNIT" 2>&1 | head -c 400; exit "${PIPESTATUS[0]}")"
+    call_status=$?
+    if [[ $call_status -ne 0 ]]; then
+        echo "Toshy start notice: could not poke '${START_NOTICE_UNIT}' (status" \
+                "${call_status}, 124 when it took over 5 s: '${output}'); no splash for this" \
+                "start."
+    fi
+    return 0
+}
+( start_notice_poke </dev/null & )
+
+
 # Resolve and activate the Toshy Python runtime (venv or external). When there is no usable
 # runtime (missing, or a venv whose Python a system update replaced), the helper says why
 # and what to do. Restarting cannot fix that, so exit with 79, which the unit lists in

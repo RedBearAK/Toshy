@@ -34,6 +34,7 @@ desktop_files=(
     "Toshy_GUI.desktop"                # Old DEPRECATED GUI desktop file name, remove if present
     "app.toshy.preferences.desktop"    # New (matches app_id, makes GUI app icon work in Plasma)
     "Toshy_Tray.desktop"
+    "app.toshy.startsplash.desktop"    # The start splash window's (hidden; for its icon)
 )
 
 # Icon files to remove

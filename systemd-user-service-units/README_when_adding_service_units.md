@@ -15,3 +15,8 @@
 #   scripts/toshy_versions.py (versions report)
 #   the unit file itself: the ExecCondition= line and its comment, as in the other units
 # 
+# 'toshy-start-notice.service' is static (no [Install] section): 'tshysvc-config' starts it,
+# so it is in no enable or disable list. It is copied by the systemd setup scripts, stopped
+# and removed by toshy-systemd-remove.sh, and stopped by toshy-services-stop.sh and
+# scripts/tshysvc-sessmon; toshy-services-status.sh shows it, toshy-services-log finds it.
+# 

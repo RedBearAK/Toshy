@@ -208,6 +208,17 @@ for service_file in "${SERVICE_FILES[@]}"; do
     fi
 done
 
+# The start notice unit is copied only: it is not enabled or started here (the config
+# service starts it at each start of the keymapper).
+NOTICE_UNIT_FILE="toshy-start-notice.service"
+if [[ -f "$SYSD_UNIT_PATH/$NOTICE_UNIT_FILE" ]]; then
+    print_info "  Copying: $NOTICE_UNIT_FILE (started by the config service, not enabled)"
+    cp -f "$SYSD_UNIT_PATH/$NOTICE_UNIT_FILE" "$USER_SYSD_PATH/"
+    check_cmd "    cp $NOTICE_UNIT_FILE"
+else
+    print_error "  Source file not found: $SYSD_UNIT_PATH/$NOTICE_UNIT_FILE"
+fi
+
 # Copy desktop entry file
 if [[ -f "$DESKTOP_ENTRY_FILE" ]]; then
     print_info "Copying desktop entry file..."

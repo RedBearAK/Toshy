@@ -1,0 +1,34 @@
+[Unit]
+Description=Toshy Start Notice
+# Not enabled for login (no [Install] section): the config service's start script
+# ('tshysvc-config') starts this unit at each start of the keymapper, when it is not running,
+# and pokes it; it then stays for the session. The session monitor and 'toshy-services-stop'
+# stop it with the other units.
+StartLimitBurst=5
+StartLimitIntervalSec=60
+
+[Service]
+SyslogIdentifier=toshy-start-notice
+# READY=1 comes once the service's poke handler (SIGUSR1) is in place, so 'systemctl start'
+# returns only then and the poke that follows it cannot end a service that is starting. The
+# service publishes its state as the status text ('StatusText', read by the KWin kickstart):
+# only its main process may send either.
+Type=notify
+NotifyAccess=main
+# Skip this unit in a gamescope session ("Game Mode"): when the check exits 1, systemd
+# leaves the unit inactive (not failed). From systemd 246 it is then not restarted. Needs
+# systemd 243 or later; older versions warn about an unknown key and start the unit without
+# the check. If the script is missing, systemd counts the failed start of it as a skip and
+# the unit stays off.
+ExecCondition=%h/.config/toshy/scripts/tshysvc-session-check
+Environment=TERM=xterm
+ExecStart=%h/.config/toshy/scripts/tshysvc-start-notice
+TimeoutStartSec=30
+Restart=on-failure
+RestartSec=2
+# Exit status 79 is the launcher saying that the Toshy Python runtime does not start
+# (missing, or a venv whose Python a system update replaced). Restarting cannot fix
+# that, so leave the service failed after one start. Any other failure still restarts.
+RestartPreventExitStatus=79
+
+# End of file #

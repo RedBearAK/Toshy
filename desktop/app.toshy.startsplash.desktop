@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Toshy
+GenericName=Toshy Start Splash
+# The start splash window's own entry, for its icon and name in a task bar: its Wayland
+# application id and X11 class are this file's name. Hidden from menus; launching it
+# does nothing (the splash is shown by the config service, not started from here).
+StartupWMClass=app.toshy.startsplash
+Exec=true
+Terminal=false
+NoDisplay=true
+# Icon must be copied to ~/.local/share/icons
+Icon=toshy_app_icon_rainbow
+Comment=The window shown while Toshy starts. Make Linux work like a 'Tosh!
+Categories=Utility;

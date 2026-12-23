@@ -59,6 +59,8 @@ sleep 0.1
 systemctl --user stop toshy-session-monitor.service
 sleep 0.1
 systemctl --user stop toshy-config.service
+sleep 0.1
+systemctl --user stop toshy-start-notice.service
 
 echo "Toshy systemd services stopped."
 sleep 0.1
