@@ -962,7 +962,7 @@ keymap("Diagnostics (MultiTap)", {
                         ),
 
     C("Shift-Alt-RC-h"): MultiTap(
-                            tap_1_action=C("Shift-Alt-RC-h"),   # Keep original single-tap combo
+                            tap_1_action=C("Shift-Alt-C-h"),    # Keep original single-tap combo
                             tap_2_action=notify_context,
                             tap_3_action=lambda: print("\nTriple tap!\n"),  # Shows in terminal
                         ),

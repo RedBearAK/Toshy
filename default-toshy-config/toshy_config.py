@@ -4828,7 +4828,7 @@ keymap("Overrides for Falkon browser", {
 hmp_is_brave_browser            = matchProps(clas=browsers_braveStr)
 keymap("Brave Browser Overrides", {
     # This won't do anything unless Brave's "Exit" shortcut is set to use Ctrl+Q
-    C("RC-q"):                  C("RC-q"),                      # Quit Brave browser with Cmd+Q
+    C("RC-q"):                  C("C-q"),                       # Quit Brave browser with Cmd+Q
 }, when = lambda ctx:
     cnfg.screen_has_focus and
     ctx_ovl_browser_shortcuts and
@@ -5592,9 +5592,9 @@ keymap("Ghostty terminal overrides", {
     C("RC-Equal"): C(
         "C-Equal"
     ),              # Increase font size [override general terminals remap]
-    C("RC-D"):                  C("RC-Shift-O"),                # Open right split
-    C("RC-Shift-D"):            C("RC-Shift-E"),                # Open down split
-    C("RC-Alt-I"):              C("RC-Shift-I"),                # Open inspector
+    C("RC-D"):                  C("C-Shift-O"),                 # Open right split
+    C("RC-Shift-D"):            C("C-Shift-E"),                 # Open down split
+    C("RC-Alt-I"):              C("C-Shift-I"),                 # Open inspector
     C("RC-K"):                  C("C-L"),                       # clear log
 }, when = lambda ctx:
     cnfg.screen_has_focus and
@@ -6402,7 +6402,7 @@ keymap("Diagnostics (MultiTap)", {
                         ),
 
     C("Shift-Alt-RC-h"): MultiTap(
-                            tap_1_action=C("Shift-Alt-RC-h"),   # Keep original single-tap combo
+                            tap_1_action=C("Shift-Alt-C-h"),    # Keep original single-tap combo
                             tap_2_action=notify_context,
                             tap_3_action=lambda: print("\nTriple tap!\n"),  # Shows in terminal
                         ),
