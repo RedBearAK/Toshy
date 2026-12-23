@@ -587,6 +587,7 @@ terminals = [
     "gnome-terminal",
     "gnome-terminal-server",
     "guake",
+    "herdr-app",                        # Herdr desktop app (terminals + AI agents; github.com/herdrdev/herdr-app)
     "hyper",
     "io.elementary.terminal",
     "kinto-gui.py",
@@ -5599,6 +5600,16 @@ keymap("Ghostty terminal overrides", {
     cnfg.screen_has_focus and
     ctx_ovl_terminal_ergo and
     hmp_is_term_ghostty(ctx)
+)
+
+hmp_is_term_herdr_app           = matchProps(clas="^herdr-app$")
+keymap("Herdr app terminal overrides", {
+    C("RC-D"):                  C("C-Shift-O"),                # Open right split (pane.split:right)
+    C("RC-Shift-D"):            C("C-Shift-E"),                # Open down split (pane.split:down)
+}, when = lambda ctx:
+    cnfg.screen_has_focus and
+    ctx_ovl_terminal_ergo and
+    hmp_is_term_herdr_app(ctx)
 )
 
 hmp_is_term_hyper_term          = matchProps(clas="^hyper$")
