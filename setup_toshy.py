@@ -2257,6 +2257,12 @@ distro_groups_map = {
         'nixos',
     ],
 
+    # PCLinuxOS says 'ID_LIKE="mandriva"', but its packages and names are its own (and it
+    # has no systemd), so it has its own group rather than a place in 'mandriva-based'.
+    'pclinuxos-based': [
+        'pclinuxos',
+    ],
+
     # NOTE: RHEL, Fedora standard and Fedora immutables all have separate distro ID lists
     'rhel-based': [
         'almalinux',
@@ -2708,6 +2714,34 @@ pkg_groups_map = {
     # flake through Home Manager. 'install' stops with exit_with_steamos_guidance().
     'steamos-based': [
         'STEAMOS-PKGS-COME-FROM-NIX-FLAKE-SEE-nix-README',
+    ],
+
+    # Names checked against the PCLinuxOS 2026.12 repos with dnf. The AppIndicator, GTK-4 and
+    # libadwaita libraries ship their typelibs in the library package. No 'evtest' package
+    # exists there. 'lib64glib2.0-devel' has 'girepository-2.0.pc' for newer PyGObject builds.
+    'pclinuxos-based': [
+        'gcc',
+        'git',
+        'lib64adwaita1_0',
+        'lib64ayatana-appindicator3_1',
+        'lib64cairo-devel',
+        'lib64dbus-1-devel',
+        'lib64girepository-devel',
+        'lib64glib2.0-devel',
+        'lib64gtk+4_1',
+        'lib64python3-devel',
+        'lib64wayland-devel',
+        'lib64xkbcommon-devel',
+        'libinput-tools',
+        'libnotify',
+        'pkgconf-pkg-config',
+        'python3-dbus',
+        'python3-pip',
+        'tkinter3',
+        'unzip',
+        'wayland-protocols-devel',
+        'xset',
+        'zenity',
     ],
 
     # NOTE: Do not add 'gnome-shell-extension-appindicator' to Fedora/RHELs.
@@ -4129,6 +4163,10 @@ class PackageInstallDispatcher:
             cmd_lst = [cnfg.priv_elev_cmd, 'dnf', 'install', '-y']
             native_pkg_installer.install_pkg_list(cmd_lst, cnfg.pkgs_for_distro)
 
+        def install_on_pclinuxos_based():
+            cmd_lst = [cnfg.priv_elev_cmd, 'dnf', 'install', '-y']
+            native_pkg_installer.install_pkg_list(cmd_lst, cnfg.pkgs_for_distro)
+
         def install_on_rhel_based():
 
             is_CentOS_7         = env_ctx.DISTRO_ID == 'centos' and env_ctx.distro_mjr_ver == '7'
@@ -4183,6 +4221,10 @@ class PackageInstallDispatcher:
             print("Calling installer dispatcher sub-method:"
                     f"\n  {install_on_mandriva_based.__name__}")
             install_on_mandriva_based()
+        elif env_ctx.DISTRO_ID in distro_groups_map['pclinuxos-based']:
+            print("Calling installer dispatcher sub-method:"
+                    f"\n  {install_on_pclinuxos_based.__name__}")
+            install_on_pclinuxos_based()
         elif env_ctx.DISTRO_ID in distro_groups_map['rhel-based']:
             print("Calling installer dispatcher sub-method:"
                     f"\n  {install_on_rhel_based.__name__}")
@@ -4596,7 +4638,7 @@ class PackageManagerGroups:
         # Initialize empty package manager distro lists
         self.apk_distros        = []    # 'apk':                    Alpine/Chimera
         self.apt_distros        = []    # 'apt':                    Debian/Ubuntu
-        self.dnf_distros        = []    # 'dnf':                    Fedora/Mageia/OpenMandriva/RHEL
+        self.dnf_distros        = []    # 'dnf':                    Fedora/Mageia/OpenMandriva/PCLinuxOS/RHEL
         self.emerge_distros     = []    # 'emerge':                 Gentoo
         self.eopkg_distros      = []    # 'eopkg':                  Solus
         self.moss_distros       = []    # 'moss':                   AerynOS (was Serpent OS)
@@ -4625,10 +4667,11 @@ class PackageManagerGroups:
             self.apt_distros            += distro_groups_map['debian-based']
             self.apt_distros            += distro_groups_map['ubuntu-based']
 
-            # 'dnf': Fedora/RHEL/OpenMandriva
+            # 'dnf': Fedora/RHEL/OpenMandriva/PCLinuxOS
             self.dnf_distros            += distro_groups_map['fedora-based']
             self.dnf_distros            += distro_groups_map['mageia-based']
             self.dnf_distros            += distro_groups_map['mandriva-based']
+            self.dnf_distros            += distro_groups_map['pclinuxos-based']
             self.dnf_distros            += distro_groups_map['rhel-based']
 
             # 'emerge': Gentoo
@@ -4813,6 +4856,44 @@ def install_distro_pkgs():
 #####################################################################################################
 
 
+# The folder whose files '/etc/rc.modules' (run by 'rc.sysinit') reads, with '/etc/modprobe.preload',
+# to load modules at boot on PCLinuxOS (SysVinit, Mandriva lineage); no boot script there reads
+# '/etc/modules'. A stock PCLinuxOS initrd loads uinput already (its mkinitrd loads every module
+# listed in 'modules.devname'); this file keeps the boot load from depending on how the initrd
+# was built. Module-level so tests can point it at a scratch folder.
+modprobe_preload_dir            = '/etc/modprobe.preload.d'
+
+
+def configure_uinput_preload(preload_dir_path: 'str') -> 'bool':
+    """Name 'uinput' in a file of its own, 'uinput', in 'preload_dir_path' (see
+    'modprobe_preload_dir'). Returns True when that file names the module afterwards, False
+    when the folder is missing or the file could not be checked or written. Checks and writes
+    through the privilege command; changes nothing when the file already names the module."""
+    if not isinstance(preload_dir_path, str) or not os.path.isdir(preload_dir_path):
+        return False
+    preload_conf_path = os.path.join(preload_dir_path, 'uinput')
+    call_attn_to_pwd_prompt_if_needed()
+    # List-form, NOT 'shell=True', to keep the doas 'persist' ticket valid (see comment in
+    # file_contains_uinput in setup_uinput_module).
+    try:
+        check_result = subprocess.run([cnfg.priv_elev_cmd, 'grep', '-q', '-x', 'uinput',
+                                        preload_conf_path], stdout=DEVNULL, stderr=DEVNULL)
+    except OSError as os_err:
+        error(f"Could not check '{preload_conf_path}':\n\t{os_err}")
+        return False
+    if check_result.returncode == 0:
+        print(f"Already configured for modprobe.preload: '{preload_conf_path}'")
+        return True
+    try:
+        subprocess.run([cnfg.priv_elev_cmd, 'tee', preload_conf_path], input='uinput\n',
+                        universal_newlines=True, stdout=DEVNULL, check=True)
+    except (subprocess.CalledProcessError, OSError) as write_err:
+        error(f"Failed to write '{preload_conf_path}':\n\t{write_err}")
+        return False
+    print(f"Configured uinput for modprobe.preload: '{preload_conf_path}'")
+    return True
+
+
 def setup_uinput_module():
     """Load the uinput module and ensure it's persistent across reboots"""
     print(f'\n\n§  Checking status of "uinput" kernel module...\n{cnfg.separator}')
@@ -4943,8 +5024,13 @@ def setup_uinput_module():
                 except subprocess.CalledProcessError as proc_err:
                     error(f"Failed to update {etc_modules_path}:\n\t{proc_err}")
 
+    # PCLinuxOS reads '/etc/modprobe.preload.d' at boot, not '/etc/modules' (see modprobe_preload_dir)
+    preload_configured  = False
+    if not systemd_available:
+        preload_configured = configure_uinput_preload(modprobe_preload_dir)
+
     # Step 4: Report final status
-    if systemd_configured or sysvinit_configured:
+    if systemd_configured or sysvinit_configured or preload_configured:
         print("Module is available now and configured to load automatically after reboots.")
         if is_dual_init:
             configured_locations = []

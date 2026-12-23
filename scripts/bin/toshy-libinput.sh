@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/bin/toshy-libinput.sh
 #
-SCRIPT_VERSION="20260502"
+SCRIPT_VERSION="20261222"
 
 # Toshy libinput Diagnostic Utility
 # ----------------------------------
@@ -180,6 +180,7 @@ check_libinput_tools() {
         echo -e "  openSUSE:              sudo zypper install libinput-tools"
         echo -e "  Arch/Manjaro:          sudo pacman -S libinput-tools"
         echo -e "  Mageia:                sudo dnf install libinput-tools"
+        echo -e "  PCLinuxOS:             sudo dnf install libinput-tools"
         echo -e "  ALT Linux:             sudo apt-get install libinput-tools"
         echo -e "  Chimera:               sudo apk add libinput-tools"
         echo -e "  Solus/Void/AerynOS:    package usually bundled in 'libinput'"
@@ -211,6 +212,7 @@ check_libinput_tools() {
         echo -e "  openSUSE:              sudo zypper install libinput-tools"
         echo -e "  Arch/Manjaro:          sudo pacman -S libinput-tools"
         echo -e "  Mageia:                sudo dnf install libinput-tools"
+        echo -e "  PCLinuxOS:             sudo dnf install libinput-tools"
         echo -e "  ALT Linux:             sudo apt-get install libinput-tools"
         echo -e "  Chimera:               sudo apk add libinput-tools"
         echo -e "  Solus/Void/AerynOS:    helpers should already be present;"
