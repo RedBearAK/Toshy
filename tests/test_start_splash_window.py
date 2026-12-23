@@ -29,7 +29,9 @@ modules that record every call (no display is used):
     window never focused for 2 s adds the click line and logs KWin's focus stealing level;
     the first click after the line does not close the window, whether the focus comes
     before it (GTK4: focus on the press, the click on the release) or after it; focus
-    removes the line, a further click closes it. Focused in time, or another desktop: no
+    removes the line, a further click closes it. The stand-in Tk delivers a click as Tk
+    does (the widget's binding, then its toplevel's), and a click on the text, the title,
+    the frame or the bare window counts once. Focused in time, or another desktop: no
     line. The compositor list is held equal to the names the keymapper's provider registry,
     resolved after every class is defined, gives to its wlroots provider.
   - Dark or light: the stored 'gui_theme_mode' when it is light or dark, drawn before the
@@ -43,7 +45,7 @@ modules that record every call (no display is used):
     prefer-dark setting, checked against the real GTK's typelib). The palettes' text has a
     contrast of at least 7:1.
 """
-__version__ = '20261222'
+__version__ = '20261223'
 
 import os
 import re
@@ -124,6 +126,7 @@ def fake_tkinter(clock, calls, widgets, broken=False):
     class Widget(Recorder):
         def __init__(self, *args, **kwargs):
             super().__init__(calls, *args, **kwargs)
+            self.parent = args[0] if args else None    # the master, as tkinter takes it
             widgets.append(self)
 
         def configure(self, **kwargs):
@@ -133,6 +136,25 @@ def fake_tkinter(clock, calls, widgets, broken=False):
         def bind(self, event, handler):
             self.bindings[event] = handler
 
+        def toplevel(self):
+            widget = self
+            while not isinstance(widget, Tk):
+                assert widget is not None, 'a widget with no toplevel'
+                widget = widget.parent
+            return widget
+
+        def click(self):
+            """A click as Tk delivers it: through the widget's bindtags, its own binding and
+            then its toplevel's (once, for the toplevel itself), until one returns 'break' or
+            the window is gone. The class and 'all' tags have no click bindings here."""
+            root = self.toplevel()
+            for widget in ((self,) if self is root else (self, root)):
+                handler = widget.bindings.get('<Button-1>')
+                if root.destroyed:
+                    return
+                if handler is not None and handler(None) == 'break':
+                    return
+
     class Tk(Widget):
         def __init__(self, *args, **kwargs):
             if broken:
@@ -140,6 +162,7 @@ def fake_tkinter(clock, calls, widgets, broken=False):
             super().__init__(*args, **kwargs)
             self.mapped = False
             self.has_focus = False
+            self.destroyed = False
 
         def focus_displayof(self):
             return self if self.has_focus else None
@@ -167,6 +190,7 @@ def fake_tkinter(clock, calls, widgets, broken=False):
             return 1440
 
         def destroy(self):
+            self.destroyed = True
             clock.stopped = True
             calls.append(('destroy', (), {}))
 
@@ -228,6 +252,7 @@ def fake_gi(clock, calls, widgets, can_start=True, display=True, color_scheme=Fa
     class Widget(Recorder):
         def __init__(self, *args, **kwargs):
             super().__init__(calls, *args, **kwargs)
+            self.parent = args[0] if args else None    # the master, as tkinter takes it
             widgets.append(self)
 
         def connect(self, signal_name, handler):
@@ -568,7 +593,7 @@ def test_initial_word_and_status_on_stdout(tmp_path, monkeypatch, capsys):
 def test_click_closes_and_says_so(tmp_path, monkeypatch, capsys):
     def tk_click(clock, widgets):
         if clock.now >= 300:
-            widgets[0].bindings['<Button-1>']()
+            widgets[0].click()
     result = _run(tmp_path, monkeypatch, capsys, close_pipe=False, on_tick=tk_click)
     assert result.clock.stopped and result.words == ['shown', 'closed']
 
@@ -1131,7 +1156,7 @@ def _gtk_focus(has_focus):
 
 
 def _tk_click(widgets):
-    widgets[0].bindings['<Button-1>']()
+    widgets[0].click()
 
 
 def _gtk_click(widgets):
@@ -1181,6 +1206,45 @@ def test_click_line_when_never_focused_on_a_provider_desktop(tmp_path, monkeypat
         assert 2900 <= result.clock.now < 3100
         assert "on 'labwc'; asking for a click." in result.log
         assert 'KWin' not in result.log
+
+
+def _tk_part(part):
+    """A click on one part of the Tk window: the message text, the title, the frame around
+    them or the bare window."""
+    def find(widgets):
+        if part == 'window':
+            return widgets[0]
+        if part == 'text':
+            return [widget for widget in widgets if 'wraplength' in widget.initial][0]
+        if part == 'title':
+            return [widget for widget in widgets if widget.initial.get('text') == 'Toshy'][0]
+        return [widget for widget in widgets if 'padx' in widget.initial
+                and widget.parent is widgets[0]][0]
+
+    def act(widgets):
+        find(widgets).click()
+    return act
+
+
+def test_tk_click_on_any_part_counts_once(tmp_path, monkeypatch, capsys):
+    """Tk runs a child's click binding and then its toplevel's, so a click on the text or
+    the frame must reach the program once: with the click line showing, the first click
+    only answers it and the second closes the window; without the line, one click closes
+    it."""
+    module = _load()
+    hint_text = f'{TEXT_STARTING}\n\n{module.TEXT_CLICK_HINT}'
+    for part, first_ms, second_ms in (('text', 2600, 2900), ('frame', 2700, 3300),
+                                      ('window', 2550, 2800), ('title', 3100, 3250)):
+        actions = [(first_ms, _tk_part(part)), (second_ms, _tk_part(part))]
+        result = _run(tmp_path, monkeypatch, capsys, close_pipe=False, on_tick=_script(actions),
+                      activation='labwc')
+        assert _texts(result) == [hint_text], part
+        assert result.words == ['shown', 'closed'], part
+        assert second_ms <= result.clock.now < second_ms + 200, (part, result.clock.now)
+        result = _run(tmp_path, monkeypatch, capsys, close_pipe=False,
+                      on_tick=_script([(first_ms - 2000, _tk_part(part))]))
+        assert _texts(result) == [] and result.words == ['shown', 'closed'], part
+        assert first_ms - 2000 <= result.clock.now < first_ms - 1800, (part, result.clock.now)
 
 
 def test_outcome_after_the_click_line(tmp_path):

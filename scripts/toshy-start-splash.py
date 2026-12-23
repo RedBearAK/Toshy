@@ -79,7 +79,7 @@ Usage: toshy-start-splash.py --status-file=PATH|- --text-starting=TEXT --text-re
                              [--icon=PNG]
 (each value joined to its option with '=', so a text starting with '-' is not an option)
 """
-__version__ = '20261222'
+__version__ = '20261223'
 
 import os
 import re
@@ -474,8 +474,9 @@ class TkBackend(Backend):
             self.coloured.append((label, ('background', 'foreground')))
         if scheme in PALETTES:
             self.set_scheme(scheme)
-        for widget in (root, frame, self.message):
-            widget.bind('<Button-1>', lambda _event=None: on_click())
+        # On the window only: every child carries its toplevel in its bindtags, so a click
+        # on any part reaches this binding once (a binding on a child as well ran twice).
+        root.bind('<Button-1>', lambda _event=None: on_click())
         # Focus changes: asked again a moment later, when Tk has settled who has it.
         for event_name in ('<FocusIn>', '<FocusOut>'):
             root.bind(event_name, lambda _event=None: root.after(
