@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261220'
+__version__ = '20261222'
 
 # Reference for generating the protocol modules with pywayland scanner:
 # https://github.com/flacjacket/pywayland/issues/8#issuecomment-987040284
@@ -215,7 +215,8 @@ class WaylandClient:
             kickstart_script    = 'toshy-kwin-script-kickstart.sh'
             kickstart_cmd       = os.path.join(home_dir, '.config', 'toshy', 'scripts', kickstart_script)
             try:
-                subprocess.Popen([kickstart_cmd], stderr=DEVNULL, stdout=DEVNULL)
+                # 'wlroots': the context service the kickstart asks whether it holds a window
+                subprocess.Popen([kickstart_cmd, 'wlroots'], stderr=DEVNULL, stdout=DEVNULL)
             except subprocess.CalledProcessError as proc_err:
                 error(f"Problem running the kickstart script: {proc_err}")
             except FileNotFoundError as file_err:

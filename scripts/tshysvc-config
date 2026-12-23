@@ -29,13 +29,135 @@ else
 fi
 
 
+# The start notice ('toshy-start-notice.service'): a splash window from the keymapper's start
+# until it is ready, shown by a user unit of its own that stays for the session. This block
+# starts that unit when it is not running ('start' returns once the service's poke handler is
+# in place: the unit is Type=notify) and then pokes it (SIGUSR1 to its main process) to say
+# that a start is happening. '--kill-who' is the spelling every systemd takes (252 added
+# '--kill-whom' and still reads the old one). It runs in the background, detached (the
+# subshell ends at once, so it is never a child of the keymapper); each call has a time
+# limit and leaves a line here when the start gets no splash, and this script goes straight
+# on to the start and never waits for it. It comes before the checks below that can end
+# this script before the keymapper starts (the X server wait, an empty session type, a
+# missing keymapper), so the notice service follows such a start too and says that Toshy did
+# not start (a restart loop not up at its limit, or the unit failed). With no usable Python
+# runtime (exit 79) the notice service, which needs the same runtime, does not start either;
+# the runtime check below then sends a notification of its own.
+# It follows the first-start pause, so the window is not asked for any earlier at a login.
+START_NOTICE_UNIT='toshy-start-notice.service'
+start_notice_poke() {
+    local output call_status
+    if ! command -v systemctl >/dev/null 2>&1 || ! command -v timeout >/dev/null 2>&1; then
+        echo "Toshy start notice: no 'systemctl' or 'timeout'; no splash for this start."
+        return 0
+    fi
+    output="$(timeout -k 2 20 systemctl --user start "$START_NOTICE_UNIT" 2>&1 \
+                | head -c 400; exit "${PIPESTATUS[0]}")"
+    call_status=$?
+    if [[ $call_status -ne 0 ]]; then
+        echo "Toshy start notice: '${START_NOTICE_UNIT}' could not be started (status" \
+                "${call_status}, 124 when it took over 20 s: '${output}'); no splash for this" \
+                "start."
+        return 0
+    fi
+    output="$(timeout -k 2 5 systemctl --user kill --kill-who=main --signal=SIGUSR1 \
+                "$START_NOTICE_UNIT" 2>&1 | head -c 400; exit "${PIPESTATUS[0]}")"
+    call_status=$?
+    if [[ $call_status -ne 0 ]]; then
+        echo "Toshy start notice: could not poke '${START_NOTICE_UNIT}' (status" \
+                "${call_status}, 124 when it took over 5 s: '${output}'); no splash for this" \
+                "start."
+    fi
+    return 0
+}
+( start_notice_poke </dev/null & )
+
+
 # Resolve and activate the Toshy Python runtime (venv or external). When there is no usable
 # runtime (missing, or a venv whose Python a system update replaced), the helper says why
 # and what to do. Restarting cannot fix that, so exit with 79, which the unit lists in
 # RestartPreventExitStatus: the service is left failed after one start instead of looping.
 # (78 is the keymapper's own "unsupported session" status; the installer tells them apart.)
+#
+# Nothing else can tell the user then: the notice service needs the same runtime, and this
+# script ends so soon that systemd stops the poke above with the unit. So before the exit it
+# sends one plain notification itself, from bash: only when 'notify-send' and 'timeout' are
+# there and a session bus is known, limited to 2 s (and 1 more to kill it), the exit status
+# 79 whatever it gives. Once per session for one failure: a marker in XDG_RUNTIME_DIR (only
+# when that is a folder of this user's and not a link), made with noclobber, so only the
+# first start that finds the runtime unusable sends it; a failed send removes it again, and
+# so does a start that finds the runtime working, so a later failure is told too. The
+# 'start_splash' preference is not read here: it is kept in an SQLite database that bash
+# cannot read without Python, and this is a failure report, not a splash.
+RUNTIME_NOTICE_MARKER_NAME='toshy-runtime-failed.notified'
+runtime_notice_marker() {
+    local folder="${XDG_RUNTIME_DIR:-}"
+    if [[ "$folder" != /* || -L "$folder" || ! -d "$folder" || ! -O "$folder" \
+            || ! -w "$folder" ]]; then
+        return 1
+    fi
+    printf '%s\n' "${folder%/}/${RUNTIME_NOTICE_MARKER_NAME}"
+}
+runtime_failure_notice() {
+    local marker bus_address send_status
+    local text="Toshy did not start: its Python runtime is missing or does not start. Run"
+    text+=" the Toshy installer again ('toshy-reinstall'); 'toshy-services-log' says more."
+    if ! command -v notify-send >/dev/null 2>&1 || ! command -v timeout >/dev/null 2>&1; then
+        echo "Toshy Config Service: no 'notify-send' or 'timeout'; no notification that the" \
+                "Toshy runtime does not start." >&2
+        return 0
+    fi
+    bus_address="${DBUS_SESSION_BUS_ADDRESS:-}"
+    if [[ -z "$bus_address" && "${XDG_RUNTIME_DIR:-}" == /* && -S "${XDG_RUNTIME_DIR}/bus" ]]
+    then
+        bus_address="unix:path=${XDG_RUNTIME_DIR}/bus"
+    fi
+    if [[ -z "$bus_address" ]]; then
+        echo "Toshy Config Service: no session bus; no notification that the Toshy runtime" \
+                "does not start." >&2
+        return 0
+    fi
+    if ! marker="$(runtime_notice_marker)"; then
+        echo "Toshy Config Service: XDG_RUNTIME_DIR ('${XDG_RUNTIME_DIR:-}') is not a folder" \
+                "of this user's, so a notification could not be kept to once per session;" \
+                "none sent that the Toshy runtime does not start." >&2
+        return 0
+    fi
+    if ! ( set -C; : > "$marker" ) 2>/dev/null; then
+        echo "Toshy Config Service: the notification that the Toshy runtime does not start" \
+                "was sent before in this session ('${marker}'); not again." >&2
+        return 0
+    fi
+    DBUS_SESSION_BUS_ADDRESS="$bus_address" timeout -k 1 2 notify-send --app-name=Toshy \
+            --icon=toshy_app_icon_rainbow --urgency=normal --expire-time=15000 \
+            -- Toshy "$text" </dev/null >/dev/null 2>&1
+    send_status=$?
+    if [[ $send_status -ne 0 ]]; then
+        rm -f -- "$marker"
+        echo "Toshy Config Service: the notification that the Toshy runtime does not start" \
+                "could not be sent (status ${send_status}, 124 when it took over 2 s)." >&2
+        return 0
+    fi
+    echo "Toshy Config Service: sent a notification that the Toshy runtime does not start" \
+            "(once in this session: '${marker}')." >&2
+    return 0
+}
+# The exit stays on the source line itself; a trap on the script's exit, only around that
+# line, sends the notification when the status is 79 (an EXIT trap keeps the exit status).
+runtime_exit_notice() {
+    local exit_status=$?
+    if [[ $exit_status -eq 79 ]]; then
+        runtime_failure_notice
+    fi
+}
+trap runtime_exit_notice EXIT
 # shellcheck disable=SC1091
 source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 79
+trap - EXIT
+if RUNTIME_NOTICE_MARKER="$(runtime_notice_marker)" && [[ -f "$RUNTIME_NOTICE_MARKER" ]]
+then
+    rm -f -- "$RUNTIME_NOTICE_MARKER"
+fi
 
 
 # Check if the desktop session is X11

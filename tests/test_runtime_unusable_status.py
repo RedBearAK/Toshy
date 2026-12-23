@@ -139,7 +139,8 @@ def test_every_runtime_unit_stops_restarting_on_79():
     units = _runtime_units()
     assert sorted(units) == ['toshy-config.service', 'toshy-cosmic-dbus.service',
                                 'toshy-kwin-dbus.service', 'toshy-polo-dbus.service',
-                                'toshy-wlroots-dbus.service'], sorted(units)
+                                'toshy-start-notice.service', 'toshy-wlroots-dbus.service'
+                                ], sorted(units)
     source_line = re.compile(r'^source "\$HOME/\.config/toshy/scripts/toshy-runtime-env\.sh"'
                                 r' \|\| exit (\d+)$')
     for unit_name, (sections, launcher, seam_lines) in units.items():

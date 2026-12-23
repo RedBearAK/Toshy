@@ -73,6 +73,11 @@ systemctl --user status toshy-config.service
 
 echo "--------------------------------------------------------------------------------"
 
+# The start notice runs from the first start of the config service on (it is not enabled).
+systemctl --user status toshy-start-notice.service
+
+echo "--------------------------------------------------------------------------------"
+
 cat <<EOF
 Use 'toshy-services-disable' to disable Toshy services autostart at login.
 Use 'toshy-services-enable' to (re)enable Toshy services autostart at login.

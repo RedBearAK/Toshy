@@ -21,7 +21,7 @@ Items get stable string ids so the selection can survive a rebuild
 (settings monitor refreshes rebuild the visible list every time).
 """
 
-__version__ = '20260804'
+__version__ = '20261222'
 
 import os
 
@@ -111,7 +111,7 @@ def build_visible_items(cnfg, menu_ctx: MenuContext):
     """Return the ordered list of currently visible MenuItem rows."""
 
     items_lst = []
-    items_lst.extend(_build_services_section(menu_ctx))
+    items_lst.extend(_build_services_section(cnfg, menu_ctx))
 
     if not menu_ctx.barebones_config:
         items_lst.extend(_build_prefs_section(cnfg, menu_ctx))
@@ -141,14 +141,16 @@ def _heading(section, text, menu_ctx, help_title='', help_text=''):
     )
 
 
-def _build_services_section(menu_ctx: MenuContext):
+def _build_services_section(cnfg, menu_ctx: MenuContext):
     expanded = SECTION_SERVICES in menu_ctx.expanded
     items_lst = [_heading(
         SECTION_SERVICES, 'Services', menu_ctx,
         help_title='Toshy Services',
         help_text=(
             'Start, restart, or stop the Toshy systemd services, or run '
-            'just the config (keymapper) process without systemd.'))]
+            'just the config (keymapper) process without systemd. '
+            'Start Splash: whether the config service shows a splash '
+            'window while the keymapper starts (systemd only).'))]
     if not expanded:
         return items_lst
 
@@ -175,7 +177,27 @@ def _build_services_section(menu_ctx: MenuContext):
         'cfg_restart', 'Re/Start Config-Only', 'restart_config_only', needs_systemd=False))
     items_lst.append(svc_item(
         'cfg_stop', 'Stop Config-Only', 'stop_config_only', needs_systemd=False))
+    # The start splash is shown by the config service, so it needs systemd too. Toggled by
+    # the same handler as the preference toggles.
+    items_lst.append(MenuItem(
+        item_id='pref_start_splash',
+        kind=KIND_TOGGLE,
+        text=START_SPLASH_LABEL,
+        section=SECTION_SERVICES,
+        action='toggle_pref',
+        payload='start_splash',
+        checked=bool(getattr(cnfg, 'start_splash', True)),
+        enabled=busy_ok and systemd_ok,
+        disabled_reason=busy_reason or systemd_reason,
+        indent=1,
+        help_title=START_SPLASH_LABEL,
+        help_text=START_SPLASH_HELP))
     return items_lst
+
+
+START_SPLASH_LABEL = 'Start Splash'
+START_SPLASH_HELP = ('Show a splash window when Toshy starts, until the keymapper is '
+                     'ready to remap the keyboards (or did not start).')
 
 
 _SERVICE_HELP_DCT = {

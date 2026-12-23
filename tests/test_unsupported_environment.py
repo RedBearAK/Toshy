@@ -164,11 +164,13 @@ def _run_service_script(scratch_dir, exit_status):
                    'echo "$$" > "$STANDIN_LOG/keymapper.pid"\n'
                    'printf "%s\\n" "$@" > "$STANDIN_LOG/keymapper.args"\n'
                    'exit "$STANDIN_STATUS"\n')
-    for tool_name in ('pkill', 'xhost'):
+    # 'systemctl' for the start notice block, which starts and pokes its unit in the background.
+    for tool_name in ('pkill', 'xhost', 'systemctl'):
         _write_program(os.path.join(bin_path, tool_name),
                        f'#!/bin/sh\nprintf "%s\\n" "$*" >> "$STANDIN_LOG/{tool_name}.calls"\n'
                        'exit 1\n')
-    for stale_name in ('keymapper.pid', 'keymapper.args', 'pkill.calls', 'xhost.calls'):
+    for stale_name in ('keymapper.pid', 'keymapper.args', 'pkill.calls', 'xhost.calls',
+                       'systemctl.calls'):
         stale_path = os.path.join(log_path, stale_name)
         if os.path.exists(stale_path):
             os.remove(stale_path)

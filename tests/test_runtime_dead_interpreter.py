@@ -368,6 +368,16 @@ def _run_config_service(home):
     scripts_dir = os.path.join(home.home, '.config', 'toshy', 'scripts')
     os.makedirs(scripts_dir, exist_ok=True)
     shutil.copy(SEAM_PATH, os.path.join(scripts_dir, 'toshy-runtime-env.sh'))
+    # The script's start notice block runs 'systemctl' before the runtime check: a stand-in
+    # in '~/.local/bin', which the script puts first on PATH.
+    local_bin = os.path.join(home.home, '.local', 'bin')
+    os.makedirs(local_bin, exist_ok=True)
+    # Its exit 79 sends a notification ('tests/test_runtime_failure_notice.py'): a stand-in
+    # 'notify-send' there too, so the real one is never run.
+    for tool_name in ('systemctl', 'notify-send'):
+        with open(os.path.join(local_bin, tool_name), 'w', encoding='utf-8') as standin_file:
+            standin_file.write('#!/bin/sh\nexit 0\n')
+        os.chmod(os.path.join(local_bin, tool_name), 0o755)
     runtime_dir = os.path.join(home.root, 'runtime-dir')
     os.makedirs(runtime_dir)
     # The marker that skips the script's first-start pause

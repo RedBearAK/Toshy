@@ -46,6 +46,8 @@ stop_toshy_services() {
     systemctl --user stop toshy-cosmic-dbus.service >/dev/null 2>&1
     systemctl --user stop toshy-polo-dbus.service >/dev/null 2>&1
     systemctl --user stop toshy-wlroots-dbus.service >/dev/null 2>&1
+    # The start notice comes back with the config service's next start (it starts it).
+    systemctl --user stop toshy-start-notice.service >/dev/null 2>&1
     STOPPED_BY_ME="true"
 }
 
@@ -165,6 +167,7 @@ while true; do
         systemctl --user stop toshy-cosmic-dbus.service
         systemctl --user stop toshy-polo-dbus.service
         systemctl --user stop toshy-wlroots-dbus.service
+        systemctl --user stop toshy-start-notice.service
         # User is logged out entirely if there are no sessions, 
         # so in this case stop the session monitor too:
         systemctl --user stop toshy-session-monitor.service

@@ -73,6 +73,16 @@ for service_name in "${service_names[@]}"; do
     fi
 done
 
+# The start notice unit is static (no [Install] section): stopped and removed, never
+# enabled or disabled.
+notice_unit="toshy-start-notice.service"
+if [ -f "$USER_SYSD_PATH/$notice_unit" ]; then
+    if systemctl --user --quiet is-active "$notice_unit"; then
+        systemctl --user stop "$notice_unit"
+    fi
+    rm -f "$USER_SYSD_PATH/$notice_unit"
+fi
+
 if [ -f "$HOME/.config/autostart/Toshy_Import_Vars.desktop" ]; then
     rm -f "$HOME/.config/autostart/Toshy_Import_Vars.desktop"
 fi

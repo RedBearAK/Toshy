@@ -5,6 +5,11 @@ After=default.target
 [Service]
 SyslogIdentifier=toshy-config
 Environment=TERM=xterm
+# Python buffers its output when it is not a terminal, so without this the keymapper's log
+# lines (its device grabs, "Ready to process input.") reach the journal only when it exits.
+# Unbuffered, they arrive as they are printed: 'toshy-services-log' shows them at once, and
+# anything watching the journal can follow the keymapper's start.
+Environment=PYTHONUNBUFFERED=1
 # Skip this unit in a gamescope session ("Game Mode"): when the check exits 1, systemd
 # leaves the unit inactive (not failed). From systemd 251 it is then not restarted; on 243
 # to 250 systemd retries every 5 seconds and each try is refused. Needs systemd 243 or
