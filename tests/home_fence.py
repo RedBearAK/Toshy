@@ -11,7 +11,7 @@ Nothing here writes outside the run's own root folder, except the removal of the
 of an earlier run that is provably over (its lock is free) or older than an hour without a
 lock file. The folder that holds the roots is never changed.
 """
-__version__ = '20261222'
+__version__ = '20261223'
 
 import os
 import pwd
@@ -709,6 +709,30 @@ def snapshot_changes(before: 'dict', after: 'dict') -> 'list[str]':
         else:
             lines.append(f"'{path}' changed")
     return lines
+
+
+# ------------------------------------------------------------- the bytecode check
+
+# The folders of the checkout that test children import from. A run started with
+# PYTHONDONTWRITEBYTECODE=1 leaves no new bytecode in them (or in the checkout's top
+# '__pycache__'): a child started with '-I' ignores that variable and needs '-B' of its own.
+BYTECODE_FOLDERS = ('tests', 'toshy_common', 'scripts', 'default-toshy-config')
+
+
+def bytecode_listing(checkout_dir: 'str') -> 'set[str]':
+    """The '__pycache__' folders and the '.pyc' files in them, under the checkout's
+    BYTECODE_FOLDERS and in its top '__pycache__'. Read-only, symbolic links not followed."""
+    found = set()
+    tops = [os.path.join(checkout_dir, '__pycache__')]
+    tops += [os.path.join(checkout_dir, folder) for folder in BYTECODE_FOLDERS]
+    for top in tops:
+        for dir_path, _dir_names, file_names in os.walk(top):
+            if os.path.basename(dir_path) != '__pycache__':
+                continue
+            found.add(dir_path)
+            found.update(os.path.join(dir_path, name) for name in file_names
+                         if name.endswith('.pyc'))
+    return found
 
 
 # ------------------------------------------------------------- the module globals check

@@ -51,7 +51,7 @@ themselves), and makes that folder the whole PATH while it runs. No real dialog 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261222'
+__version__ = '20261223'
 
 import os
 import sys
@@ -1486,7 +1486,7 @@ CALLER_EXITS_AT_ONCE = textwrap.dedent('''
 
 def _run_caller_that_exits(tools_dir):
     child_env = dict(os.environ, PATH=tools_dir)
-    return subprocess.run([sys.executable, '-I', '-c', CALLER_EXITS_AT_ONCE, REPO_DIR],
+    return subprocess.run([sys.executable, '-B', '-I', '-c', CALLER_EXITS_AT_ONCE, REPO_DIR],
                           env=child_env, capture_output=True, text=True, timeout=60)
 
 

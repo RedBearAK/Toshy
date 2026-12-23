@@ -54,6 +54,12 @@ What the fence does (the mechanics are in 'tests/home_fence.py'):
     values again, and no session variable may be set; before each test, the module globals of
     the checkout's modules must not hold a protected path. A test that changes one and does
     not put it back fails.
+  - The bytecode check. In a run started with PYTHONDONTWRITEBYTECODE=1 (or '-B'), the
+    '__pycache__' folders and '.pyc' files under the checkout's 'tests/', 'toshy_common/',
+    'scripts/', 'default-toshy-config/' and its top '__pycache__' are listed at the start and
+    again at the end of the session; any new one fails the run and is named. A child started
+    with '-I' ignores PYTHONDONTWRITEBYTECODE, so a test that starts one gives it '-B' too, or
+    an import tree in its own scratch folder.
 
 How a test brings its own:
 
@@ -69,7 +75,7 @@ How a test brings its own:
 The fence applies to runs under pytest. A test file run as a script ('python tests/test_x.py')
 does not load this file and runs without it.
 """
-__version__ = '20261221'
+__version__ = '20261223'
 
 import os
 import sys
@@ -87,6 +93,10 @@ from tests import home_fence        # noqa: E402
 FENCE_STATE = home_fence.start_run(CHECKOUT_DIR)
 atexit.register(home_fence.end_run, FENCE_STATE)
 SNAPSHOT_STATE = {'before': home_fence.take_snapshot(FENCE_STATE.real_home)}
+# Bytecode already in the checkout when the run started (a developer's own) is left out of
+# the bytecode check; the check runs only when this process writes no bytecode itself.
+BYTECODE_BEFORE = (home_fence.bytecode_listing(CHECKOUT_DIR)
+                   if sys.flags.dont_write_bytecode else None)
 REPORTED_GLOBALS = set()
 # How far the refused calls and the guard log have been looked at, and what was found outside
 # a test (at import, in a fixture of wider scope); the session fails for the latter.
@@ -244,6 +254,13 @@ def pytest_sessionfinish(session, exitstatus):
     if changes:
         _write_lines(session, 'test fence: a real path changed outside a test:', changes)
         _fail_session(session)
+    if BYTECODE_BEFORE is not None:
+        new_bytecode = sorted(home_fence.bytecode_listing(CHECKOUT_DIR) - BYTECODE_BEFORE)
+        if new_bytecode:
+            _write_lines(session, "test fence: bytecode appeared in the checkout during the run "
+                         "(a child started with '-I' needs '-B' too):",
+                         [f"'{path}'" for path in new_bytecode])
+            _fail_session(session)
     OUTSIDE_TEST_LINES.extend(_unattributed_since_last_look())
     if OUTSIDE_TEST_LINES:
         _write_lines(session, 'test fence: refused outside a test (at import, or in a fixture '
