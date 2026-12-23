@@ -16,7 +16,7 @@ in a scratch folder, or against a path that does not exist.
 
 Only collectable by pytest: the fence exists only under pytest.
 """
-__version__ = '20261221'
+__version__ = '20261223'
 
 import io
 import os
@@ -551,8 +551,8 @@ print('ended', flush=True)
 def _start_child_run(tmp_path, label):
     script = tmp_path / f'child_run_{label}.py'
     script.write_text(CHILD_RUN)
-    child = subprocess.Popen([PYTHON, '-I', str(script), CHECKOUT_DIR], stdin=subprocess.PIPE,
-                             stdout=subprocess.PIPE, text=True)
+    child = subprocess.Popen([PYTHON, '-B', '-I', str(script), CHECKOUT_DIR],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     return child, child.stdout.readline().strip()
 
 
@@ -692,7 +692,7 @@ def _run_start_probe(tmp_path, mode, parent):
     script = tmp_path / 'start_run_probe.py'
     script.write_text(START_RUN_PROBE)
     env = dict(os.environ, TMPDIR=str(parent))
-    return subprocess.run([PYTHON, '-I', str(script), CHECKOUT_DIR, mode, str(parent)],
+    return subprocess.run([PYTHON, '-B', '-I', str(script), CHECKOUT_DIR, mode, str(parent)],
                           env=env, capture_output=True, text=True, timeout=60)
 
 
