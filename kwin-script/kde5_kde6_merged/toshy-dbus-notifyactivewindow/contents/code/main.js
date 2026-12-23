@@ -100,9 +100,63 @@ function onWindowClosed(window) {
     }
 }
 
-// Connect the main event handlers
-connectWindowActivated(onWindowActivated);
+// Connect the main event handlers (an activation that carries a window also ends the
+// load report timer)
+connectWindowActivated((window) => {
+    if (window) stopLoadReportTimer();
+    onWindowActivated(window);
+});
 connectWindowClosed(onWindowClosed);
+
+// Report the window that is already active when the script loads. Events alone leave the
+// Toshy service without a window after the service restarts, until the user switches
+// windows; Toshy reloads this script when its service starts, and this sends at once.
+// The report is sent once, whatever the reply: when the service is not up yet, its own
+// start reloads this script again. Only when no window is active at load (at login KWin
+// loads scripts before any window), a timer looks every 'loadReportIntervalMs' for one,
+// without any D-Bus call meanwhile, sends at the first one and stops for good, or stops
+// after 'loadReportMaxTries' looks; an activation that carries a window also stops it.
+// Where QTimer does not exist the activation events cover it.
+const loadReportIntervalMs  = 500;
+const loadReportMaxTries    = 20;
+let loadReportTries         = 0;
+let loadReportTimer         = null;
+
+function stopLoadReportTimer() {
+    if (loadReportTimer) {
+        loadReportTimer.stop();
+        loadReportTimer = null;
+    }
+}
+
+// Sends through the activation handler (so it skips what the handler skips) when there is
+// a window to report; true when it sent
+function reportActiveWindowAtLoad() {
+    const window = activeWindow();
+    if (!window) return false;
+    onWindowActivated(window);
+    return true;
+}
+
+function onLoadReportTick() {
+    loadReportTries += 1;
+    if (reportActiveWindowAtLoad() || loadReportTries >= loadReportMaxTries) {
+        stopLoadReportTimer();
+    }
+}
+
+if (!reportActiveWindowAtLoad()) {
+    try {
+        loadReportTimer = new QTimer();
+        loadReportTimer.singleShot = false;
+        loadReportTimer.interval = loadReportIntervalMs;
+        loadReportTimer.timeout.connect(onLoadReportTick);
+        loadReportTimer.start();
+    } catch (timerError) {
+        loadReportTimer = null;
+        debug("No QTimer, so no later load report:", timerError);
+    }
+}
 
 debug("Script loaded");
 

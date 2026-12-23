@@ -210,7 +210,7 @@ A short list of native packages (and their automatic dependencies) will be insta
 
 On some Wayland environments it takes extra steps to get the per-app or per-app-group (e.g., "terminals") specific keymapping to work. Special methods need to be used to grab the window context info, and sometimes that means installing something external to Toshy.  
 
-- **`Wayland+Plasma`** sessions have a small glitch where you have to change the focused window once after the Toshy KWin script is installed, to get the app-specific remapping to start working. I am trying a solution that uses a pop-up dialog to create a KWin event that "kickstarts" the KWin script. You should briefly see a dialog appear and then disappear shortly after you log in to a Wayland+Plasma session. This has been working well for some time now.  
+- **`Wayland+Plasma`** sessions used to have a small glitch where you had to change the focused window once after the Toshy KWin script was installed, or after the Toshy services restarted, to get the app-specific remapping to start working. Toshy now reloads its KWin script when its KWin D-Bus service starts without a window, and the script reports the window that is already active. If that does not get a window to Toshy, a pop-up dialog that "kickstarts" the KWin script may still appear briefly as a fallback, after login or after a restart of the Toshy services.  
 
 - **`Wayland+GNOME`** sessions require one of the GNOME Shell extensions listed in this section to be installed and enabled (see the [**`next section`**](#managing-shell-extensions-in-gnome) below on how to easily download and install GNOME Shell extensions):
 
