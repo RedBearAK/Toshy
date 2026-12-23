@@ -89,7 +89,10 @@ BUILTIN_INPUT_DEVICES = [
     # Deck, by DMI.
     BuiltinInputDevice('AT Translated Set 2 keyboard', machines=STEAM_DECK_MACHINES),
 
-    # Other handhelds: NO entries yet. An entry needs the evdev names from a real device
+    # Other handhelds: NO entries yet. A handheld counts for is_listed_handheld() (the start
+    # notice's wording) only through an entry with a machine condition, so give its entries
+    # the machine's DMI pairs even when the names are unique to it.
+    # An entry needs the evdev names from a real device
     # (an 'evtest' list or 'toshy-devices' output from the machine itself), the DMI values
     # of the machine for any name that also exists elsewhere, and what each device carries.
     # What is known so far, from InputPlumber's device profiles (not from device dumps):
@@ -154,6 +157,29 @@ def builtin_devices_to_ignore(dmi_root: 'str' = DMI_ROOT_DEFAULT):
         # gathered so far: those entries were checked.
         pass
     return names_lst
+
+
+def is_listed_handheld(dmi_root: 'str' = DMI_ROOT_DEFAULT):
+    """Whether this machine is one of the handhelds the table names by a machine condition
+    (a Steam Deck for now), where Toshy leaves the built-in devices alone and is for external
+    keyboards. Entries without a machine condition apply on any machine and do not count. Fails
+    closed like the table: a DMI value that cannot be read, or any error, gives False. Never
+    raises; logs nothing. The start notice ('scripts/toshy-start-notice.py') words its texts
+    by it."""
+    try:
+        machine = None
+        machine_read = False
+        for entry in BUILTIN_INPUT_DEVICES:
+            if entry.machines is None:
+                continue
+            if not machine_read:
+                machine         = _machine_pair(dmi_root)
+                machine_read    = True
+            if machine is not None and machine in entry.machines:
+                return True
+    except Exception:
+        pass
+    return False
 
 
 def _is_list_of_strings(value):

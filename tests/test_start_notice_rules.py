@@ -572,9 +572,12 @@ def test_parse_show():
 
 def test_texts_and_names():
     assert notice.TEXT_STARTING == ('Toshy is starting.\nHands off the keyboard for a '
-                                    'moment.\nAny external keyboards will be remapped in a '
-                                    'few seconds.')
-    assert notice.TEXT_READY == 'Toshy is ready. Remapping any external keyboards.'
+                                    'moment.\nThe keyboard will be remapped in a few seconds.')
+    assert notice.TEXT_READY == 'Toshy is ready. The keyboard is remapped.'
+    assert notice.TEXT_STARTING_HANDHELD == ('Toshy is starting.\nHands off the keyboard for '
+                                             'a moment.\nAny external keyboards will be '
+                                             'remapped in a few seconds.')
+    assert notice.TEXT_READY_HANDHELD == 'Toshy is ready. Remapping any external keyboards.'
     assert notice.TEXT_FAILED == "Toshy did not start. Run 'toshy-services-log' to see why."
     assert notice.KEYMAPPER_READY_LINE == '(--) Ready to process input.'
     assert notice.VIRT_KEYBOARD_NAME == 'XWayKeyz (virtual) Keyboard'

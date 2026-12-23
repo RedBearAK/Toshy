@@ -98,8 +98,13 @@ NOTICE_UNIT = 'toshy-start-notice.service'
 # keyboard (up to 5 s each), so typing during the start delays the grab. A line break shows as
 # one in the window and in a notification's body.
 TEXT_STARTING = ('Toshy is starting.\nHands off the keyboard for a moment.\n'
-                 'Any external keyboards will be remapped in a few seconds.')
-TEXT_READY = 'Toshy is ready. Remapping any external keyboards.'
+                 'The keyboard will be remapped in a few seconds.')
+TEXT_READY = 'Toshy is ready. The keyboard is remapped.'
+# On a handheld whose built-in devices Toshy leaves alone (a Steam Deck), only external
+# keyboards are remapped; see choose_texts().
+TEXT_STARTING_HANDHELD = ('Toshy is starting.\nHands off the keyboard for a moment.\n'
+                          'Any external keyboards will be remapped in a few seconds.')
+TEXT_READY_HANDHELD = 'Toshy is ready. Remapping any external keyboards.'
 TEXT_FAILED = "Toshy did not start. Run 'toshy-services-log' to see why."
 # Only in a notification, when the service was stopped on purpose.
 TEXT_STOPPED = 'Toshy was stopped.'
@@ -881,6 +886,28 @@ def read_preference(home):
     return row is None or str(row[0]).strip().lower() == 'true'
 
 
+def choose_texts(dmi_root=None):
+    """The texts for this machine: TEXTS, with the handheld wording for 'starting' and 'ready'
+    on a handheld whose built-in devices Toshy leaves alone (is_listed_handheld() of
+    'toshy_common/builtin_input_devices.py', the table the configs ignore those devices by;
+    'dmi_root' None is its default, the real DMI folder). Two short reads of DMI files. A
+    missing module, any error or any answer but True gives the ordinary wording. Never
+    raises."""
+    texts = dict(TEXTS)
+    try:
+        from toshy_common import builtin_input_devices
+        if dmi_root is None:
+            handheld = builtin_input_devices.is_listed_handheld()
+        else:
+            handheld = builtin_input_devices.is_listed_handheld(dmi_root)
+    except Exception:
+        handheld = False
+    if handheld is True:
+        texts['starting'] = TEXT_STARTING_HANDHELD
+        texts['ready'] = TEXT_READY_HANDHELD
+    return texts
+
+
 def parse_environment(text):
     """NAME=VALUE lines of 'systemctl show-environment' for DISPLAY_VARS; values that
     systemd printed quoted or escaped are left out."""
@@ -1018,9 +1045,10 @@ class Window:
 class Service:
     """The I/O shell around decide()."""
 
-    def __init__(self, environ=None, scripts_dir=None):
+    def __init__(self, environ=None, scripts_dir=None, dmi_root=None):
         self.environ = dict(environ if environ is not None else os.environ)
         self.scripts_dir = scripts_dir or os.path.dirname(os.path.abspath(__file__))
+        self.texts = choose_texts(dmi_root)
         self.state = State()
         self.judge = ReadyJudge('devices')
         self.window = None
@@ -1218,8 +1246,8 @@ class Service:
                                  'toshy_app_icon_rainbow_512px.png')
         args = [python_cmd, '-I', splash_path, '--status-file=-',
                 f'--limit={WINDOW_LIMIT_SECS}', f'--icon={icon_path}', f'--initial={word}',
-                f'--text-starting={TEXT_STARTING}', f'--text-ready={TEXT_READY}',
-                f'--text-failed={TEXT_FAILED}']
+                f'--text-starting={self.texts["starting"]}',
+                f'--text-ready={self.texts["ready"]}', f'--text-failed={self.texts["failed"]}']
         try:
             proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, env=env, cwd='/')
@@ -1285,7 +1313,7 @@ class Service:
                 args.append('--print-id')
         elif self.notify_id:
             args.append(f'--replace-id={self.notify_id}')
-        call = args + ['--', NOTICE_TITLE, TEXTS[word]]
+        call = args + ['--', NOTICE_TITLE, self.texts[word]]
         if self.stopping:
             # systemd stops the unit by sending SIGTERM to every process in its cgroup, which
             # can reach this call too: it starts with SIGTERM ignored (inherited across exec)
