@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261220'
+__version__ = '20261222'
 
 import os
 import sys
@@ -34,6 +34,7 @@ prepend_to_pythonpath(parent_folder_path, current_folder_path)
 
 # local imports now that path is prepped
 from toshy_common.env_context import detect_environment
+from toshy_kwin_script_reload import KWinScriptReloader
 
 if os.name == 'posix' and os.geteuid() == 0:
     error("This app should not be run as root/superuser.")
@@ -321,8 +322,14 @@ def setup_kwin2dbus_script():
         time.sleep(5)
         setup_loop_ct += 1
 
+
+def reload_log(message: 'str') -> None:
+    print(f'{LOG_PFX}: {message}', flush=True)
+
+
 def main():
-    """Check if the KWin script is loaded, set it up if needed, give it several chances to load"""
+    """Check if the KWin script is loaded, set it up if needed, give it several chances to
+    load, then make sure the service holds the active window"""
 
     # this loop and the one above is to help deal with the fact that it is 
     # really, really hard to start the KWin script right after login if 
@@ -337,10 +344,22 @@ def main():
         setup_kwin2dbus_script()
         time.sleep(1)
 
-    # run the kickstart script here to generate a KWin event (hopefully)
+    # Reload the KWin script, which reports the active window when it loads. When the
+    # service still holds a placeholder after that, or the reload could not run, run the
+    # kickstart script to make KWin send a window event (a dialog, which focus stealing
+    # prevention can keep from focus).
+    reloader = KWinScriptReloader(log=reload_log, dbus_send_cmd=dbus_send_cmd,
+                                    gdbus_cmd=gdbus_cmd, qdbus_cmd=qdbus_cmd)
+    if reloader.refresh_active_window():
+        return
+
     kickstart_script    = 'toshy-kwin-script-kickstart.sh'
     kickstart_cmd       = os.path.join(home_dir, '.config', 'toshy', 'scripts', kickstart_script)
-    subprocess.Popen([kickstart_cmd], stderr=DEVNULL, stdout=DEVNULL)
+    print(f"{LOG_PFX}: Running the kickstart script '{kickstart_cmd}'", flush=True)
+    try:
+        subprocess.Popen([kickstart_cmd], stderr=DEVNULL, stdout=DEVNULL)
+    except OSError as kickstart_err:
+        error(f"{LOG_PFX}: Could not run the kickstart script '{kickstart_cmd}': {kickstart_err}")
 
 
 if __name__ == "__main__":

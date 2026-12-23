@@ -130,6 +130,7 @@ show_all_modules    = '--all' in user_args or '-a' in user_args
 # ~/.config/toshy/wlroots-dbus-service/toshy_wlroots_dbus_service.py
 
 # ~/.config/toshy/kwin-dbus-service/toshy_kwin_script_setup.py
+# ~/.config/toshy/kwin-dbus-service/toshy_kwin_script_reload.py
 # ~/.config/toshy/scripts/toshy_versions.py
 
 
@@ -221,6 +222,8 @@ wlroots_dbus_path       = os.path.join(toshy_dir_path,
 
 kwin_script_path        = os.path.join(toshy_dir_path,
                             'kwin-dbus-service', 'toshy_kwin_script_setup.py')
+kwin_script_reload_path = os.path.join(toshy_dir_path,
+                            'kwin-dbus-service', 'toshy_kwin_script_reload.py')
 versions_path           = os.path.join(toshy_dir_path,
                             'scripts', 'toshy_versions.py')
 
@@ -351,6 +354,7 @@ components = [
     ("D-Bus Service: Wlroots",      wlroots_dbus_path),
     (None, None),                   # Spacing
     ("KWin Script Helper",          kwin_script_path),
+    ("KWin Script Reload",          kwin_script_reload_path),
     (None, None),                   # Spacing
     ("Versions Script (Me)",        versions_path),
 ]
