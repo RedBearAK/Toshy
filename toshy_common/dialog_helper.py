@@ -36,9 +36,12 @@ What it does:
     '<i>', '<tt>', real newlines), and any value from outside (a window title, an app class,
     a device name) must go through escape_markup() first. The text is turned into what each
     tool reads: Pango for zenity, HTML with '<br>' for qarma and kdialog, plain text for
-    xmessage. With markup=False the text is shown as written: escaped for zenity, sent with
-    '--no-markup' to qarma, escaped and wrapped in '<qt>' for kdialog (whose message box
-    otherwise guesses rich text from the first tag).
+    xmessage. For kdialog, spaces that its message box would collapse (at the start of a
+    line, after a tag, after another space) become '&nbsp;', and the window gets a size
+    estimated from the text ('--geometry'), since without it kdialog puts the text in a
+    small scroll area and cuts long lines. With markup=False the text is shown as written:
+    escaped for zenity, sent with '--no-markup' to qarma, escaped and wrapped in '<qt>' for
+    kdialog (whose message box otherwise guesses rich text from the first tag).
   - Backslashes. zenity and kdialog read '\\n' and other backslash sequences in their text;
     the helper doubles each backslash for them, so a title such as 'C:\\users' shows as is.
   - Bounds. Titles, texts and values are cut to fixed lengths; lone surrogates, NUL and other
@@ -64,6 +67,7 @@ import html
 import shutil
 import threading
 import subprocess
+import unicodedata
 
 from toshy_common.logger import debug, error
 from toshy_common.dialog_helper_rgx import markup_tag_rgx
@@ -90,18 +94,18 @@ PLAIN_TEXT_ONLY             = 'plain_text_only'     # skipped for markup=True
 # it was taken out of the context dialog:
 #   "DISABLING KDIALOG BECAUSE IT KIND OF SUCKS QUITE A BIT COMPARED TO ZENITY/QARMA"
 #   "DONE: Figured out that Kdialog does not support custom icons at all!"
-# and it was demoted to the second choice in the KWin kickstart script. It stays off the
-# markup context dialog, as on main (its message box collapses runs of spaces, puts the text
-# in a small fixed scroll area and cuts long lines), and shows plain messages (the XKB
-# warning, the installer's reminder) on a desktop without GTK. With only kdialog installed,
-# the context dialog finds no tool and the config logs its fallback line.
+# and it was demoted to the second choice in the KWin kickstart script. On a desktop without
+# the zenity family it shows every dialog, the markup context dialog included: the helper
+# keeps the spaces its message box would collapse ('&nbsp;') and sizes its window to the
+# text ('--geometry'), so the text shows aligned, without the small scroll area that cut long
+# lines. Its icon shows in the title bar only.
 #
 # 'xmessage' (X11 or Xwayland only, plain text, no icon) is the last resort.
 DIALOG_TOOL_ORDER           = (
     ('zenity-gtk',  ANY_TEXT),
     ('zenity',      ANY_TEXT),
     ('qarma',       ANY_TEXT),
-    ('kdialog',     PLAIN_TEXT_ONLY),
+    ('kdialog',     ANY_TEXT),
     ('xmessage',    ANY_TEXT),
 )
 
@@ -132,7 +136,8 @@ MAX_WAIT_TIMEOUT_S          = 600       # longest wait a blocking call may ask f
 MAX_DISPLAY_TIMEOUT_S       = 3600      # longest '--timeout' passed to a tool
 MAX_SIZE_HINT               = 10000     # largest width or height hint passed on
 MAX_TITLE_CHARS             = 200
-MAX_TEXT_CHARS              = 20000     # after escaping at most ~100 KB: under 128 KiB/arg
+MAX_TEXT_CHARS              = 20000     # after escaping at most ~120 KB: under 128 KiB/arg
+                                        # (kdialog's '&nbsp;' is 6 characters for a space)
 MAX_VALUE_CHARS             = 300       # one outside value in escape_markup()
 ELLIPSIS                    = '...'
 REPLACEMENT_CHAR            = '?'       # encodable in every locale
@@ -146,6 +151,26 @@ STATUS_NO_TOOL              = 'no_tool'         # no usable dialog tool installe
 STATUS_FAILED               = 'failed'          # could not be started, or bad arguments
 STARTED_STATUSES            = (STATUS_LAUNCHED, STATUS_CLOSED, STATUS_EXITED_NONZERO,
                                 STATUS_KILLED, STATUS_TIMED_OUT)
+
+# kdialog markup dialogs: the window size passed as '--geometry WxH', estimated from the text.
+# Without '--geometry' kdialog shows the text in a small fixed scroll area and cuts long
+# lines. The figures come from one measured case (kdialog 26.12, Fedora 45 KDE, Wayland,
+# default font): the context text, 29 lines counting the closing tag's line, longest line
+# 52 characters, fit in 640x600 and still scrolled at 600x560; these figures give 672x660
+# for it. They are generous per character and per line (monospace at the default size is
+# about 8 px by 17 px), so a somewhat larger font fits too. The caps bound the estimate for a
+# very long text; they do not promise a window that fits a small screen (760 px plus a title
+# bar is more than 1280x800 less panels leaves). At the cap the window manager may clamp the
+# window to the screen, and kdialog then scrolls its text.
+KDIALOG_PX_PER_CHAR         = 11        # per character of the longest line (wide: 2)
+KDIALOG_WIDTH_EXTRA_PX      = 100       # icon column, margins, frame
+KDIALOG_PX_PER_LINE         = 20
+KDIALOG_HEIGHT_EXTRA_PX     = 80        # button row, margins
+KDIALOG_MIN_WIDTH_PX        = 400
+KDIALOG_MIN_HEIGHT_PX       = 200
+KDIALOG_MAX_WIDTH_PX        = 1200
+KDIALOG_MAX_HEIGHT_PX       = 760
+NBSP_ENTITY                 = '&nbsp;'
 
 ICON_OPTION_ICON            = '--icon='
 ICON_OPTION_ICON_NAME       = '--icon-name='
@@ -294,6 +319,59 @@ def _escape_plain(text):
 def markup_to_plain(text):
     """Markup text (tags, escaped values) as plain text: tags removed, entities read."""
     return html.unescape(markup_tag_rgx.sub('', text))
+
+
+def _spaces_kept_in_segment(segment, keep_next):
+    """One stretch of text between tags with each space that follows a line start, a tag
+    or another space (or a tab) written as '&nbsp;'. keep_next says whether a space at the
+    start of the segment is such a space. Returns (text, keep_next for what follows)."""
+    out_chars = []
+    for char in segment:
+        if char == ' ' and keep_next:
+            out_chars.append(NBSP_ENTITY)
+        else:
+            out_chars.append(char)
+        keep_next = char in ' \t\n'
+    return ''.join(out_chars), keep_next
+
+
+def keep_spaces_for_kdialog(markup_text):
+    """Markup text (escaped, cleaned) with the spaces kdialog's message box would collapse
+    written as '&nbsp;': a space at the start of a line, directly after a tag, or after
+    another space. A single space between words stays a space. Only text between tags is
+    changed, never a tag itself, and '&nbsp;' holds no '<', '>' or backslash, so no value
+    can break out of its place through it."""
+    parts = []
+    keep_next = True                # a line starts here
+    position = 0
+    for tag_match in markup_tag_rgx.finditer(markup_text):
+        segment, keep_next = _spaces_kept_in_segment(
+            markup_text[position:tag_match.start()], keep_next)
+        parts.append(segment)
+        parts.append(tag_match.group(0))
+        keep_next = True            # a space right after a tag
+        position = tag_match.end()
+    segment, _keep_next = _spaces_kept_in_segment(markup_text[position:], keep_next)
+    parts.append(segment)
+    return ''.join(parts)
+
+
+def _display_columns(line):
+    """Columns a line takes in a monospace font: wide and fullwidth characters count 2."""
+    return sum(2 if unicodedata.east_asian_width(char) in ('W', 'F') else 1 for char in line)
+
+
+def kdialog_window_size(markup_text):
+    """(width, height) in pixels for a kdialog markup dialog showing this text: from its
+    number of lines and its longest line once tags are removed, with the KDIALOG_ figures,
+    kept between the floor and the cap. Looks at MAX_TEXT_CHARS characters at most."""
+    lines = markup_to_plain(_as_text(markup_text)[:MAX_TEXT_CHARS]).split('\n')
+    longest = max(_display_columns(line) for line in lines)
+    width = KDIALOG_WIDTH_EXTRA_PX + KDIALOG_PX_PER_CHAR * longest
+    height = KDIALOG_HEIGHT_EXTRA_PX + KDIALOG_PX_PER_LINE * len(lines)
+    width = max(KDIALOG_MIN_WIDTH_PX, min(KDIALOG_MAX_WIDTH_PX, width))
+    height = max(KDIALOG_MIN_HEIGHT_PX, min(KDIALOG_MAX_HEIGHT_PX, height))
+    return width, height
 
 
 def _encodable(argument):
@@ -635,7 +713,14 @@ def build_dialog_args(tool, kind, title, text, markup=False, width=None, height=
             argv.append(f'--timeout={display_timeout_s}')
 
     elif family == 'kdialog':
-        shown_text = text if markup else _escape_plain(text)
+        geometry = None
+        if markup:
+            # Keep the spaces the message box would collapse, and size the window to the
+            # text, which otherwise sits in a small scroll area with long lines cut.
+            shown_text = keep_spaces_for_kdialog(text)
+            geometry = '{}x{}'.format(*kdialog_window_size(text))
+        else:
+            shown_text = _escape_plain(text)
         # Force rich text (a message box otherwise guesses from the first tag), '<br>' for
         # line breaks, and double backslashes (kdialog reads '\n' and '\\').
         shown_text = '<qt>' + shown_text.replace('\n', '<br>') + '</qt>'
@@ -643,6 +728,8 @@ def build_dialog_args(tool, kind, title, text, markup=False, width=None, height=
         argv.append('--title=' + title)
         if icon_name:
             argv.append('--icon=' + icon_name)
+        if geometry:
+            argv += ['--geometry', geometry]    # as tested: two arguments, digits only
         argv.append(('--msgbox=' if kind == KIND_INFO else '--sorry=') + shown_text)
         if display_timeout_s:
             debug("Dialog tool 'kdialog' has no timeout; the dialog stays until closed.")
@@ -724,7 +811,8 @@ def show_dialog(kind, title, text, markup=False, width=None, height=None, icon_n
     kind:               KIND_INFO or KIND_WARNING.
     markup:             text is Pango-subset markup with outside values escaped by
                         escape_markup(); otherwise it is shown as written.
-    width, height:      size hints for the zenity family (whole pixels).
+    width, height:      size hints for the zenity family (whole pixels). A kdialog
+                        markup dialog gets a size estimated from its text instead.
     icon_name:          an icon theme name, used where the tool takes one.
     no_wrap:            no line wrapping (zenity family).
     display_timeout_s:  the tool closes the dialog itself after this many seconds, where it

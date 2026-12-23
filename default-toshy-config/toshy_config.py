@@ -1507,10 +1507,10 @@ _dialog_tool = dialog_helper.prepare_dialog_tools()
 if _dialog_tool:
     debug(f"Dialog tool for the diagnostic dialog: '{_dialog_tool.path}'")
 else:
-    error('ERR: No dialog tool (zenity, qarma, xmessage)! Diagnostic dialog not available!')
+    error('ERR: No dialog tool (zenity, qarma, kdialog, xmessage)! Diagnostic dialog not available!')
 
 # Older names, kept for user code in the slices below that may still read them. Toshy's own
-# dialogs no longer use them. ('kdialog_cmd' was always None: kdialog was disabled here.)
+# dialogs no longer use them. ('kdialog_cmd' stays None: the helper picks kdialog itself.)
 # They follow the helper's order (zenity-gtk, zenity, qarma), so they name the tool its
 # dialogs use, and 'zenity_is_qarma' is the helper's answer for that program (True for a
 # 'zenity' that is really qarma).

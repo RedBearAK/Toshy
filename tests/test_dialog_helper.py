@@ -10,10 +10,10 @@ themselves), and makes that folder the whole PATH while it runs. No real dialog 
 'notify-send' is ever started; the suite's fence refuses them besides.
 
   - Tool order per installed set (several sets, and irregular ones: only xmessage, qarma with
-    a zenity that cannot run, a zenity killed on its probe), zenity before qarma for markup
-    and plain dialogs alike, and kdialog's PLAIN_TEXT_ONLY
-    rule: never the markup context dialog (both configs then log their fallback line), still
-    the plain warnings.
+    a zenity that cannot run, a zenity killed on its probe): zenity before qarma for markup
+    and plain dialogs alike, kdialog after the zenity family for markup and plain text (both
+    configs show the context dialog with it), and the PLAIN_TEXT_ONLY rule through a custom
+    order.
   - A 'zenity' or 'zenity-gtk' that is qarma (its '--help-info' names qarma, or it is a link
     to the installed qarma), alone and beside other tools, gets qarma's arguments for markup
     and plain text, and both configs set 'zenity_is_qarma' and log it; a real zenity, or one
@@ -22,7 +22,10 @@ themselves), and makes that folder the whole PATH while it runs. No real dialog 
     call and with it from the next; a probe that always hangs keeps zenity without its icon,
     each probe bounded, at most one background probe at a time.
   - The argument list per tool and kind (icon option from the probe, '--no-markup' before
-    '--text' for qarma, '<qt>' and '<br>' for kdialog, plain text for xmessage).
+    '--text' for qarma, '<qt>' and '<br>' for kdialog, plain text for xmessage). For kdialog
+    markup: the spaces its message box would collapse as '&nbsp;' (single spaces between
+    words kept, tags untouched, escaped values kept escaped), and '--geometry' from the text
+    (floor, the measured context text, cap for thousands of lines or characters).
   - Hostile text: values and titles starting with '-', holding '<b>', '&', newlines, NUL,
     backslashes, lone surrogates, or far past the length limits; in both configs, also in a
     non-UTF-8 locale, where arrows and guillemets turn into '<' and '>' before escaping.
@@ -219,22 +222,23 @@ def _tool(name, path='/stand-in/' + 'tool', icon_option=None, takes_selectable=F
 
 def test_tool_order_per_installed_set():
     """The first usable tool of DIALOG_TOOL_ORDER wins: zenity-gtk, zenity, then qarma;
-    kdialog only after them and for plain text only, xmessage last."""
+    kdialog after them for markup and plain text, xmessage last."""
     cases = [
         # (stand-ins: name -> (help text, help behaviour)), markup, expected tool
         ({'zenity': (HELP_ZENITY_FOUR, 'answer'), 'qarma': (HELP_QARMA_OLDER, 'answer'),
           'kdialog': ('', 'answer'), 'xmessage': ('', 'answer')}, True, 'zenity'),
         ({'zenity-gtk': (HELP_ZENITY_THREE, 'answer'), 'zenity': (HELP_QARMA_OLDER, 'answer'),
           'kdialog': ('', 'answer')}, False, 'zenity-gtk'),
-        ({'kdialog': ('', 'answer'), 'xmessage': ('', 'answer')}, True, 'xmessage'),
+        ({'kdialog': ('', 'answer'), 'xmessage': ('', 'answer')}, True, 'kdialog'),
         ({'kdialog': ('', 'answer'), 'xmessage': ('', 'answer')}, False, 'kdialog'),
-        ({'kdialog': ('', 'answer')}, True, None),
+        ({'kdialog': ('', 'answer')}, True, 'kdialog'),
         ({'xmessage': ('', 'answer'), 'zenity': (HELP_NO_ICON, 'answer')}, False, 'zenity'),
         # irregular sets
         ({'xmessage': ('', 'answer')}, True, 'xmessage'),
         ({'qarma': (HELP_QARMA_SELECTABLE, 'answer'), 'zenity': ('', 'exit:127')}, True, 'qarma'),
         ({'zenity': ('', 'exit:127'), 'kdialog': ('', 'answer')}, False, 'kdialog'),
-        ({'zenity': ('', 'exit:127'), 'kdialog': ('', 'answer')}, True, None),
+        ({'zenity': ('', 'exit:127'), 'kdialog': ('', 'answer')}, True, 'kdialog'),
+        ({'zenity': ('', 'exit:127')}, True, None),
         ({'zenity': ('', 'die'), 'xmessage': ('', 'answer')}, False, 'zenity'),
         ({'zenity': ('', 'exit:1'), 'xmessage': ('', 'answer')}, True, 'zenity'),
         ({}, True, None),
@@ -250,30 +254,30 @@ def test_tool_order_per_installed_set():
             if found and found.name == 'zenity' and stand_ins['zenity'][1] in ('exit:1', 'die'):
                 assert found.icon_option is None, found     # usable, but without an icon
 
-    # A custom order that lets kdialog show markup too.
-    any_text_order = tuple((name, dialog_helper.ANY_TEXT)
-                           for name, _rule in dialog_helper.DIALOG_TOOL_ORDER)
+    # A custom order that keeps kdialog to plain text: the PLAIN_TEXT_ONLY rule still works.
+    plain_kdialog_order = tuple(
+        (name, dialog_helper.PLAIN_TEXT_ONLY if name == 'kdialog' else rule)
+        for name, rule in dialog_helper.DIALOG_TOOL_ORDER)
     with _scratch() as (_scratch_dir, tools_dir), _only_on_path(tools_dir), _captured_logs():
         _write_stand_in(tools_dir, 'kdialog')
         _write_stand_in(tools_dir, 'xmessage')
-        assert dialog_helper.find_dialog_tool(True, any_text_order).name == 'kdialog'
-        assert dialog_helper.find_dialog_tool(False).name == 'kdialog'
-        assert dialog_helper.find_dialog_tool(True).name == 'xmessage'
+        assert dialog_helper.find_dialog_tool(True, plain_kdialog_order).name == 'xmessage'
+        assert dialog_helper.find_dialog_tool(False, plain_kdialog_order).name == 'kdialog'
+        assert dialog_helper.find_dialog_tool(True).name == 'kdialog'
     return True
 
 
 def test_order_constant_names_known_tools():
     """Every tool in the order has a family, the zenity family comes first (zenity before
-    qarma), kdialog sits
-    just before xmessage for plain text only (as on main, never the context dialog), and
-    xmessage is last."""
+    qarma), kdialog sits just before xmessage for markup and plain text, and xmessage is
+    last."""
     names = [tool_name for tool_name, _rule in dialog_helper.DIALOG_TOOL_ORDER]
     assert names == ['zenity-gtk', 'zenity', 'qarma', 'kdialog', 'xmessage'], names
     for tool_name, text_rule in dialog_helper.DIALOG_TOOL_ORDER:
         assert tool_name in dialog_helper.TOOL_FAMILIES, tool_name
         assert text_rule in (dialog_helper.ANY_TEXT, dialog_helper.PLAIN_TEXT_ONLY), text_rule
     rules = dict(dialog_helper.DIALOG_TOOL_ORDER)
-    assert rules['kdialog'] == dialog_helper.PLAIN_TEXT_ONLY, rules
+    assert rules['kdialog'] == dialog_helper.ANY_TEXT, rules
     return True
 
 
@@ -445,7 +449,9 @@ def test_arguments_per_tool_and_kind():
     assert build(kdialog, 'info', 'Toshy Context Info', markup_text, markup=True,
                  no_wrap=True, icon_name='toshy_app_icon_rainbow', width=450) == [
         '/usr/bin/kdialog', '--title=Toshy Context Info', '--icon=toshy_app_icon_rainbow',
-        '--msgbox=<qt>' + markup_text.replace('\n', '<br>') + '</qt>']
+        '--geometry', '400x200',
+        '--msgbox=<qt><tt><b>Class:</b>&nbsp;&apos;x&apos;<br>second line<br>'
+        '<i>hint</i></tt></qt>']
     assert build(kdialog, 'warning', 'Toshy XKB Warning', 'a < b & c\nnext') == [
         '/usr/bin/kdialog', '--title=Toshy XKB Warning',
         '--sorry=<qt>a &lt; b &amp; c<br>next</qt>']
@@ -526,8 +532,15 @@ def _check_hostile_argv(tool, argv, title, markup):
         os.fsencode(argument)
         assert len(argument) < 131072 // 4, len(argument)
     if tool.family in ('zenity', 'qarma', 'kdialog'):
-        # Every argument is one '--option' or '--option=value' token.
-        assert all(argument.startswith('--') for argument in argv[1:]), argv
+        # Every argument is one '--option' or '--option=value' token, except the digits
+        # after kdialog's '--geometry'.
+        options = list(argv[1:])
+        if '--geometry' in options:
+            assert tool.family == 'kdialog' and markup, argv
+            size = options.pop(options.index('--geometry') + 1)
+            width_text, _sep, height_text = size.partition('x')
+            assert width_text.isdigit() and height_text.isdigit(), size
+        assert all(argument.startswith('--') for argument in options), argv
         title_args = [argument for argument in argv if argument.startswith('--title=')]
         assert len(title_args) == 1 and '\n' not in title_args[0], title_args
         assert len(title_args[0]) <= len('--title=') + dialog_helper.MAX_TITLE_CHARS
@@ -571,6 +584,113 @@ def test_hostile_titles_and_text_build_safe_arguments():
     long_markup = '<tt>' + '<b>x</b> &amp; y\n' * 3000 + '</tt>'
     argv = dialog_helper.build_dialog_args(tools[0], 'info', 'T', long_markup, markup=True)
     assert '<b>' not in argv[-1] and len(argv[-1]) < dialog_helper.MAX_TEXT_CHARS * 2 + 20
+    return True
+
+
+def test_kdialog_markup_keeps_spaces_exactly():
+    """kdialog markup: each space at the start of a line, right after a tag or after another
+    space becomes '&nbsp;' (on the escaped text, between tags only); a value's escaping, its
+    own runs of spaces and its leading space are kept; a tag with spaces inside is untouched."""
+    esc = dialog_helper.escape_markup
+    kdialog = _tool('kdialog', '/usr/bin/kdialog')
+    context_text = (
+        "<tt><b>Class:</b> 'app' \n"
+        "<b> \u2022 DISTRO_ID ____</b> 'fedora' \n"
+        "  two leading\n"
+        "[   ] and [ X ]  double  and   triple\n"
+        f"<b>Title:</b> '{esc(' a & b <c>   end')}' \n"
+        f"<b>Dev:</b>{esc(' kb')}\n"
+        "<i>one two three</i>\n"
+        '<span  foreground="red">a  b</span>\n'
+        "</tt>")
+    argv = dialog_helper.build_dialog_args(kdialog, 'info', 'Toshy Context Info', context_text,
+                                           markup=True, no_wrap=True,
+                                           icon_name='toshy_app_icon_rainbow')
+    assert argv == [
+        '/usr/bin/kdialog', '--title=Toshy Context Info', '--icon=toshy_app_icon_rainbow',
+        '--geometry', '507x260',
+        "--msgbox=<qt><tt><b>Class:</b>&nbsp;'app' <br>"
+        "<b>&nbsp;\u2022 DISTRO_ID ____</b>&nbsp;'fedora' <br>"
+        "&nbsp;&nbsp;two leading<br>"
+        "[ &nbsp;&nbsp;] and [ X ] &nbsp;double &nbsp;and &nbsp;&nbsp;triple<br>"
+        "<b>Title:</b>&nbsp;' a &amp; b &lt;c&gt; &nbsp;&nbsp;end' <br>"
+        "<b>Dev:</b>&nbsp;kb<br>"
+        "<i>one two three</i><br>"
+        '<span  foreground="red">a &nbsp;b</span><br>'
+        "</tt></qt>"], argv
+
+    # A single space between words, after punctuation or an entity is never converted.
+    for words in ('one two three', 'a, b; c', 'x &amp; y', '\u00e9t\u00e9 \u6f22\u5b57 ok',
+                  'tab\tthen word'):
+        shown = dialog_helper.build_dialog_args(kdialog, 'info', 'T', words, markup=True)[-1]
+        assert shown == '--msgbox=<qt>' + words + '</qt>', (words, shown)
+    shown = dialog_helper.build_dialog_args(kdialog, 'info', 'T', 'tab\t word', markup=True)[-1]
+    assert shown == '--msgbox=<qt>tab\t&nbsp;word</qt>', shown
+
+    # Plain kdialog text is unchanged: no '&nbsp;', no '--geometry'.
+    argv = dialog_helper.build_dialog_args(kdialog, 'warning', 'T', '  indented  text\nnext')
+    assert argv == ['/usr/bin/kdialog', '--title=T',
+                    '--sorry=<qt>  indented  text<br>next</qt>'], argv
+    return True
+
+
+def test_kdialog_window_size():
+    """'--geometry' for kdialog markup: the floor for a short text, at least the measured
+    640x600 for the context text (29 lines counting the closing tag, longest 52 characters),
+    the cap for thousands of lines or one line of thousands of characters, wide characters
+    counted twice. Bounded for text past the length limit."""
+    size = dialog_helper.kdialog_window_size
+    assert size('<b>ok</b>') == (dialog_helper.KDIALOG_MIN_WIDTH_PX,
+                                 dialog_helper.KDIALOG_MIN_HEIGHT_PX)
+    measured_rows = (['<b>Input keyboard name:</b> &apos;AT Translated Set 2 keyboard&apos; ']
+                     + [f'<b> \u2022 ROW_{index:02d} ____________</b> &apos;v{index}&apos; '
+                        for index in range(20)]
+                     + ['', '<i>Select text with mouse. Triple-click to select all. </i>']
+                     + ['<b> __________________________________________________ </b>'] * 5)
+    measured_text = '<tt>' + '\n'.join(measured_rows) + '\n</tt>'
+    assert measured_text.count('\n') + 1 == 29, measured_text.count('\n')
+    assert max(len(line) for line in
+               dialog_helper.markup_to_plain(measured_text).split('\n')) == 52
+    width, height = size(measured_text)
+    assert width >= 640 and height >= 600, (width, height)
+    assert width < dialog_helper.KDIALOG_MAX_WIDTH_PX, width
+    assert height < dialog_helper.KDIALOG_MAX_HEIGHT_PX, height
+
+    many_lines = '\n'.join(('x', 'yz', '<b>abc</b>', '', 'q')[index % 5] if index != 777
+                           else 'one different line' for index in range(4000))
+    assert len(many_lines) < dialog_helper.MAX_TEXT_CHARS
+    assert size(many_lines) == (dialog_helper.KDIALOG_MIN_WIDTH_PX,
+                                dialog_helper.KDIALOG_MAX_HEIGHT_PX)
+    long_line = ''.join(('ab', 'c ', 'def ', '&amp;')[index % 4] for index in range(3000)) + 'Z'
+    assert size(long_line) == (dialog_helper.KDIALOG_MAX_WIDTH_PX,
+                               dialog_helper.KDIALOG_MIN_HEIGHT_PX)
+    wide_line = '\u6f22' * 40       # 80 columns
+    assert size(wide_line)[0] == (dialog_helper.KDIALOG_WIDTH_EXTRA_PX
+                                  + dialog_helper.KDIALOG_PX_PER_CHAR * 80)
+    # Far past the length limit, and not text at all: capped or floored, never raising.
+    started = time.monotonic()
+    assert size('\n'.join(['row of text'] * 300000)) == (
+        dialog_helper.KDIALOG_MIN_WIDTH_PX, dialog_helper.KDIALOG_MAX_HEIGHT_PX)
+    assert size('w' * 10 ** 6) == (dialog_helper.KDIALOG_MAX_WIDTH_PX,
+                                   dialog_helper.KDIALOG_MIN_HEIGHT_PX)
+    assert size(None) == (dialog_helper.KDIALOG_MIN_WIDTH_PX, dialog_helper.KDIALOG_MIN_HEIGHT_PX)
+    assert time.monotonic() - started < 10
+
+    # Through the builder: the geometry arguments sit before the text, digits only.
+    kdialog = _tool('kdialog', '/usr/bin/kdialog')
+    argv = dialog_helper.build_dialog_args(kdialog, 'info', 'T', many_lines, markup=True)
+    assert argv[2:4] == ['--geometry', '{}x{}'.format(*size(many_lines))], argv[:4]
+    argv = dialog_helper.build_dialog_args(kdialog, 'info', 'T', long_line, markup=True)
+    assert argv[2:4] == ['--geometry', '1200x200'], argv[:4]
+
+    # Spaces at the length limit stay under the kernel's limit for one argument (128 KiB);
+    # one past the limit is shown as plain text, without '&nbsp;' or '--geometry'.
+    at_limit = ' ' * dialog_helper.MAX_TEXT_CHARS
+    argv = dialog_helper.build_dialog_args(kdialog, 'info', 'T', at_limit, markup=True)
+    assert argv[-1].count('&nbsp;') == dialog_helper.MAX_TEXT_CHARS, len(argv[-1])
+    assert len(os.fsencode(argv[-1])) < 131072, len(os.fsencode(argv[-1]))
+    argv = dialog_helper.build_dialog_args(kdialog, 'info', 'T', at_limit + ' ', markup=True)
+    assert '&nbsp;' not in argv[-1] and '--geometry' not in argv, argv[:4]
     return True
 
 
@@ -1132,22 +1252,48 @@ def test_context_dialog_with_hostile_window_values():
     return True
 
 
-def test_context_dialog_never_uses_kdialog():
-    """Both configs, with kdialog the only dialog tool: the context dialog is not shown
-    with it (as on main) and the config logs its fallback line."""
-    ctx = types.SimpleNamespace(wm_class='app', wm_name='title', device_name='keyboard')
+def test_context_dialog_uses_kdialog():
+    """Both configs, with kdialog the first dialog tool installed (alone, and before
+    xmessage): the context dialog is shown with kdialog, its spaces kept as '&nbsp;', a
+    window of at least the measured 640x600 for the full config's text, and no fallback
+    line."""
+    ctx = types.SimpleNamespace(wm_class='org.kde.konsole',
+                                wm_name='probe a&b <c>  q : bash \u2014 Konsole',
+                                device_name='AT Translated Set 2 keyboard')
     for config_name in CONFIG_FILES:
-        with _scratch() as (scratch_dir, tools_dir), _only_on_path(tools_dir), _captured_logs():
-            _write_stand_in(tools_dir, 'kdialog')
-            error_lines = []
-            namespace = _config_namespace(scratch_dir, error_lines)
-            exec(compile(_dialog_section(config_name), os.path.join(CONFIG_DIR, config_name),
-                         'exec'), namespace)
-            namespace['notify_context']()(ctx)
-            assert any('Diagnostic dialog not available' in line for line in error_lines), \
-                (config_name, error_lines)
-            time.sleep(0.3)
-            assert _read_calls(tools_dir) == [], (config_name, _read_calls(tools_dir))
+        for stand_ins in (('kdialog',), ('xmessage', 'kdialog')):
+            with _scratch() as (scratch_dir, tools_dir), _only_on_path(tools_dir), \
+                    _captured_logs():
+                for tool_name in stand_ins:
+                    _write_stand_in(tools_dir, tool_name)
+                error_lines = []
+                namespace = _config_namespace(scratch_dir, error_lines)
+                exec(compile(_dialog_section(config_name),
+                             os.path.join(CONFIG_DIR, config_name), 'exec'), namespace)
+                namespace['notify_context']()(ctx)
+                calls = _wait_for_calls(tools_dir)
+                assert len(calls) == 1 and calls[0]['tool'] == 'kdialog', calls
+                args = calls[0]['args']
+                assert args[:3] == ['--title=Toshy Context Info',
+                                    '--icon=toshy_app_icon_rainbow', '--geometry'], args[:4]
+                # The measured 640x600 is for the full config's text; the barebones text
+                # lacks the 8 lines of app class groups.
+                min_height = 600 if config_name == 'toshy_config.py' else 600 - 8 * 20
+                width_text, _sep, height_text = args[3].partition('x')
+                assert int(width_text) >= 640 and int(height_text) >= min_height, args[3]
+                shown = args[4]
+                assert len(args) == 5 and shown.startswith('--msgbox=<qt><tt><b>Class:</b>'
+                                                           "&nbsp;'org.kde.konsole' <br>"), shown
+                assert ("<b>Title:</b>&nbsp;'probe a&amp;b &lt;c&gt; &nbsp;q : bash "
+                        "\u2014 Konsole' <br>") in shown, shown
+                assert "<b>&nbsp;\u2022 DISTRO_ID ____________</b>&nbsp;'" in shown, shown
+                assert 'environment:</b>&nbsp;&nbsp;<br>' in shown, shown
+                if config_name == 'toshy_config.py':
+                    assert ('<b>&nbsp;\u2022 Remotes/VMs __________</b>&nbsp;[ &nbsp;&nbsp;] <br>'
+                            in shown), shown
+                assert shown.endswith('</tt></qt>'), shown
+                assert '  ' not in shown, shown
+                assert error_lines == [], error_lines
     return True
 
 
