@@ -7174,13 +7174,17 @@ def install_pip_packages():
     # Configure build paths to use venv's Python
     # Will this help avoid build issues when venv Python and system Python are different versions?
 
+    # '-I': with '-c' Python puts the working folder first on the module path, and the folder
+    # the installer was started from could hold a stray 'sysconfig.py'. These lines need
+    # nothing from the environment.
     include_path = subprocess.check_output(
-        [venv_python_cmd, '-c', 'import sysconfig; print(sysconfig.get_path("include"))'],
+        [venv_python_cmd, '-I', '-c', 'import sysconfig; print(sysconfig.get_path("include"))'],
         universal_newlines=True
     ).strip()
 
     lib_path = subprocess.check_output(
-        [venv_python_cmd, '-c', 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))'],
+        [venv_python_cmd, '-I', '-c',
+            'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))'],
         universal_newlines=True
     ).strip()
 
@@ -7243,7 +7247,10 @@ def install_pip_packages():
         [venv_pip_cmd, 'install', '--upgrade'] + filtered_pip_pkgs
     ]
     for command in commands:
-        result = subprocess.run(command)
+        # From '/': 'python -m pip' puts the working folder first on the module path, where a
+        # stray 'pip' module would be run instead. The commands name packages only, no
+        # relative paths, so the folder changes nothing else for them.
+        result = subprocess.run(command, cwd='/')
         if result.returncode != 0:
             error(f'Problem installing/upgrading Python packages. Installer exiting.')
             safe_shutdown(1)
