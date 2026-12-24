@@ -337,6 +337,18 @@ if [[ "$gate_state_before" == 'activating' ]] && config_start_coming; then
             "waits for the desktop's environment, and the config service's start is under" \
             "way or queued behind it; the Toshy services start when it is ready." \
             "'toshy-services-status' shows what it waits for."
+    # The session monitor (enabled, checked above) is not behind the gate: a monitor that is
+    # down would stay down for this login, since this path leaves before the check below.
+    # Started without waiting; it waits for the session by itself.
+    sessmon_state="$(user_systemctl is-active "$SESSMON_UNIT" 2>/dev/null | head -c 200)"
+    case "$sessmon_state" in
+        active|activating|reloading) ;;
+        *)
+            echo "Toshy login kickstart: the session monitor ('${SESSMON_UNIT}') is not running;" \
+                    "starting it without waiting for it."
+            user_systemctl start --no-block "$SESSMON_UNIT" >/dev/null 2>&1
+            ;;
+    esac
     started_after_gamescope queued
     exit 0
 fi

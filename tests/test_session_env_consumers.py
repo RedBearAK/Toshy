@@ -238,8 +238,8 @@ def test_kickstart_leaves_a_start_queued_behind_the_gate():
     """The gate activating when the kickstart first looks, and the config service's own start
     under way (a start job of the config queued, or the config activating or active): the
     failed companion is still reset (its start queues behind the gate), one line names the
-    gate, nothing else is done, and a gamescope refusal marker is removed with its own line.
-    The session monitor's state does not count either way."""
+    gate, a session monitor that is not running is started without blocking, nothing else is
+    done, and a gamescope refusal marker is removed with its own line."""
     companions = dict(MIXED_COMPANIONS)
     companions['toshy-kwin-dbus.service'] = ('loaded', 'inactive', 'success', 'enabled')
     for label, sessmon, job, config_active, marker in [
@@ -256,9 +256,11 @@ def test_kickstart_leaves_a_start_queued_behind_the_gate():
                     marker_file.write('1766000000\n')
             proc, calls, restarts = _run_kickstart(world)
             marker_left = os.path.exists(marker_path)
+        monitor_start = ([['start', '--no-block', 'toshy-session-monitor.service']]
+                         if sessmon == 'inactive' else [])
         assert _changing(calls) == [['reset-failed', 'toshy-wlroots-dbus.service'],
-                                    ['start', '--no-block', 'toshy-wlroots-dbus.service']], \
-            (label, calls)
+                                    ['start', '--no-block', 'toshy-wlroots-dbus.service']] \
+            + monitor_start, (label, calls)
         assert restarts == 0, (label, restarts)
         assert len(_gate_lines(proc)) == 1, (label, proc.stdout)
         gate_look = calls.index(['is-active', GATE_UNIT])
