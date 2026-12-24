@@ -20,7 +20,10 @@
 # check_conditional_names() is the complementary load-time check: it walks the
 # bytecode of every registered conditional for global name loads and reports
 # any name that does not exist in the config namespace, before any key is
-# pressed. It only sees NameErrors, which is why both halves exist.
+# pressed. It only sees NameErrors, which is why both halves exist. The work
+# that depends on the namespace and not on the conditional (the names the
+# config's functions assign through `global`) is done once per namespace in
+# a check pass, not once per conditional.
 
 import dis
 import sys
@@ -32,7 +35,7 @@ import traceback
 from .logger import error, warn
 
 
-__version__ = '20261104'
+__version__ = '20261223'
 
 LOG_PREFIX = 'CONDITIONAL ERROR'
 REPEAT_SUMMARY_INTERVAL = 100
@@ -185,7 +188,7 @@ def _names_in_code(code: types.CodeType, ops: frozenset) -> 'set[str]':
     return names
 
 
-def _runtime_defined_globals(namespace: dict) -> 'set[str]':
+def _runtime_defined_globals(namespace: dict, check_pass: '_NameCheckPass') -> 'set[str]':
     """
     Globals the config defines only at runtime: any name some function in the
     namespace assigns through a `global` declaration (STORE_GLOBAL). Such a
@@ -198,24 +201,77 @@ def _runtime_defined_globals(namespace: dict) -> 'set[str]':
             continue
         if obj.__globals__ is not namespace:
             continue
-        names |= _names_in_code(obj.__code__, _GLOBAL_STORE_OPS)
+        names |= check_pass.names_in_code(obj.__code__, _GLOBAL_STORE_OPS)
     return names
 
 
-def find_missing_names(conditional) -> 'list[str]':
+class _NameCheckPass:
+    """
+    Work shared by the conditionals of one load-time check pass, so that it is
+    done once per namespace and once per code object instead of once per
+    conditional. Lives only as long as the pass that creates it.
+
+    - The names a code object loads or stores never change (code objects are
+      immutable), so they are kept for the whole pass. Each entry holds its
+      code object, so the id in its key cannot be reused by another object.
+    - The runtime-defined globals of a namespace and the builtin names hold
+      only while no config code runs. The config's error handler, called by a
+      report, is the one place config code is expected to run during a pass,
+      so the pass calls forget_namespaces() after each report and looks at the
+      namespaces and builtins again. Config code run by attribute access on an
+      unusual callable is not watched for.
+    """
+
+    def __init__(self):
+        self._code_names: 'dict[tuple[int, frozenset], tuple]' = {}
+        self._runtime_names: 'dict[int, tuple]' = {}
+        self._builtin_names = None
+
+    def names_in_code(self, code: types.CodeType, ops: frozenset) -> 'frozenset[str]':
+        key = (id(code), ops)
+        entry = self._code_names.get(key)
+        if entry is not None and entry[0] is code:
+            return entry[1]
+        names = frozenset(_names_in_code(code, ops))
+        self._code_names[key] = (code, names)
+        return names
+
+    def runtime_names(self, namespace: dict) -> 'frozenset[str]':
+        entry = self._runtime_names.get(id(namespace))
+        if entry is not None and entry[0] is namespace:
+            return entry[1]
+        names = frozenset(_runtime_defined_globals(namespace, self))
+        self._runtime_names[id(namespace)] = (namespace, names)
+        return names
+
+    def builtin_names(self) -> 'frozenset[str]':
+        if self._builtin_names is None:
+            self._builtin_names = frozenset(dir(builtins))
+        return self._builtin_names
+
+    def forget_namespaces(self):
+        """Config code has run: namespaces and builtins may have changed."""
+        self._runtime_names.clear()
+        self._builtin_names = None
+
+
+def find_missing_names(conditional, check_pass: '_NameCheckPass' = None) -> 'list[str]':
     """
     Names a Python-level conditional loads as globals that do not exist in
     its own globals or in builtins. Non-Python callables (C functions,
-    objects with __call__) are skipped and yield an empty list.
+    objects with __call__) are skipped and yield an empty list. `check_pass`
+    is for check_conditional_names(); without it the call stands alone.
     """
     code = getattr(conditional, '__code__', None)
     namespace = getattr(conditional, '__globals__', None)
     if not isinstance(code, types.CodeType) or not isinstance(namespace, dict):
         return []
-    builtin_names = set(dir(builtins))
-    runtime_names = _runtime_defined_globals(namespace)
+    if not isinstance(check_pass, _NameCheckPass):
+        check_pass = _NameCheckPass()
+    builtin_names = check_pass.builtin_names()
+    runtime_names = check_pass.runtime_names(namespace)
     missing_lst = []
-    for name in sorted(_names_in_code(code, _GLOBAL_LOAD_OPS)):
+    for name in sorted(check_pass.names_in_code(code, _GLOBAL_LOAD_OPS)):
         if name in namespace or name in builtin_names or name in runtime_names:
             continue
         missing_lst.append(name)
@@ -231,10 +287,11 @@ def check_conditional_names(items: 'list[tuple[str, str, object]]') -> int:
     defined after the keymaps that use them.
     """
     flagged_cnt = 0
+    check_pass = _NameCheckPass()
     for kind, name, conditional in items:
         if conditional is None:
             continue
-        missing_lst = find_missing_names(conditional)
+        missing_lst = find_missing_names(conditional, check_pass)
         if not missing_lst:
             continue
         flagged_cnt += 1
@@ -245,6 +302,11 @@ def check_conditional_names(items: 'list[tuple[str, str, object]]') -> int:
             extra = f' (also missing: {", ".join(repr(n) for n in missing_lst[1:])})'
         report_failure(kind, name, exc, conditional=conditional,
                         where=f'found at config load{extra}')
+        # The report ran the config's error handler, which may have changed
+        # the namespace (a new function) or the builtins. That handler is the
+        # one place config code is expected to run during a pass; config code
+        # run by attribute access on an unusual callable is not watched for.
+        check_pass.forget_namespaces()
     if flagged_cnt:
         warn(f'{LOG_PREFIX}: {flagged_cnt} conditional(s) reference undefined names '
                 f'and will never match. Fix the config to restore them.')
