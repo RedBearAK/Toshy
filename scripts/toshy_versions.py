@@ -122,6 +122,7 @@ show_all_modules    = '--all' in user_args or '-a' in user_args
 # ~/.config/toshy/scripts/tshysvc-config
 # ~/.config/toshy/scripts/tshysvc-sessmon
 # ~/.config/toshy/scripts/tshysvc-session-check
+# ~/.config/toshy/scripts/tshysvc-session-env
 # ~/.config/toshy/scripts/toshy-login-kickstart.sh
 # ~/.config/toshy/scripts/tshysvc-start-notice
 # ~/.config/toshy/scripts/toshy-start-notice.py
@@ -215,6 +216,7 @@ spotlight_input_pkg_path = os.path.join(toshy_dir_path,
 config_svc_path         = os.path.join(toshy_dir_path, 'scripts', 'tshysvc-config')
 sessmon_svc_path        = os.path.join(toshy_dir_path, 'scripts', 'tshysvc-sessmon')
 session_check_path      = os.path.join(toshy_dir_path, 'scripts', 'tshysvc-session-check')
+session_env_path        = os.path.join(toshy_dir_path, 'scripts', 'tshysvc-session-env')
 login_kickstart_path    = os.path.join(toshy_dir_path, 'scripts', 'toshy-login-kickstart.sh')
 notice_svc_path         = os.path.join(toshy_dir_path, 'scripts', 'tshysvc-start-notice')
 start_notice_path       = os.path.join(toshy_dir_path, 'scripts', 'toshy-start-notice.py')
@@ -357,6 +359,7 @@ components = [
     ("SysD Svc: Keymapper Config",  config_svc_path),
     ("SysD Svc: Session Monitor",   sessmon_svc_path),
     ("SysD Svc: Session Check",     session_check_path),
+    ("SysD Svc: Session Env Gate",  session_env_path),
     ("Login Kickstart",             login_kickstart_path),
     ("SysD Svc: Start Notice",      notice_svc_path),
     ("Start Notice Service",        start_notice_path),

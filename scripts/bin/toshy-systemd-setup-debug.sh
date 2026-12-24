@@ -219,6 +219,17 @@ else
     print_error "  Source file not found: $SYSD_UNIT_PATH/$NOTICE_UNIT_FILE"
 fi
 
+# The session environment gate unit is copied only, like the start notice: the units that
+# want it pull it in at their start.
+GATE_UNIT_FILE="toshy-session-env.service"
+if [[ -f "$SYSD_UNIT_PATH/$GATE_UNIT_FILE" ]]; then
+    print_info "  Copying: $GATE_UNIT_FILE (pulled in by the other units, not enabled)"
+    cp -f "$SYSD_UNIT_PATH/$GATE_UNIT_FILE" "$USER_SYSD_PATH/"
+    check_cmd "    cp $GATE_UNIT_FILE"
+else
+    print_error "  Source file not found: $SYSD_UNIT_PATH/$GATE_UNIT_FILE"
+fi
+
 # Copy desktop entry file
 if [[ -f "$DESKTOP_ENTRY_FILE" ]]; then
     print_info "Copying desktop entry file..."

@@ -20,3 +20,16 @@
 # and removed by toshy-systemd-remove.sh, and stopped by toshy-services-stop.sh and
 # scripts/tshysvc-sessmon; toshy-services-status.sh shows it, toshy-services-log finds it.
 # 
+# 'toshy-session-env.service' (the session environment gate) is static as well: the four D-Bus
+# services, the config service and the start notice have 'Wants=' and 'After=' on it, so they
+# start only once its script ('scripts/tshysvc-session-env') finds the desktop session's
+# environment in the user manager. It waits with no time limit and stops by itself when none
+# of them runs ('StopWhenUnneeded='). A new unit that needs the session's environment gets the
+# same two lines. The gate is copied by the systemd setup scripts, stopped and removed by
+# toshy-systemd-remove.sh, and stopped by toshy-services-stop.sh and scripts/tshysvc-sessmon;
+# toshy-services-status.sh shows it and says what it waits for. The start commands
+# (toshy-services-start/-restart, the systemd setup scripts) ask it once with '--check' and
+# start the units with '--no-block' while it would wait, so they never sit behind it. The
+# config service's first-start pause is skipped only when the gate ended with status 0.
+# Every consumer treats a missing gate unit or script as "no gate" (behaviour as before it).
+# 

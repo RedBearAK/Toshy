@@ -83,6 +83,14 @@ if [ -f "$USER_SYSD_PATH/$notice_unit" ]; then
     rm -f "$USER_SYSD_PATH/$notice_unit"
 fi
 
+# The session environment gate unit is static too: stopped and removed. (It stops by itself
+# once no unit that wants it runs; stopping it here also ends a wait.)
+gate_unit="toshy-session-env.service"
+if [ -f "$USER_SYSD_PATH/$gate_unit" ]; then
+    systemctl --user stop "$gate_unit" >/dev/null 2>&1
+    rm -f "$USER_SYSD_PATH/$gate_unit"
+fi
+
 if [ -f "$HOME/.config/autostart/Toshy_Import_Vars.desktop" ]; then
     rm -f "$HOME/.config/autostart/Toshy_Import_Vars.desktop"
 fi
