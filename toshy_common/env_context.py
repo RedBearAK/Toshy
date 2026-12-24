@@ -808,34 +808,40 @@ class EnvironmentInfo:
 
         # do this only if DESKTOP_ENV is still None after the above step
         if not self.DESKTOP_ENV:
-            # Doublecheck the desktop environment by checking for identifiable running processes
-            def check_process(names, desktop_env):
-                # nonlocal DESKTOP_ENV
+            # Find the desktop from this user's running processes
+            def check_process(names):
+                """The first of 'names' that a live process of this user has as its whole name
+                (case as written), or None when none has or the process list cannot be read."""
+                snapshot = self._own_process_snapshot()
+                if snapshot is None:
+                    return None
                 for name in names:
-                    # This user's processes only, whole name, case as written
-                    snapshot = self._own_process_snapshot()
-                    if snapshot is not None and snapshot.has_name([name], ignore_case=False):
-                        if self.DESKTOP_ENV != desktop_env:
-                            error(  f"Desktop may be misidentified: '{self.DESKTOP_ENV}'\n"
-                                    f"'{desktop_env}' was detected and will be used instead.")
-                            self.DESKTOP_ENV = desktop_env
-                        break  # Stop checking if any of the processes are found
+                    if snapshot.has_name([name], ignore_case=False):
+                        return name
+                return None
 
-            processes = {
-                # COSMIC's compositor, the name the window manager table knows it by. First,
-                # because a later match overrides an earlier one: with 'cosmic-comp' running
-                # beside another desktop's processes, the entries below keep their results.
-                'cosmic':       ['cosmic-comp'],
-                'kde':          ['plasmashell', 'kwin_ft', 'kwin_wayland', 'kwin_x11', 'kwin'],
-                'gnome':        ['gnome-shell'],
-                'miracle-wm':   ['miracle-wm'],
-                'sway':         ['sway', 'swaywm'],
-                'hyprland':     ['hyprland'],
-            }
+            # The rows are tried in this order and the first row with a running process decides
+            # the desktop: the order is the priority when processes of more than one row run (a
+            # nested compositor, a second session). This order keeps the results of the earlier
+            # loop, which checked every row and let the last match win, with the rows in the
+            # reverse order. 'cosmic-comp' is COSMIC's compositor, the name the window manager
+            # table knows it by.
+            processes = [
+                ('hyprland',    ['hyprland']),
+                ('sway',        ['sway', 'swaywm']),
+                ('miracle-wm',  ['miracle-wm']),
+                ('gnome',       ['gnome-shell']),
+                ('kde',         ['plasmashell', 'kwin_ft', 'kwin_wayland', 'kwin_x11', 'kwin']),
+                ('cosmic',      ['cosmic-comp']),
+            ]
 
-            for desktop_env, process_names in processes.items():
-                if check_process(process_names, desktop_env):
-                    break   # Stop this loop when some process is found by exact match
+            for desktop_env, process_names in processes:
+                found_name = check_process(process_names)
+                if found_name:
+                    error(f"ENV: Desktop '{desktop_env}' taken from the running process "
+                            f"'{found_name}', as no variable named the desktop.")
+                    self.DESKTOP_ENV = desktop_env
+                    break   # The first row with a running process decides
 
         # If nothing found, set a default value
         if not self.DESKTOP_ENV:
