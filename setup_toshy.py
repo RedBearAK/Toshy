@@ -872,8 +872,11 @@ reboot_reason_lines             = {
     'group':        permissions_reboot_line,
     'udev':         permissions_reboot_line,
     'marker':       permissions_reboot_line,
-    'path':         ("ALERT: '~/.local/bin' is not in PATH in this session. Log out and back",
-                        'in (or reboot) for the Toshy terminal commands to be found.'),
+    # The shell files read by a new terminal window get the PATH lines (bincommands setup);
+    # the session's own PATH, which other programs see, changes only at the next login.
+    'path':         ("ALERT: '~/.local/bin' is not in PATH in this session. Open a new",
+                        'terminal window for the Toshy terminal commands to be found. If they',
+                        'are still not found there, log out and back in (or reboot).'),
     'cinnamon':     ('ALERT: The Cinnamon menu hotkey (Ctrl+Escape, for Cmd+Space) takes',
                         'effect after you log out and back in (or reboot).'),
     'polo':         ('ALERT: Polo starts the window information helper at login. Log out',
@@ -881,6 +884,10 @@ reboot_reason_lines             = {
 }
 # The reasons the reboot marker stands for: a later run before the reboot shows them again.
 marker_reboot_reasons           = ('group', 'udev', 'marker')
+# Added to the 'path' line on SteamOS, where the logout it offers as the fallback ends the
+# desktop session.
+steamos_logout_line             = (
+    "On SteamOS a logout leads to Game Mode; 'Switch to Desktop' comes back.",)
 
 
 def add_reboot_reason(reason_word):
@@ -900,8 +907,12 @@ def enable_prompt_for_reboot(reason_word):
 def reason_line_texts(reason_words):
     """The line(s) of reboot_reason_lines for each reason word, each text once."""
     shown_lines = []
+    on_steamos = env_ctx.DISTRO_ID in distro_groups_map['steamos-based']
     for reason_word in reason_words:
-        for reason_line in reboot_reason_lines.get(reason_word, permissions_reboot_line):
+        reason_lines = reboot_reason_lines.get(reason_word, permissions_reboot_line)
+        if reason_word == 'path' and on_steamos:
+            reason_lines = reason_lines + steamos_logout_line
+        for reason_line in reason_lines:
             if reason_line not in shown_lines:
                 shown_lines.append(reason_line)
     return shown_lines
@@ -9864,7 +9875,8 @@ def install_bin_commands():
         # when it gets TOSHY_INSTALLER_PATH_STATE=fix). Requires a re-login to take effect.
         print('The "~/.local/bin" folder is not in PATH. It will be added to the shell files '
                 'if they lack it.')
-        print('(Takes effect after logging out and back in, or rebooting.)')
+        print('(Takes effect in a new terminal window; for other programs, after logging out '
+                'and back in.)')
         add_reboot_reason('path')
 
     # Tell the script whether PATH already has '~/.local/bin' ('good': add no block, only
