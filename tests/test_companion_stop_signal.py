@@ -10,6 +10,8 @@ traceback, and a log line that names the signal received.
 The moments:
 
   - 'gate': start-up, while the start gate runs (before main()).
+  - 'bus': start-up in main(), while the session bus connection is made (the rest of start-up
+    must not run after the signal: no Wayland connect, no kickstart launch).
   - 'connect' (COSMIC, wlroots): start-up in main(), inside a Wayland event callback that the
     stand-in display runs through cffi during the connect, as pywayland does.
   - 'event' (COSMIC, wlroots): the loop runs, inside a Wayland event callback (cffi again).
@@ -25,7 +27,8 @@ by dbus-python.
 What is real and what is a stand-in: the service scripts, GLib (PyGObject), dbus-python, cffi
 and dbus-daemon are real. The start gate is replaced by one that says "start" (it sleeps first
 in the 'gate' moment), pywayland's Display and the generated protocol modules by stand-ins, the
-xwaykeyz logger by print(), and the write to '/proc/self/comm' goes to '/dev/null'. Nothing
+xwaykeyz logger by print(), the wlroots kickstart launch by a line of output, and the write to
+'/proc/self/comm' goes to '/dev/null'. Nothing
 here needs a compositor, KWin or a session bus. The children need a Python with 'gi', 'dbus'
 and 'cffi' (the test venv has none of them; the system Python is tried), and 'dbus-daemon': the
 tests are skipped without them, with the reason.
@@ -132,6 +135,33 @@ def holding_filter(self, message):
 
 dbus.connection.Connection._signal_func = holding_filter
 
+# The session bus connection, held for a moment in the 'bus' moments
+real_session_bus = dbus.SessionBus
+
+
+def holding_session_bus(*args, **kwargs):
+    if moment in ('bus', 'bus-connect-fails'):
+        marker(moment)
+        busy(1.5)
+    return real_session_bus(*args, **kwargs)
+
+
+dbus.SessionBus = holding_session_bus
+
+# The wlroots kickstart script is never run: a line says it would have been
+import subprocess
+real_popen = subprocess.Popen
+
+
+def popen_without_kickstart(args, *more_args, **kwargs):
+    if isinstance(args, (list, tuple)) and args and 'kickstart' in os.path.basename(str(args[0])):
+        print(f'stand-in kickstart launch: {list(args)!r}', flush=True)
+        raise FileNotFoundError(f'stand-in kickstart: {args[0]!r}')
+    return real_popen(args, *more_args, **kwargs)
+
+
+subprocess.Popen = popen_without_kickstart
+
 
 def module(name, **attributes):
     new_module = types.ModuleType(name)
@@ -166,12 +196,17 @@ class StubDisplay:
         self.queued = 0
 
     def connect(self):
+        print('stand-in display connecting', flush=True)
+        if moment == 'bus-connect-fails':
+            raise RuntimeError('stand-in: no compositor')
         self.fd = os.open(os.environ['STUB_EVENTS_FIFO'], os.O_RDONLY | os.O_NONBLOCK)
-        if moment == 'connect':
+        if moment in ('connect', 'connect-fails'):
             def connecting():
-                marker('connect')
+                marker(moment)
                 busy(1.5)
             call_through_cffi(connecting)
+        if moment == 'connect-fails':
+            raise RuntimeError('stand-in: the compositor went away')
 
     def get_fd(self):
         return self.fd
@@ -519,6 +554,52 @@ def test_second_signal_during_cleanup_ends_the_service(child_python, private_bus
         run.stop_everything()
     assert status == 0, f'{companion}: exit status {status}:\n{text}'
     assert f"Signal '{signal.Signals(second).name}' received while stopping. Exiting now." in text, text
+    assert 'Traceback' not in text, text
+
+
+# A signal while main() connects to the session bus: start-up ends there with status 0
+BUS_CASES = [
+    ('kwin',    signal.SIGTERM),
+    ('cosmic',  signal.SIGINT),
+    ('wlroots', signal.SIGTERM),
+    ('polo',    signal.SIGQUIT),
+    ('wlroots', signal.SIGQUIT),
+]
+
+
+@pytest.mark.parametrize('companion, signum', BUS_CASES,
+                         ids=[f'{case[0]}-{signal.Signals(case[1]).name}' for case in BUS_CASES])
+def test_signal_during_bus_connection_ends_startup(child_python, private_bus, tmp_path, companion, signum):
+    status, elapsed, text = _signal_at(child_python, tmp_path, private_bus, companion, 'bus', signum)
+    signal_name = signal.Signals(signum).name
+    assert status == 0, f"{companion}: exit status {status} after '{signal_name}' at 'bus':\n{text}"
+    assert elapsed < EXIT_LIMIT_SECS
+    assert f"Signal '{signal_name}' received. Exiting." in text, f'{companion}:\n{text}'
+    assert 'Traceback' not in text and 'Exception ignored' not in text, f'{companion}:\n{text}'
+    assert 'stand-in display connecting' not in text, f'{companion}: start-up went on:\n{text}'
+    assert 'stand-in kickstart launch' not in text, f'{companion}:\n{text}'
+
+
+def test_signal_during_wayland_connect_launches_no_kickstart(child_python, private_bus, tmp_path):
+    """wlroots binds the toplevel manager in the connect's roundtrip, after the signal: the
+    kickstart is not launched."""
+    status, elapsed, text = _signal_at(child_python, tmp_path, private_bus, 'wlroots', 'connect', signal.SIGTERM)
+    assert status == 0, f'wlroots: exit status {status}:\n{text}'
+    assert elapsed < EXIT_LIMIT_SECS
+    assert 'stand-in kickstart launch' not in text, text
+
+
+@pytest.mark.parametrize('companion, moment, signum', [('cosmic', 'bus-connect-fails', signal.SIGTERM),
+                                                       ('wlroots', 'connect-fails', signal.SIGINT),
+                                                       ('cosmic', 'connect-fails', signal.SIGQUIT),
+                                                       ('wlroots', 'bus-connect-fails', signal.SIGTERM)],
+                         ids=['cosmic-bus', 'wlroots-connect', 'cosmic-connect', 'wlroots-bus'])
+def test_failed_connect_after_signal_still_ends_with_zero(child_python, private_bus, tmp_path, companion,
+                                                          moment, signum):
+    """The Wayland connect fails after the signal: the recorded stop's 0 wins over "too early"."""
+    status, elapsed, text = _signal_at(child_python, tmp_path, private_bus, companion, moment, signum)
+    assert status == 0, f'{companion}: exit status {status} at {moment!r}:\n{text}'
+    assert elapsed < EXIT_LIMIT_SECS
     assert 'Traceback' not in text, text
 
 
