@@ -235,19 +235,21 @@ def _gate_lines(proc):
 
 
 def test_kickstart_leaves_a_start_queued_behind_the_gate():
-    """The gate activating when the kickstart first looks, and something will start the config
-    (the session monitor active or activating, or a start job of the config queued): the failed
-    companion is still reset (its start queues behind the gate), one line names the gate,
-    nothing else is done, and a gamescope refusal marker is removed with its own line."""
+    """The gate activating when the kickstart first looks, and the config service's own start
+    under way (a start job of the config queued, or the config activating or active): the
+    failed companion is still reset (its start queues behind the gate), one line names the
+    gate, nothing else is done, and a gamescope refusal marker is removed with its own line.
+    The session monitor's state does not count either way."""
     companions = dict(MIXED_COMPANIONS)
     companions['toshy-kwin-dbus.service'] = ('loaded', 'inactive', 'success', 'enabled')
-    for label, sessmon, job, marker in [
-            ('monitor active', 'active', '', False),
-            ('monitor activating', 'activating', '', True),
-            ('monitor inactive, config start queued', 'inactive', '1234', False)]:
+    for label, sessmon, job, config_active, marker in [
+            ('config start queued, monitor active', 'active', '1234', 'inactive', False),
+            ('config activating, monitor activating', 'activating', '', 'activating', True),
+            ('monitor inactive, config start queued', 'inactive', '1897', 'inactive', False),
+            ('config active, monitor inactive', 'inactive', '', 'active', False)]:
         with GateWorld([step(0, ['XDG_SESSION_TYPE=tty'])]) as world:
             _kickstart_world(world, companions, gate_active='activating', sessmon=sessmon,
-                             config_job=job)
+                             config_job=job, config_active=config_active)
             marker_path = world.path('runtime', 'toshy-gamescope-refusal')
             if marker:
                 with open(marker_path, 'w', encoding='utf-8') as marker_file:
@@ -264,6 +266,21 @@ def test_kickstart_leaves_a_start_queued_behind_the_gate():
         assert not marker_left, label
         assert ("is queued behind the session environment gate" in proc.stdout) is marker, \
             (label, proc.stdout)
+
+
+def test_kickstart_does_not_count_the_monitor_as_a_config_start():
+    """The gate activating and the session monitor active or activating, but the config
+    service has no job and is not running (a gate pulled in by a companion alone): no early
+    exit and no gate line; the kickstart goes on to its other jobs."""
+    companions = {unit: ('loaded', 'active', 'success', 'enabled') for unit in COMPANIONS}
+    for sessmon in ('active', 'activating'):
+        with GateWorld([step(0, ['XDG_SESSION_TYPE=tty'])]) as world:
+            _kickstart_world(world, companions, gate_active='activating', sessmon=sessmon)
+            proc, calls, restarts = _run_kickstart(world)
+        assert _gate_lines(proc) == [], (sessmon, proc.stdout)
+        assert ['show', '-p', 'Job', 'toshy-config.service'] in calls, (sessmon, calls)
+        expected_restarts = 0 if sessmon == 'active' else 1
+        assert restarts == expected_restarts, (sessmon, restarts, proc.stdout)
 
 
 def test_kickstart_says_a_start_after_its_restart_is_queued():
@@ -292,9 +309,9 @@ def test_kickstart_says_a_start_after_its_restart_is_queued():
 
 
 def test_kickstart_recovers_when_nothing_will_start_the_config():
-    """The gate activating, but the session monitor inactive and no start of the config queued
-    (a gate pulled in by a companion alone): no early exit; the services are restarted as
-    before."""
+    """The gate activating, but the session monitor inactive and the config service neither
+    queued nor running (a gate pulled in by a companion alone): no early exit; the services are
+    restarted as before."""
     companions = {unit: ('loaded', 'active', 'success', 'enabled') for unit in COMPANIONS}
     with GateWorld([step(0, ['XDG_SESSION_TYPE=tty'])]) as world:
         _kickstart_world(world, companions, gate_active='activating', sessmon='inactive')

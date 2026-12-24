@@ -13,12 +13,12 @@ SCRIPT_VERSION="20261223"
 #     session): reset it and start it, without waiting for the start. A graphical login is
 #     where such a limit is lifted. Only units that are 'failed' at that moment are touched.
 #   - The session environment gate ('toshy-session-env.service') was still waiting for the
-#     desktop's environment when this script looked (before the job above), and something
-#     will start the config service once it is through (the session monitor is active or
-#     activating, or the config service has a job queued): the start is under way, so one
-#     line says so and nothing else is done (a restart now would start the config service
-#     twice). A gamescope refusal marker (see the last job) is removed then, with a line: the
-#     queued start is the start it asks for. Otherwise the jobs below go on as before.
+#     desktop's environment when this script looked (before the job above), and the config
+#     service's own start is under way (a job of its own queued behind the gate, or the config
+#     service already active or activating): one line says so and nothing else is done (a
+#     restart now would start the config service twice). A gamescope refusal marker (see the
+#     last job) is removed then, with a line: the queued start is the start it asks for.
+#     Otherwise the jobs below go on as before.
 #   - The session monitor is enabled but not running (systemd failed to stop or restart the
 #     user services after a quick logout and login): restart all Toshy services.
 #   - The config service runs, but its keymapper started with a session environment that is
@@ -243,16 +243,17 @@ config_job_queued() {
     [[ "$config_job" =~ ^Job=[1-9][0-9]{0,9}([[:space:]]|$) ]]
 }
 
-# Whether something will start the config service once the gate lets it through: the session
-# monitor is active or activating, or the config service has a job queued.
+# Whether the config service's own start is under way: a job of its own queued (a start that
+# waits behind the gate), or the config service already active or activating. The session
+# monitor running does not count: it starts the config service only at a session change, so
+# a gate pulled in by a companion alone would leave the config service unstarted.
 config_start_coming() {
-    local sessmon_state config_job
-    sessmon_state="$(user_systemctl is-active "$SESSMON_UNIT" 2>/dev/null)"
-    case "$sessmon_state" in
+    local config_state
+    config_state="$(user_systemctl is-active "$CONFIG_UNIT" 2>/dev/null)"
+    case "$config_state" in
         active|activating) return 0 ;;
     esac
-    config_job="$(user_systemctl show -p Job "$CONFIG_UNIT" 2>/dev/null | head -c 200)"
-    [[ "$config_job" =~ ^Job=[1-9][0-9]{0,9}([[:space:]]|$) ]]
+    config_job_queued
 }
 
 sleep 5
@@ -271,9 +272,9 @@ start_failed_companions
 
 if [[ "$gate_state_before" == 'activating' ]] && config_start_coming; then
     echo "Toshy login kickstart: the session environment gate ('${SESSION_ENV_UNIT}') still" \
-            "waits for the desktop's environment, and the config service's start is queued" \
-            "behind it; the Toshy services start when it is ready. 'toshy-services-status'" \
-            "shows what it waits for."
+            "waits for the desktop's environment, and the config service's start is under" \
+            "way or queued behind it; the Toshy services start when it is ready." \
+            "'toshy-services-status' shows what it waits for."
     started_after_gamescope queued
     exit 0
 fi
