@@ -907,7 +907,8 @@ def enable_prompt_for_reboot(reason_word):
 def reason_line_texts(reason_words):
     """The line(s) of reboot_reason_lines for each reason word, each text once."""
     shown_lines = []
-    on_steamos = env_ctx.DISTRO_ID in distro_groups_map['steamos-based']
+    # Read leniently: the closing must print even with an incomplete environment record
+    on_steamos = getattr(env_ctx, 'DISTRO_ID', None) in distro_groups_map['steamos-based']
     for reason_word in reason_words:
         reason_lines = reboot_reason_lines.get(reason_word, permissions_reboot_line)
         if reason_word == 'path' and on_steamos:
@@ -4568,7 +4569,7 @@ def on_image_based_system() -> 'bool':
     """True on SteamOS, openSUSE MicroOS/Aeon/Kalpa and a Fedora atomic system (by
     is_fedora_atomic()): the systems the installer already treats as image-based. False
     when the distro ID is not known."""
-    distro_id = env_ctx.DISTRO_ID
+    distro_id = getattr(env_ctx, 'DISTRO_ID', None)
     if not distro_id:
         return False
     if any(distro_id in distro_groups_map[group_name] for group_name in image_based_distro_groups):
@@ -6066,7 +6067,8 @@ def print_desktop_leftovers(config_home, show_text, show_command):
     kwinrc_path         = os.path.join(config_home, 'kwinrc')
     shortcuts_path      = os.path.join(config_home, 'kglobalshortcutsrc')
     kdeglobals_path     = os.path.join(config_home, 'kdeglobals')
-    plasma_ver          = env_ctx.DE_MAJ_VER if env_ctx.DE_MAJ_VER in ('5', '6') else '6'
+    de_maj_ver          = getattr(env_ctx, 'DE_MAJ_VER', None)
+    plasma_ver          = de_maj_ver if de_maj_ver in ('5', '6') else '6'
     kwriteconfig_cmd    = f'kwriteconfig{plasma_ver}'
 
     # The application switcher KWin script (install_app_switcher_kwin_script(), from the
