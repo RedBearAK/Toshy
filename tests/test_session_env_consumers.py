@@ -419,14 +419,33 @@ def _starts(calls):
     return [call for call in calls if call[:1] == ['start']]
 
 
-def test_start_commands_never_wait_behind_the_gate():
+COMMAND_SHAPES = [
+    # label, timeline, gate script, starts with --no-block, a text in the output
+    ('waiting (ssh login)', [step(0, ['XDG_SESSION_TYPE=tty'])], 'waiter', True,
+        "start by themselves when it arrives ('toshy-session-env.service' is waiting for: "
+        "XDG_SESSION_TYPE 'wayland' or 'x11' (now 'tty')"),
+    ('soft (sway from a console)', [step(0, ['XDG_SESSION_TYPE=tty', 'WAYLAND_DISPLAY=wayland-1',
+                                             'XDG_CURRENT_DESKTOP=sway'],
+                                         sockets=['run:wayland-1'])], 'waiter', True,
+        'stay unchanged for 3 s'),
+    ('weak (a DISPLAY without its X socket)',
+        [step(0, ['XDG_SESSION_TYPE=unspecified', 'DISPLAY=:4', 'XDG_CURRENT_DESKTOP=XFCE'])],
+        'waiter', True, 'stay unchanged for 30 s'),
+    ('ready', [step(0, KDE_ENV, sockets=['run:wayland-0'])], 'waiter', False, None),
+    ('no gate script', [step(0, ['XDG_SESSION_TYPE=tty'])], None, False, None),
+    ('the look fails', [step(0, KDE_ENV, sockets=['run:wayland-0'])], 'broken', True,
+        'Could not ask whether the desktop session is ready (status 5)'),
+]
+
+
+def test_start_commands_block_only_when_fully_ready():
+    """toshy-services-start and -restart: one look with the gate's script; the gated units
+    start with '--no-block' unless the session is fully ready (waiting, soft, weak, or a look
+    that fails), the script's one line says what the gate waits for or settles on, and the
+    session monitor's start is never '--no-block'. Failed companions are cleared first, and the
+    restart stops the gate before it starts the units."""
     for script_name in ('toshy-services-start.sh', 'toshy-services-restart.sh'):
-        for label, steps, check_script, blocked in [
-                ('waiting (ssh login)', [step(0, ['XDG_SESSION_TYPE=tty'])], 'waiter', True),
-                ('ready', [step(0, KDE_ENV, sockets=['run:wayland-0'])], 'waiter', False),
-                ('no gate script', [step(0, ['XDG_SESSION_TYPE=tty'])], None, False),
-                ('the look fails', [step(0, KDE_ENV, sockets=['run:wayland-0'])], 'broken', True),
-                ]:
+        for label, steps, check_script, blocked, expected_text in COMMAND_SHAPES:
             with GateWorld(steps) as world:
                 _command_world(world, check_script)
                 proc, calls = _run_command(world, script_name)
@@ -434,21 +453,85 @@ def test_start_commands_never_wait_behind_the_gate():
             expected = [['start'] + (['--no-block'] if blocked else []) + [unit]
                         for unit in GATED_STARTS] + [['start', 'toshy-session-monitor.service']]
             assert starts == expected, (script_name, label, starts)
-            if label.startswith('waiting'):
-                assert 'start by themselves when it arrives' in proc.stdout, proc.stdout
-                assert "waiting for: XDG_SESSION_TYPE 'wayland' or 'x11' (now 'tty')" \
-                    in proc.stdout, proc.stdout
-            elif label == 'the look fails':
-                assert 'Could not ask whether the desktop session is ready (status 5)' \
-                    in proc.stdout, proc.stdout
-            else:
+            if expected_text is None:
                 assert 'start by themselves' not in proc.stdout, (label, proc.stdout)
+                assert 'Could not ask' not in proc.stdout, (label, proc.stdout)
+            else:
+                matching = [line for line in proc.stdout.splitlines() if expected_text in line]
+                assert len(matching) == 1, (script_name, label, proc.stdout)
             reset = ['reset-failed', 'toshy-cosmic-dbus.service', 'toshy-polo-dbus.service',
                      'toshy-kwin-dbus.service', 'toshy-wlroots-dbus.service']
             assert calls.index(reset) < calls.index(starts[0]), (script_name, calls)
             if script_name == 'toshy-services-restart.sh':
                 gate_stop = calls.index(['stop', GATE_UNIT])
                 assert gate_stop < calls.index(starts[0]), calls
+
+
+def _setup_world(world, check_script):
+    """The install folder the setup scripts copy from (the checkout's units and import entry),
+    and a stand-in for the remove command they run first."""
+    _command_world(world, check_script)
+    toshy_dir = world.path('home', '.config', 'toshy')
+    shutil.copytree(os.path.join(REPO_DIR, 'systemd-user-service-units'),
+                    os.path.join(toshy_dir, 'systemd-user-service-units'))
+    shutil.copytree(os.path.join(REPO_DIR, 'desktop'), os.path.join(toshy_dir, 'desktop'))
+    remove_path = world.path('home', '.local', 'bin', 'toshy-systemd-remove')
+    os.makedirs(os.path.dirname(remove_path), exist_ok=True)
+    with open(remove_path, 'w', encoding='utf-8') as remove_file:
+        remove_file.write('#!/bin/sh\nexit 0\n')
+    os.chmod(remove_path, 0o755)
+
+
+def test_setup_scripts_block_only_when_fully_ready():
+    """The systemd setup scripts, run whole against stand-ins in the world's home: the units
+    start with '--no-block' unless the session is fully ready, never the session monitor."""
+    setup_units = ('toshy-cosmic-dbus.service', 'toshy-polo-dbus.service',
+                   'toshy-kwin-dbus.service', 'toshy-wlroots-dbus.service', 'toshy-config.service')
+    for script_name in ('toshy-systemd-setup.sh', 'toshy-systemd-setup-debug.sh'):
+        for label, steps, check_script, blocked, expected_text in COMMAND_SHAPES:
+            with GateWorld(steps) as world:
+                _setup_world(world, check_script)
+                env = world.env(clock=False)
+                env['USER'] = 'toshy-test-user'
+                proc = subprocess.run(['bash', os.path.join(BIN_DIR, script_name)], env=env,
+                                      capture_output=True, text=True, timeout=120,
+                                      stdin=subprocess.DEVNULL)
+                starts = _starts(world.calls())
+                unit_copied = os.path.isfile(world.path('home', '.config', 'systemd', 'user',
+                                                        GATE_UNIT))
+            expected = [['start'] + (['--no-block'] if blocked else []) + [unit]
+                        for unit in setup_units] + [['start', 'toshy-session-monitor.service']]
+            assert starts == expected, (script_name, label, starts, proc.stdout[-2000:])
+            assert unit_copied, (script_name, label)
+            if expected_text is not None:
+                assert expected_text in proc.stdout, (script_name, label, proc.stdout)
+
+
+def test_remove_stops_every_unit_before_the_gate():
+    """toshy-systemd-remove: each unit is stopped whether or not 'is-active' says it runs (a
+    start queued behind the gate is 'inactive', and only a stop cancels it), and the gate is
+    stopped after all of them, so stopping it never releases a queued start."""
+    units = ('toshy-cosmic-dbus.service', 'toshy-polo-dbus.service', 'toshy-kwin-dbus.service',
+             'toshy-wlroots-dbus.service', 'toshy-config.service',
+             'toshy-session-monitor.service', 'toshy-start-notice.service')
+    with GateWorld([step(0, [])]) as world:
+        _command_world(world)
+        unit_dir = world.path('home', '.config', 'systemd', 'user')
+        os.makedirs(unit_dir)
+        for unit in units + (GATE_UNIT,):
+            with open(os.path.join(unit_dir, unit), 'w', encoding='utf-8') as unit_file:
+                unit_file.write('[Unit]\n')
+        env = world.env(clock=False)
+        env['USER'] = 'toshy-test-user'
+        proc = subprocess.run(['bash', os.path.join(BIN_DIR, 'toshy-systemd-remove.sh')],
+                              env=env, capture_output=True, text=True, timeout=120,
+                              stdin=subprocess.DEVNULL)
+        calls = world.calls()
+        left = sorted(os.listdir(unit_dir))
+    stops = [call[1] for call in calls if call[:1] == ['stop']]
+    assert proc.returncode == 0, (proc.stdout, proc.stderr)
+    assert sorted(stops) == sorted(units + (GATE_UNIT,)) and stops[-1] == GATE_UNIT, stops
+    assert left == [], left
 
 
 def test_status_names_the_wait():
