@@ -129,8 +129,10 @@ systemctl --user stop toshy-session-env.service >/dev/null 2>&1
 systemctl --user reset-failed toshy-cosmic-dbus.service toshy-polo-dbus.service \
     toshy-kwin-dbus.service toshy-wlroots-dbus.service >/dev/null 2>&1
 
-sleep 0.3
-
+# No pauses between the stops above and the starts below: each 'systemctl --user stop' returns
+# when the unit's processes have ended, the companion services do not wait for each other,
+# and the keymapper asks again for its window context service until that one owns its bus
+# name.
 systemctl --user start "${START_ARGS[@]}" toshy-cosmic-dbus.service
 show_progress
 systemctl --user start "${START_ARGS[@]}" toshy-polo-dbus.service
@@ -140,13 +142,12 @@ show_progress
 systemctl --user start "${START_ARGS[@]}" toshy-wlroots-dbus.service
 show_progress
 
-sleep 0.1
-
 systemctl --user start "${START_ARGS[@]}" toshy-config.service
 show_progress
 
-sleep 0.1
-
+# No pause before the end message's reads of the config service below either: a plain start
+# returns once the service has started, and a start with '--no-block' returns with its job
+# queued behind the gate, which the reads report as queued.
 systemctl --user start toshy-session-monitor.service
 show_progress
 
@@ -190,4 +191,3 @@ elif [[ "$config_queued" == 'yes' ]]; then
 else
     echo -e "  done.\nToshy systemd services restarted.\n"
 fi
-sleep 0.1
