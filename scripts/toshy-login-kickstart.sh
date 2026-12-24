@@ -30,7 +30,7 @@ SCRIPT_VERSION="20261223"
 #     incomplete values gets another look). A variable the rule does not need (a late
 #     DESKTOP_SESSION, a late Xwayland DISPLAY) never causes a restart; a keymapper holding
 #     type 'tty' while the manager has 'wayland' does. Its line is a "Toshy start canary"
-#     line: the gate should leave it nothing to do.
+#     line: evidence of how often it still acts after the gate let the services through.
 #   - Only when the start condition's refusal marker is there (Toshy was kept from starting,
 #     or stopped, for a gamescope session ("Game Mode")): the session monitor runs, but the
 #     config service does not (inactive, or failed with the keymapper's unsupported-

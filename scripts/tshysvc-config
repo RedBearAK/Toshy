@@ -239,9 +239,10 @@ fi
 if [[ "$XDG_SESSION_TYPE" == "x11" ]]; then
     # Check if xset is installed
     if command -v xset &> /dev/null; then
-        # Loop until the X server is ready using xset. The session environment gate should
-        # leave this nothing to wait for; when it still waits, one "Toshy start canary" line
-        # says so.
+        # Loop until the X server is ready using xset. The session environment gate mostly
+        # leaves this nothing to wait for, but it lets the services through on purpose on a
+        # weak ready (the display not confirmed); when this still waits, one "Toshy start
+        # canary" line says so.
         xset_canary_said=''
         while true; do
             if xset -q &>/dev/null; then
@@ -250,8 +251,8 @@ if [[ "$XDG_SESSION_TYPE" == "x11" ]]; then
                 if [[ -z "$xset_canary_said" ]]; then
                     xset_canary_said='yes'
                     echo "Toshy start canary: the config service's X server wait acts ('xset -q'" \
-                            "does not reach DISPLAY '${DISPLAY}'); the session environment gate" \
-                            "should have waited for this." >&2
+                            "does not reach DISPLAY '${DISPLAY}') after the session environment gate" \
+                            "let the services through." >&2
                 fi
                 echo "Toshy Config Service: X server not ready? Waiting for 'xset -q' to" \
                         "reach DISPLAY '${DISPLAY}'; trying again every 2 seconds until it" \
@@ -268,8 +269,8 @@ if [[ "$XDG_SESSION_TYPE" == "x11" ]]; then
     fi
 elif [[ -z "$XDG_SESSION_TYPE" ]]; then
     echo "Toshy start canary: the config service's empty session type check fired" \
-            "(XDG_SESSION_TYPE is empty at this start); the session environment gate should" \
-            "have waited for it." >&2
+            "(XDG_SESSION_TYPE is empty at this start) after the session environment gate let" \
+            "the services through." >&2
     sleep 2
     echo "Toshy Config Service: XDG_SESSION_TYPE not set. Restarting service." >&2
     exit 1
