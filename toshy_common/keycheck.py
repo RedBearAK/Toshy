@@ -30,7 +30,6 @@ script activates it), so the 'xwaykeyz' command is found on PATH.
 import os
 import sys
 import tty
-import time
 import shutil
 import signal
 import termios
@@ -71,7 +70,7 @@ from toshy_common.keycheck_rgx import (
 )
 
 
-__version__ = '20261223'
+__version__ = '20261224'
 
 
 # ANSI bits (kept minimal; disabled when stdout is not a tty or NO_COLOR set)
@@ -516,7 +515,8 @@ def main() -> int:
         stop_toshy_services()
         kill_stale_keymapper_processes()
         launch_companion_dbus_services()
-        time.sleep(1)   # pause to let D-Bus service(s) start up
+        # No pause for the D-Bus services: the keymapper asks again for its window context
+        # service until that one owns its bus name.
         apply_x11_xhost_fix()
 
         child = spawn_keymapper_child()
