@@ -2,13 +2,18 @@
 Description=Toshy Session Environment Gate
 # The gate in front of the Toshy services: the window context D-Bus services, the config
 # service and the start notice have 'Wants=' and 'After=' on this unit, so they start only
-# once its script ('tshysvc-session-env') finds the desktop session's environment in the user
-# manager (session type, display and its socket, desktop name). It waits as long as that
-# takes, with no time limit (a lingering user manager before anyone logs in, an ssh login
-# before the graphical one, a slow boot), and says in the log what it waits for. Not enabled
-# for login (no [Install] section): the units that want it pull it in. It stops by itself
-# once none of them runs ('StopWhenUnneeded='), so the next start of the services looks at
-# the environment again.
+# once its script ('tshysvc-session-env') lets them through: at once when the user manager has
+# the desktop session's environment (session type, display and its socket, desktop name);
+# after the values stayed unchanged for 3 s, or 30 s for lesser evidence, when a display is in
+# evidence but the values are not complete (a compositor started from a text console); and
+# not while no display is in evidence or the values keep changing. That wait has no time limit
+# (a lingering user manager before anyone logs in, an ssh login before the graphical one, a
+# slow boot), and the log says what it waits for. Not enabled for login (no [Install]
+# section): the units that want it pull it in. It stops by itself once none of them runs
+# ('StopWhenUnneeded='), so the next start of the services looks at the environment again.
+# No start limit is set here, so systemd's default one applies (DefaultStartLimitBurst= and
+# DefaultStartLimitIntervalSec=, 5 starts in 10 s unless changed); only the start's time
+# limit is lifted (TimeoutStartSec= below).
 # The workarounds behind it stay as they were (the units' environment checks, the companion
 # start gate's "too early" status, the restarts); this gate only goes in front of them.
 StopWhenUnneeded=yes
@@ -29,9 +34,11 @@ ExecStart=%h/.config/toshy/scripts/tshysvc-session-env
 # as they did before the gate existed ('Wants=' does not hold them back on a failure).
 # No time limit on the wait: the services start when the session is ready, however late.
 TimeoutStartSec=infinity
-# 3 is the script's "soft-ready": the display is up by other evidence, but the session type or
-# the desktop name never said so (a compositor started from a text console). The unit is
-# active then too, and the config service keeps its first-start pause; see the script.
+# 3 is the script's soft-ready or weak-ready: a display is in evidence and the values stopped
+# changing, but they do not make a full ready (a compositor started from a text console, a
+# session without a desktop name). The unit is active then too, the services' own checks
+# decide as before the gate, and the config service keeps its first-start pause; see the
+# script.
 SuccessExitStatus=3
 
 # End of file #

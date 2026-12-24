@@ -22,14 +22,25 @@
 # 
 # 'toshy-session-env.service' (the session environment gate) is static as well: the four D-Bus
 # services, the config service and the start notice have 'Wants=' and 'After=' on it, so they
-# start only once its script ('scripts/tshysvc-session-env') finds the desktop session's
-# environment in the user manager. It waits with no time limit and stops by itself when none
-# of them runs ('StopWhenUnneeded='). A new unit that needs the session's environment gets the
-# same two lines. The gate is copied by the systemd setup scripts, stopped and removed by
-# toshy-systemd-remove.sh, and stopped by toshy-services-stop.sh and scripts/tshysvc-sessmon;
+# start only once its script ('scripts/tshysvc-session-env') lets them through: at once when
+# the user manager has the desktop session's environment, after a quiet period when a display
+# is in evidence but the values are not complete (a compositor started from a text console),
+# and not while no display is in evidence. It waits with no time limit and stops by itself
+# when none of them runs ('StopWhenUnneeded='). A new unit that needs the session's
+# environment gets the same two lines, and, when 'default.target' wants it, 'After=' on
+# 'default.target' too, or 'default.target' and the session monitor wait while the gate waits.
+# The gate is copied by the systemd setup scripts, stopped and removed (after the other units)
+# by toshy-systemd-remove.sh, and stopped by toshy-services-stop.sh and scripts/tshysvc-sessmon;
 # toshy-services-status.sh shows it and says what it waits for. The start commands
-# (toshy-services-start/-restart, the systemd setup scripts) ask it once with '--check' and
-# start the units with '--no-block' while it would wait, so they never sit behind it. The
-# config service's first-start pause is skipped only when the gate ended with status 0.
-# Every consumer treats a missing gate unit or script as "no gate" (behaviour as before it).
+# (toshy-services-start/-restart, the systemd setup scripts) ask its script once with
+# '--before-start' and start the units with '--no-block' unless the session is fully ready, so
+# they never sit behind it. The config service's first-start pause is skipped only when the
+# gate ended with status 0 and the gate's script judges the config's own environment complete
+# ('--judge-self'); the login kickstart restarts the config once when the keymapper's
+# environment is not complete by that rule and the manager's is ('--judge-file').
+# Where the gate's unit or script is missing (an install from before it), the scripts that
+# read it start the units, pause and recover as they did before the gate. Two things differ
+# from before all the same: the start commands and the login kickstart reset failed window
+# context D-Bus services, and the kickstart's restart for an incomplete environment needs the
+# gate's script, so it does nothing without it.
 # 
