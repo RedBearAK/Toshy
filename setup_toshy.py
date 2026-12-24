@@ -5274,8 +5274,8 @@ def install_libinput_dwt_quirk():
         show_task_completed_msg()
         return
 
-    # Install the quirk (elevated so the script sees EUID 0 and runs directly). On a system
-    # whose packages come with its image, the script leaves out its package install hints.
+    # Install the quirk (elevated so the script sees EUID 0 and runs directly). On an
+    # image-based system, the script leaves out its package install hints.
     cmd_lst     = [cnfg.priv_elev_cmd, 'bash', script_path, 'install-quirk']
     if on_image_based_system():
         cmd_lst.append('--image-based-system')

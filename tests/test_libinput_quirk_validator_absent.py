@@ -201,7 +201,10 @@ def test_install_without_libinput_on_an_image_based_system_has_no_hint():
             assert hint_marker not in output, (hint_marker, output)
         assert 'pacman' not in output and 'sudo dnf' not in output, output
         assert ('No install hint: on this image-based system the libinput tools' in output
-                and 'come with the system image, not from a package command.' in output), output
+                and 'come with the system image or as a layered package, which the' in output
+                and 'Toshy installer adds where it can. A layered package may need a' in output
+                and 'reboot to appear.' in output), output
+        assert 'not from a package command' not in output, output
     return True
 
 

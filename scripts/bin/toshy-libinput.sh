@@ -168,15 +168,18 @@ quirk_entry_is_installed() {
 
 # ── Dependency check ──────────────────────────────────────────────────────────
 
-# Set by the '--image-based-system' option, which the installer gives on a system whose
-# packages come with its image (SteamOS, Fedora atomic, openSUSE MicroOS/Aeon/Kalpa): the
-# package commands below do not apply there, so they are left out.
+# Set by the '--image-based-system' option, which the installer gives on an image-based
+# system (SteamOS, Fedora atomic, openSUSE MicroOS/Aeon/Kalpa), where packages come with the
+# image or are layered on it: the package commands below do not apply there, so they are
+# left out.
 IMAGE_BASED_SYSTEM=false
 
 # The line that stands in for the install hints on such a system
 print_image_based_note() {
     echo -e "         No install hint: on this image-based system the libinput tools"
-    echo -e "         come with the system image, not from a package command."
+    echo -e "         come with the system image or as a layered package, which the"
+    echo -e "         Toshy installer adds where it can. A layered package may need a"
+    echo -e "         reboot to appear."
     echo
 }
 
@@ -1033,11 +1036,11 @@ show_cli_usage() {
     echo -e "  ${BLD}remove-quirk${RST}    Remove the disable-while-typing quirk (idempotent)"
     echo -e "  ${BLD}check-quirk${RST}     Check if the quirk entry is installed"
     echo -e "                  Exit code: 0 = installed, 1 = not installed"
-    echo
-    echo -e "  After a command: ${BLD}--image-based-system${RST} leaves out the package"
-    echo -e "  install hints (for systems whose packages come with their image)."
     echo -e "  ${BLD}version${RST}         Show script version"
     echo -e "  ${BLD}help${RST}            Show this help message"
+    echo
+    echo -e "  After a command: ${BLD}--image-based-system${RST} leaves out the package"
+    echo -e "  install hints (for image-based systems)."
     echo
 }
 
