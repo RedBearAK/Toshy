@@ -14,7 +14,7 @@ The session environment gate's unit file and its place in the other units and sc
   - the setup scripts copy the unit, the remove script stops and removes it, the stop
     command and the session monitor stop it, the versions report lists its script.
 """
-__version__ = '20261223'
+__version__ = '20261224'
 
 import os
 import re
@@ -142,7 +142,9 @@ def test_scripts_handle_the_gate_unit():
     assert 'rm -f "$USER_SYSD_PATH/$gate_unit"' in remove_text
     assert f'systemctl --user stop {GATE_UNIT}' in _read('scripts', 'bin', 'toshy-services-stop.sh')
     sessmon_text = _read('scripts', 'tshysvc-sessmon')
-    assert sessmon_text.count(f'systemctl --user stop {GATE_UNIT}') == 2, 'sessmon stops'
+    assert sessmon_text.count(f'systemctl --user stop {GATE_UNIT}') == 1, 'sessmon stops'
+    stop_body = sessmon_text.split('stop_toshy_services() {', 1)[1].split('\n}\n', 1)[0]
+    assert f'systemctl --user stop {GATE_UNIT}' in stop_body, 'the gate in the stop function'
     start_body = sessmon_text.split('start_toshy_services() {', 1)[1].split('\n}\n', 1)[0]
     restarts = [line.strip() for line in start_body.splitlines()
                 if line.strip().startswith('systemctl --user restart')]
