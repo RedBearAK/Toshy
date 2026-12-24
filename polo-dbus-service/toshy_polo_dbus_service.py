@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261220'
+__version__ = '20261223'
 
 print("(--) Starting Toshy D-Bus service to read the Polo window information state file...", flush=True)
 
@@ -44,6 +44,7 @@ prepend_to_pythonpath(parent_folder_path, current_folder_path)
 
 # local imports now that path is prepped
 from toshy_common.env_context import detect_environment
+from toshy_common.companion_gate import gate_companion, VERDICT_START
 from toshy_polo_state import (PoloStateReader, state_file_path,
                                 ERR_NO_POLO_APP_CLASS, ERR_NO_POLO_WDW_TITLE)
 
@@ -78,10 +79,14 @@ separator       = sep_char * sep_reps
 
 LOG_PFX = 'TOSHY_POLO_DBUS_SVC'
 
-env_ctx         = detect_environment()
+# Start where the window manager is 'polo' in a Wayland session. A session that cannot be told
+# yet (no session type resolved, or a MATE desktop, or none, without an identified window
+# manager) exits with the companion gate's "too early" status, and systemd starts the service
+# again.
+start_verdict, env_ctx = gate_companion('polo', detect_environment, debug, LOG_PFX)
 
 
-if env_ctx.SESSION_TYPE == 'wayland' and env_ctx.WINDOW_MGR == 'polo':
+if start_verdict.kind == VERDICT_START:
     pass
 else:
     debug(f'{LOG_PFX}: Not a Polo environment. Exiting.')

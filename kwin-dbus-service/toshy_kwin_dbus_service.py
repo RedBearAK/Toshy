@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261220'
+__version__ = '20261223'
 
 print("(--) Starting Toshy D-Bus service to receive updates from KWin script...", flush=True)
 
@@ -44,6 +44,7 @@ prepend_to_pythonpath(parent_folder_path, current_folder_path)
 
 # local imports now that path is prepped
 from toshy_common.env_context import detect_environment
+from toshy_common.companion_gate import gate_companion, VERDICT_START
 
 if os.name == 'posix' and os.geteuid() == 0:
     error("This app should not be run as root/superuser.")
@@ -76,7 +77,11 @@ separator       = sep_char * sep_reps
 
 LOG_PFX = 'TOSHY_KWIN_DBUS_SVC'
 
-env_ctx         = detect_environment()
+# Start where the window manager is 'kwin_wayland' in a Wayland session. A session that cannot
+# be told yet (no session type resolved, or a KDE or LXQt desktop, or none, without an identified
+# window manager) exits with the companion gate's "too early" status, and systemd starts the
+# service again.
+start_verdict, env_ctx = gate_companion('kwin', detect_environment, debug, LOG_PFX)
 
 
 # Adding 'lxqt' as a possible desktop environment where 'kwin_wayland' might be used.
@@ -85,7 +90,7 @@ env_ctx         = detect_environment()
 
 # Switching to looking for 'kwin_wayland' as window manager, instead of desktop environment.
 # This way we shouldn't have to care what the DE is, only if they are using 'kwin_wayland'.
-if env_ctx.SESSION_TYPE == 'wayland' and env_ctx.WINDOW_MGR == 'kwin_wayland':
+if start_verdict.kind == VERDICT_START:
     pass
 else:
     debug(f'{LOG_PFX}: Not a kwin_wayland environment. Exiting.')

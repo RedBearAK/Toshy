@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261220'
+__version__ = '20261223'
 
 # Reference for generating the protocol modules with pywayland scanner:
 # https://github.com/flacjacket/pywayland/issues/8#issuecomment-987040284
@@ -58,6 +58,8 @@ prepend_to_pythonpath(parent_folder_path, current_folder_path)
 
 # local imports now that path is prepped
 from toshy_common.env_context import detect_environment
+from toshy_common.companion_gate import (gate_companion, too_early_line, quoted,
+                                            VERDICT_START, TOO_EARLY_EXIT_STATUS)
 from toshy_common.wayland_string_decoding import check_and_fix_string_decoding, text_or_placeholder
 
 # At start-up, before the Wayland display is connected: pywayland may drop a whole event whose
@@ -93,14 +95,14 @@ def signal_handler(sig, frame):
         debug(f'\nSIGINT or SIGQUIT received. Exiting.\n')
         clean_shutdown()
 
-def clean_shutdown():
+def clean_shutdown(exit_status=0):
     if wl_client and wl_client.display:  # Check if the display is globally defined and initialized
         try:
             wl_client.display.disconnect()
         except Exception as e:
             error(f"Error disconnecting display: {e}")
     GLib.MainLoop().quit()  # Stop the GLib main loop if it's running
-    sys.exit(0)
+    sys.exit(exit_status)
 
 
 if platform.system() != 'Windows':
@@ -122,12 +124,12 @@ separator       = sep_char * sep_reps
 
 LOG_PFX = 'TOSHY_COSMIC_DBUS_SVC'
 
-env_ctx         = detect_environment()
+# Start in a Wayland session whose desktop is COSMIC. A session that cannot be told yet
+# (no session type resolved, or no desktop or window manager identified) exits with the
+# companion gate's "too early" status, and systemd starts the service again.
+start_verdict, env_ctx = gate_companion('cosmic', detect_environment, debug, LOG_PFX)
 
-
-if env_ctx.SESSION_TYPE == 'wayland' and env_ctx.DESKTOP_ENV in ['cosmic']:
-    pass
-else:
+if start_verdict.kind != VERDICT_START:
     debug(f'{LOG_PFX}: Probably not COSMIC desktop environment. Exiting.')
     time.sleep(2)
     sys.exit(0)
@@ -205,8 +207,12 @@ class WaylandClient:
             self.registry.dispatcher['global'] = self.handle_registry_global
             self.display.roundtrip()
         except Exception as e:
-            debug(f"Failed to connect to the Wayland display: {e}")
-            clean_shutdown()
+            # The gate found a COSMIC session, so the compositor is coming: not reachable
+            # yet is "too early", and systemd starts the service again (status 0 would not)
+            wayland_display = os.environ.get('WAYLAND_DISPLAY') or ''
+            debug(too_early_line(LOG_PFX, f"cannot connect to the Wayland display "
+                                            f"(WAYLAND_DISPLAY={quoted(wayland_display)}): {e}"))
+            clean_shutdown(TOO_EARLY_EXIT_STATUS)
 
     def handle_registry_global(self, registry, id_, interface_name, version):
         # COSMIC is using their own namespace instead of 'zwlr_foreign_toplevel_manager_v1'
