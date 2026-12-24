@@ -345,7 +345,9 @@ UNIT_DIR = os.path.join(REPO_DIR, 'systemd-user-service-units')
 COMPANION_UNITS = ('toshy-cosmic-dbus.service', 'toshy-kwin-dbus.service',
                    'toshy-polo-dbus.service', 'toshy-wlroots-dbus.service')
 EMPTY_TYPE_PRE_STEP = ("ExecStartPre=/usr/bin/env bash -c 'if [ -z \"$XDG_SESSION_TYPE\" ]; "
-                       "then sleep 3; exit 1; fi'")
+                       "then echo \"Toshy start canary: the empty session type check fired "
+                       "(XDG_SESSION_TYPE is empty at this start; the session environment gate "
+                       "should have waited for it).\"; sleep 3; exit 1; fi'")
 
 
 def test_units_restart_too_early() -> bool:

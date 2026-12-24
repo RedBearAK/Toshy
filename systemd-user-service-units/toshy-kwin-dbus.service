@@ -7,6 +7,11 @@ Description=Toshy KWin D-Bus Service
 # console, ssh with linger) still ends with the unit failed, after about 25 tries.
 StartLimitBurst=25
 StartLimitIntervalSec=300
+# The session environment gate ('toshy-session-env.service'): this unit starts only once the
+# user manager has the desktop session's environment. The check below stays behind it as it
+# was; when it still fires, it logs a "Toshy start canary" line.
+Wants=toshy-session-env.service
+After=toshy-session-env.service
 
 [Service]
 SyslogIdentifier=toshy-kwin-dbus
@@ -16,7 +21,7 @@ SyslogIdentifier=toshy-kwin-dbus
 # the check. If the script is missing, systemd counts the failed start of it as a skip and
 # the unit stays off.
 ExecCondition=%h/.config/toshy/scripts/tshysvc-session-check
-ExecStartPre=/usr/bin/env bash -c 'if [ -z "$XDG_SESSION_TYPE" ]; then sleep 3; exit 1; fi'
+ExecStartPre=/usr/bin/env bash -c 'if [ -z "$XDG_SESSION_TYPE" ]; then echo "Toshy start canary: the empty session type check fired (XDG_SESSION_TYPE is empty at this start; the session environment gate should have waited for it)."; sleep 3; exit 1; fi'
 # ExecStart=/bin/bash -c 'env TERM=xterm $HOME/.config/toshy/scripts/bin/toshy-kwin-dbus-service.sh'
 Environment=TERM=xterm
 ExecStart=%h/.config/toshy/scripts/bin/toshy-kwin-dbus-service.sh

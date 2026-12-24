@@ -1,6 +1,10 @@
 [Unit]
 Description=Toshy Config Service
-After=default.target
+# The session environment gate ('toshy-session-env.service'): the keymapper starts only once
+# the user manager has the desktop session's environment. The waits in the start scripts
+# stay behind it as they were; each logs a "Toshy start canary" line when it still acts.
+Wants=toshy-session-env.service
+After=default.target toshy-session-env.service
 
 [Service]
 SyslogIdentifier=toshy-config
