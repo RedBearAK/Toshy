@@ -60,11 +60,12 @@ service_names=(
     "toshy-session-monitor.service"
 )
 
+# Each unit is stopped whatever 'is-active' says: a unit whose start is queued behind the
+# session environment gate is 'inactive', and only a stop cancels its queued start. They are
+# stopped before the gate below, so stopping the gate never releases a queued start.
 for service_name in "${service_names[@]}"; do
     if [ -f "$USER_SYSD_PATH/$service_name" ]; then
-        if systemctl --user --quiet is-active "$service_name"; then
-            systemctl --user stop "$service_name"
-        fi
+        systemctl --user stop "$service_name" >/dev/null 2>&1
         if systemctl --user --quiet is-enabled "$service_name"; then
             systemctl --user disable "$service_name"
         fi
@@ -77,14 +78,13 @@ done
 # enabled or disabled.
 notice_unit="toshy-start-notice.service"
 if [ -f "$USER_SYSD_PATH/$notice_unit" ]; then
-    if systemctl --user --quiet is-active "$notice_unit"; then
-        systemctl --user stop "$notice_unit"
-    fi
+    systemctl --user stop "$notice_unit" >/dev/null 2>&1
     rm -f "$USER_SYSD_PATH/$notice_unit"
 fi
 
-# The session environment gate unit is static too: stopped and removed. (It stops by itself
-# once no unit that wants it runs; stopping it here also ends a wait.)
+# The session environment gate unit is static too: stopped and removed, last, after every
+# unit that waits behind it. (It stops by itself once no unit that wants it runs; stopping it
+# here also ends a wait.)
 gate_unit="toshy-session-env.service"
 if [ -f "$USER_SYSD_PATH/$gate_unit" ]; then
     systemctl --user stop "$gate_unit" >/dev/null 2>&1
