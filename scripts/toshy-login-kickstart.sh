@@ -20,6 +20,7 @@ SCRIPT_VERSION="20261222"
 #
 # Every 'systemctl' call has a time limit, and the whole script runs in the background of the
 # login, so it never holds the login up.
+# Why Toshy stops in Game Mode: 'systemd-user-service-units/README_gamescope_sessions.md'.
 
 echo "Toshy login kickstart ($SCRIPT_VERSION)"
 

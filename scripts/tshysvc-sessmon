@@ -74,6 +74,7 @@ start_toshy_services() {
 # next loops, up to GAMESCOPE_TRIES_MAX times, and never stops anything. Starting is not done
 # here: the units' start condition skips them in a gamescope session, and the login kickstart
 # starts them in the next desktop session.
+# Why Toshy stops in Game Mode: 'systemd-user-service-units/README_gamescope_sessions.md'.
 GAMESCOPE_TRIES_MAX=30
 GAMESCOPE_SESSION=''            # the display session judged (or being judged)
 GAMESCOPE_JUDGED='false'        # whether GAMESCOPE_SESSION has an answer

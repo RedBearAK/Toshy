@@ -19,6 +19,7 @@ SCRIPT_VERSION="20261222"
 # session only when the marker is there, and removes it. 'tshysvc-session-check
 # --leave-marker' only writes the marker (the session monitor uses it when it stops Toshy for
 # a gamescope session), so the marker has one writer.
+# Why Toshy stops in Game Mode: 'systemd-user-service-units/README_gamescope_sessions.md'.
 
 REFUSAL_MARKER_NAME='toshy-gamescope-refusal'
 SESSION_DIRS_LIMIT=16
