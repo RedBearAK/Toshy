@@ -4541,6 +4541,23 @@ def is_fedora_atomic() -> 'bool':
     return fedora_atomic_check()[0] in (FEDORA_ROUTE_RPM_OSTREE, FEDORA_ROUTE_IMAGE_BUILD)
 
 
+# The distro groups whose systems get their packages with the system image (read-only or
+# transactional), not from a package command run on the system itself.
+image_based_distro_groups   = ('steamos-based', 'fedora-immutables', 'microos-based')
+
+
+def on_image_based_system() -> 'bool':
+    """True on SteamOS, openSUSE MicroOS/Aeon/Kalpa and a Fedora atomic system (by
+    is_fedora_atomic()): the systems the installer already treats as image-based. False
+    when the distro ID is not known."""
+    distro_id = env_ctx.DISTRO_ID
+    if not distro_id:
+        return False
+    if any(distro_id in distro_groups_map[group_name] for group_name in image_based_distro_groups):
+        return True
+    return is_fedora_atomic()
+
+
 # Seconds 'rpm-ostree status' gets to answer before booted_from_container_image() gives up.
 # A module value so tests can shorten it.
 rpm_ostree_status_timeout_s = 10
@@ -5238,8 +5255,11 @@ def install_libinput_dwt_quirk():
         show_task_completed_msg()
         return
 
-    # Install the quirk (elevated so the script sees EUID 0 and runs directly)
+    # Install the quirk (elevated so the script sees EUID 0 and runs directly). On a system
+    # whose packages come with its image, the script leaves out its package install hints.
     cmd_lst     = [cnfg.priv_elev_cmd, 'bash', script_path, 'install-quirk']
+    if on_image_based_system():
+        cmd_lst.append('--image-based-system')
     result      = subprocess.run(cmd_lst, universal_newlines=True)
 
     if result.returncode != 0:
