@@ -6,9 +6,10 @@ Stand-ins for the tests of the session environment gate's waiter ('scripts/tshys
 and of its consumers. Everything lives in one temporary folder of the test's own ('GateWorld'),
 removed by its exact path afterwards; no real 'systemctl' is reached.
 
-The waiter is run with its test clock ('TOSHY_SESSION_ENV_TEST_CLOCK'): a file holding the time
-in hundredths of a second, which the waiter reads instead of '/proc/uptime' and moves forward
-instead of pausing. The stand-in 'systemctl' reads the same clock and answers
+The waiter is run with its test clock ('TOSHY_SESSION_ENV_TEST_CLOCK', which it honours only
+with 'TOSHY_SESSION_ENV_TEST_ONLY' set to TEST_ONLY_WORD): a file holding the time in hundredths
+of a second, which the waiter reads instead of '/proc/uptime' and moves forward instead of
+pausing. The stand-in 'systemctl' reads the same clock and answers
 'show-environment' from a timeline of steps: each step starts at a time (hundredths, counted
 from the clock's start) and gives the environment lines, the sockets that exist in the world's
 runtime folder and X socket folder, plain files and links there, and whether the call fails.
@@ -29,6 +30,9 @@ sys.dont_write_bytecode = True
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_DIR = os.path.dirname(TESTS_DIR)
 WAITER_PATH = os.path.join(REPO_DIR, 'scripts', 'tshysvc-session-env')
+# The word in 'TOSHY_SESSION_ENV_TEST_ONLY' without which the waiter ignores its test clock and
+# its X socket folder variable.
+TEST_ONLY_WORD = 'yes-in-a-test'
 
 # The stand-in 'systemctl': 'show-environment' from the timeline; any other call is logged
 # and answered from 'answers.json' (argument string -> [stdout, status]), else status 1.
@@ -143,6 +147,7 @@ class GateWorld:
             'HOME': self.path('home'),
             'XDG_RUNTIME_DIR': self.path('runtime'),
             'TOSHY_SESSION_ENV_X11_DIR': self.path('x11'),
+            'TOSHY_SESSION_ENV_TEST_ONLY': TEST_ONLY_WORD,
             'GATE_WORLD': self.root,
             'LANG': 'C.UTF-8',
         }
