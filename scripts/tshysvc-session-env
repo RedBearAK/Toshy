@@ -59,7 +59,8 @@ SCRIPT_VERSION="20261224"
 #                       ready; otherwise one line for the user (what the gate waits for, or
 #                       settles on, and that the services start by themselves) and exit 3 or 1.
 #                       First it asks the units' own session check what the session is
-#                       ('tshysvc-session-check --session-kind', at most 6 s): in a gamescope
+#                       ('tshysvc-session-check --session-kind', at most 6 s, with one line
+#                       naming it when it takes longer than about 1 s): in a gamescope
 #                       session ("Game Mode") the units' start condition skips the gate and the
 #                       units, so it prints nothing and exits 75, and the commands say that the
 #                       services do not start in this session. When the check cannot tell, or
@@ -598,11 +599,35 @@ case "$MODE" in
         # Only its gamescope answer counts; any other status, its time limit included, lets
         # the look go on.
         KIND_CHECK="${HOME:-}/.config/toshy/scripts/tshysvc-session-check"
+        # When it takes longer than about 1 s (its Python runtime starting on a slow or busy
+        # system), one line says what the look waits for: a notice of its own in the
+        # background, after a real pause of 1 s (the test clock does not count here), ended as
+        # soon as the check is done, so a quick check adds no line and no time.
         if [[ -n "${HOME:-}" && -x "$KIND_CHECK" ]]; then
             kind_look=("$KIND_CHECK" --session-kind)
-            command -v timeout >/dev/null 2>&1 && kind_look=(timeout -k 1 6 "${kind_look[@]}")
+            kind_limit_text='with no time limit (no '"'timeout'"' command here)'
+            if command -v timeout >/dev/null 2>&1; then
+                kind_look=(timeout -k 1 6 "${kind_look[@]}")
+                kind_limit_text='for up to 6 s'
+            fi
+            (
+                notice_fd=''
+                exec {notice_fd}<> <(:) 2>/dev/null || notice_fd=''
+                if [[ -n "$notice_fd" ]]; then
+                    read -r -t 1 -u "$notice_fd" _ 2>/dev/null
+                else
+                    sleep 1 2>/dev/null
+                fi
+                say "Asking Toshy's session check ('tshysvc-session-check --session-kind')" \
+                        "whether this is a gamescope session ('Game Mode'); waiting" \
+                        "${kind_limit_text} for its answer."
+            ) &
+            kind_notice_pid=$!
             "${kind_look[@]}" </dev/null >/dev/null 2>&1
-            if [[ $? -eq $GAMESCOPE_STATUS ]]; then
+            kind_status=$?
+            kill "$kind_notice_pid" 2>/dev/null
+            wait "$kind_notice_pid" 2>/dev/null
+            if [[ $kind_status -eq $GAMESCOPE_STATUS ]]; then
                 exit "$GAMESCOPE_STATUS"
             fi
         fi
