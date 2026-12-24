@@ -113,6 +113,12 @@ def test_scripts_handle_the_gate_unit():
     assert f'systemctl --user stop {GATE_UNIT}' in _read('scripts', 'bin', 'toshy-services-stop.sh')
     sessmon_text = _read('scripts', 'tshysvc-sessmon')
     assert sessmon_text.count(f'systemctl --user stop {GATE_UNIT}') == 2, 'sessmon stops'
+    start_body = sessmon_text.split('start_toshy_services() {', 1)[1].split('\n}\n', 1)[0]
+    restarts = [line.strip() for line in start_body.splitlines()
+                if line.strip().startswith('systemctl --user restart')]
+    assert len(restarts) == 5 and all('restart --no-block toshy-' in line for line in restarts), \
+        restarts
+    assert start_body.index('systemctl --user reset-failed') < start_body.index(restarts[0])
     versions_text = _read('scripts', 'toshy_versions.py')
     assert "'scripts', 'tshysvc-session-env')" in versions_text
     assert '("SysD Svc: Session Env Gate",  session_env_path)' in versions_text

@@ -342,6 +342,9 @@ def test_start_commands_never_wait_behind_the_gate():
                     in proc.stdout, proc.stdout
             else:
                 assert 'start by themselves' not in proc.stdout, (label, proc.stdout)
+            reset = ['reset-failed', 'toshy-cosmic-dbus.service', 'toshy-polo-dbus.service',
+                     'toshy-kwin-dbus.service', 'toshy-wlroots-dbus.service']
+            assert calls.index(reset) < calls.index(starts[0]), (script_name, calls)
             if script_name == 'toshy-services-restart.sh':
                 gate_stop = calls.index(['stop', GATE_UNIT])
                 assert gate_stop < calls.index(starts[0]), calls
