@@ -78,6 +78,14 @@ echo -e "\nRestarting Toshy systemd services..."
 systemctl --user daemon-reload
 
 
+# Every unit that waits behind the session environment gate is stopped before the gate: a
+# stop of the gate while it waits releases the starts queued behind it, and a unit started
+# that way would only be killed again by its own stop here (the config service then reads
+# 'failed'). The session monitor goes first, so that it does not restart the config service.
+systemctl --user stop toshy-session-monitor.service
+show_progress
+systemctl --user stop toshy-config.service
+show_progress
 systemctl --user stop toshy-cosmic-dbus.service
 show_progress
 systemctl --user stop toshy-polo-dbus.service
@@ -98,7 +106,7 @@ systemctl --user stop toshy-session-env.service >/dev/null 2>&1
 systemctl --user reset-failed toshy-cosmic-dbus.service toshy-polo-dbus.service \
     toshy-kwin-dbus.service toshy-wlroots-dbus.service >/dev/null 2>&1
 
-sleep 0.1
+sleep 0.3
 
 systemctl --user start "${START_ARGS[@]}" toshy-cosmic-dbus.service
 show_progress
@@ -110,16 +118,6 @@ systemctl --user start "${START_ARGS[@]}" toshy-wlroots-dbus.service
 show_progress
 
 sleep 0.1
-
-systemctl --user stop toshy-session-monitor.service
-show_progress
-
-sleep 0.1
-
-systemctl --user stop toshy-config.service
-show_progress
-
-sleep 0.3
 
 systemctl --user start "${START_ARGS[@]}" toshy-config.service
 show_progress

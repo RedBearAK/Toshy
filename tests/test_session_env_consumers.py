@@ -469,6 +469,22 @@ def test_start_commands_block_only_when_fully_ready():
                 assert gate_stop < calls.index(starts[0]), calls
 
 
+def test_restart_stops_every_waiting_unit_before_the_gate():
+    """toshy-services-restart: the session monitor, the config service and the four window
+    context D-Bus services are stopped before the gate, so a stop of a waiting gate never
+    releases a queued start that the restart's own stop would then kill; the monitor first."""
+    stopped_first = ('toshy-session-monitor.service', 'toshy-config.service',
+                     'toshy-cosmic-dbus.service', 'toshy-polo-dbus.service',
+                     'toshy-kwin-dbus.service', 'toshy-wlroots-dbus.service')
+    with GateWorld([step(0, ['XDG_SESSION_TYPE=tty'])]) as world:
+        _command_world(world)
+        proc, calls = _run_command(world, 'toshy-services-restart.sh')
+    stops = [call[1] for call in calls if call[:1] == ['stop']]
+    assert stops == list(stopped_first) + [GATE_UNIT], stops
+    gate_stop = calls.index(['stop', GATE_UNIT])
+    assert gate_stop < calls.index(_starts(calls)[0]), calls
+
+
 def _setup_world(world, check_script):
     """The install folder the setup scripts copy from (the checkout's units and import entry),
     and a stand-in for the remove command they run first."""
