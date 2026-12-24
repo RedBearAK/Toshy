@@ -275,7 +275,8 @@ def _run_install_sequence_in_settings(detected_id, prep_only):
 
 
 def _assert_steamos_guidance(recorders):
-    assert recorders.shutdown_codes == [1], recorders.shutdown_codes
+    assert recorders.shutdown_codes == [installer.stopped_with_guidance_status], (
+        recorders.shutdown_codes)
     text = recorders.all_text()
     assert 'does not apply on SteamOS' in text, text
     assert 'Nothing was changed' in text, text

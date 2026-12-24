@@ -3113,9 +3113,16 @@ def exit_with_nixos_guidance():
     safe_shutdown(1)
 
 
+# The exit status of a run that stopped on purpose, changed nothing and printed what to do
+# instead (exit_with_steamos_guidance()). 'scripts/bootstrap.sh' tells it apart from a
+# failure (status 1, or Python's own 1 for an uncaught exception, 2 for a usage error).
+stopped_with_guidance_status    = 5
+
+
 def exit_with_steamos_guidance():
-    """Show the SteamOS install route and exit, from 'install' on SteamOS (ID 'steamos',
-    not overridden with '--override-distro'). Changes nothing."""
+    """Show the SteamOS install route and exit with stopped_with_guidance_status, from
+    'install' on SteamOS (ID 'steamos', not overridden with '--override-distro'). Changes
+    nothing."""
     scaffold_path = os.path.join(this_file_dir, 'nix', 'steamos-scaffold.sh')
     readme_path = os.path.join(this_file_dir, 'nix', 'README.md')
     print()
@@ -3138,7 +3145,7 @@ def exit_with_steamos_guidance():
         "\n"
         f"The \"SteamOS\" section of {message_path(readme_path)} has the details.\n"
     )
-    safe_shutdown(1)
+    safe_shutdown(stopped_with_guidance_status)
 
 
 def is_dnf_repo_enabled(repo_name):
