@@ -39,7 +39,7 @@ and named system tools), so nothing reaches the real session or user manager.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261223'
+__version__ = '20261224'
 
 import os
 import sys
@@ -491,7 +491,8 @@ ALL_STARTS = DBUS_STARTS + ['start toshy-config.service']
 def test_kickstart_starts_a_skipped_config():
     """Monitor running and the refusal marker there: config service inactive (skipped in Game
     Mode) or failed with 78: the D-Bus services and the config service are started, the
-    marker removed and said so once; running already: said and removed, nothing started;
+    marker removed and said so once; running already: the marker removed with a line that
+    says the config service was already started, nothing started;
     failed with another status: nothing. Without the marker (an ordinary machine), or with a
     link in its place: nothing, whatever the config service's state."""
     desktop = _desktop_world()
@@ -517,6 +518,14 @@ def test_kickstart_starts_a_skipped_config():
         assert said == (1 if removed else 0), (label, result['output'])
         if removed:
             assert "(refused at '1766400000')" in result['output'], result['output']
+            # Started here, or found running already (the marker is all that goes then).
+            already = config['state'] in ('active', 'activating')
+            started_line = 'started Toshy for this desktop session after a gamescope'
+            running_line = ('the config service was already started in this desktop session '
+                            '(by the session monitor, or by hand) after a gamescope session')
+            assert (started_line in result['output']) is (not already), (label, result)
+            assert (running_line in result['output']) is already, (label, result)
+            assert ('removed the refusal marker' in result['output']) is already, (label, result)
         assert result['marker'] is (marker is not None and not removed), (label, result)
         assert result['programs'] == '', (label, result['programs'])
     # Still skipped (the environment has not caught up): said, the marker stays.

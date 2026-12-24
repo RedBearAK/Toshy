@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # -*- mode: sh -*-
 # vim: set ft=sh:
-SCRIPT_VERSION="20261223"
+SCRIPT_VERSION="20261224"
 
 
 # Run at login to a desktop session by the autostart entry 'Toshy_Systemd_Service_Kickstart'
@@ -70,7 +70,9 @@ marker_present() {
 
 # The one place that knows Toshy was started for a desktop session after a gamescope session
 # kept it from starting. A notification can hang on the line this prints. With 'queued' as
-# '$1': the start waits behind the session environment gate, which starts it by itself.
+# '$1': the start waits behind the session environment gate, which starts it by itself. With
+# 'running': the config service was started already (by the session monitor at the change of
+# session, or by hand), and this script only removes the marker.
 started_after_gamescope() {
     local how="${1:-started}"
     local marker_path="${XDG_RUNTIME_DIR:-}/${REFUSAL_MARKER_NAME}"
@@ -82,6 +84,12 @@ started_after_gamescope() {
         echo "Toshy login kickstart: the start of Toshy for this desktop session, after a" \
                 "gamescope session kept it from starting (refused at '${refused_at}'), is" \
                 "queued behind the session environment gate ('${SESSION_ENV_UNIT}')."
+        return 0
+    fi
+    if [[ "$how" == 'running' ]]; then
+        echo "Toshy login kickstart: the config service was already started in this desktop" \
+                "session (by the session monitor, or by hand) after a gamescope session kept" \
+                "it from starting (refused at '${refused_at}'); removed the refusal marker."
         return 0
     fi
     echo "Toshy login kickstart: started Toshy for this desktop session after a gamescope" \
@@ -321,8 +329,8 @@ case "$config_state" in
         user_systemctl reset-failed "$CONFIG_UNIT" >/dev/null 2>&1
         ;;
     active|activating|reloading)
-        # Started already (by the session monitor or the user): hand on all the same.
-        started_after_gamescope
+        # Started already (by the session monitor or the user): only the marker goes.
+        started_after_gamescope running
         exit 0
         ;;
     *)
