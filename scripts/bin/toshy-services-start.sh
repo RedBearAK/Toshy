@@ -47,6 +47,12 @@ fi
 
 echo -e "\nStarting Toshy systemd services..."
 
+# A D-Bus service that ran out of starts (its unit's start limit) stays failed, and systemd
+# refuses a new start until the limit's interval has passed. Clear that, so a start by hand
+# always starts them.
+systemctl --user reset-failed toshy-cosmic-dbus.service toshy-polo-dbus.service \
+    toshy-kwin-dbus.service toshy-wlroots-dbus.service >/dev/null 2>&1
+
 systemctl --user start toshy-cosmic-dbus.service
 sleep 0.1
 systemctl --user start toshy-polo-dbus.service
