@@ -47,17 +47,13 @@ fi
 
 echo -e "\nDisabling Toshy systemd services..."
 
+# No pauses between the units: 'systemctl --user disable' changes the unit links and reloads
+# the user manager before it returns.
 systemctl --user disable toshy-cosmic-dbus.service
-sleep 0.5
 systemctl --user disable toshy-polo-dbus.service
-sleep 0.5
 systemctl --user disable toshy-kwin-dbus.service
-sleep 0.5
 systemctl --user disable toshy-wlroots-dbus.service
-sleep 0.5
 systemctl --user disable toshy-config.service
-sleep 0.5
 systemctl --user disable toshy-session-monitor.service
 
 echo -e "\nToshy systemd services disabled.\n"
-sleep 1
