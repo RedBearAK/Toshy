@@ -253,6 +253,11 @@ the Toshy folder it runs from: the runtime (the flake's Toshy input) and the use
 The generated flake follows `nixos-unstable` for nixpkgs (as Toshy's own flake does) and
 Home Manager's `master` branch. Use `--dev-beta` for the `dev_beta` branch of Toshy.
 
+Toshy runs only in Desktop Mode. In Game Mode its services stop (or do not start), and they
+start again on their own when you return to Desktop Mode. Why it works that way, and what
+keeping the keymapper running through Game Mode would take, is in
+`systemd-user-service-units/README_gamescope_sessions.md`.
+
 On SteamOS, `nix-install` also writes `/etc/atomic-update.conf.d/toshy.conf`, SteamOS's
 own way to keep named files of `/etc` across an update. It names the udev rules, the
 `uinput` module file and the libinput quirk that `nix-install` writes. Toshy works
