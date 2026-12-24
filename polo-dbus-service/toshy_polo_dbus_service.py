@@ -150,6 +150,10 @@ def main():
         error(f"{LOG_PFX}: Error occurred while creating D-Bus service object:\n\t{dbus_error}")
         sys.exit(1)
 
+    # A stop asked for during start-up ends it here, with its status
+    if companion_stop.stop_requested() is not None:
+        return companion_stop.stop_requested()
+
     debug(f"{LOG_PFX}: Answering from state file '{polo_reader.state_path}', "
             f"checked every {CHECK_INTERVAL_SECS}s for changes to log. Runs until stopped.")
 

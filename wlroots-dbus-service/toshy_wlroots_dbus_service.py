@@ -86,6 +86,9 @@ def clean_shutdown(exit_status=0):
     if companion_stop.loop_is_running():
         companion_stop.request(exit_status)
         return
+    if companion_stop.stop_requested() is not None:
+        # A stop asked for first wins (a signal's 0 over a later "too early" 75)
+        exit_status = companion_stop.stop_requested()
     if wl_client and wl_client.display:  # Check if the display is globally defined and initialized
         try:
             wl_client.display.disconnect()
@@ -222,6 +225,8 @@ class WaylandClient:
             # run the kickstart script here to generate a KWin event (hopefully)
             kickstart_script    = 'toshy-kwin-script-kickstart.sh'
             kickstart_cmd       = os.path.join(home_dir, '.config', 'toshy', 'scripts', kickstart_script)
+            if companion_stop.stop_requested() is not None:
+                return      # stopping: launch nothing
             try:
                 # 'wlroots': the context service the kickstart asks whether it holds a window
                 subprocess.Popen([kickstart_cmd, 'wlroots'], stderr=DEVNULL, stdout=DEVNULL)
@@ -386,13 +391,22 @@ def main():
         error(f"{LOG_PFX}: Error occurred while creating D-Bus service object:\n\t{dbus_error}")
         clean_shutdown()
 
+    # A stop asked for during start-up ends it here, and at the checks below (the entry point
+    # disconnects the display and exits with its status)
+    if companion_stop.stop_requested() is not None:
+        return companion_stop.stop_requested()
+
     global wl_client        # Is this necessary?
     wl_client = WaylandClient()
     wl_client.connect()     # This connects display, gets registry, and also gets file descriptor
+    if companion_stop.stop_requested() is not None:
+        return companion_stop.stop_requested()
 
     GLib.io_add_watch(wl_client.wl_fd, GLib.IO_IN, wayland_event_callback, wl_client.display)
 
     wl_client.display.roundtrip() # get the event cycle started (callback never gets called without this)
+    if companion_stop.stop_requested() is not None:
+        return companion_stop.stop_requested()
 
     # Add the countdown callback to the GLib main loop with a 100ms interval
     GLib.timeout_add(100, countdown_callback)

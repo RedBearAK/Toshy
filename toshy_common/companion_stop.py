@@ -37,6 +37,11 @@ class CompanionStop:
         callbacks may swallow an exception, then the loop) a signal queues the quit."""
         self.deferred = True
 
+    def stop_requested(self):
+        """The exit status of a stop asked for so far, or None. Start-up asks this after each
+        step that can take time, and ends with this status through its normal exit path."""
+        return self.exit_status
+
     def loop_is_running(self):
         return self.main_loop is not None and bool(self.main_loop.is_running())
 

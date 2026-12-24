@@ -153,6 +153,10 @@ def main():
         error(f"{LOG_PFX}: Error occurred while creating D-Bus service object:\n\t{dbus_error}")
         sys.exit(1)
 
+    # A stop asked for during start-up ends it here, with its status
+    if companion_stop.stop_requested() is not None:
+        return companion_stop.stop_requested()
+
     # Run the main loop until a stop is asked for
     # dbus.mainloop.glib.DBusGMainLoop().run()
     return companion_stop.run()
