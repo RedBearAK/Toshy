@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261222'
+__version__ = '20261223'
 
 # Reference for generating the protocol modules with pywayland scanner:
 # https://github.com/flacjacket/pywayland/issues/8#issuecomment-987040284
@@ -54,6 +54,8 @@ prepend_to_pythonpath(parent_folder_path, current_folder_path)
 
 # local imports now that path is prepped
 from toshy_common.env_context import detect_environment
+from toshy_common.companion_gate import (gate_companion, too_early_line, quoted,
+                                            VERDICT_START, TOO_EARLY_EXIT_STATUS)
 from toshy_common.wayland_string_decoding import check_and_fix_string_decoding, text_or_placeholder
 
 # At start-up, before the Wayland display is connected: pywayland may drop a whole event whose
@@ -82,14 +84,14 @@ def signal_handler(sig, frame):
         debug(f'\nSIGINT or SIGQUIT received. Exiting.\n')
         clean_shutdown()
 
-def clean_shutdown():
+def clean_shutdown(exit_status=0):
     if wl_client and wl_client.display:  # Check if the display is globally defined and initialized
         try:
             wl_client.display.disconnect()
         except Exception as e:
             error(f"Error disconnecting display: {e}")
     GLib.MainLoop().quit()  # Stop the GLib main loop if it's running
-    sys.exit(0)
+    sys.exit(exit_status)
 
 
 if platform.system() != 'Windows':
@@ -111,10 +113,13 @@ separator       = sep_char * sep_reps
 
 LOG_PFX = 'TOSHY_WLR_DBUS_SVC'
 
-env_ctx         = detect_environment()
+# Start in any Wayland session: whether the compositor offers the interface is found out after
+# connecting. A session whose type cannot be resolved yet exits with the companion gate's
+# "too early" status, and systemd starts the service again.
+start_verdict, env_ctx = gate_companion('wlroots', detect_environment, debug, LOG_PFX)
 
 # TODO: put the DE restriction back in place, find a way to identify wlroots compositors
-if env_ctx.SESSION_TYPE == 'wayland': # and env_ctx.DESKTOP_ENV not in ['kde', 'plasma', 'gnome', 'cinnamon']:
+if start_verdict.kind == VERDICT_START: # and env_ctx.DESKTOP_ENV not in ['kde', 'plasma', 'gnome', 'cinnamon']:
     pass
 else:
     debug(f'{LOG_PFX}: Probably not a wlroots environment. Exiting.')
@@ -198,8 +203,13 @@ class WaylandClient:
             self.registry.dispatcher["global"] = self.handle_registry_global
             self.display.roundtrip()
         except Exception as e:
-            error(f"Failed to connect to the Wayland display: {e}")
-            clean_shutdown()
+            # A Wayland session that cannot be reached yet is "too early": systemd starts the
+            # service again (status 0 would not). A compositor that answers but lacks the
+            # interface is still "not a wlroots environment" (exit 0, below).
+            wayland_display = os.environ.get('WAYLAND_DISPLAY') or ''
+            error(too_early_line(LOG_PFX, f"cannot connect to the Wayland display "
+                                            f"(WAYLAND_DISPLAY={quoted(wayland_display)}): {e}"))
+            clean_shutdown(TOO_EARLY_EXIT_STATUS)
 
     def handle_registry_global(self, registry, id_, interface_name, version):
         global interface_is_bound

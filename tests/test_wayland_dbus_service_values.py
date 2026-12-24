@@ -13,7 +13,7 @@ signal handlers are suppressed while a service loads.
 Runnable standalone (accumulates a score in main) and collectable by pytest (each test asserts and
 returns a bool).
 """
-__version__ = '20261211'
+__version__ = '20261223'
 
 import os
 import sys
@@ -30,6 +30,7 @@ REPO_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file_
 sys.path.insert(0, REPO_DIR)
 
 from toshy_common.env_context import EnvironmentContext
+from toshy_common import env_context as real_env_context
 
 WLROOTS_PATH = os.path.join(REPO_DIR, 'wlroots-dbus-service', 'toshy_wlroots_dbus_service.py')
 COSMIC_PATH = os.path.join(REPO_DIR, 'cosmic-dbus-service', 'toshy_cosmic_dbus_service.py')
@@ -112,8 +113,12 @@ def _stub_modules():
         'xwaykeyz.lib': _module('xwaykeyz.lib'),
         'xwaykeyz.lib.logger': _module('xwaykeyz.lib.logger', VERBOSE=False,
                                        debug=lambda *a, **k: None, error=lambda *a, **k: None),
+        # The real names the companion gate imports, with detection replaced
         'toshy_common.env_context': _module('toshy_common.env_context',
-                                            detect_environment=_stub_detect_environment),
+                                            detect_environment=_stub_detect_environment,
+                                            NONE_DETECTED=real_env_context.NONE_DETECTED,
+                                            OwnProcessSnapshot=real_env_context.OwnProcessSnapshot,
+                                            window_mgr_identified=real_env_context.window_mgr_identified),
     }
     for full_name, attributes in protocol_names.items():
         parts = full_name.split('.')

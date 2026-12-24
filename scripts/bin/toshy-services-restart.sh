@@ -65,6 +65,12 @@ show_progress
 systemctl --user stop toshy-wlroots-dbus.service
 show_progress
 
+# A D-Bus service that ran out of starts at a slow login (its unit's start limit) stays
+# failed, and systemd refuses a new start until the limit's interval has passed. Clear that,
+# so a restart (by hand, or by the login kickstart at a later login) always starts them.
+systemctl --user reset-failed toshy-cosmic-dbus.service toshy-polo-dbus.service \
+    toshy-kwin-dbus.service toshy-wlroots-dbus.service >/dev/null 2>&1
+
 sleep 0.1
 
 systemctl --user start toshy-cosmic-dbus.service

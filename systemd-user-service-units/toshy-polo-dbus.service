@@ -1,7 +1,12 @@
 [Unit]
 Description=Toshy Polo D-Bus Service
-StartLimitBurst=5
-StartLimitIntervalSec=60
+# Room for a slow login: until the session's environment has arrived, each start fails (the
+# ExecStartPre check below while XDG_SESSION_TYPE is empty, about 8 seconds a try; the service's
+# "too early" exit, status 75, about 6 seconds or more a try). 25 starts in 300 seconds lets
+# either kind go on for well over two minutes; a session that never gets a desktop (a text
+# console, ssh with linger) still ends with the unit failed, after about 25 tries.
+StartLimitBurst=25
+StartLimitIntervalSec=300
 
 [Service]
 SyslogIdentifier=toshy-polo-dbus
