@@ -5056,20 +5056,26 @@ def reload_udev_rules():
         enable_prompt_for_reboot('udev')
 
 
-def read_file_with_privileges(file_path: 'str') -> 'tuple[bytes | None, str]':
-    """Read a file the user cannot read (a folder only root may search, such as the
-    'drwx------' '/etc/udev/rules.d' of antiX, or a file only root may read) through the
-    privilege command. Returns (content, error text); content is None when the file is
-    missing or cannot be read even with privileges, which a caller never takes as "the
+def file_matches_with_privileges(file_path: 'str', wanted: 'bytes') -> 'tuple[bool | None, str]':
+    """Compare a file the user cannot read (a folder only root may search, such as the
+    'drwx------' '/etc/udev/rules.d' of antiX, or a file only root may read) with the wanted
+    content, through the privilege command and 'cmp', which reads the wanted content from
+    stdin. Only the exit status of 'cmp' counts, so a notice the privilege command prints on
+    stdout cannot change the answer, as it could when the file was read with 'cat'. Returns
+    (True, '') when the file holds the wanted content, (False, '') when it differs (or the
+    privilege command failed, which also exits with 1), and (None, error text) when the file
+    is missing or cannot be read even with privileges; a caller never takes None as "the
     content is right"."""
     call_attn_to_pwd_prompt_if_needed()
     # List-form, NOT 'shell=True', to keep the doas 'persist' ticket valid (see comment
     # in file_contains_uinput in setup_uinput_module).
-    cmd_lst = [cnfg.priv_elev_cmd, 'cat', file_path]
-    result = subprocess.run(cmd_lst, stdout=PIPE, stderr=PIPE)
-    if result.returncode != 0:
-        return None, result.stderr.decode('utf-8', errors='replace').strip()
-    return result.stdout, ''
+    cmd_lst = [cnfg.priv_elev_cmd, 'cmp', '-', file_path]
+    result = subprocess.run(cmd_lst, input=wanted, stdout=DEVNULL, stderr=PIPE)
+    if result.returncode == 0:
+        return True, ''
+    if result.returncode == 1:
+        return False, ''
+    return None, result.stderr.decode('utf-8', errors='replace').strip()
 
 
 # The udev rules folder, module-level so tests can point it at a scratch folder.
@@ -5122,14 +5128,15 @@ def install_udev_rules():
         except PermissionError:
             # The user may not search the folder (antiX ships it 'drwx------ root root')
             # or read the file, so 'missing' and 'unreadable' look the same from here.
-            # Read it with privileges; a file that cannot be read even so "differs".
-            rules_bytes, err_text = read_file_with_privileges(rules_file_path)
-            if rules_bytes is None:
+            # Compare it with privileges; a file that cannot be read even so "differs".
+            matches, err_text = file_matches_with_privileges(rules_file_path,
+                                                                new_rules_content.encode())
+            if matches is None:
                 if after_write:
                     error(f"Could not read '{rules_file_path}' back with "
                             f"'{cnfg.priv_elev_cmd}':\n\t{err_text or 'No error output'}")
                 return True
-            return rules_bytes != new_rules_content.encode()
+            return not matches
         except IOError as io_err:
             error(f"Error reading file '{rules_file_path}':\n\t{io_err}")
             error("Rules file exists but cannot be read. File corrupted?")
