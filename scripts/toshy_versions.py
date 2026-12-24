@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261222'
+__version__ = '20261223'
 
 
 # Script to get and print out the versions of various Toshy components. 
@@ -486,4 +486,4 @@ if not show_all_modules:
 
 print()     # separate from next command prompt
 
-# End of File #
+# End of file #
