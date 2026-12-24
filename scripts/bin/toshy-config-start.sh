@@ -53,7 +53,7 @@ sleep 2
 source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 1
 
 # overcome a possible strange and rare problem connecting to X display
-if command xhost &> /dev/null; then
+if command -v xhost &> /dev/null; then
     if [[ "$XDG_SESSION_TYPE" == "x11" ]]; then
         xhost +local:
     fi
