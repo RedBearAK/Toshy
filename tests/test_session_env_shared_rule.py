@@ -269,7 +269,8 @@ def test_socket_check_agrees_with_the_waiter():
     script finds that display up (a full ready with type 'wayland' and a desktop name)."""
     with GateWorld([step(0, [])]) as world:
         runtime = world.path('runtime')
-        for name in ('wayland-1', 'wayland..2', 'wl-elsewhere', 'wayland-4.lock'):
+        for name in ('wayland-1', 'wayland..2', 'wl-elsewhere', 'wayland-4.lock', 'wayland 5',
+                     'wayland-\u00e9'):
             sock = socket.socket(socket.AF_UNIX)
             sock.bind(os.path.join(runtime if name != 'wl-elsewhere' else world.path('home'),
                                    name))
@@ -291,8 +292,8 @@ def test_socket_check_agrees_with_the_waiter():
             ('sub/wayland-1', runtime, False),
             ('', runtime, False),
             (None, runtime, False),
-            ('wayland-1 ', runtime, False),
-            ('wayland-1\u00e9', runtime, False),
+            ('wayland 5', runtime, False),
+            ('wayland-\u00e9', runtime, False),
             ('w' * 201, runtime, False),
         ]
         if os.path.exists(ROOT_SOCKET_PATH) and stat.S_ISSOCK(os.lstat(ROOT_SOCKET_PATH).st_mode) \
