@@ -1,0 +1,392 @@
+#!/usr/bin/env bash
+# -*- mode: sh -*-
+# vim: set ft=sh:
+SCRIPT_VERSION="20261223"
+
+# The session environment gate ('toshy-session-env.service'): waits until the systemd user
+# manager's environment describes the desktop session, so that the Toshy services ordered
+# after the gate (the window context D-Bus services, the config service, the start notice)
+# start once, with a complete environment, instead of failing and restarting while a login
+# hands the user manager its environment in steps.
+#
+# Ready: 'XDG_SESSION_TYPE' is 'wayland' with 'WAYLAND_DISPLAY' set and that socket present in
+# the runtime folder, or 'x11' with 'DISPLAY' set; and a desktop name in 'XDG_CURRENT_DESKTOP',
+# 'XDG_SESSION_DESKTOP' or 'DESKTOP_SESSION'. Exit status 0.
+#
+# Soft-ready (exit status SOFT_READY_STATUS, a success for the unit): the display is up by
+# independent evidence, but the session type or the desktop name does not say so, and nothing
+# seen has changed for a while. A compositor started from a text console (sway, river, labwc,
+# a window manager on 'startx') leaves the session type at 'tty' or unset, and some name no
+# desktop; Toshy's own detection works there today (it takes the type from the display
+# variables), so the gate must never hold such a session back. What counts as evidence, each a
+# socket owned by this user (not a link, not a '.lock' file):
+#   - the socket that 'WAYLAND_DISPLAY' names, whatever the type says;
+#   - type 'x11' with 'DISPLAY' set;
+#   - type 'tty' or unset with a local 'DISPLAY' (':N' or ':N.M') whose X socket
+#     '/tmp/.X11-unix/XN' is there and this user's (an X server started from a console);
+#   (after SETTLE_SECS without a change), and, weaker, after WEAK_SETTLE_SECS without a change:
+#   - type 'wayland' with 'WAYLAND_DISPLAY' unset and the default socket 'wayland-0' there
+#     (where a Wayland client connects when the variable is unset). Weaker because a socket
+#     left by an earlier compositor looks the same; measured logins hand over 'WAYLAND_DISPLAY'
+#     at most about 6 s after the type, well inside that wait.
+# After a soft-ready everything goes on as it did before the gate existed: the services' own
+# checks decide, and the config service keeps its first-start pause.
+#
+# Waiting: there is no time limit and no exit for "not yet": the gate waits as long as it takes
+# (a lingering user manager before anyone logs in, an ssh login before the graphical one, a
+# slow boot). It polls 'systemctl --user show-environment' every 0.25 s for 10 s, every 1 s
+# up to 60 s, then every 5 s. One line at the start names what is missing; a status line at
+# 30 s, at 2 minutes and then every 10 minutes names what is still missing and how long it
+# has waited; one line says when it is ready and after how long.
+#
+# '--check': one look, no waiting. Prints one line and exits 0 when the session is ready, or
+# would be soft-ready once nothing changes (the display is up by the evidence above), and 1
+# when the gate would wait. The start and status commands use it.
+#
+# Bash 4.4 and later (no EPOCHREALTIME): time comes from '/proc/uptime', and the pauses are a
+# 'read' with a time limit, so no tool but 'systemctl' runs. Only plain 'NAME=value' lines
+# whose value is made of safe characters are read; anything else (systemd 259 and later print
+# values with special characters in the $'...' form) counts as not set.
+
+SOFT_READY_STATUS=3
+SETTLE_SECS=3
+WEAK_SETTLE_SECS=30
+LOG_PREFIX='Toshy session env'
+X11_SOCKET_DIR="${TOSHY_SESSION_ENV_X11_DIR:-/tmp/.X11-unix}"
+# For the tests only: a file holding the clock in hundredths of a second. With it, the script
+# reads its time there and "sleeps" by adding to it, instead of reading '/proc/uptime' and
+# waiting. A unit's environment never has it.
+TEST_CLOCK_FILE="${TOSHY_SESSION_ENV_TEST_CLOCK:-}"
+
+MODE='wait'
+case "${1:-}" in
+    '')         ;;
+    --check)    MODE='check' ;;
+    --version)  echo "tshysvc-session-env $SCRIPT_VERSION"; exit 0 ;;
+    *)
+        echo "${LOG_PREFIX}: unknown argument '${1:0:80}'; use no argument, or '--check'." >&2
+        exit 2
+        ;;
+esac
+
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-}"
+if [[ "$RUNTIME_DIR" != /* ]]; then
+    RUNTIME_DIR="/run/user/${UID}"
+fi
+RUNTIME_DIR="${RUNTIME_DIR%/}"
+
+# The clock, in hundredths of a second. The fallback counts the pauses taken, for a system
+# whose '/proc/uptime' cannot be read.
+FALLBACK_CS=0
+now_cs() {
+    local up='' rest=''
+    if [[ -n "$TEST_CLOCK_FILE" ]]; then
+        read -r up rest < "$TEST_CLOCK_FILE" 2>/dev/null
+        if [[ "$up" =~ ^[0-9]{1,12}$ ]]; then
+            echo "$((10#$up))"
+            return 0
+        fi
+    else
+        read -r up rest < /proc/uptime 2>/dev/null
+        if [[ "$up" =~ ^([0-9]{1,12})\.([0-9]{2})$ ]]; then
+            echo "$((10#${BASH_REMATCH[1]} * 100 + 10#${BASH_REMATCH[2]}))"
+            return 0
+        fi
+    fi
+    echo "$FALLBACK_CS"
+}
+
+# A pause of '$1' hundredths of a second without an outside tool: a 'read' with a time limit
+# on a pipe nobody writes to. The pipe is opened once.
+PAUSE_FD=''
+pause_cs() {
+    local hundredths="$1"
+    FALLBACK_CS=$((FALLBACK_CS + hundredths))
+    if [[ -n "$TEST_CLOCK_FILE" ]]; then
+        local now
+        now="$(now_cs)"
+        echo "$((now + hundredths))" > "$TEST_CLOCK_FILE"
+        return 0
+    fi
+    if [[ -z "$PAUSE_FD" ]]; then
+        exec {PAUSE_FD}<> <(:) || PAUSE_FD=''
+    fi
+    local secs
+    printf -v secs '%d.%02d' "$((hundredths / 100))" "$((hundredths % 100))"
+    if [[ -n "$PAUSE_FD" ]]; then
+        read -r -t "$secs" -u "$PAUSE_FD" _ 2>/dev/null
+    else
+        # The pipe could not be opened ('/dev/fd' missing): the one outside tool left.
+        sleep "$secs" 2>/dev/null || read -r -t "$secs" _ < /dev/tty 2>/dev/null
+    fi
+    return 0
+}
+
+# Seconds with one decimal, from hundredths.
+secs_text() {
+    local hundredths="$1"
+    echo "$((hundredths / 100)).$(((hundredths % 100) / 10))"
+}
+
+# A socket owned by this user, not a link, not a lock file.
+own_socket() {
+    local path="$1"
+    [[ -n "$path" && "$path" != *.lock && ! -L "$path" && -S "$path" && -O "$path" ]]
+}
+
+# The values read by the last look.
+SEEN_SESSION_TYPE=''
+SEEN_WAYLAND_DISPLAY=''
+SEEN_DISPLAY=''
+SEEN_DESKTOP=''
+SEEN_DESKTOP_VAR=''
+SEEN_REJECTED=''            # names whose value this reader does not accept
+SEEN_ANSWER='no'            # whether 'systemctl --user show-environment' answered
+
+read_manager_environment() {
+    SEEN_SESSION_TYPE=''
+    SEEN_WAYLAND_DISPLAY=''
+    SEEN_DISPLAY=''
+    SEEN_DESKTOP=''
+    SEEN_DESKTOP_VAR=''
+    SEEN_REJECTED=''
+    SEEN_ANSWER='no'
+    local output line name value current='' session_desktop='' desktop_session=''
+    if ! output="$(systemctl --user show-environment 2>/dev/null)"; then
+        return 1
+    fi
+    SEEN_ANSWER='yes'
+    while IFS= read -r line; do
+        [[ "$line" == *=* ]] || continue
+        name="${line%%=*}"
+        case "$name" in
+            XDG_SESSION_TYPE|WAYLAND_DISPLAY|DISPLAY|XDG_CURRENT_DESKTOP|XDG_SESSION_DESKTOP|DESKTOP_SESSION) ;;
+            *) continue ;;
+        esac
+        value="${line#*=}"
+        if [[ ${#value} -gt 200 || ! "$value" =~ ^[A-Za-z0-9_.:/@+,-]*$ ]]; then
+            SEEN_REJECTED+="${SEEN_REJECTED:+, }${name}"
+            continue
+        fi
+        case "$name" in
+            XDG_SESSION_TYPE)       SEEN_SESSION_TYPE="${value,,}" ;;
+            WAYLAND_DISPLAY)        SEEN_WAYLAND_DISPLAY="$value" ;;
+            DISPLAY)                SEEN_DISPLAY="$value" ;;
+            XDG_CURRENT_DESKTOP)    current="$value" ;;
+            XDG_SESSION_DESKTOP)    session_desktop="$value" ;;
+            DESKTOP_SESSION)        desktop_session="$value" ;;
+        esac
+    done <<< "$output"
+    if [[ -n "$current" ]]; then
+        SEEN_DESKTOP="$current"; SEEN_DESKTOP_VAR='XDG_CURRENT_DESKTOP'
+    elif [[ -n "$session_desktop" ]]; then
+        SEEN_DESKTOP="$session_desktop"; SEEN_DESKTOP_VAR='XDG_SESSION_DESKTOP'
+    elif [[ -n "$desktop_session" ]]; then
+        SEEN_DESKTOP="$desktop_session"; SEEN_DESKTOP_VAR='DESKTOP_SESSION'
+    fi
+    return 0
+}
+
+# The path of the Wayland socket that a 'WAYLAND_DISPLAY' value names, or '' for a value that
+# names none (a relative name with a slash or '..').
+wayland_socket_path() {
+    local value="$1"
+    if [[ -z "$value" ]]; then
+        echo ''
+    elif [[ "$value" == /* ]]; then
+        echo "$value"
+    elif [[ "$value" == */* || "$value" == *..* ]]; then
+        echo ''
+    else
+        echo "${RUNTIME_DIR}/${value}"
+    fi
+}
+
+# The verdict of the last look, in these globals:
+#   VERDICT      'ready', 'soft' (display evidence, settles after SETTLE_SECS), 'weak' (settles
+#                after WEAK_SETTLE_SECS) or 'wait'
+#   MISSING      what is missing, in words ('' when ready)
+#   EVIDENCE     for 'soft' and 'weak': the evidence, in words
+#   SUMMARY      the values seen, in words
+#   STATE_KEY    a string that changes when anything seen changes
+judge() {
+    VERDICT='wait'
+    MISSING=''
+    EVIDENCE=''
+    local session_type="$SEEN_SESSION_TYPE" wl="$SEEN_WAYLAND_DISPLAY" dsp="$SEEN_DISPLAY"
+    local wl_path wl_up='no' x_up='no' tty_x_up='no' default_wl_up='no' x_socket=''
+    wl_path="$(wayland_socket_path "$wl")"
+    if [[ -n "$wl_path" ]] && own_socket "$wl_path"; then
+        wl_up='yes'
+    fi
+    if [[ "$session_type" == 'x11' && -n "$dsp" ]]; then
+        x_up='yes'
+    fi
+    if [[ ( -z "$session_type" || "$session_type" == 'tty' ) \
+            && "$dsp" =~ ^(unix)?:([0-9]{1,5})(\.[0-9]{1,3})?$ ]]; then
+        x_socket="${X11_SOCKET_DIR}/X${BASH_REMATCH[2]}"
+        if own_socket "$x_socket"; then
+            tty_x_up='yes'
+        fi
+    fi
+    if [[ "$session_type" == 'wayland' && -z "$wl" ]] && own_socket "${RUNTIME_DIR}/wayland-0"; then
+        default_wl_up='yes'
+    fi
+
+    SUMMARY="XDG_SESSION_TYPE '${session_type}', WAYLAND_DISPLAY '${wl}'"
+    if [[ -n "$wl_path" ]]; then
+        if [[ "$wl_up" == 'yes' ]]; then
+            SUMMARY+=" (socket present)"
+        else
+            SUMMARY+=" (no socket '${wl_path}' yet)"
+        fi
+    fi
+    SUMMARY+=", DISPLAY '${dsp}', desktop '${SEEN_DESKTOP}'"
+    [[ -n "$SEEN_DESKTOP_VAR" ]] && SUMMARY+=" (from ${SEEN_DESKTOP_VAR})"
+    [[ -n "$SEEN_REJECTED" ]] && SUMMARY+="; values not accepted: ${SEEN_REJECTED}"
+    STATE_KEY="${SEEN_ANSWER}|${session_type}|${wl}|${wl_up}|${dsp}|${tty_x_up}|${default_wl_up}|${SEEN_DESKTOP}|${SEEN_REJECTED}"
+
+    if [[ "$SEEN_ANSWER" != 'yes' ]]; then
+        MISSING="an answer from 'systemctl --user show-environment'"
+        return 0
+    fi
+
+    local display_ready='no'
+    if [[ "$session_type" == 'wayland' && "$wl_up" == 'yes' ]] || [[ "$x_up" == 'yes' ]]; then
+        display_ready='yes'
+    fi
+    if [[ "$display_ready" == 'yes' && -n "$SEEN_DESKTOP" ]]; then
+        VERDICT='ready'
+        return 0
+    fi
+
+    # What is missing for a full ready, in words.
+    local missing=()
+    case "$session_type" in
+        wayland)
+            if [[ -z "$wl" ]]; then
+                missing+=("WAYLAND_DISPLAY")
+            elif [[ -z "$wl_path" ]]; then
+                missing+=("a usable WAYLAND_DISPLAY (now '${wl}')")
+            elif [[ "$wl_up" != 'yes' ]]; then
+                missing+=("the Wayland socket '${wl_path}'")
+            fi
+            ;;
+        x11)
+            [[ -z "$dsp" ]] && missing+=("DISPLAY")
+            ;;
+        *)
+            missing+=("XDG_SESSION_TYPE 'wayland' or 'x11' (now '${session_type}')")
+            if [[ "$wl_up" != 'yes' && -z "$dsp" ]]; then
+                missing+=("a display (WAYLAND_DISPLAY with its socket, or DISPLAY)")
+            fi
+            ;;
+    esac
+    [[ -z "$SEEN_DESKTOP" ]] && missing+=("a desktop name (XDG_CURRENT_DESKTOP, XDG_SESSION_DESKTOP or DESKTOP_SESSION)")
+    local item joined=''
+    for item in "${missing[@]}"; do
+        joined+="${joined:+; }${item}"
+    done
+    MISSING="$joined"
+
+    if [[ "$wl_up" == 'yes' ]]; then
+        VERDICT='soft'
+        EVIDENCE="the Wayland socket '${wl_path}' that WAYLAND_DISPLAY names"
+    elif [[ "$x_up" == 'yes' ]]; then
+        VERDICT='soft'
+        EVIDENCE="session type 'x11' with DISPLAY '${dsp}'"
+    elif [[ "$tty_x_up" == 'yes' ]]; then
+        VERDICT='soft'
+        EVIDENCE="the X socket '${x_socket}' of DISPLAY '${dsp}'"
+    elif [[ "$default_wl_up" == 'yes' ]]; then
+        VERDICT='weak'
+        EVIDENCE="the default Wayland socket '${RUNTIME_DIR}/wayland-0' (WAYLAND_DISPLAY unset)"
+    fi
+    return 0
+}
+
+if [[ "$MODE" == 'check' ]]; then
+    read_manager_environment
+    judge
+    case "$VERDICT" in
+        ready)
+            echo "ready: ${SUMMARY}."
+            exit 0
+            ;;
+        soft|weak)
+            echo "ready once nothing changes (soft-ready on ${EVIDENCE}; missing: ${MISSING}): ${SUMMARY}."
+            exit 0
+            ;;
+        *)
+            echo "waiting for: ${MISSING}. Seen: ${SUMMARY}."
+            exit 1
+            ;;
+    esac
+fi
+
+echo "${LOG_PREFIX} (${SCRIPT_VERSION})"
+
+START_CS="$(now_cs)"
+LAST_CHANGE_CS="$START_CS"
+PREVIOUS_KEY=''
+NEXT_NOTE_CS=$((START_CS + 3000))            # 30 s, then 2 minutes, then every 10 minutes
+SAID_WAITING='no'
+
+while :; do
+    read_manager_environment
+    judge
+    NOW_CS="$(now_cs)"
+    if (( NOW_CS < START_CS )); then
+        NOW_CS="$START_CS"
+    fi
+    if [[ "$STATE_KEY" != "$PREVIOUS_KEY" ]]; then
+        PREVIOUS_KEY="$STATE_KEY"
+        LAST_CHANGE_CS="$NOW_CS"
+    fi
+    WAITED_CS=$((NOW_CS - START_CS))
+    QUIET_CS=$((NOW_CS - LAST_CHANGE_CS))
+
+    if [[ "$VERDICT" == 'ready' ]]; then
+        echo "${LOG_PREFIX}: ready after $(secs_text "$WAITED_CS") s: ${SUMMARY}."
+        exit 0
+    fi
+    SETTLE_NEEDED_CS=-1
+    case "$VERDICT" in
+        soft)   SETTLE_NEEDED_CS=$((SETTLE_SECS * 100)) ;;
+        weak)   SETTLE_NEEDED_CS=$((WEAK_SETTLE_SECS * 100)) ;;
+    esac
+    if (( SETTLE_NEEDED_CS >= 0 && QUIET_CS >= SETTLE_NEEDED_CS )); then
+        echo "${LOG_PREFIX}: soft-ready after $(secs_text "$WAITED_CS") s, on ${EVIDENCE}," \
+                "unchanged for $((QUIET_CS / 100)) s; still missing: ${MISSING}. The services'" \
+                "own checks decide as before. Seen: ${SUMMARY}."
+        exit "$SOFT_READY_STATUS"
+    fi
+
+    if [[ "$SAID_WAITING" == 'no' ]]; then
+        SAID_WAITING='yes'
+        echo "${LOG_PREFIX}: waiting for the desktop session's environment in the systemd user" \
+                "manager; missing: ${MISSING}. Seen: ${SUMMARY}. Looking again with" \
+                "'systemctl --user show-environment' until it is complete, with no time limit."
+    elif (( NOW_CS >= NEXT_NOTE_CS )); then
+        echo "${LOG_PREFIX}: still waiting after $((WAITED_CS / 100)) s; missing: ${MISSING}." \
+                "Seen: ${SUMMARY}."
+        if (( NEXT_NOTE_CS < START_CS + 12000 )); then
+            NEXT_NOTE_CS=$((START_CS + 12000))
+        else
+            NEXT_NOTE_CS=$((NEXT_NOTE_CS + 60000))
+        fi
+        while (( NEXT_NOTE_CS <= NOW_CS )); do
+            NEXT_NOTE_CS=$((NEXT_NOTE_CS + 60000))
+        done
+    fi
+
+    if (( WAITED_CS < 1000 )); then
+        pause_cs 25
+    elif (( WAITED_CS < 6000 )); then
+        pause_cs 100
+    else
+        pause_cs 500
+    fi
+done
+
+# End of file #
