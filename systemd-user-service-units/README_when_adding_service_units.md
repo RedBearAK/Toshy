@@ -56,3 +56,15 @@
 # session monitor waits with no time limit for a login session of its user (a lingering user
 # manager starts it before anyone logs in), where it used to give up after 20 s.
 # 
+# The session monitor never stops itself. When no login session of its user is left (a full
+# logout; with linger the user manager lives on), it stops the units and the gate (a config
+# that is still starting too), waits for the next login session the same way (a look every
+# 2 s, with no time limit, and lines saying what it waits for), and starts what it stopped
+# once that session is active; the gate, stopped with them, then looks at the new session's
+# environment. It does not rely on the login kickstart for this, as the kickstart's autostart
+# entry does not run again at a second login in the same user manager on every desktop
+# (COSMIC). A service it did not stop (a failed config, one stopped by hand) it does not start.
+# Without linger the user manager stops the monitor at the logout; a stop during the wait is a
+# clean end at once. A new unit that the monitor should stop and start goes into
+# stop_toshy_services() and start_toshy_services() in scripts/tshysvc-sessmon.
+# 
