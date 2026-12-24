@@ -1024,7 +1024,7 @@ config_service_name             = 'toshy-config.service'
 
 # How long verify_toshy_in_session() watches the config service, and how often it looks
 # (seconds). A start that fails stays 'active' only until the keymapper exits
-# ('tshysvc-config' sleeps 3 seconds on the first start of a session, then starts the
+# ('tshysvc-config' sleeps up to 3 seconds on the first start of a session, then starts the
 # keymapper); the unit then waits RestartSec=5 and runs ExecStartPre (up to ten half-second
 # waits, 5 seconds) before the next start, all of it not 'active'. The watch lasts that whole
 # restart cycle, 10 seconds: a failed start shows as 'not active' at a look or as a changed
