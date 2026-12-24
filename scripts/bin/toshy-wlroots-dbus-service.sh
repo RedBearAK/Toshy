@@ -22,7 +22,9 @@ FILE_NAME="toshy_wlroots_dbus_service"
 
 pkill -f "${FILE_NAME}"
 
-sleep 0.5
+# No pause for the stopped instance to end: the service asks for its bus name without
+# replacing the owner, so while an old instance still holds the name this one waits in the
+# bus's queue and takes the name when the old one's connection closes.
 
 # Resolve and activate the Toshy Python runtime (venv or external). With no usable runtime the
 # helper says why; exit 79, which the unit lists in RestartPreventExitStatus (no restart loop).
