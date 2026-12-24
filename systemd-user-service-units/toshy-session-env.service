@@ -39,6 +39,10 @@ TimeoutStartSec=infinity
 # session without a desktop name). The unit is active then too, the services' own checks
 # decide as before the gate, and the config service keeps its first-start pause; see the
 # script.
-SuccessExitStatus=3
+# 4 is the script's end on SIGTERM while it waits (a stop of this unit by the stop and restart
+# commands or the uninstall): one line in the log, and the unit ends inactive, not failed. It
+# is not 0, so a SIGTERM from elsewhere that makes the start succeed is never read as a ready
+# (the config service's first-start pause skips only on status 0).
+SuccessExitStatus=3 4
 
 # End of file #

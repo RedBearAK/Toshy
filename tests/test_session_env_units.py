@@ -60,7 +60,7 @@ def test_gate_unit_values():
     service = sections['Service']
     expected = {
         'Type': ['oneshot'], 'RemainAfterExit': ['yes'], 'TimeoutStartSec': ['infinity'],
-        'SuccessExitStatus': ['3'], 'SyslogIdentifier': ['toshy-session-env'],
+        'SuccessExitStatus': ['3 4'], 'SyslogIdentifier': ['toshy-session-env'],
         'ExecStart': ['%h/.config/toshy/scripts/tshysvc-session-env'],
         'ExecCondition': ['%h/.config/toshy/scripts/tshysvc-session-check'],
     }

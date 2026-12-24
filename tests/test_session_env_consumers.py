@@ -99,6 +99,8 @@ def test_first_start_pause():
             'no first-start pause'),
         ('soft-ready (status 3)', _gate_props('loaded', 'active', 3, 'success'), full_env, False,
             "status '3'"),
+        ('stopped while waiting (status 4) by a stray SIGTERM',
+            _gate_props('loaded', 'active', 4, 'success'), full_env, False, "status '4'"),
         ('no gate unit (an install from before it)', _gate_props('not-found', 'inactive', 0,
             'success'), full_env, False, "load state 'not-found'"),
         ('gate still from an earlier session, own environment lacks the desktop',

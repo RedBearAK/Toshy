@@ -45,7 +45,9 @@ SCRIPT_VERSION="20261223"
 # Waiting: it polls 'systemctl --user show-environment' every 0.25 s for 10 s, every 1 s up to
 # 60 s, then every 5 s. One line at the start names what is missing; a status line at 30 s, at
 # 2 minutes and then every 10 minutes names what is still missing and how long it has waited;
-# one line says when it is ready and after how long.
+# one line says when it is ready and after how long. A stop while it waits (SIGTERM) ends it
+# with one line on what it waited for and status 4, which the unit counts as a clean end and
+# no consumer reads as a ready.
 #
 # Modes (at most one argument, two for '--judge-file'; anything else is refused, status 2):
 #   (none)              the gate's wait, for the unit
@@ -72,6 +74,7 @@ LC_ALL=C
 export LC_ALL
 
 SOFT_READY_STATUS=3
+STOPPED_STATUS=4                # stopped (SIGTERM) while waiting; see stopped_while_waiting()
 WAIT_STATUS=1
 USAGE_STATUS=2
 SETTLE_SECS=3
@@ -646,6 +649,25 @@ LAST_CHANGE_CS="$START_CS"
 PREVIOUS_KEY=''
 NEXT_NOTE_CS=$((START_CS + 3000))            # 30 s, then 2 minutes, then every 10 minutes
 SAID_WAITING='no'
+
+# A stop while it waits (a 'systemctl --user stop' of the unit, the stop and restart commands,
+# the uninstall) is a clean end: SIGTERM ends the wait with one line naming what it waited for
+# and exits STOPPED_STATUS, which the unit lists in SuccessExitStatus=, so systemd records no
+# failure. Not status 0: a SIGTERM from anything else while no stop job runs would make the
+# start succeed, and the config service's first-start pause skips only on status 0. The trap
+# runs at once in the pause (a 'read' with a time limit returns on a trapped signal) and,
+# during a 'systemctl' call, as soon as that call ends (systemd stops it with the unit).
+stopped_while_waiting() {
+    trap - TERM
+    local stop_cs
+    stop_cs="$(now_cs)"
+    (( stop_cs < START_CS )) && stop_cs="$START_CS"
+    say "${LOG_PREFIX}: stopped (SIGTERM) after $(secs_text "$((stop_cs - START_CS))") s while" \
+            "waiting for: ${MISSING:-its first look at the user manager environment}." \
+            "Not a ready; status ${STOPPED_STATUS}. Seen: ${SUMMARY:-nothing yet}."
+    exit "$STOPPED_STATUS"
+}
+trap stopped_while_waiting TERM
 
 while :; do
     read_manager_environment
