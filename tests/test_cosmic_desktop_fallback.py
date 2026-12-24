@@ -8,7 +8,9 @@ XDG_SESSION_DESKTOP and DESKTOP_SESSION all missing, as when the config starts b
 desktop's import of the environment has finished): a 'cosmic-comp' process of this user gives
 the desktop 'cosmic', and then the same desktop, desktop version and window manager values as
 a complete COSMIC environment ('XDG_CURRENT_DESKTOP=COSMIC'). A variable that names another
-desktop still wins over the process list. Without a live 'cosmic-comp' of this user (only
+desktop still wins over the process list, and a 'cosmic-comp' running beside another
+desktop's fallback processes (a nested compositor, a second session) leaves that desktop's
+result as it is without 'cosmic-comp'. Without a live 'cosmic-comp' of this user (only
 other COSMIC programs, a name that differs in case or length, another user's compositor, a
 zombie), and with a process list that is empty or cannot be read, the desktop stays
 'none_detected' and nothing raises. For COSMIC, detection runs no external command (there is
@@ -221,6 +223,60 @@ def test_cosmic_compositor_gives_cosmic_without_desktop_variable() -> bool:
     return _finish('test_cosmic_compositor_gives_cosmic_without_desktop_variable', results_lst)
 
 
+# Other desktops' fallback processes, each with a 'cosmic-comp' of this user beside them (a
+# nested compositor, a second session). The last is irregular: one 'cosmic-comp' with a pid
+# below the others and one above, an unrelated near name between them, and a helper of the
+# other desktop that is not in the fallback.
+OTHER_DESKTOPS_WITH_COSMIC = [
+    ('KDE Plasma', [
+        (900, 'kwin_wayland', {}),
+        (911, 'plasmashell', {}),
+    ], [
+        (310, 'cosmic-comp', {}),
+    ]),
+    ('GNOME', [
+        (1200, 'gnome-shell', {}),
+        (1300, 'pipewire', {}),
+    ], [
+        (1277, 'cosmic-comp', {'cmdline': ['cosmic-comp']}),
+    ]),
+    ('Sway', [
+        (40, 'sway', {}),
+        (4200, 'foot', {}),
+    ], [
+        (4100, 'cosmic-comp', {'cmdline': ['cosmic-comp']}),
+    ]),
+    ('Sway with a compositor listed before and after', [
+        (2050, 'sway', {'cmdline': ['/usr/bin/sway', '--unsupported-gpu']}),
+        (2061, 'swaybg', {}),
+    ], [
+        (17, 'cosmic-comp', {}),
+        (2055, 'cosmic-compositor', {}),
+        (6900, 'cosmic-comp', {'state': 'R (running)',
+                               'cmdline': ['/usr/libexec/cosmic-comp', '--debug']}),
+    ]),
+]
+
+
+def test_cosmic_compositor_beside_another_desktop_keeps_its_result() -> bool:
+    print('test_cosmic_compositor_beside_another_desktop_keeps_its_result')
+    results_lst = []
+    keys = ('DESKTOP_ENV', 'DE_MAJ_VER', 'WINDOW_MGR')
+    for desktop_name, desktop_processes, cosmic_processes in OTHER_DESKTOPS_WITH_COSMIC:
+        with _DetectionScene(processes=desktop_processes):
+            alone_info = EnvironmentInfo().get_env_info()
+        with _DetectionScene(processes=desktop_processes + cosmic_processes):
+            beside_info = EnvironmentInfo().get_env_info()
+        alone_values = tuple(alone_info[key] for key in keys)
+        beside_values = tuple(beside_info[key] for key in keys)
+        results_lst.append(_report(
+            f"{desktop_name} with 'cosmic-comp' gives {beside_values}, "
+            f"as without it {alone_values}",
+            beside_values == alone_values and alone_values[0] not in ('cosmic', 'none_detected')))
+    return _finish('test_cosmic_compositor_beside_another_desktop_keeps_its_result',
+                   results_lst)
+
+
 def test_desktop_variable_wins_over_cosmic_processes() -> bool:
     print('test_desktop_variable_wins_over_cosmic_processes')
     results_lst = []
@@ -233,7 +289,7 @@ def test_desktop_variable_wins_over_cosmic_processes() -> bool:
         ({'XDG_CURRENT_DESKTOP': 'Regolith'}, 'regolith'),     # a name not in the table
     ]
     for env_vars, expected in cases:
-        with _DetectionScene(processes=full_session, env_vars=env_vars) as scene:
+        with _DetectionScene(processes=full_session, env_vars=env_vars):
             env_getter = EnvironmentInfo()
             env_getter._get_desktop_environment()
         results_lst.append(_report(f"{env_vars} with COSMIC running gives "
@@ -263,7 +319,7 @@ def test_no_live_cosmic_compositor_of_this_user() -> bool:
         ]),
     ]
     for case_name, processes in cases:
-        with _DetectionScene(processes=processes) as scene:
+        with _DetectionScene(processes=processes):
             env_getter = EnvironmentInfo()
             env_getter._get_desktop_environment()
         results_lst.append(_report(f"{case_name}: {env_getter.DESKTOP_ENV!r}",
@@ -332,6 +388,7 @@ def test_cosmic_detection_runs_no_external_command() -> bool:
 def main():
     results_lst = []
     for test_func in (test_cosmic_compositor_gives_cosmic_without_desktop_variable,
+                      test_cosmic_compositor_beside_another_desktop_keeps_its_result,
                       test_desktop_variable_wins_over_cosmic_processes,
                       test_no_live_cosmic_compositor_of_this_user,
                       test_empty_and_unreadable_process_list,
