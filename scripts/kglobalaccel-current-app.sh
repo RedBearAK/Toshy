@@ -55,9 +55,10 @@ elif ! [ "$KDE_SESSION_VERSION" = "6" ]; then
     safe_shutdown 1
 fi
 
-# Check for bash version for associative array support
-if ((BASH_VERSINFO[0] < 4)); then
-    echo "This script requires Bash version 4.0 or higher."
+# Check the bash version: associative arrays need 4.0, and the nameref ('declare -n') in
+# process_line, with '[[ -v ]]' on an element through it, needs 4.3
+if ((BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 3))); then
+    echo "This script requires Bash version 4.3 or higher."
     exit 1
 fi
 
