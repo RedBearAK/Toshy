@@ -18,7 +18,7 @@ SCRIPT_VERSION="20261224"
 #     with a line naming its earlier result and exit status (78 and 79 too: its own checks
 #     decide again for this session). An 'inactive' config service is left alone.
 #   - The session environment gate ('toshy-session-env.service') was still waiting for the
-#     desktop's environment when this script looked (before the job above), and the config
+#     desktop's environment when this script looked (before the two jobs above), and the config
 #     service's own start is under way (a job of its own queued behind the gate, or the config
 #     service already active or activating): one line says so and nothing else is done (a
 #     restart now would start the config service twice). A gamescope refusal marker (see the
