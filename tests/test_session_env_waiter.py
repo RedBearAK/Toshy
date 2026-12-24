@@ -30,7 +30,6 @@ import os
 import re
 import sys
 import stat
-import json
 import subprocess
 
 sys.dont_write_bytecode = True
@@ -38,7 +37,7 @@ sys.dont_write_bytecode = True
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(TESTS_DIR))
 
-from tests.session_env_standins import GateWorld, step, WAITER_PATH
+from tests.session_env_standins import GateWorld, step, stat_owner_standin, WAITER_PATH
 
 READY_RGX = re.compile(r'^Toshy session env: ready after (\d+\.\d) s: ')
 SOFT_RGX = re.compile(r'^Toshy session env: soft-ready after (\d+\.\d) s, on ')
@@ -78,30 +77,6 @@ def _root_socket_there():
     except OSError:
         return False
     return stat.S_ISSOCK(socket_stat.st_mode) and socket_stat.st_uid == 0
-
-
-def _stat_owner_standin(world, owners):
-    """A 'stat' first on the world's PATH: for 'stat -c %u -- <path>' of a path named in
-    'owners' (folder key and name, 'x11:X5') it prints that owner; anything else goes to the
-    real 'stat'."""
-    table = {}
-    for name, owner in owners.items():
-        folder_key, _, base = name.partition(':')
-        folder = world.path('runtime' if folder_key == 'run' else 'x11')
-        table[os.path.join(folder, base)] = owner
-    with open(world.path('stat-owners.json'), 'w', encoding='utf-8') as table_file:
-        json.dump(table, table_file)
-    standin_path = world.path('bin', 'stat')
-    with open(standin_path, 'w', encoding='utf-8') as standin_file:
-        standin_file.write(
-            f'#!{sys.executable} -IS\n'
-            'import os, sys, json\n'
-            f'table = json.load(open({world.path("stat-owners.json")!r}))\n'
-            'args = sys.argv[1:]\n'
-            "if args[:3] == ['-c', '%u', '--'] and len(args) == 4 and args[3] in table:\n"
-            '    print(table[args[3]]); sys.exit(0)\n'
-            "os.execv('/usr/bin/stat', ['stat'] + args)\n")
-    os.chmod(standin_path, 0o755)
 
 
 def test_ready_shapes():
@@ -211,7 +186,7 @@ def test_soft_ready_shapes():
     for label, steps, owners, expected_secs, evidence in cases:
         with GateWorld(steps) as world:
             if owners:
-                _stat_owner_standin(world, owners)
+                stat_owner_standin(world, owners)
             status, lines, _ = world.run_waiter()
         assert status == 3, (label, status, lines)
         assert _soft_secs(lines) == expected_secs, (label, lines)
@@ -253,7 +228,7 @@ def test_weak_ready_shapes():
     for label, steps, owners, expected_secs, evidence in cases:
         with GateWorld(steps) as world:
             if owners:
-                _stat_owner_standin(world, owners)
+                stat_owner_standin(world, owners)
             status, lines, _ = world.run_waiter()
         assert status == 3, (label, status, lines)
         assert _weak_secs(lines) == expected_secs, (label, lines)

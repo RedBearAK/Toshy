@@ -171,6 +171,31 @@ class GateWorld:
             return [json.loads(line) for line in log_file if line.strip()]
 
 
+def stat_owner_standin(world, owners):
+    """A 'stat' first on the world's PATH: for 'stat -c %u -- <path>' of a path named in
+    'owners' ('x11:X5' or 'run:<name>' -> uid) it prints that owner; anything else goes to the
+    real 'stat'. The waiter asks 'stat' for the owner of an X socket."""
+    table = {}
+    for name, owner in owners.items():
+        folder_key, _, base = name.partition(':')
+        folder = world.path('runtime' if folder_key == 'run' else 'x11')
+        table[os.path.join(folder, base)] = owner
+    with open(world.path('stat-owners.json'), 'w', encoding='utf-8') as table_file:
+        json.dump(table, table_file)
+    real_stat = shutil.which('stat', path='/usr/bin:/bin') or '/usr/bin/stat'
+    standin_path = world.path('bin', 'stat')
+    with open(standin_path, 'w', encoding='utf-8') as standin_file:
+        standin_file.write(
+            f'#!{sys.executable} -IS\n'
+            'import os, sys, json\n'
+            f'table = json.load(open({world.path("stat-owners.json")!r}))\n'
+            'args = sys.argv[1:]\n'
+            "if args[:3] == ['-c', '%u', '--'] and len(args) == 4 and args[3] in table:\n"
+            '    print(table[args[3]]); sys.exit(0)\n'
+            f"os.execv({real_stat!r}, ['stat'] + args)\n")
+    os.chmod(standin_path, 0o755)
+
+
 def step(at_secs, env, sockets=(), plain=(), links=(), fail=False):
     """A timeline step at 'at_secs' seconds. Socket and file names are 'run:<name>' (the
     runtime folder) or 'x11:<name>' (the X socket folder); links are (name, target)."""
