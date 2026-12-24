@@ -52,8 +52,9 @@ SCRIPT_VERSION="20261224"
 # Modes (at most one argument, two for '--judge-file'; anything else is refused, status 2):
 #   (none)              the gate's wait, for the unit
 #   --check             one look at the user manager's environment, one line; exit 0
-#                       (ready), 3 (soft or weak: let through once nothing changes), 1 (the
-#                       gate would wait). 'toshy-services-status' uses it.
+#                       (ready), 3 (soft or weak: let through once nothing changes, or at once
+#                       when the missing values arrive), 1 (the gate would wait).
+#                       'toshy-services-status' uses it.
 #   --before-start      the same look for the start commands: nothing printed and exit 0 when
 #                       ready; otherwise one line for the user (what the gate waits for, or
 #                       settles on, and that the services start by themselves) and exit 3 or 1.
@@ -581,9 +582,9 @@ case "$MODE" in
                 exit 0
                 ;;
             soft|weak)
-                say "settling: ${VERDICT}-ready once nothing changes for" \
-                        "$(settle_secs "$VERDICT") s, on ${EVIDENCE}; still missing:" \
-                        "${MISSING}. Seen: ${SUMMARY}."
+                say "settling: ${VERDICT}-ready at the latest once nothing has changed for" \
+                        "$(settle_secs "$VERDICT") s, on ${EVIDENCE}; ready as soon as the" \
+                        "missing values arrive; still missing: ${MISSING}. Seen: ${SUMMARY}."
                 exit "$SOFT_READY_STATUS"
                 ;;
             *)
@@ -612,9 +613,10 @@ case "$MODE" in
                 exit 0
                 ;;
             soft|weak)
-                say "The Toshy services start by themselves once the desktop" \
-                        "session's values stay unchanged for $(settle_secs "$VERDICT") s" \
-                        "('${GATE_UNIT}' settles on ${EVIDENCE}; still missing: ${MISSING})." \
+                say "The Toshy services start by themselves as soon as the missing values" \
+                        "arrive (still missing: ${MISSING}), or at the latest once the desktop" \
+                        "session's values have stayed unchanged for $(settle_secs "$VERDICT") s" \
+                        "('${GATE_UNIT}' settles on ${EVIDENCE})." \
                         "'toshy-services-status' shows the gate."
                 exit "$SOFT_READY_STATUS"
                 ;;

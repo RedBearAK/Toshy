@@ -24,7 +24,7 @@ the waiter's test clock (no real time passes; see 'tests/session_env_standins.py
   - a user manager that does not answer; '--check', '--before-start', the two judge modes;
     refused arguments; the test clock honoured only with the test-only word.
 """
-__version__ = '20261223'
+__version__ = '20261224'
 
 import os
 import re
@@ -399,10 +399,11 @@ def test_check_and_before_start_modes():
         ('full', [step(0, KDE_ENV, sockets=['run:wayland-0'])], 0, 'ready: ', None),
         ('soft', [step(0, ['XDG_SESSION_TYPE=wayland', 'WAYLAND_DISPLAY=wayland-5'],
                        sockets=['run:wayland-5'])], 3,
-            'settling: soft-ready once nothing changes for 3 s',
-            'stay unchanged for 3 s'),
+            'settling: soft-ready at the latest once nothing has changed for 3 s',
+            'or at the latest once the desktop session\'s values have stayed unchanged for 3 s'),
         ('weak', [step(0, ['XDG_SESSION_TYPE=tty', 'DISPLAY=:9'])], 3,
-            'settling: weak-ready once nothing changes for 30 s', 'stay unchanged for 30 s'),
+            'settling: weak-ready at the latest once nothing has changed for 30 s',
+            'have stayed unchanged for 30 s'),
         ('waiting', [step(0, ['XDG_SESSION_TYPE=tty'])], 1, 'waiting for: ',
             'start by themselves when it arrives'),
         ('no answer', [step(0, [], fail=True)], 1, "waiting for: an answer from",
@@ -416,6 +417,13 @@ def test_check_and_before_start_modes():
         assert status == expected_status and len(lines) == 1, (label, status, lines)
         assert lines[0].startswith(check_prefix), (label, lines)
         assert start_status == expected_status, (label, start_status, start_lines)
+        if label in ('soft', 'weak'):
+            # A settling gate lets the services through at once when the missing values
+            # arrive; the quiet period is only the latest it waits.
+            assert 'ready as soon as the missing values arrive; still missing: ' in lines[0], \
+                (label, lines)
+            assert 'start by themselves as soon as the missing values arrive (still ' \
+                'missing: ' in start_lines[0], (label, start_lines)
         if start_text is None:
             assert start_lines == [], (label, start_lines)
         else:

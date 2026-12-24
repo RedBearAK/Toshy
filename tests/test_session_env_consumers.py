@@ -22,7 +22,7 @@ timeline; plus 'sleep' and 'ps' stand-ins) in a folder of the test's own:
     gate would wait, one line naming what is missing and starts with '--no-block'; when the
     session is ready, or the install has no gate script, the starts as before.
 """
-__version__ = '20261223'
+__version__ = '20261224'
 
 import os
 import sys
@@ -473,10 +473,10 @@ COMMAND_SHAPES = [
     ('soft (sway from a console)', [step(0, ['XDG_SESSION_TYPE=tty', 'WAYLAND_DISPLAY=wayland-1',
                                              'XDG_CURRENT_DESKTOP=sway'],
                                          sockets=['run:wayland-1'])], 'waiter', True,
-        'stay unchanged for 3 s'),
+        'or at the latest once the desktop session\'s values have stayed unchanged for 3 s'),
     ('weak (a DISPLAY without its X socket)',
         [step(0, ['XDG_SESSION_TYPE=unspecified', 'DISPLAY=:4', 'XDG_CURRENT_DESKTOP=XFCE'])],
-        'waiter', True, 'stay unchanged for 30 s'),
+        'waiter', True, 'have stayed unchanged for 30 s'),
     ('ready', [step(0, KDE_ENV, sockets=['run:wayland-0'])], 'waiter', False, None),
     ('no gate script', [step(0, ['XDG_SESSION_TYPE=tty'])], None, False, None),
     ('the look fails', [step(0, KDE_ENV, sockets=['run:wayland-0'])], 'broken', True,
