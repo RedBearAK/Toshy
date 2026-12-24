@@ -492,7 +492,7 @@ def test_kickstart_starts_a_skipped_config():
     """Monitor running and the refusal marker there: config service inactive (skipped in Game
     Mode): the D-Bus services and the config service are started, the marker removed and said
     so once; failed (with 78 or any other status): reset and started first (the kickstart's
-    revival of a config left failed before the login), then the same; running already: the
+    revival of a failed config), then the same; running already: the
     marker removed with a line that says the config service was already started, nothing
     started. Without the marker (an ordinary machine), or with a link in its place: nothing
     for an inactive one, only the revival for a failed one."""
@@ -519,8 +519,8 @@ def test_kickstart_starts_a_skipped_config():
         assert result['changes'] == expected, (label, result['changes'], result['output'])
         said = result['output'].count('after a gamescope session kept it from starting')
         assert said == (1 if removed else 0), (label, result['output'])
-        revive_line = (f"'toshy-config.service' was left failed before this login (result "
-                       f"'exit-code', status '{config['status']}'); resetting it and starting it.")
+        revive_line = (f"'toshy-config.service' is failed (result 'exit-code', status "
+                       f"'{config['status']}'); resetting it and starting it.")
         assert result['output'].count(revive_line) == (1 if expected[:2] == revived else 0), \
             (label, result['output'])
         if removed:

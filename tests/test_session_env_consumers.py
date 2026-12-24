@@ -222,10 +222,10 @@ def test_kickstart_resets_only_failed_companions():
                         ['start', '--no-block', 'toshy-kwin-dbus.service'],
                         ['reset-failed', 'toshy-wlroots-dbus.service'],
                         ['start', '--no-block', 'toshy-wlroots-dbus.service']], changing
-    assert "'toshy-kwin-dbus.service' was left failed before this login (result 'exit-code')" \
-        in proc.stdout, proc.stdout
-    assert "'toshy-wlroots-dbus.service' was left failed before this login (result " \
-        "'start-limit-hit')" in proc.stdout, proc.stdout
+    assert "'toshy-kwin-dbus.service' is failed (result 'exit-code'); resetting it and " \
+        "starting it." in proc.stdout, proc.stdout
+    assert "'toshy-wlroots-dbus.service' is failed (result 'start-limit-hit'); resetting it " \
+        "and starting it." in proc.stdout, proc.stdout
     assert 'cosmic' not in proc.stdout and 'polo' not in proc.stdout, proc.stdout
     assert restarts == 0, restarts
 

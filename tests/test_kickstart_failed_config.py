@@ -3,10 +3,10 @@
 tests/test_kickstart_failed_config.py
 
 The login kickstart ('scripts/toshy-login-kickstart.sh', run whole against the stand-ins of
-'tests/session_env_standins.py') and a config service left 'failed' from before the login. A
-lingering user manager keeps such a unit failed into the next login, and the session monitor
-restarts only what it stopped itself. The kickstart resets it and starts it without blocking,
-with one line naming its earlier result and exit status, when it is loaded, enabled, failed
+'tests/session_env_standins.py') and a config service that is 'failed' at login. A lingering
+user manager keeps such a unit failed into the next login, and the session monitor restarts
+only what it stopped itself. The kickstart resets it and starts it without blocking, with one
+line naming its result and exit status, when it is loaded, enabled, failed
 and has no job queued; statuses 78 and 79 included (the unit's own checks decide again). It
 leaves an inactive or active one, one that is not enabled, and one with a job queued. The
 gate's state is read before anything is started, and the companions are reset first.
@@ -42,7 +42,7 @@ def _config_props(load, active, result, status, file_state):
 
 # (label, config props, config job, revived, words of the revive line)
 CASES = [
-    ('failed, killed by a signal', _config_props('loaded', 'failed', 'signal', 9, 'enabled'),
+    ("failed, result 'signal'", _config_props('loaded', 'failed', 'signal', 9, 'enabled'),
         '', True, "(result 'signal', status '9')"),
     ('failed with status 78', _config_props('loaded', 'failed', 'exit-code', 78, 'enabled'),
         '', True, "(result 'exit-code', status '78')"),
@@ -68,7 +68,7 @@ CASES = [
 
 def test_kickstart_revives_only_a_failed_enabled_config():
     """Each config state: the reset and start without blocking only for a loaded, enabled,
-    failed config service with no job queued, one line naming its earlier result and
+    failed config service with no job queued, one line naming its result and
     status; nothing for the others. The gate is looked at before, and no restart command."""
     for label, props, job, revived, words in CASES:
         with GateWorld([step(0, KDE_ENV, sockets=['run:wayland-0'])]) as world:
@@ -79,11 +79,11 @@ def test_kickstart_revives_only_a_failed_enabled_config():
         assert proc.returncode == 0, (label, proc.stdout, proc.stderr)
         assert changing == (REVIVE_CALLS if revived else []), (label, changing)
         revive_lines = [line for line in proc.stdout.splitlines()
-                        if 'was left failed before this login' in line]
+                        if "' is failed (result" in line]
         if revived:
             assert revive_lines == [
-                f"Toshy login kickstart: '{CONFIG_UNIT}' was left failed before this login "
-                f"{words}; resetting it and starting it."], (label, proc.stdout)
+                f"Toshy login kickstart: '{CONFIG_UNIT}' is failed {words}; resetting it and "
+                "starting it."], (label, proc.stdout)
             assert calls.index(['is-active', GATE_UNIT]) < calls.index(REVIVE_CALLS[0]), \
                 (label, calls)
         else:
@@ -129,5 +129,6 @@ def test_kickstart_revived_config_with_a_refusal_marker():
     assert "started Toshy for this desktop session after a gamescope session kept it from " \
         "starting (refused at '1766312345')" in proc.stdout, proc.stdout
     assert 'already started' not in proc.stdout, proc.stdout
+
 
 # End of file #

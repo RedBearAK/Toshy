@@ -156,19 +156,19 @@ start_failed_companions() {
         if [[ "$load_state" != 'loaded' || "$active_state" != 'failed' ]]; then
             continue
         fi
-        echo "Toshy login kickstart: '${dbus_unit}' was left failed before this login" \
-                "(result '${result}'); resetting it and starting it."
+        echo "Toshy login kickstart: '${dbus_unit}' is failed (result '${result}');" \
+                "resetting it and starting it."
         user_systemctl reset-failed "$dbus_unit" >/dev/null 2>&1
         user_systemctl start --no-block "$dbus_unit" >/dev/null 2>&1
     done
 }
 
 # Reset and start the config service when it is 'failed' now, loaded, enabled and has no job
-# queued, with one line naming its earlier result and exit status. A lingering user manager
-# keeps a config service that failed in an earlier session (killed, crashed, its start limit,
-# or the statuses 78 and 79 of 'RestartPreventExitStatus=') failed into the next login, and
-# the session monitor restarts only what it stopped itself. The unit's own checks decide again
-# for this session. A config service in any other state (an 'inactive' one can be a stop by
+# queued, with one line naming its result and exit status. Its 'Restart=always' restarts it
+# after a crash or a signal, so it stays failed only after the statuses 78 and 79 of
+# 'RestartPreventExitStatus=', its start limit, or a stop that failed; a lingering user manager
+# keeps that into the next login, and the session monitor restarts only what it stopped
+# itself. The unit's own checks decide again for this session. A config service in any other state (an 'inactive' one can be a stop by
 # hand), not enabled, or with a job queued (a start that will run by itself) is left alone.
 # The start does not wait ('--no-block'): it may queue behind the session environment gate.
 # Sets CONFIG_REVIVED to 'true' when it started it.
@@ -195,8 +195,8 @@ start_failed_config() {
     if config_job_queued; then
         return 0
     fi
-    echo "Toshy login kickstart: '${CONFIG_UNIT}' was left failed before this login" \
-            "(result '${result}', status '${main_status}'); resetting it and starting it."
+    echo "Toshy login kickstart: '${CONFIG_UNIT}' is failed (result '${result}', status" \
+            "'${main_status}'); resetting it and starting it."
     user_systemctl reset-failed "$CONFIG_UNIT" >/dev/null 2>&1
     user_systemctl start --no-block "$CONFIG_UNIT" >/dev/null 2>&1
     CONFIG_REVIVED='true'
