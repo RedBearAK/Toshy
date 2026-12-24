@@ -1,9 +1,9 @@
-__version__ = '20260201'
+__version__ = '20261223'
 
 import shutil
 import subprocess
 
-from subprocess import DEVNULL
+from subprocess import PIPE, DEVNULL
 from toshy_common.logger import debug
 
 
@@ -33,16 +33,19 @@ class NotificationManager:
 
     @staticmethod
     def check_p_option():
-        """check that notify-send command supports -p flag"""
-        if not shutil.which('notify-send'):
+        """Check that the notify-send command supports the '-p' ('--print-id') flag, from
+        its help text. Running 'notify-send -p' to find out fails on every version, with or
+        without the flag (no summary is given), so it is not run."""
+        ntfy_cmd = shutil.which('notify-send')
+        if not ntfy_cmd:
             return False
         try:
-            subprocess.run(['notify-send', '-p'], check=True, capture_output=True)
-        except subprocess.CalledProcessError as e:
-            error_output: bytes = e.stderr
-            if 'Unknown option' in error_output.decode('utf-8'):
-                return False
-        return True
+            result = subprocess.run([ntfy_cmd, '--help'], stdout=PIPE, stderr=DEVNULL,
+                                    timeout=5)
+        except (OSError, subprocess.SubprocessError) as probe_err:
+            debug(f"Could not read the help text of '{ntfy_cmd}': {probe_err}")
+            return False
+        return '--print-id' in result.stdout.decode('utf-8', errors='replace')
 
     def send_notification(self, message: str, icon_file: str=None, 
                                 urgency: str=None, replace_previous=True):
