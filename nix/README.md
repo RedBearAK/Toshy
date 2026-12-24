@@ -184,36 +184,56 @@ refuses before asking anything.
 ### Updating or switching branch
 
 On this route the runtime and the user files come from the same Toshy
-revision, so an update goes through Home Manager first. If you are switching
-branch, first set the `toshy` input in your Home Manager flake to
-`github:RedBearAK/toshy/main` or `github:RedBearAK/toshy/dev_beta`. Then update
-its lock and apply it, read the revision the lock now records for the `toshy`
-input, and run `nix-install` from a checkout at that revision. The commands
-below assume your Home Manager flake is at `~/.config/home-manager`; if it is
-elsewhere, use your folder:
+revision, so an update goes through Home Manager first and then installs the
+user files from a Toshy folder at the revision the new runtime was built from.
+If you are switching branch, first set the `toshy` input in your Home Manager
+flake to `github:RedBearAK/toshy/main` or `github:RedBearAK/toshy/dev_beta`.
+
+The commands below can be pasted as one block: each runs only when the one
+before it succeeded. They assume your Home Manager flake is at
+`~/.config/home-manager` and your Toshy folder is `~/toshy`, a git checkout (as
+the SteamOS steps below make it):
 
 ```
-nix flake update toshy --refresh --flake ~/.config/home-manager
-home-manager switch
-nix flake metadata ~/.config/home-manager
-git clone https://github.com/RedBearAK/toshy.git
-cd toshy
-git checkout <revision>
+nix flake update toshy --refresh --flake ~/.config/home-manager &&
+git -C ~/toshy fetch origin &&
+home-manager switch &&
+cd ~/toshy &&
+git checkout --detach "$(cat ~/.local/state/toshy/runtime/share/toshy/source-revision)" &&
 ./setup_toshy.py nix-install
 ```
 
-(Older Nix versions spell the first command
-`nix flake lock --update-input toshy --refresh ~/.config/home-manager`.)
+Without a Toshy checkout, use
+`git clone https://github.com/RedBearAK/toshy.git ~/toshy &&` as the second
+line. The fifth line reads the revision the new runtime records, so the folder
+and the runtime match even when the branch moved during the update. Older Nix
+versions (before 2.19) spell the first command
+`nix flake lock --update-input toshy --refresh ~/.config/home-manager`.
 
-`nix-install` needs sudo/doas/run0 rights for your user. Without them, run
-`./setup_toshy.py install-user-files` from that checkout instead: it updates
-only the user files, and the udev rules and the "input" group membership then
-need an admin.
+The switch and `nix-install` belong together: after `home-manager switch`
+alone, the new runtime runs with the old user files until `nix-install` has
+run from the matching folder.
+
+`nix-install` needs sudo/doas/run0 rights for your user. Without them, end with
+`./setup_toshy.py install-user-files` instead: it updates only the user files,
+and the udev rules and the "input" group membership then need an admin.
+
+Before it changes anything, `nix-install` (and `install-user-files`) compares
+the revision the runtime records with the git commit of the folder it runs
+from. When they differ, it stops, names both, and prints the commands that
+bring the folder to the runtime's revision; `--allow-revision-mismatch` lets a
+developer go on anyway, with a warning. When one side cannot be known (a folder
+from a download, which records no revision, no `git`, or a runtime built from
+uncommitted changes or a `path:` input, which records `unknown`), it says so in
+one line and goes on. Uncommitted changes in a checkout at the runtime's commit
+pass.
 
 While the runtime link exists, `toshy-reinstall` does not run the bootstrap:
-it stops before any download or question and prints these steps, along with
-the way back to the normal install (disable `services.toshy` in Home Manager,
-`home-manager switch` so the link is removed, then `toshy-reinstall` again).
+it stops before any download or question and prints these steps for the Toshy
+folder it finds (`~/toshy`, or `~/toshy-checkout` when something else is at
+`~/toshy`), along with the way back to the normal install (disable
+`services.toshy` in Home Manager, `home-manager switch` so the link is removed,
+then `toshy-reinstall` again).
 
 ## SteamOS
 
@@ -267,7 +287,10 @@ Mode.
 
 Steps 2 and 5 are the ones that use sudo. The scaffold also prints the branch and revision of
 the Toshy folder it runs from: the runtime (the flake's Toshy input) and the user files
-(`nix-install` from that folder) must come from the same Toshy revision.
+(`nix-install` from that folder) must come from the same Toshy revision; `nix-install`
+compares the two and stops with the commands to run when they differ. To update later,
+see "Updating or switching branch" above, or run `toshy-reinstall`, which prints those
+steps.
 
 The generated flake follows `nixos-unstable` for nixpkgs (as Toshy's own flake does) and
 Home Manager's `master` branch. Use `--dev-beta` for the `dev_beta` branch of Toshy.

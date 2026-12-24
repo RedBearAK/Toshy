@@ -443,7 +443,18 @@ Invoking this command instead of doing the "install" command may require some ex
 ./setup_toshy.py nix-install
 ```
 
-For Nix on a distro other than NixOS. It needs the runtime link that the Toshy Home Manager module creates. In one run it sets up the system pieces (udev rules, `uinput` module, libinput quirk, `input` group, and on some distros the `systemd-journal` group) and the user files, without installing any native packages or a Python venv. While a runtime link exists at `~/.local/state/toshy/runtime`, or at `$XDG_STATE_HOME/toshy/runtime` when `XDG_STATE_HOME` is an absolute path other than `~/.local/state`, the `install` command refuses. See [`nix/README.md`](nix/README.md). (On NixOS itself, use the NixOS module and `install-user-files` instead.)  
+For Nix on a distro other than NixOS. It needs the runtime link that the Toshy Home Manager module creates. In one run it sets up the system pieces (udev rules, `uinput` module, libinput quirk, `input` group, and on some distros the `systemd-journal` group) and the user files, without installing any native packages or a Python venv. While a runtime link exists at `~/.local/state/toshy/runtime`, or at `$XDG_STATE_HOME/toshy/runtime` when `XDG_STATE_HOME` is an absolute path other than `~/.local/state`, the `install` command refuses. Before it changes anything, it compares the Toshy revision the runtime was built from with the git commit of the folder it runs from, and stops with the commands to run when they differ (`--allow-revision-mismatch` goes on anyway, for development); `install-user-files` does the same. See [`nix/README.md`](nix/README.md). (On NixOS itself, use the NixOS module and `install-user-files` instead.)  
+
+To update on this route, the runtime goes first and the user files follow from a Toshy folder at the runtime's revision. With the Home Manager flake at `~/.config/home-manager` and a git checkout of Toshy at `~/toshy`, these commands can be pasted as one block (each runs only when the one before it succeeded); `toshy-reinstall` prints the same steps for your folders, and "Updating or switching branch" in [`nix/README.md`](nix/README.md#updating-or-switching-branch) has the details:  
+
+```sh
+nix flake update toshy --refresh --flake ~/.config/home-manager &&
+git -C ~/toshy fetch origin &&
+home-manager switch &&
+cd ~/toshy &&
+git checkout --detach "$(cat ~/.local/state/toshy/runtime/share/toshy/source-revision)" &&
+./setup_toshy.py nix-install
+```
 
 ◊  
 
