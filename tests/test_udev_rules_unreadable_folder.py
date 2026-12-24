@@ -16,8 +16,10 @@ denied". The privilege command is a stand-in 'sudo' first on PATH: it records it
 arguments, opens the locked folder or file for the length of one call (as root would see
 it), runs its own 'true', 'tee', 'cmp' and 'udevadm', and locks them again. 'tee' can be
 told to fail, to write other content, or to write nothing, and the stand-in can print a
-notice on stdout before each command, as some privilege commands do. Each case asserts the outcome,
-the messages and the privileged calls in order.
+notice on stdout or a warning on stderr before each command, as some privilege commands do.
+It can also fail itself on the 'cmp' calls, as a privilege command does with a wrong password
+or when 'cmp' is not installed: exit status 1, the same as 'cmp' for "differs", with the reason
+on stderr. Each case asserts the outcome, the messages and the privileged calls in order.
 
 'setup_toshy.py' is imported as a module, the same way 'test_group_file_route.py' does it
 (its install sequence runs only under "__main__"); the environment, print(), sys.path and
@@ -91,6 +93,17 @@ if args[:1] == ['-n']:
 if config['notice']:
     sys.stdout.write('Notice: the administrator has been told about this command.\n')
     sys.stdout.flush()
+if config['warning']:
+    sys.stderr.write(config['warning'] + '\n')
+    sys.stderr.flush()
+if args[:1] == ['cmp'] and config['cmp_fail']:
+    count_path = config['log'] + '.cmp-count'
+    count = int(open(count_path).read()) if os.path.exists(count_path) else 0
+    with open(count_path, 'w') as count_file:
+        count_file.write(str(count + 1))
+    if config['cmp_fail_times'] is None or count < config['cmp_fail_times']:
+        sys.stderr.write(config['cmp_fail'] + '\n')
+        sys.exit(1)
 locked = [path for path in config['locked'] if os.path.lexists(path)]
 for path in locked:
     os.chmod(path, 0o700 if os.path.isdir(path) else 0o600)
@@ -108,17 +121,16 @@ try:
             with open(args[1], 'wb') as target:
                 target.write(data if mode == 'normal' else b'KERNEL=="uinput"\n')
             sys.stdout.buffer.write(data)
-    elif args[:2] == ['cmp', '-'] and len(args) == 3:
+    elif args[:3] == ['cmp', '-s', '-'] and len(args) == 4:
+        # 'cmp -s' prints nothing, not even its own errors (GNU diffutils 3.12).
         wanted = sys.stdin.buffer.read()
         try:
-            with open(args[2], 'rb') as source:
+            with open(args[3], 'rb') as source:
                 found = source.read()
-        except OSError as os_err:
-            sys.stderr.write('cmp: ' + args[2] + ': ' + os_err.strerror + '\n')
+        except OSError:
             status = 2
         else:
             if found != wanted:
-                sys.stdout.write('- ' + args[2] + ' differ: byte 1, line 1\n')
                 status = 1
     elif args[:1] == ['udevadm']:
         pass
@@ -155,7 +167,8 @@ class _Scene:
     """A scratch rules folder, the stand-in 'sudo' ahead on PATH, and the installer's
     globals pointed at them for one call of install_udev_rules()."""
     def __init__(self, file_content=None, lock_folder=False, lock_file=False,
-                    tee_mode='normal', notice=False):
+                    tee_mode='normal', notice=False, warning='', cmp_fail='',
+                    cmp_fail_times=None, priv_cmd='sudo'):
         self.scratch = tempfile.mkdtemp(prefix='toshy-udev-rules-test-')
         self.rules_dir = os.path.join(self.scratch, 'rules.d')
         self.rules_path = os.path.join(self.rules_dir, RULES_NAME)
@@ -178,8 +191,10 @@ class _Scene:
         config_path = os.path.join(self.scratch, 'config.json')
         with open(config_path, 'w') as config_file:
             json.dump({'log': self.log_path, 'locked': locked, 'tee_mode': tee_mode,
-                        'notice': notice}, config_file)
-        sudo_path = os.path.join(self.bin_dir, 'sudo')
+                        'notice': notice, 'warning': warning, 'cmp_fail': cmp_fail,
+                        'cmp_fail_times': cmp_fail_times}, config_file)
+        self.priv_cmd = priv_cmd
+        sudo_path = os.path.join(self.bin_dir, priv_cmd)
         with open(sudo_path, 'w') as sudo_file:
             sudo_file.write(STANDIN_SUDO.format(python=sys.executable, config=config_path))
         os.chmod(sudo_path, 0o755)
@@ -197,7 +212,7 @@ class _Scene:
                 prefix + ' '.join(str(arg) for arg in args))
         values = dict(
             udev_rules_dir=self.rules_dir, shutil=_ShutilWithSetfacl(),
-            cnfg=types.SimpleNamespace(priv_elev_cmd='sudo', unprivileged_user=False,
+            cnfg=types.SimpleNamespace(priv_elev_cmd=self.priv_cmd, unprivileged_user=False,
                                         separator='-' * 20),
             print=record(''), error=record('ERR: '), warn=record('WARN: '),
             safe_shutdown=_raise_exit,
@@ -255,7 +270,7 @@ class _Scene:
 
 
 TEE = ['tee', f'<rules>/{RULES_NAME}']
-CMP = ['cmp', '-', f'<rules>/{RULES_NAME}']
+CMP = ['cmp', '-s', '-', f'<rules>/{RULES_NAME}']
 RELOAD = [NOPASS, ['udevadm', 'control', '--reload-rules'], ['udevadm', 'trigger']]
 INSTALLED_MSG = 'Toshy "udev" rules file successfully installed.'
 IN_PLACE_MSG = 'Correct "udev" rules already in place.'
@@ -401,8 +416,72 @@ def test_nothing_written_locked_folder():
     read_back = [message for message in scene.messages if message.startswith(
                     f"ERR: Could not read '{rules_path}' back with 'sudo':")]
     assert len(read_back) == 1, f'read-back message: {scene.messages}'
-    assert 'No such file or directory' in read_back[0], read_back[0]
+    assert "'cmp' exited with status 2" in read_back[0], read_back[0]
     return True
+
+
+# ---- The privilege command fails on 'cmp': exit status 1 with the reason on stderr ----
+
+def _read_back_messages(scene):
+    return [message for message in scene.messages
+            if message.startswith(f"ERR: Could not read '{scene.rules_path}' back with "
+                                    f"'{scene.priv_cmd}':")]
+
+
+def test_privilege_command_fails_on_cmp():
+    """'cmp' not installed or a wrong password: never taken as "differs" (the read-back
+    would then end in a bare "install failed"); the message names the file and the reason.
+    Three privilege commands, a right file, a wrong one and none."""
+    _skip_if_root()
+    cases = [
+        ('sudo', 'sudo: cmp: command not found', RIGHT_CONTENT),
+        ('doas', 'doas: Authentication failed', WRONG_CONTENTS[2]),
+        ('sudo-rs', 'sudo-rs: 3 incorrect authentication attempts', None),
+        ('sudo', 'sudo: 3 incorrect password attempts', WRONG_CONTENTS[0]),
+    ]
+    for priv_cmd, reason, file_content in cases:
+        scene = _Scene(file_content=file_content, lock_folder=True, cmp_fail=reason,
+                        priv_cmd=priv_cmd)
+        _check(scene, [NOPASS, CMP, NOPASS, TEE, NOPASS, CMP], RIGHT_CONTENT, 1,
+                [FAILED_MSG], [INSTALLED_MSG, RELOADED_MSG, IN_PLACE_MSG])
+        read_back = _read_back_messages(scene)
+        assert len(read_back) == 1, f'{priv_cmd}: read-back message: {scene.messages}'
+        assert read_back[0].endswith('\n\t' + reason), read_back[0]
+    return True
+
+
+def test_privilege_command_fails_on_first_cmp_only():
+    """A wrong password at the first check only: the file is written and the read-back
+    finds it right."""
+    _skip_if_root()
+    scene = _Scene(file_content=WRONG_CONTENTS[1], lock_folder=True,
+                    cmp_fail='sudo: 1 incorrect password attempt', cmp_fail_times=1)
+    _check(scene, [NOPASS, CMP, NOPASS, TEE, NOPASS, CMP] + RELOAD, RIGHT_CONTENT, None,
+            [INSTALLED_MSG, RELOADED_MSG], [FAILED_MSG, IN_PLACE_MSG])
+    assert _read_back_messages(scene) == [], scene.messages
+    return True
+
+
+def test_real_difference_without_stderr():
+    """Exit status 1 with nothing on stderr is a real difference, with the stand-in
+    standing for three privilege commands."""
+    _skip_if_root()
+    for priv_cmd, wrong in [('doas', WRONG_CONTENTS[0]), ('sudo', WRONG_CONTENTS[2]),
+                            ('sudo-rs', WRONG_CONTENTS[1])]:
+        scene = _Scene(file_content=wrong, lock_folder=True, priv_cmd=priv_cmd)
+        _check(scene, [NOPASS, CMP, NOPASS, TEE, NOPASS, CMP] + RELOAD, RIGHT_CONTENT, None,
+                [INSTALLED_MSG, RELOADED_MSG], [FAILED_MSG, IN_PLACE_MSG])
+    return True
+
+
+def test_warning_on_stderr_with_right_file():
+    """A warning the privilege command prints on stderr does not matter when 'cmp' finds
+    the content right."""
+    _skip_if_root()
+    warning = 'sudo: unable to resolve host imac: Name or service not known'
+    return _check(_Scene(file_content=RIGHT_CONTENT, lock_folder=True, warning=warning),
+                    [NOPASS, CMP], RIGHT_CONTENT, None, [IN_PLACE_MSG],
+                    [INSTALLED_MSG, FAILED_MSG])
 
 
 def main() -> int:
@@ -421,6 +500,10 @@ def main() -> int:
         test_other_content_after_write_readable_folder,
         test_other_content_after_write_locked_folder,
         test_nothing_written_locked_folder,
+        test_privilege_command_fails_on_cmp,
+        test_privilege_command_fails_on_first_cmp_only,
+        test_real_difference_without_stderr,
+        test_warning_on_stderr_with_right_file,
     ]
     results_lst = []
     for test_fn in test_fns:

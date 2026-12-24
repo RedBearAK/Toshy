@@ -5062,20 +5062,26 @@ def file_matches_with_privileges(file_path: 'str', wanted: 'bytes') -> 'tuple[bo
     content, through the privilege command and 'cmp', which reads the wanted content from
     stdin. Only the exit status of 'cmp' counts, so a notice the privilege command prints on
     stdout cannot change the answer, as it could when the file was read with 'cat'. Returns
-    (True, '') when the file holds the wanted content, (False, '') when it differs (or the
-    privilege command failed, which also exits with 1), and (None, error text) when the file
-    is missing or cannot be read even with privileges; a caller never takes None as "the
-    content is right"."""
+    (True, '') when the file holds the wanted content, (False, '') when it differs, and
+    (None, error text) when the file is missing or cannot be read even with privileges, or
+    the privilege command itself failed; a caller never takes None as "the content is
+    right". 'cmp -s' prints nothing, not even its own errors, so exit status 1 counts as
+    "differs" only with nothing on stderr: the privilege command also exits with 1 when it
+    fails (a wrong password, 'cmp' not installed) and says why on stderr."""
     call_attn_to_pwd_prompt_if_needed()
     # List-form, NOT 'shell=True', to keep the doas 'persist' ticket valid (see comment
     # in file_contains_uinput in setup_uinput_module).
-    cmd_lst = [cnfg.priv_elev_cmd, 'cmp', '-', file_path]
+    cmd_lst = [cnfg.priv_elev_cmd, 'cmp', '-s', '-', file_path]
     result = subprocess.run(cmd_lst, input=wanted, stdout=DEVNULL, stderr=PIPE)
+    err_text = result.stderr.decode('utf-8', errors='replace').strip()
     if result.returncode == 0:
         return True, ''
-    if result.returncode == 1:
+    if result.returncode == 1 and not err_text:
         return False, ''
-    return None, result.stderr.decode('utf-8', errors='replace').strip()
+    if not err_text:
+        err_text = (f"'cmp' exited with status {result.returncode}: the file is missing "
+                    f"or cannot be read")
+    return None, err_text
 
 
 # The udev rules folder, module-level so tests can point it at a scratch folder.
