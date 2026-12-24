@@ -490,24 +490,27 @@ ALL_STARTS = DBUS_STARTS + ['start toshy-config.service']
 
 def test_kickstart_starts_a_skipped_config():
     """Monitor running and the refusal marker there: config service inactive (skipped in Game
-    Mode) or failed with 78: the D-Bus services and the config service are started, the
-    marker removed and said so once; running already: the marker removed with a line that
-    says the config service was already started, nothing started;
-    failed with another status: nothing. Without the marker (an ordinary machine), or with a
-    link in its place: nothing, whatever the config service's state."""
+    Mode): the D-Bus services and the config service are started, the marker removed and said
+    so once; failed (with 78 or any other status): reset and started first (the kickstart's
+    revival of a config left failed before the login), then the same; running already: the
+    marker removed with a line that says the config service was already started, nothing
+    started. Without the marker (an ordinary machine), or with a link in its place: nothing
+    for an inactive one, only the revival for a failed one."""
     desktop = _desktop_world()
+    revived = ['reset-failed toshy-config.service', 'start toshy-config.service']
     cases = [
         # (label, config, marker, expected changes, marker removed and said)
         ('inactive after Game Mode', {'state': 'inactive', 'status': '0'}, 'plain',
          ALL_STARTS, True),
         ('failed 78 after Game Mode', {'state': 'failed', 'status': '78'}, 'plain',
-         ['reset-failed toshy-config.service'] + ALL_STARTS, True),
+         revived + ALL_STARTS, True),
         ('active', {'state': 'active', 'status': '0'}, 'plain', [], True),
         ('activating', {'state': 'activating', 'status': '0'}, 'plain', [], True),
-        ('failed 1', {'state': 'failed', 'status': '1'}, 'plain', [], False),
-        ('failed 203', {'state': 'failed', 'status': '203'}, 'plain', [], False),
+        ('failed 1', {'state': 'failed', 'status': '1'}, 'plain', revived + ALL_STARTS, True),
+        ('failed 203', {'state': 'failed', 'status': '203'}, 'plain', revived + ALL_STARTS,
+         True),
         ('inactive, no marker', {'state': 'inactive', 'status': '0'}, None, [], False),
-        ('failed 78, no marker', {'state': 'failed', 'status': '78'}, None, [], False),
+        ('failed 78, no marker', {'state': 'failed', 'status': '78'}, None, revived, False),
         ('inactive, marker is a link', {'state': 'inactive', 'status': '0'}, 'link', [], False),
     ]
     for label, config, marker, expected, removed in cases:
@@ -516,6 +519,10 @@ def test_kickstart_starts_a_skipped_config():
         assert result['changes'] == expected, (label, result['changes'], result['output'])
         said = result['output'].count('after a gamescope session kept it from starting')
         assert said == (1 if removed else 0), (label, result['output'])
+        revive_line = (f"'toshy-config.service' was left failed before this login (result "
+                       f"'exit-code', status '{config['status']}'); resetting it and starting it.")
+        assert result['output'].count(revive_line) == (1 if expected[:2] == revived else 0), \
+            (label, result['output'])
         if removed:
             assert "(refused at '1766400000')" in result['output'], result['output']
             # Started here, or found running already (the marker is all that goes then).

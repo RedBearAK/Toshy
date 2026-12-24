@@ -12,6 +12,11 @@ SCRIPT_VERSION="20261224"
 #     manager ran it into its start limit before anyone logged in, or it crashed in an earlier
 #     session): reset it and start it, without waiting for the start. A graphical login is
 #     where such a limit is lifted. Only units that are 'failed' at that moment are touched.
+#   - The config service left 'failed' from before this login (a lingering user manager keeps
+#     it failed into the next login, and the session monitor restarts only what it stopped):
+#     when it is loaded, enabled and has no job queued, reset it and start it the same way,
+#     with a line naming its earlier result and exit status (78 and 79 too: its own checks
+#     decide again for this session). An 'inactive' config service is left alone.
 #   - The session environment gate ('toshy-session-env.service') was still waiting for the
 #     desktop's environment when this script looked (before the job above), and the config
 #     service's own start is under way (a job of its own queued behind the gate, or the config
@@ -34,10 +39,10 @@ SCRIPT_VERSION="20261224"
 #   - Only when the start condition's refusal marker is there (Toshy was kept from starting,
 #     or stopped, for a gamescope session ("Game Mode")): the session monitor runs, but the
 #     config service does not (inactive, or failed with the keymapper's unsupported-
-#     environment status 78). Start the window context D-Bus services and the config service
-#     (after 'reset-failed' for the 78 case), and remove the marker when it runs. A config
-#     service that failed for another reason is left alone. Without the marker the script
-#     does only the jobs above.
+#     environment status 78), or it was reset and started by the second job. Start the window
+#     context D-Bus services and the config service (after 'reset-failed' for the 78 case),
+#     and remove the marker when it runs. Without the marker the script does only the jobs
+#     above.
 #
 # Every 'systemctl' call has a time limit, and the whole script runs in the background of the
 # login, so it never holds the login up.
@@ -147,6 +152,45 @@ start_failed_companions() {
         user_systemctl reset-failed "$dbus_unit" >/dev/null 2>&1
         user_systemctl start --no-block "$dbus_unit" >/dev/null 2>&1
     done
+}
+
+# Reset and start the config service when it is 'failed' now, loaded, enabled and has no job
+# queued, with one line naming its earlier result and exit status. A lingering user manager
+# keeps a config service that failed in an earlier session (killed, crashed, its start limit,
+# or the statuses 78 and 79 of 'RestartPreventExitStatus=') failed into the next login, and
+# the session monitor restarts only what it stopped itself. The unit's own checks decide again
+# for this session. A config service in any other state (an 'inactive' one can be a stop by
+# hand), not enabled, or with a job queued (a start that will run by itself) is left alone.
+# The start does not wait ('--no-block'): it may queue behind the session environment gate.
+# Sets CONFIG_REVIVED to 'true' when it started it.
+CONFIG_REVIVED='false'
+start_failed_config() {
+    local props prop_name prop_value load_state='' active_state='' result='' main_status=''
+    local file_state=''
+    props="$(user_systemctl show -p LoadState -p ActiveState -p Result -p ExecMainStatus \
+                -p UnitFileState "$CONFIG_UNIT" 2>/dev/null | head -c 2000)"
+    while IFS='=' read -r prop_name prop_value; do
+        [[ "$prop_value" =~ ^[A-Za-z0-9_-]{0,40}$ ]] || prop_value='(unreadable)'
+        case "$prop_name" in
+            LoadState)          load_state="$prop_value" ;;
+            ActiveState)        active_state="$prop_value" ;;
+            Result)             result="$prop_value" ;;
+            ExecMainStatus)     main_status="$prop_value" ;;
+            UnitFileState)      file_state="$prop_value" ;;
+        esac
+    done <<< "$props"
+    if [[ "$load_state" != 'loaded' || "$active_state" != 'failed' \
+            || "$file_state" != 'enabled' ]]; then
+        return 0
+    fi
+    if config_job_queued; then
+        return 0
+    fi
+    echo "Toshy login kickstart: '${CONFIG_UNIT}' was left failed before this login" \
+            "(result '${result}', status '${main_status}'); resetting it and starting it."
+    user_systemctl reset-failed "$CONFIG_UNIT" >/dev/null 2>&1
+    user_systemctl start --no-block "$CONFIG_UNIT" >/dev/null 2>&1
+    CONFIG_REVIVED='true'
 }
 
 # The session environment gate's script: its judge modes give the one rule of a complete
@@ -277,6 +321,7 @@ fi
 gate_state_before="$(user_systemctl is-active "$SESSION_ENV_UNIT" 2>/dev/null)"
 
 start_failed_companions
+start_failed_config
 
 if [[ "$gate_state_before" == 'activating' ]] && config_start_coming; then
     echo "Toshy login kickstart: the session environment gate ('${SESSION_ENV_UNIT}') still" \
@@ -304,17 +349,25 @@ if ! marker_present; then
     exit 0
 fi
 
-config_props="$(user_systemctl show -p ActiveState -p ExecMainStatus "$CONFIG_UNIT" 2>/dev/null)"
 config_state=''
 config_status=''
-while IFS='=' read -r prop_name prop_value; do
-    case "$prop_name" in
-        ActiveState)        config_state="$prop_value" ;;
-        ExecMainStatus)     config_status="$prop_value" ;;
-    esac
-done <<< "$config_props"
+if [[ "$CONFIG_REVIVED" == 'true' ]]; then
+    # Reset and started above: the window context D-Bus services follow, as for a skipped one.
+    config_state='revived'
+else
+    config_props="$(user_systemctl show -p ActiveState -p ExecMainStatus "$CONFIG_UNIT" \
+                        2>/dev/null)"
+    while IFS='=' read -r prop_name prop_value; do
+        case "$prop_name" in
+            ActiveState)        config_state="$prop_value" ;;
+            ExecMainStatus)     config_status="$prop_value" ;;
+        esac
+    done <<< "$config_props"
+fi
 
 case "$config_state" in
+    revived)
+        ;;
     inactive)
         echo "Toshy login kickstart: the config service ('${CONFIG_UNIT}') is 'inactive';" \
                 "starting the Toshy services."
