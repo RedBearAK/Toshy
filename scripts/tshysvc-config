@@ -47,28 +47,26 @@ session_env_gate_ready() {
 }
 
 # Whether this script's own environment (the one the keymapper gets) describes the session in
-# full, by the gate's rule: 'wayland' with WAYLAND_DISPLAY and that socket of this user's, or
-# 'x11' with DISPLAY; and a desktop name. Checked here as well as the gate's state, because
-# the gate can still be active from an earlier session in the same user manager.
+# full, by the gate's own rule: the gate's script judges it ('tshysvc-session-env
+# --judge-self', exit 0 for complete), so the gate, this pause and the login kickstart agree.
+# Checked here as well as the gate's state, because the gate can still be active from an
+# earlier session in the same user manager. A missing script, a time-out or any other status
+# counts as not complete (the pause stays). Prints the script's verdict line.
+SESSION_ENV_SCRIPT="$HOME/.config/toshy/scripts/tshysvc-session-env"
 own_session_env_complete() {
-    local session_type="${XDG_SESSION_TYPE:-}" wl="${WAYLAND_DISPLAY:-}" wl_path=''
-    session_type="${session_type,,}"
-    if [[ -z "${XDG_CURRENT_DESKTOP:-}${XDG_SESSION_DESKTOP:-}${DESKTOP_SESSION:-}" ]]; then
+    local verdict judge_status
+    if [[ ! -x "$SESSION_ENV_SCRIPT" ]]; then
+        echo "no gate script '${SESSION_ENV_SCRIPT}' to judge it"
         return 1
     fi
-    if [[ "$session_type" == 'x11' ]]; then
-        [[ -n "${DISPLAY:-}" ]]
-        return
-    fi
-    [[ "$session_type" == 'wayland' && -n "$wl" && "$wl" != *.lock ]] || return 1
-    if [[ "$wl" == /* ]]; then
-        wl_path="$wl"
-    elif [[ "$wl" != */* && "${XDG_RUNTIME_DIR:-}" == /* ]]; then
-        wl_path="${XDG_RUNTIME_DIR%/}/${wl}"
+    if command -v timeout >/dev/null 2>&1; then
+        verdict="$(timeout -k 1 5 "$SESSION_ENV_SCRIPT" --judge-self </dev/null 2>&1)"
     else
-        return 1
+        verdict="$("$SESSION_ENV_SCRIPT" --judge-self </dev/null 2>&1)"
     fi
-    [[ -S "$wl_path" && ! -L "$wl_path" && -O "$wl_path" ]]
+    judge_status=$?
+    echo "${verdict:-no verdict} (status ${judge_status})"
+    [[ $judge_status -eq 0 ]]
 }
 
 # The first-start pause: at the first start of this service in a session (no marker file in
@@ -86,9 +84,9 @@ else
     if [ ! -f "${MARKER_FILE}" ]; then
         gate_ready='no'
         gate_state="$(session_env_gate_ready)" && gate_ready='yes'
-        if [[ "$gate_ready" == 'yes' ]] && ! own_session_env_complete; then
+        if [[ "$gate_ready" == 'yes' ]] && ! own_verdict="$(own_session_env_complete)"; then
             gate_ready='no'
-            gate_state+="; but this service's own environment is not complete"
+            gate_state+="; but this service's own environment is not complete: ${own_verdict}"
         fi
         if [[ "$gate_ready" == 'yes' ]]; then
             echo "Toshy Config Svc: first start in this session; the session environment gate" \
@@ -98,7 +96,6 @@ else
             echo "Toshy Config Svc: first start in this session; the session environment gate" \
                     "('${SESSION_ENV_UNIT}') did not report the session ready (${gate_state})," \
                     "so pausing 3 s first, as before."
-            # If it does not exist, wait for a certain time period
             sleep 3
         fi
         # Create the marker file to signify that the service has started once

@@ -84,6 +84,10 @@ def _gate_props(load, active, status, result):
 
 
 def test_first_start_pause():
+    """The first-start pause is skipped only for a gate that ended with status 0 and an own
+    environment complete by the gate's rule ('tshysvc-session-env --judge-self'); kept for a
+    soft-ready gate, a missing or unreadable gate, an own environment that is not complete
+    (no desktop, the socket missing, type 'tty') and a missing gate script."""
     block = _pause_block()
     full_env = {'XDG_SESSION_TYPE': 'wayland', 'WAYLAND_DISPLAY': 'wayland-1',
                 'XDG_CURRENT_DESKTOP': 'KDE'}
@@ -106,10 +110,16 @@ def test_first_start_pause():
         ('hostile state values', ['LoadState=loaded\nActiveState=active;touch x\n'
             'ExecMainStatus=0\nResult=success\n', 0], full_env, False, "'(unreadable)'"),
         ('no answer', ['', 1], full_env, False, 'did not report the session ready'),
+        ("own type 'tty' (soft by the gate's rule)", _gate_props('loaded', 'active', 0, 'success'),
+            dict(full_env, XDG_SESSION_TYPE='tty'), False, 'not complete, a display in evidence'),
+        ('no gate script to judge with', _gate_props('loaded', 'active', 0, 'success'), full_env,
+            False, 'no gate script'),
     ]
     for label, props, session_env, skipped, expected_text in cases:
         with GateWorld([step(0, [])]) as world:
             _add_tools(world)
+            if not label.startswith('no gate script'):
+                _install_waiter(world)
             sock_path = world.path('runtime', 'wayland-1')
             sock = socket.socket(socket.AF_UNIX)
             sock.bind(sock_path)
