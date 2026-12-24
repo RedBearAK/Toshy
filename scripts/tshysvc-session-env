@@ -160,9 +160,12 @@ if [[ "${TOSHY_SESSION_ENV_TEST_ONLY:-}" == "$TEST_ONLY_WORD" ]]; then
     fi
 fi
 
+# The runtime folder, where a relative WAYLAND_DISPLAY names its socket; '' when
+# XDG_RUNTIME_DIR is not an absolute path (a relative name then names no socket, as in
+# 'toshy_common/companion_gate.py'). The user manager always sets it for its units.
 RUNTIME_DIR="${XDG_RUNTIME_DIR:-}"
 if [[ "$RUNTIME_DIR" != /* ]]; then
-    RUNTIME_DIR="/run/user/${EUID}"
+    RUNTIME_DIR=''
 fi
 RUNTIME_DIR="${RUNTIME_DIR%/}"
 
@@ -362,14 +365,14 @@ read_environ_file() {
 }
 
 # The path of the Wayland socket that a 'WAYLAND_DISPLAY' value names, or '' for a relative
-# value with a slash (it names no socket in the runtime folder).
+# value with a slash, or any relative value without a runtime folder (it names no socket).
 wayland_socket_path() {
     local value="$1"
     if [[ -z "$value" ]]; then
         printf '%s' ''
     elif [[ "$value" == /* ]]; then
         printf '%s' "$value"
-    elif [[ "$value" == */* ]]; then
+    elif [[ "$value" == */* || -z "$RUNTIME_DIR" ]]; then
         printf '%s' ''
     else
         printf '%s' "${RUNTIME_DIR}/${value}"
@@ -430,8 +433,10 @@ judge() {
     fi
 
     # No display variable at all: a display socket of this user's is lesser evidence.
-    if [[ "$wl_state" == 'unset' && "$x_state" == 'unset' ]]; then
+    if [[ "$wl_state" == 'unset' && "$x_state" == 'unset' && -n "$RUNTIME_DIR" ]]; then
         spare_wayland="$(first_own_socket "$RUNTIME_DIR" 'wayland-')"
+    fi
+    if [[ "$wl_state" == 'unset' && "$x_state" == 'unset' ]]; then
         if [[ "$session_type" == 'x11' ]]; then
             spare_x="$(first_own_socket "$X11_SOCKET_DIR" 'X')"
         fi

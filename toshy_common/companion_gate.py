@@ -104,15 +104,28 @@ def _desktop_identified(desktop_env) -> "bool":
     return bool(word) and word != NONE_DETECTED
 
 
+# The characters a session value may have for the session environment gate's script
+# ('scripts/tshysvc-session-env'), which refuses any other value, and its length limit. The
+# socket check below takes the same values, so the two agree on whether a display is up.
+SAFE_VALUE_CHARS = frozenset('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+                             '_.:/@+,-')
+SAFE_VALUE_MAX_LEN = 200
+
+
 def wayland_display_up(environ=None) -> "bool":
     """Whether the Wayland display that 'WAYLAND_DISPLAY' names is up: its socket exists, is a
     socket (not a link, not a '.lock' file) and belongs to this user. A relative name is looked
     up in 'XDG_RUNTIME_DIR' (an absolute folder), an absolute one as it is; a relative name
-    with a slash, an unset or empty variable, or anything that cannot be read is False."""
+    with a slash or without an absolute runtime folder, a value the gate's script refuses (a
+    character outside SAFE_VALUE_CHARS, over SAFE_VALUE_MAX_LEN), an unset or empty variable,
+    or anything that cannot be read is False, as in the gate's script."""
     try:
         environ = os.environ if environ is None else environ
         display_name = environ.get('WAYLAND_DISPLAY') or ''
         if not isinstance(display_name, str) or not display_name.strip():
+            return False
+        if len(display_name) > SAFE_VALUE_MAX_LEN \
+                or any(char not in SAFE_VALUE_CHARS for char in display_name):
             return False
         if display_name.endswith('.lock'):
             return False
@@ -120,7 +133,8 @@ def wayland_display_up(environ=None) -> "bool":
             socket_path = display_name
         else:
             runtime_dir = environ.get('XDG_RUNTIME_DIR') or ''
-            if '/' in display_name or not runtime_dir.startswith('/'):
+            if '/' in display_name or not isinstance(runtime_dir, str) \
+                    or not runtime_dir.startswith('/'):
                 return False
             socket_path = os.path.join(runtime_dir, display_name)
         socket_stat = os.lstat(socket_path)
