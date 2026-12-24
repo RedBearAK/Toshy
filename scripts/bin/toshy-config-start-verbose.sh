@@ -42,8 +42,9 @@ nohup "${HOME}/.local/bin/toshy-polo-dbus-service" >/dev/null 2>&1 &
 nohup "${HOME}/.local/bin/toshy-wlroots-dbus-service" >/dev/null 2>&1 &
 
 
-# pause to let D-Bus service(s) start up
-sleep 1
+# No pause for the D-Bus services started above: the keymapper waits for its window context
+# service itself (it asks again every 0.25 s for the first 5 s, then every 3 s, and logs the
+# wait only past 1 s).
 
 # Resolve and activate the Toshy Python runtime (venv or external)
 # shellcheck disable=SC1091

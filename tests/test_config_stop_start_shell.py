@@ -10,7 +10,7 @@ the file are not. The stop script itself runs with a recording 'pkill' first on 
 order and the arguments of its stops are pinned. Nothing outside the scratch folder is
 started, stopped or written; the stand-ins are killed by their own process groups.
 """
-__version__ = '20261223'
+__version__ = '20261224'
 
 import os
 import re
@@ -32,7 +32,7 @@ START_SHELL_LINE = re.compile(r'''^pkill (?:-u "\$UID" )?-f (['"])([^'"]*toshy-c
 
 RUNNER_PATTERN = r'/scripts/toshy-config-start-notice\.py --pid=[0-9]+$'
 
-# A start shell stand-in: a bash script that waits, as the real one does in its 'sleep'.
+# A start shell stand-in: a bash script that waits, as the real one does before its 'exec'.
 SHELL_WAITER = '#!/usr/bin/env bash\nsleep 30\nexit 0\n'
 SHELL_WAITER_BIN_BASH = '#!/bin/bash\nsleep 30\nexit 0\n'
 
