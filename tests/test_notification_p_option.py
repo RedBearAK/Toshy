@@ -8,9 +8,10 @@ and never runs 'notify-send -p' (which fails without a summary on every version,
 showed as an error in logs at every construction).
 
 The 'notify-send' found is a stand-in in a scratch folder that is all of PATH, so the
-real one is never found (the stand-in uses shell builtins only). Each stand-in logs its arguments and
-prints a help text: one like libnotify 0.8 (with '-p, --print-id'), one like libnotify
-0.7.7 (without it), one that prints nothing and fails, and one that cannot be started.
+real one is never found (the stand-in uses shell builtins only). Each stand-in logs its
+arguments and prints a help text: one like libnotify 0.8 (with '-p, --print-id'), one like
+libnotify 0.7.7 (without it), one that prints nothing and fails, and one that cannot be
+started.
 With no 'notify-send' at all the answer is False with no call.
 
 Runnable standalone (accumulates a score in main) and collectable by

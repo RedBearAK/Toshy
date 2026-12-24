@@ -16,10 +16,11 @@ denied". The privilege command is a stand-in 'sudo' first on PATH: it records it
 arguments, opens the locked folder or file for the length of one call (as root would see
 it), runs its own 'true', 'tee', 'cmp' and 'udevadm', and locks them again. 'tee' can be
 told to fail, to write other content, or to write nothing, and the stand-in can print a
-notice on stdout or a warning on stderr before each command, as some privilege commands do.
-It can also fail itself on the 'cmp' calls, as a privilege command does with a wrong password
-or when 'cmp' is not installed: exit status 1, the same as 'cmp' for "differs", with the reason
-on stderr. Each case asserts the outcome, the messages and the privileged calls in order.
+notice on stdout or a warning on stderr before each command, as some privilege commands
+do. It can also fail itself on the 'cmp' calls, as a privilege command does with a wrong
+password or when 'cmp' is not installed: exit status 1, the same as 'cmp' for "differs",
+with the reason on stderr. Each case asserts the outcome, the messages and the privileged
+calls in order.
 
 'setup_toshy.py' is imported as a module, the same way 'test_group_file_route.py' does it
 (its install sequence runs only under "__main__"); the environment, print(), sys.path and

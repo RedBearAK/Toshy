@@ -1203,8 +1203,8 @@ class Service:
         """True or False whether the config unit's journal holds an entry of process pid
         (with message: exactly that message), None when the read failed."""
         # '-q': an older journalctl (systemd 239, for one) prints '-- No entries --' on stdout
-        # when nothing matches, which would read as an entry; '-q' is accepted from systemd
-        # 219 (CentOS 7) on.
+        # when nothing matches, which would read as an entry; '-q' is documented in the
+        # journalctl man page of systemd 219 (CentOS 7).
         args = ['journalctl', '-q', '-b', '--no-pager', '-o', 'cat', '-n',
                 '5' if message else '1', f'_SYSTEMD_USER_UNIT={CONFIG_UNIT}', f'_PID={pid}']
         if message:
