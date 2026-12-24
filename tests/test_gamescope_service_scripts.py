@@ -39,7 +39,7 @@ and named system tools), so nothing reaches the real session or user manager.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261222'
+__version__ = '20261223'
 
 import os
 import sys
@@ -198,10 +198,12 @@ class _ScriptHome:
                 if prog is None or call['prog'] == prog]
 
     def state_changes(self):
-        """[(tick, 'verb unit')] of the state-changing 'systemctl' calls, in order."""
+        """[(tick, 'verb unit')] of the state-changing 'systemctl' calls, in order. '--no-block'
+        (the session monitor's restarts do not wait behind the session environment gate) is
+        left out of the words, like '--user'."""
         changes = []
         for call in self.calls('systemctl'):
-            words = [word for word in call['args'] if word != '--user']
+            words = [word for word in call['args'] if word not in ('--user', '--no-block')]
             if words[:1] in (['stop'], ['start'], ['restart'], ['reset-failed']):
                 changes.append((call['tick'], ' '.join(words)))
         return changes
