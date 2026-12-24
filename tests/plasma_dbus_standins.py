@@ -28,7 +28,7 @@ The stand-in reads these variables:
                       the real service treats a name it does not know
   FAKE_NO_DBUS_MODULE when set, 'python3 -c "import dbus"' fails
 """
-__version__ = '20261221'
+__version__ = '20261223'
 
 import os
 import sys
@@ -242,7 +242,11 @@ def _python3(args):
 
 
 def run_standin(tool: 'str', args: 'list') -> 'int':
-    """Act as 'tool' (gdbus, busctl or python3) called with 'args'."""
+    """Act as 'tool' (gdbus, busctl or python3) called with 'args'. A leading '-I' of a
+    python3 call is dropped before the call is logged (the scripts give it to every 'python3
+    -c'; 'tests/test_installer_venv_start_folder.py' checks it)."""
+    if tool == 'python3' and args[:1] == ['-I']:
+        args = args[1:]
     _log_call([tool] + args)
     import_check = tool == 'python3' and args[:2] == ['-c', 'import dbus']
     if tool in os.environ.get('FAKE_FAIL_TOOLS', '').split(',') and not import_check:

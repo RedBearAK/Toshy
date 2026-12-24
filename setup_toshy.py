@@ -361,6 +361,12 @@ class InstallerSettings:
 
         is_AerynOS_based     = env_ctx.DISTRO_ID in distro_groups_map['aerynos-based']
 
+        # Absolute paths: the command runs from '/' (see setup_python_vir_env()).
+        py_interp_path = self.py_interp_path
+        if py_interp_path:
+            py_interp_path = os.path.abspath(py_interp_path)
+        venv_path = os.path.abspath(self.venv_path)
+
         # Add '--copies' flag to avoid using symlinks to system Python interpreter, and
         # hopefully prevent Toshy from breaking when user does a dist-upgrade.
         # (Didn't work for that purpose, but still a good idea for other reasons.)
@@ -368,9 +374,9 @@ class InstallerSettings:
         if is_AerynOS_based:
             # Use 'virtualenv' on AerynOS (formerly Serpent OS) because 'ensurepip' missing,
             # which is a dependency for the 'venv' module.
-            return [self.py_interp_path, '-m', 'virtualenv', '--copies', self.venv_path]
+            return [py_interp_path, '-m', 'virtualenv', '--copies', venv_path]
 
-        return [self.py_interp_path, '-m', 'venv', '--copies', self.venv_path]
+        return [py_interp_path, '-m', 'venv', '--copies', venv_path]
 
     # @property
     # def keymapper_clone_cmd(self):
@@ -6981,8 +6987,8 @@ class PythonVenvQuirksHandler():
         print('Handling Python virtual environment quirks in OpenMandriva...')
         # We need to run the exact same command twice on OpenMandriva, for unknown reasons.
         # So this instance of the command is just "prep" for the seemingly duplicate
-        # command that follows it in setup_python_vir_env().
-        subprocess.run(cnfg.venv_cmd_lst, check=True)
+        # command that follows it in setup_python_vir_env(). From '/', as there.
+        subprocess.run(cnfg.venv_cmd_lst, check=True, cwd='/')
 
     def handle_venv_quirks_RHEL(self):
         print('Handling Python virtual environment quirks in RHEL-type distros...')
@@ -7118,7 +7124,10 @@ def setup_python_vir_env():
             # create_virtualenv_with_bootstrap()
 
             print(f'Full venv command: {" ".join(cnfg.venv_cmd_lst)}')
-            subprocess.run(cnfg.venv_cmd_lst, check=True)
+            # From '/': with '-m' Python puts the working folder first on the module path,
+            # so a stray 'venv.py' or 'virtualenv.py' in the folder the installer was started
+            # from would run instead. The command's paths are absolute.
+            subprocess.run(cnfg.venv_cmd_lst, check=True, cwd='/')
 
             if env_ctx.DISTRO_ID in ['openmandriva']:
                 venv_quirks_handler.handle_venv_quirks_OpenMandriva()

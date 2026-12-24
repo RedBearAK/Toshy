@@ -191,8 +191,11 @@ busctl_set() {    # busctl_set <component> <action> [<normalized key> ...]
 
 # ---- python3 with dbus-python --------------------------------------------------------
 
+# '-I' on each 'python3 -c': with '-c' Python puts the working folder first on the module
+# path, so a stray 'dbus.py' in the folder this script was started from would be imported.
+# The lines need nothing from the environment; 'dbus' comes from site-packages.
 python_has_dbus() {
-    command -v python3 > /dev/null 2>&1 && python3 -c 'import dbus' > /dev/null 2>&1
+    command -v python3 > /dev/null 2>&1 && python3 -I -c 'import dbus' > /dev/null 2>&1
 }
 
 # shellcheck disable=SC2016
@@ -218,14 +221,14 @@ except Exception as call_err:
     sys.exit(1)'
 
 python_read() {   # python_read <method> <component> <action>
-    python3 -c "$python_code" read "$1" "$2" "$3" \
+    python3 -I -c "$python_code" read "$1" "$2" "$3" \
         "$dbus_dest" "$dbus_path" "$dbus_iface" "$call_timeout_s"
 }
 
 python_set() {    # python_set <component> <action> [<normalized key> ...]
     local component="$1" action="$2"
     shift 2
-    python3 -c "$python_code" set setForeignShortcutKeys "$component" "$action" \
+    python3 -I -c "$python_code" set setForeignShortcutKeys "$component" "$action" \
         "$dbus_dest" "$dbus_path" "$dbus_iface" "$call_timeout_s" "$@" > /dev/null
 }
 
