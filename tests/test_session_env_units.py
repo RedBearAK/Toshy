@@ -8,8 +8,9 @@ The session environment gate's unit file and its place in the other units and sc
     [Install] section and no start time limit, counts the waiter's soft-ready status as success,
     and runs the waiter and the start condition from the install folder;
   - the four window context D-Bus services, the config service and the start notice want the
-    gate and are ordered after it; the session monitor is not; the config service keeps its
-    order after 'default.target'; each old check in the units is still there;
+    gate and are ordered after it; the session monitor is not; the four and the config
+    service are ordered after 'default.target', so that neither 'default.target' nor the
+    session monitor waits for the gate; each old check in the units is still there;
   - the setup scripts copy the unit, the remove script stops and removes it, the stop
     command and the session monitor stop it, the versions report lists its script.
 """
@@ -78,10 +79,39 @@ def test_units_want_and_follow_the_gate():
         wants = ' '.join(unit.get('Wants', [])).split()
         after = ' '.join(unit.get('After', [])).split()
         assert wants.count(GATE_UNIT) == 1 and after.count(GATE_UNIT) == 1, (unit_name, unit)
-    config_after = ' '.join(_unit_sections('toshy-config.service')['Unit']['After']).split()
-    assert config_after == ['default.target', GATE_UNIT], config_after
+    for unit_name in GATED_UNITS[:5]:
+        unit_after = ' '.join(_unit_sections(unit_name)['Unit']['After']).split()
+        assert unit_after == ['default.target', GATE_UNIT], (unit_name, unit_after)
     sessmon = _unit_sections('toshy-session-monitor.service')['Unit']
     assert GATE_UNIT not in ' '.join(sessmon.get('Wants', []) + sessmon.get('After', [])), sessmon
+
+
+def test_default_target_never_waits_for_the_gate():
+    """A target is ordered after each unit it wants unless that unit is ordered after the target
+    itself (systemd.target(5), default dependencies). So every unit that 'default.target' wants
+    and that waits for the gate, directly or through another unit, must be ordered after
+    'default.target'; otherwise 'default.target', and with it the user manager's start-up and
+    the session monitor, would wait while the gate waits."""
+    unit_names = sorted(name for name in os.listdir(UNIT_DIR) if name.endswith('.service'))
+    ordered_after = {}
+    wanted_by_default = set()
+    for unit_name in unit_names:
+        sections = _unit_sections(unit_name)
+        ordered_after[unit_name] = set(' '.join(sections.get('Unit', {}).get('After', [])).split())
+        if 'default.target' in ' '.join(sections.get('Install', {}).get('WantedBy', [])).split():
+            wanted_by_default.add(unit_name)
+
+    def behind_gate(unit_name, seen=()):
+        if unit_name == GATE_UNIT:
+            return True
+        return any(behind_gate(other, seen + (unit_name,))
+                   for other in ordered_after.get(unit_name, ()) if other not in seen)
+
+    assert {'toshy-config.service', 'toshy-session-monitor.service'} <= wanted_by_default
+    gated = [name for name in sorted(wanted_by_default) if behind_gate(name)]
+    assert len(gated) == 5, gated
+    for unit_name in gated:
+        assert 'default.target' in ordered_after[unit_name], unit_name
 
 
 def test_old_checks_stay_behind_the_gate():
