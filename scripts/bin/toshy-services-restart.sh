@@ -65,8 +65,24 @@ GAMESCOPE_SESSION='no'
 if [[ -x "$SESSION_ENV_SCRIPT" ]]; then
     gate_look=("$SESSION_ENV_SCRIPT" --before-start)
     command -v timeout >/dev/null 2>&1 && gate_look=(timeout -k 1 10 "${gate_look[@]}")
-    "${gate_look[@]}" </dev/null
+    # The look runs in the background and is waited on, so that Ctrl+C or a stop signal ends
+    # the look at once and this command before it changes anything: 'timeout' puts itself in a
+    # process group of its own, out of reach of the terminal's Ctrl+C, and bash runs a trap
+    # only once a foreground child has returned. 'timeout' passes the TERM on to the look.
+    gate_look_pid=''
+    gate_look_interrupted() {
+        [[ -n "$gate_look_pid" ]] && kill -TERM "$gate_look_pid" 2>/dev/null
+        echo
+        echo "Interrupted; the Toshy services were not stopped or started."
+        exit "$1"
+    }
+    trap 'gate_look_interrupted 130' INT
+    trap 'gate_look_interrupted 143' TERM
+    "${gate_look[@]}" </dev/null &
+    gate_look_pid=$!
+    wait "$gate_look_pid"
     gate_status=$?
+    trap - INT TERM
     if [[ $gate_status -ne 0 ]]; then
         START_ARGS=(--no-block)
     fi
