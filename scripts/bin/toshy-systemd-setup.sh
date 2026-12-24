@@ -64,8 +64,13 @@ cp -f "$SYSD_UNIT_PATH/toshy-session-env.service"           "$USER_SYSD_PATH/"
 
 cp -f "$TOSHY_CFG_PATH/desktop/Toshy_Import_Vars.desktop"   "$HOME/.config/autostart/"
 
-
-sleep $DELAY
+# No pauses between the 'systemctl' calls up to the status display: each one returns when its
+# job is done ('daemon-reload' when the manager has reloaded, a plain 'start' when the unit
+# runs) or, for a start with '--no-block' (below), once its job is queued behind the session
+# environment gate; the companion services do not wait for each other, and the keymapper asks
+# again for its window context service until that one owns its bus name. The pauses in the
+# status display stay: they give the services a moment, so a quick failure shows in the status
+# printed last.
 
 # Give systemd user services access to environment variables like:
 # XDG_SESSION_TYPE XDG_SESSION_DESKTOP XDG_CURRENT_DESKTOP
@@ -78,8 +83,6 @@ systemctl --user import-environment $vars_to_import >/dev/null 2>&1
 echo -e "\nIssuing systemctl daemon-reload..."
 
 systemctl --user daemon-reload
-
-sleep $DELAY
 
 # The session environment gate ('toshy-session-env.service') holds the services until the
 # user manager has the desktop session's environment, with no time limit. One look by its
@@ -144,7 +147,6 @@ for service_name in "${service_names[@]}"; do
     else
         systemctl --user start "${START_ARGS[@]}" "$service_name"
     fi
-    sleep "$DELAY"
 done
 
 export SYSTEMD_PAGER=""

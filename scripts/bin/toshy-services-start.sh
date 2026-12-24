@@ -98,16 +98,16 @@ echo -e "\nStarting Toshy systemd services..."
 systemctl --user reset-failed toshy-cosmic-dbus.service toshy-polo-dbus.service \
     toshy-kwin-dbus.service toshy-wlroots-dbus.service >/dev/null 2>&1
 
+# No pauses between the starts: the companion services do not wait for each other, and the
+# keymapper asks again for its window context service until that one owns its bus name. Nor
+# before the end message's reads of the config service below: a plain start returns once
+# the service has started, and a start with '--no-block' returns with its job queued behind
+# the gate, which the reads report as queued.
 systemctl --user start "${START_ARGS[@]}" toshy-cosmic-dbus.service
-sleep 0.1
 systemctl --user start "${START_ARGS[@]}" toshy-polo-dbus.service
-sleep 0.1
 systemctl --user start "${START_ARGS[@]}" toshy-kwin-dbus.service
-sleep 0.1
 systemctl --user start "${START_ARGS[@]}" toshy-wlroots-dbus.service
-sleep 0.1
 systemctl --user start "${START_ARGS[@]}" toshy-config.service
-sleep 0.1
 systemctl --user start toshy-session-monitor.service
 
 # Whether the config service has a job queued: a start that waits behind the session
@@ -150,4 +150,3 @@ elif [[ "$config_queued" == 'yes' ]]; then
 else
     echo -e "\nToshy systemd services started.\n"
 fi
-sleep 0.1

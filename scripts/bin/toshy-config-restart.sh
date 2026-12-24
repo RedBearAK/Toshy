@@ -18,6 +18,6 @@ fi
 
 "$HOME/.local/bin/toshy-config-stop"
 
-sleep 0.5
-
+# No pause: 'toshy-config-start' stops the services and any keymapper again itself, and the
+# keymapper retries a grab that the stopped one still holds.
 nohup "$HOME/.local/bin/toshy-config-start" &

@@ -22,7 +22,7 @@ echo "Stopping Toshy manual config script..."
 # 'toshy-config-start').
 pkill -u "$UID" -f '/scripts/toshy-config-start-notice\.py --pid=[0-9]+$'
 
-# A 'toshy-config-start' shell still in its pause before it becomes the keymapper ('exec'),
+# A 'toshy-config-start' shell that has not yet become the keymapper ('exec'),
 # stopped before the keymapper so that it cannot start a new one after this stop. Matched by
 # its whole command line, 'bash <path>/toshy-config-start' (the command run by name or path:
 # from a terminal, by 'toshy-config-restart' through 'nohup', by the login autostart) or

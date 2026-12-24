@@ -22,6 +22,10 @@ FILE_NAME="toshy_kwin_dbus_service"
 
 pkill -f "${FILE_NAME}"
 
+# A pause for the stopped instance to end, kept here (the other three launchers have none):
+# the KWin script setup started below asks the bus name whether the service already holds a
+# window, and an old instance still holding the name would answer for this one, which then
+# starts without a window and without the reload that would give it one.
 sleep 0.5
 
 # Resolve and activate the Toshy Python runtime (venv or external). With no usable runtime the

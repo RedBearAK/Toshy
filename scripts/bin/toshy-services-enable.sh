@@ -47,17 +47,13 @@ fi
 
 echo -e "\nRe-enabling Toshy systemd services..."
 
+# No pauses between the units: 'systemctl --user reenable' changes the unit links and reloads
+# the user manager before it returns.
 systemctl --user reenable toshy-cosmic-dbus.service
-sleep 0.5
 systemctl --user reenable toshy-polo-dbus.service
-sleep 0.5
 systemctl --user reenable toshy-kwin-dbus.service
-sleep 0.5
 systemctl --user reenable toshy-wlroots-dbus.service
-sleep 0.5
 systemctl --user reenable toshy-config.service
-sleep 0.5
 systemctl --user reenable toshy-session-monitor.service
 
 echo -e "\nToshy systemd services re-enabled.\n"
-sleep 1
