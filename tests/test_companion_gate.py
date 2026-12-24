@@ -39,7 +39,7 @@ from toshy_common.env_context import EnvironmentContext, detect_environment
 from toshy_common.companion_gate import (companion_verdict, gate_companion,
                                          gather_session_evidence, too_early_line,
                                          VERDICT_START, VERDICT_NOT_MINE, VERDICT_TOO_EARLY,
-                                         TOO_EARLY_EXIT_STATUS)
+                                         TOO_EARLY_EXIT_STATUS, TOO_EARLY_CANARY)
 
 COMPANIONS = ('cosmic', 'kwin', 'polo', 'wlroots')
 START, NOT_MINE, TOO_EARLY = VERDICT_START, VERDICT_NOT_MINE, VERDICT_TOO_EARLY
@@ -290,6 +290,9 @@ def test_too_early_line() -> bool:
             and f'status {TOO_EARLY_EXIT_STATUS}' in line and next_step in line
             and "XDG_SESSION_TYPE='tty'" in line and "'KDE\\nInjected 'line''" in line))
     results_lst.append(report('the Wayland socket is named in the line', "'wayland-0'" in unit_line))
+    results_lst.append(report('the canary only on a start by systemd (the gate is not in front of a '
+                              'start by hand)',
+        unit_line.endswith(TOO_EARLY_CANARY) and 'canary' not in hand_line))
     return finish('test_too_early_line', results_lst)
 
 

@@ -295,9 +295,11 @@ def gather_session_evidence(environ=None, proc_root=None) -> "SessionEvidence":
         return SessionEvidence()
 
 
-# The end of each "too early" line: the session environment gate ('toshy-session-env.service')
-# runs before the companions and should leave this exit nothing to catch, so the line also
-# counts as evidence ("canary") for a later release that removes the exit.
+# The end of a "too early" line from a start by systemd: the session environment gate
+# ('toshy-session-env.service') runs before the companion units and should leave this exit
+# nothing to catch, so the line also counts as evidence ("canary") for a later release that
+# removes the exit. A start without systemd (by hand, or on a system without it) has no gate
+# in front of it, so its line has no canary.
 TOO_EARLY_CANARY = ("Toshy start canary: the companion start gate's too-early exit fired; the "
                     "session environment gate should have waited for this.")
 
@@ -310,10 +312,12 @@ def too_early_line(log_prefix, reason, evidence=None, environ=None) -> "str":
         evidence = gather_session_evidence(environ)
     if environ.get('INVOCATION_ID'):
         next_step = 'systemd will start the service again'
+        canary = f' {TOO_EARLY_CANARY}'
     else:
         next_step = 'start it again once the desktop session is up'
+        canary = ''
     return (f"{log_prefix}: Too early to start: {reason}. Seen: {evidence.describe()}. "
-            f"Exiting with status {TOO_EARLY_EXIT_STATUS}; {next_step}. {TOO_EARLY_CANARY}")
+            f"Exiting with status {TOO_EARLY_EXIT_STATUS}; {next_step}.{canary}")
 
 
 def exit_too_early(log_fn, log_prefix, reason, evidence=None, environ=None):
