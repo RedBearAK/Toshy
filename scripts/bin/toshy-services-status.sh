@@ -63,10 +63,10 @@ if [[ "$gate_state" == 'activating' ]]; then
         else
             gate_text="$("$SESSION_ENV_SCRIPT" --check 2>/dev/null)"
         fi
-        gate_text="${gate_text:0:1000}"
     fi
-    echo "WAITING: the Toshy services wait for the desktop session ('${SESSION_ENV_UNIT}'" \
-            "is still activating) and start by themselves when it arrives; ${gate_text}"
+    gate_line="WAITING: the Toshy services wait for the desktop session ('${SESSION_ENV_UNIT}'"
+    gate_line+=" is still activating) and start by themselves when it arrives;"
+    printf '%s\n' "${gate_line} ${gate_text:-(no answer from its script)}"
     echo "--------------------------------------------------------------------------------"
 fi
 if [[ -f "$HOME/.config/systemd/user/${SESSION_ENV_UNIT}" ]] \

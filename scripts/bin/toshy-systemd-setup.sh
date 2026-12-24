@@ -81,31 +81,25 @@ systemctl --user daemon-reload
 
 sleep $DELAY
 
-# The session environment gate ('toshy-session-env.service'): the services wait behind it
-# until the systemd user manager has the desktop session's environment (with no time limit).
-# One look first ('tshysvc-session-env --check'): when the gate would wait, or the look fails,
-# say so and start the units without waiting for them ('--no-block'), so that this command
-# never sits behind the gate. An install from before the gate has no such script: the
-# units start as they always did.
+# The session environment gate ('toshy-session-env.service') holds the services until the
+# user manager has the desktop session's environment, with no time limit. One look by its
+# script first ('tshysvc-session-env --before-start'): unless the session is fully ready, the
+# script prints one line on what the gate waits for or settles on, and the units start without
+# waiting for them ('--no-block'), so this command never sits behind the gate. An install from
+# before the gate has no such script: the units start as they always did.
 SESSION_ENV_SCRIPT="$HOME/.config/toshy/scripts/tshysvc-session-env"
 START_ARGS=()
 if [[ -x "$SESSION_ENV_SCRIPT" ]]; then
-    if command -v timeout >/dev/null 2>&1; then
-        gate_text="$(timeout -k 1 10 "$SESSION_ENV_SCRIPT" --check 2>/dev/null)"
-    else
-        gate_text="$("$SESSION_ENV_SCRIPT" --check 2>/dev/null)"
-    fi
+    gate_look=("$SESSION_ENV_SCRIPT" --before-start)
+    command -v timeout >/dev/null 2>&1 && gate_look=(timeout -k 1 10 "${gate_look[@]}")
+    "${gate_look[@]}" </dev/null
     gate_status=$?
-    gate_text="${gate_text:0:1000}"
-    if [[ $gate_status -eq 1 ]]; then
-        echo -e "\nThe Toshy services wait for the desktop session and start by themselves" \
-                "when it arrives ('toshy-session-env.service'; 'toshy-services-status' shows" \
-                "the wait); ${gate_text}"
+    if [[ $gate_status -ne 0 ]]; then
         START_ARGS=(--no-block)
-    elif [[ $gate_status -ne 0 ]]; then
-        echo -e "\nCould not ask whether the desktop session is ready (status ${gate_status})." \
-                "\nStarting the Toshy services without waiting for them."
-        START_ARGS=(--no-block)
+    fi
+    if [[ $gate_status -ne 0 && $gate_status -ne 1 && $gate_status -ne 3 ]]; then
+        gate_note="Could not ask whether the desktop session is ready (status ${gate_status});"
+        printf '%s\n' "${gate_note} starting the Toshy services without waiting for them."
     fi
 fi
 
