@@ -70,7 +70,7 @@ The service publishes where it is as its unit's status text (sd_notify 'STATUS='
 
 Logs: 'journalctl --user -b -u toshy-start-notice'.
 """
-__version__ = '20261222'
+__version__ = '20261223'
 
 import os
 import sys
@@ -1202,7 +1202,10 @@ class Service:
     def journal_has(self, pid, message):
         """True or False whether the config unit's journal holds an entry of process pid
         (with message: exactly that message), None when the read failed."""
-        args = ['journalctl', '-b', '--no-pager', '-o', 'cat', '-n',
+        # '-q': an older journalctl (systemd 239, for one) prints '-- No entries --' on stdout
+        # when nothing matches, which would read as an entry; '-q' is documented in the
+        # journalctl man page of systemd 219 (CentOS 7).
+        args = ['journalctl', '-q', '-b', '--no-pager', '-o', 'cat', '-n',
                 '5' if message else '1', f'_SYSTEMD_USER_UNIT={CONFIG_UNIT}', f'_PID={pid}']
         if message:
             args.append(f'MESSAGE={message}')
@@ -1457,4 +1460,4 @@ if __name__ == '__main__':
     harden_stdio()
     sys.exit(main())
 
-# End of File #
+# End of file #

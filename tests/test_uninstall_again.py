@@ -304,8 +304,7 @@ def test_commands_gone_with_the_toshy_folder_still_there():
         assert _STOP_SCRIPT_CALL in system.calls(), system.calls()
         left = system.listing()
         assert not [path for path in left if path.startswith('.config/autostart/')], left
-        assert '.local/share/kwin/scripts' not in [path for path in left
-                                                    if path.endswith('notifyactivewindow')]
+        assert '.local/share/kwin/scripts/toshy-dbus-notifyactivewindow' not in left, left
         _outside_home_untouched(system)
     finally:
         system.close()
@@ -376,4 +375,4 @@ def test_the_scan_sees_a_dangling_command_link_and_the_startup_block():
     finally:
         system.close()
 
-# End of File #
+# End of file #

@@ -6,15 +6,21 @@ Checks install_udev_rules() in 'setup_toshy.py' when the user may not read the u
 folder or the rules file. antiX 26.1 ships '/etc/udev/rules.d' as 'drwx------ root root':
 the user cannot even see whether the file is there, so the check before the write and the
 check after it read the file through the privilege command instead. A file that cannot be
-read even so is never taken as "the content is right".
+read even so is never taken as "the content is right". The privileged check is a 'cmp'
+of the wanted content (on stdin) with the file, so a notice the privilege command prints on
+stdout (a first-use lecture, say) cannot make the right file look wrong.
 
 The rules folder is a scratch folder (the installer's 'udev_rules_dir' points there). A
 locked folder is mode 000, so the installer's own open() really fails with "permission
 denied". The privilege command is a stand-in 'sudo' first on PATH: it records its
 arguments, opens the locked folder or file for the length of one call (as root would see
-it), runs its own 'true', 'tee', 'cat' and 'udevadm', and locks them again. 'tee' can be
-told to fail, to write other content, or to write nothing. Each case asserts the outcome,
-the messages and the privileged calls in order.
+it), runs its own 'true', 'tee', 'cmp' and 'udevadm', and locks them again. 'tee' can be
+told to fail, to write other content, or to write nothing, and the stand-in can print a
+notice on stdout or a warning on stderr before each command, as some privilege commands
+do. It can also fail itself on the 'cmp' calls, as a privilege command does with a wrong
+password or when 'cmp' is not installed: exit status 1, the same as 'cmp' for "differs",
+with the reason on stderr. Each case asserts the outcome, the messages and the privileged
+calls in order.
 
 'setup_toshy.py' is imported as a module, the same way 'test_group_file_route.py' does it
 (its install sequence runs only under "__main__"); the environment, print(), sys.path and
@@ -23,7 +29,7 @@ sys.prefix are put back right after the import.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261221'
+__version__ = '20261223'
 
 import os
 import sys
@@ -85,6 +91,20 @@ with open(config['log'], 'a') as log_file:
     log_file.write(json.dumps(args) + '\n')
 if args[:1] == ['-n']:
     args = args[1:]
+if config['notice']:
+    sys.stdout.write('Notice: the administrator has been told about this command.\n')
+    sys.stdout.flush()
+if config['warning']:
+    sys.stderr.write(config['warning'] + '\n')
+    sys.stderr.flush()
+if args[:1] == ['cmp'] and config['cmp_fail']:
+    count_path = config['log'] + '.cmp-count'
+    count = int(open(count_path).read()) if os.path.exists(count_path) else 0
+    with open(count_path, 'w') as count_file:
+        count_file.write(str(count + 1))
+    if config['cmp_fail_times'] is None or count < config['cmp_fail_times']:
+        sys.stderr.write(config['cmp_fail'] + '\n')
+        sys.exit(1)
 locked = [path for path in config['locked'] if os.path.lexists(path)]
 for path in locked:
     os.chmod(path, 0o700 if os.path.isdir(path) else 0o600)
@@ -102,13 +122,17 @@ try:
             with open(args[1], 'wb') as target:
                 target.write(data if mode == 'normal' else b'KERNEL=="uinput"\n')
             sys.stdout.buffer.write(data)
-    elif args[:1] == ['cat'] and len(args) == 2:
+    elif args[:3] == ['cmp', '-s', '-'] and len(args) == 4:
+        # 'cmp -s' prints nothing, not even its own errors (GNU diffutils 3.12).
+        wanted = sys.stdin.buffer.read()
         try:
-            with open(args[1], 'rb') as source:
-                sys.stdout.buffer.write(source.read())
-        except OSError as os_err:
-            sys.stderr.write('cat: ' + args[1] + ': ' + os_err.strerror + '\n')
-            status = 1
+            with open(args[3], 'rb') as source:
+                found = source.read()
+        except OSError:
+            status = 2
+        else:
+            if found != wanted:
+                status = 1
     elif args[:1] == ['udevadm']:
         pass
     else:
@@ -144,7 +168,8 @@ class _Scene:
     """A scratch rules folder, the stand-in 'sudo' ahead on PATH, and the installer's
     globals pointed at them for one call of install_udev_rules()."""
     def __init__(self, file_content=None, lock_folder=False, lock_file=False,
-                    tee_mode='normal'):
+                    tee_mode='normal', notice=False, warning='', cmp_fail='',
+                    cmp_fail_times=None, priv_cmd='sudo'):
         self.scratch = tempfile.mkdtemp(prefix='toshy-udev-rules-test-')
         self.rules_dir = os.path.join(self.scratch, 'rules.d')
         self.rules_path = os.path.join(self.rules_dir, RULES_NAME)
@@ -166,9 +191,11 @@ class _Scene:
             locked.append(self.rules_path)
         config_path = os.path.join(self.scratch, 'config.json')
         with open(config_path, 'w') as config_file:
-            json.dump({'log': self.log_path, 'locked': locked, 'tee_mode': tee_mode},
-                        config_file)
-        sudo_path = os.path.join(self.bin_dir, 'sudo')
+            json.dump({'log': self.log_path, 'locked': locked, 'tee_mode': tee_mode,
+                        'notice': notice, 'warning': warning, 'cmp_fail': cmp_fail,
+                        'cmp_fail_times': cmp_fail_times}, config_file)
+        self.priv_cmd = priv_cmd
+        sudo_path = os.path.join(self.bin_dir, priv_cmd)
         with open(sudo_path, 'w') as sudo_file:
             sudo_file.write(STANDIN_SUDO.format(python=sys.executable, config=config_path))
         os.chmod(sudo_path, 0o755)
@@ -186,7 +213,7 @@ class _Scene:
                 prefix + ' '.join(str(arg) for arg in args))
         values = dict(
             udev_rules_dir=self.rules_dir, shutil=_ShutilWithSetfacl(),
-            cnfg=types.SimpleNamespace(priv_elev_cmd='sudo', unprivileged_user=False,
+            cnfg=types.SimpleNamespace(priv_elev_cmd=self.priv_cmd, unprivileged_user=False,
                                         separator='-' * 20),
             print=record(''), error=record('ERR: '), warn=record('WARN: '),
             safe_shutdown=_raise_exit,
@@ -244,7 +271,7 @@ class _Scene:
 
 
 TEE = ['tee', f'<rules>/{RULES_NAME}']
-CAT = ['cat', f'<rules>/{RULES_NAME}']
+CMP = ['cmp', '-s', '-', f'<rules>/{RULES_NAME}']
 RELOAD = [NOPASS, ['udevadm', 'control', '--reload-rules'], ['udevadm', 'trigger']]
 INSTALLED_MSG = 'Toshy "udev" rules file successfully installed.'
 IN_PLACE_MSG = 'Correct "udev" rules already in place.'
@@ -306,21 +333,21 @@ def test_readable_folder_wrong_files():
 def test_locked_folder_no_file():
     _skip_if_root()
     return _check(_Scene(lock_folder=True),
-                    [NOPASS, CAT, NOPASS, TEE, NOPASS, CAT] + RELOAD, RIGHT_CONTENT, None,
+                    [NOPASS, CMP, NOPASS, TEE, NOPASS, CMP] + RELOAD, RIGHT_CONTENT, None,
                     [INSTALLED_MSG, RELOADED_MSG], [FAILED_MSG])
 
 
 def test_locked_folder_right_file():
     _skip_if_root()
     return _check(_Scene(file_content=RIGHT_CONTENT, lock_folder=True),
-                    [NOPASS, CAT], RIGHT_CONTENT, None, [IN_PLACE_MSG], [INSTALLED_MSG])
+                    [NOPASS, CMP], RIGHT_CONTENT, None, [IN_PLACE_MSG], [INSTALLED_MSG])
 
 
 def test_locked_folder_wrong_files():
     _skip_if_root()
     for wrong in WRONG_CONTENTS:
         _check(_Scene(file_content=wrong, lock_folder=True),
-                [NOPASS, CAT, NOPASS, TEE, NOPASS, CAT] + RELOAD, RIGHT_CONTENT, None,
+                [NOPASS, CMP, NOPASS, TEE, NOPASS, CMP] + RELOAD, RIGHT_CONTENT, None,
                 [INSTALLED_MSG, RELOADED_MSG], [IN_PLACE_MSG, FAILED_MSG])
     return True
 
@@ -329,9 +356,26 @@ def test_locked_file_in_readable_folder():
     """A rules file only root may read, in a folder the user may search."""
     _skip_if_root()
     _check(_Scene(file_content=RIGHT_CONTENT, lock_file=True),
-            [NOPASS, CAT], RIGHT_CONTENT, None, [IN_PLACE_MSG], [INSTALLED_MSG])
+            [NOPASS, CMP], RIGHT_CONTENT, None, [IN_PLACE_MSG], [INSTALLED_MSG])
     return _check(_Scene(file_content=WRONG_CONTENTS[1], lock_file=True),
-                    [NOPASS, CAT, NOPASS, TEE, NOPASS, CAT] + RELOAD, RIGHT_CONTENT, None,
+                    [NOPASS, CMP, NOPASS, TEE, NOPASS, CMP] + RELOAD, RIGHT_CONTENT, None,
+                    [INSTALLED_MSG, RELOADED_MSG], [IN_PLACE_MSG, FAILED_MSG])
+
+
+# ---- A notice on stdout from the privilege command does not change the answer ----
+
+def test_notice_with_right_file_locked_folder():
+    """The right file stays as it is: the notice is not taken for part of its content."""
+    _skip_if_root()
+    return _check(_Scene(file_content=RIGHT_CONTENT, lock_folder=True, notice=True),
+                    [NOPASS, CMP], RIGHT_CONTENT, None, [IN_PLACE_MSG],
+                    [INSTALLED_MSG, FAILED_MSG])
+
+
+def test_notice_with_wrong_file_locked_folder():
+    _skip_if_root()
+    return _check(_Scene(file_content=WRONG_CONTENTS[0], lock_folder=True, notice=True),
+                    [NOPASS, CMP, NOPASS, TEE, NOPASS, CMP] + RELOAD, RIGHT_CONTENT, None,
                     [INSTALLED_MSG, RELOADED_MSG], [IN_PLACE_MSG, FAILED_MSG])
 
 
@@ -346,7 +390,7 @@ def test_tee_fails_readable_folder():
 def test_tee_fails_locked_folder():
     _skip_if_root()
     return _check(_Scene(lock_folder=True, tee_mode='fail'),
-                    [NOPASS, CAT, NOPASS, TEE], None, 1,
+                    [NOPASS, CMP, NOPASS, TEE], None, 1,
                     [TEE_FAILED_MSG, 'ERR: ERROR: Toshy install failed.'], [INSTALLED_MSG])
 
 
@@ -358,7 +402,7 @@ def test_other_content_after_write_readable_folder():
 def test_other_content_after_write_locked_folder():
     _skip_if_root()
     return _check(_Scene(file_content=WRONG_CONTENTS[2], lock_folder=True, tee_mode='other'),
-                    [NOPASS, CAT, NOPASS, TEE, NOPASS, CAT], 'KERNEL=="uinput"\n', 1,
+                    [NOPASS, CMP, NOPASS, TEE, NOPASS, CMP], 'KERNEL=="uinput"\n', 1,
                     [FAILED_MSG], [INSTALLED_MSG, RELOADED_MSG])
 
 
@@ -368,13 +412,77 @@ def test_nothing_written_locked_folder():
     _skip_if_root()
     scene = _Scene(lock_folder=True, tee_mode='vanish')
     rules_path = scene.rules_path
-    _check(scene, [NOPASS, CAT, NOPASS, TEE, NOPASS, CAT], None, 1,
+    _check(scene, [NOPASS, CMP, NOPASS, TEE, NOPASS, CMP], None, 1,
             [FAILED_MSG], [INSTALLED_MSG, RELOADED_MSG])
     read_back = [message for message in scene.messages if message.startswith(
                     f"ERR: Could not read '{rules_path}' back with 'sudo':")]
     assert len(read_back) == 1, f'read-back message: {scene.messages}'
-    assert 'No such file or directory' in read_back[0], read_back[0]
+    assert "'cmp' exited with status 2" in read_back[0], read_back[0]
     return True
+
+
+# ---- The privilege command fails on 'cmp': exit status 1 with the reason on stderr ----
+
+def _read_back_messages(scene):
+    return [message for message in scene.messages
+            if message.startswith(f"ERR: Could not read '{scene.rules_path}' back with "
+                                    f"'{scene.priv_cmd}':")]
+
+
+def test_privilege_command_fails_on_cmp():
+    """'cmp' not installed or a wrong password: never taken as "differs" (the read-back
+    would then end in a bare "install failed"); the message names the file and the reason.
+    Three privilege commands, a right file, a wrong one and none."""
+    _skip_if_root()
+    cases = [
+        ('sudo', 'sudo: cmp: command not found', RIGHT_CONTENT),
+        ('doas', 'doas: Authentication failed', WRONG_CONTENTS[2]),
+        ('sudo-rs', 'sudo-rs: 3 incorrect authentication attempts', None),
+        ('sudo', 'sudo: 3 incorrect password attempts', WRONG_CONTENTS[0]),
+    ]
+    for priv_cmd, reason, file_content in cases:
+        scene = _Scene(file_content=file_content, lock_folder=True, cmp_fail=reason,
+                        priv_cmd=priv_cmd)
+        _check(scene, [NOPASS, CMP, NOPASS, TEE, NOPASS, CMP], RIGHT_CONTENT, 1,
+                [FAILED_MSG], [INSTALLED_MSG, RELOADED_MSG, IN_PLACE_MSG])
+        read_back = _read_back_messages(scene)
+        assert len(read_back) == 1, f'{priv_cmd}: read-back message: {scene.messages}'
+        assert read_back[0].endswith('\n\t' + reason), read_back[0]
+    return True
+
+
+def test_privilege_command_fails_on_first_cmp_only():
+    """A wrong password at the first check only: the file is written and the read-back
+    finds it right."""
+    _skip_if_root()
+    scene = _Scene(file_content=WRONG_CONTENTS[1], lock_folder=True,
+                    cmp_fail='sudo: 1 incorrect password attempt', cmp_fail_times=1)
+    _check(scene, [NOPASS, CMP, NOPASS, TEE, NOPASS, CMP] + RELOAD, RIGHT_CONTENT, None,
+            [INSTALLED_MSG, RELOADED_MSG], [FAILED_MSG, IN_PLACE_MSG])
+    assert _read_back_messages(scene) == [], scene.messages
+    return True
+
+
+def test_real_difference_without_stderr():
+    """Exit status 1 with nothing on stderr is a real difference, with the stand-in
+    standing for three privilege commands."""
+    _skip_if_root()
+    for priv_cmd, wrong in [('doas', WRONG_CONTENTS[0]), ('sudo', WRONG_CONTENTS[2]),
+                            ('sudo-rs', WRONG_CONTENTS[1])]:
+        scene = _Scene(file_content=wrong, lock_folder=True, priv_cmd=priv_cmd)
+        _check(scene, [NOPASS, CMP, NOPASS, TEE, NOPASS, CMP] + RELOAD, RIGHT_CONTENT, None,
+                [INSTALLED_MSG, RELOADED_MSG], [FAILED_MSG, IN_PLACE_MSG])
+    return True
+
+
+def test_warning_on_stderr_with_right_file():
+    """A warning the privilege command prints on stderr does not matter when 'cmp' finds
+    the content right."""
+    _skip_if_root()
+    warning = 'sudo: unable to resolve host imac: Name or service not known'
+    return _check(_Scene(file_content=RIGHT_CONTENT, lock_folder=True, warning=warning),
+                    [NOPASS, CMP], RIGHT_CONTENT, None, [IN_PLACE_MSG],
+                    [INSTALLED_MSG, FAILED_MSG])
 
 
 def main() -> int:
@@ -386,11 +494,17 @@ def main() -> int:
         test_locked_folder_right_file,
         test_locked_folder_wrong_files,
         test_locked_file_in_readable_folder,
+        test_notice_with_right_file_locked_folder,
+        test_notice_with_wrong_file_locked_folder,
         test_tee_fails_readable_folder,
         test_tee_fails_locked_folder,
         test_other_content_after_write_readable_folder,
         test_other_content_after_write_locked_folder,
         test_nothing_written_locked_folder,
+        test_privilege_command_fails_on_cmp,
+        test_privilege_command_fails_on_first_cmp_only,
+        test_real_difference_without_stderr,
+        test_warning_on_stderr_with_right_file,
     ]
     results_lst = []
     for test_fn in test_fns:

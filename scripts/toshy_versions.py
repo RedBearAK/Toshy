@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261222'
+__version__ = '20261223'
 
 
 # Script to get and print out the versions of various Toshy components. 
@@ -82,6 +82,7 @@ show_all_modules    = '--all' in user_args or '-a' in user_args
 # ~/.config/toshy/toshy_tray.py
 
 # ~/.config/toshy/toshy_common/autostart_manager.py
+# ~/.config/toshy/toshy_common/cosmic_xkb_config.py
 # ~/.config/toshy/toshy_common/env_context.py
 # ~/.config/toshy/toshy_common/machine_context.py
 # ~/.config/toshy/toshy_common/modifier_modes.py
@@ -153,6 +154,8 @@ tray_indicator_path     = os.path.join(toshy_dir_path,
 
 autostart_mgr_path      = os.path.join(toshy_dir_path,
                             'toshy_common', 'autostart_manager.py')
+cosmic_xkb_config_path  = os.path.join(toshy_dir_path,
+                            'toshy_common', 'cosmic_xkb_config.py')
 env_context_path        = os.path.join(toshy_dir_path,
                             'toshy_common', 'env_context.py')
 machine_context_path    = os.path.join(toshy_dir_path,
@@ -278,6 +281,7 @@ components = [
     ("Tray Indicator",              tray_indicator_path),
     (None, None),                   # Spacing
     ("Autostart Manager",           autostart_mgr_path),
+    ("COSMIC XKB Config",           cosmic_xkb_config_path),
     ("Environment Context",         env_context_path),
     ("Machine Context",             machine_context_path),
     ("Modifier Modes",              modifier_modes_path),
@@ -486,4 +490,4 @@ if not show_all_modules:
 
 print()     # separate from next command prompt
 
-# End of File #
+# End of file #

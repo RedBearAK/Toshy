@@ -21,7 +21,8 @@ PATH, the Cinnamon applet, the Polo helper, the marker of an earlier run) prints
 line(s) under it. A passed check clears the permission reasons; the PATH and Cinnamon reasons
 stay as notes without a banner. A failed check keeps the banner when a reason was recorded,
 with a line naming what failed (and, for a failing config service, the commands that show
-why); with no reason it shows no banner but a warning naming what failed and what to do. Without systemd there is no check, and the reasons alone decide.
+why); with no reason it shows no banner but a warning naming what failed and what to do.
+Without systemd there is no check, and the reasons alone decide.
 
 Stand-ins: a fake 'subprocess' namespace answers 'systemctl --user' and 'udevadm' from a
 script per case and records 'Popen' (the tray start); scratch files with chosen modes stand
@@ -35,7 +36,7 @@ The installer is imported through 'test_runtime_link_state.py', which stubs the 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261221'
+__version__ = '20261223'
 
 import io
 import ast

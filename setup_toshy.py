@@ -361,6 +361,12 @@ class InstallerSettings:
 
         is_AerynOS_based     = env_ctx.DISTRO_ID in distro_groups_map['aerynos-based']
 
+        # Absolute paths: the command runs from '/' (see setup_python_vir_env()).
+        py_interp_path = self.py_interp_path
+        if py_interp_path:
+            py_interp_path = os.path.abspath(py_interp_path)
+        venv_path = os.path.abspath(self.venv_path)
+
         # Add '--copies' flag to avoid using symlinks to system Python interpreter, and
         # hopefully prevent Toshy from breaking when user does a dist-upgrade.
         # (Didn't work for that purpose, but still a good idea for other reasons.)
@@ -368,9 +374,9 @@ class InstallerSettings:
         if is_AerynOS_based:
             # Use 'virtualenv' on AerynOS (formerly Serpent OS) because 'ensurepip' missing,
             # which is a dependency for the 'venv' module.
-            return [self.py_interp_path, '-m', 'virtualenv', '--copies', self.venv_path]
+            return [py_interp_path, '-m', 'virtualenv', '--copies', venv_path]
 
-        return [self.py_interp_path, '-m', 'venv', '--copies', self.venv_path]
+        return [py_interp_path, '-m', 'venv', '--copies', venv_path]
 
     # @property
     # def keymapper_clone_cmd(self):
@@ -1117,12 +1123,6 @@ def config_service_exit_status_text():
             or exit_props['ExecMainCode'] != exec_main_code_exited):
         return None
     return exit_props['ExecMainStatus']
-
-
-def config_service_unsupported_env():
-    """True when the config service's last start ended with the keymapper exiting with
-    keymapper_unsupported_env_status; False when it did not, or when that cannot be read."""
-    return config_service_exit_status_text() == str(keymapper_unsupported_env_status)
 
 
 def runtime_unusable_text():
@@ -5062,20 +5062,32 @@ def reload_udev_rules():
         enable_prompt_for_reboot('udev')
 
 
-def read_file_with_privileges(file_path: 'str') -> 'tuple[bytes | None, str]':
-    """Read a file the user cannot read (a folder only root may search, such as the
-    'drwx------' '/etc/udev/rules.d' of antiX, or a file only root may read) through the
-    privilege command. Returns (content, error text); content is None when the file is
-    missing or cannot be read even with privileges, which a caller never takes as "the
-    content is right"."""
+def file_matches_with_privileges(file_path: 'str', wanted: 'bytes') -> 'tuple[bool | None, str]':
+    """Compare a file the user cannot read (a folder only root may search, such as the
+    'drwx------' '/etc/udev/rules.d' of antiX, or a file only root may read) with the wanted
+    content, through the privilege command and 'cmp', which reads the wanted content from
+    stdin. Only the exit status of 'cmp' counts, so a notice the privilege command prints on
+    stdout cannot change the answer, as it could when the file was read with 'cat'. Returns
+    (True, '') when the file holds the wanted content, (False, '') when it differs, and
+    (None, error text) when the file is missing or cannot be read even with privileges, or
+    the privilege command itself failed; a caller never takes None as "the content is
+    right". 'cmp -s' prints nothing, not even its own errors, so exit status 1 counts as
+    "differs" only with nothing on stderr: the privilege command also exits with 1 when it
+    fails (a wrong password, 'cmp' not installed) and says why on stderr."""
     call_attn_to_pwd_prompt_if_needed()
     # List-form, NOT 'shell=True', to keep the doas 'persist' ticket valid (see comment
     # in file_contains_uinput in setup_uinput_module).
-    cmd_lst = [cnfg.priv_elev_cmd, 'cat', file_path]
-    result = subprocess.run(cmd_lst, stdout=PIPE, stderr=PIPE)
-    if result.returncode != 0:
-        return None, result.stderr.decode('utf-8', errors='replace').strip()
-    return result.stdout, ''
+    cmd_lst = [cnfg.priv_elev_cmd, 'cmp', '-s', '-', file_path]
+    result = subprocess.run(cmd_lst, input=wanted, stdout=DEVNULL, stderr=PIPE)
+    err_text = result.stderr.decode('utf-8', errors='replace').strip()
+    if result.returncode == 0:
+        return True, ''
+    if result.returncode == 1 and not err_text:
+        return False, ''
+    if not err_text:
+        err_text = (f"'cmp' exited with status {result.returncode}: the file is missing "
+                    f"or cannot be read")
+    return None, err_text
 
 
 # The udev rules folder, module-level so tests can point it at a scratch folder.
@@ -5128,14 +5140,15 @@ def install_udev_rules():
         except PermissionError:
             # The user may not search the folder (antiX ships it 'drwx------ root root')
             # or read the file, so 'missing' and 'unreadable' look the same from here.
-            # Read it with privileges; a file that cannot be read even so "differs".
-            rules_bytes, err_text = read_file_with_privileges(rules_file_path)
-            if rules_bytes is None:
+            # Compare it with privileges; a file that cannot be read even so "differs".
+            matches, err_text = file_matches_with_privileges(rules_file_path,
+                                                                new_rules_content.encode())
+            if matches is None:
                 if after_write:
                     error(f"Could not read '{rules_file_path}' back with "
                             f"'{cnfg.priv_elev_cmd}':\n\t{err_text or 'No error output'}")
                 return True
-            return rules_bytes != new_rules_content.encode()
+            return not matches
         except IOError as io_err:
             error(f"Error reading file '{rules_file_path}':\n\t{io_err}")
             error("Rules file exists but cannot be read. File corrupted?")
@@ -6974,8 +6987,8 @@ class PythonVenvQuirksHandler():
         print('Handling Python virtual environment quirks in OpenMandriva...')
         # We need to run the exact same command twice on OpenMandriva, for unknown reasons.
         # So this instance of the command is just "prep" for the seemingly duplicate
-        # command that follows it in setup_python_vir_env().
-        subprocess.run(cnfg.venv_cmd_lst, check=True)
+        # command that follows it in setup_python_vir_env(). From '/', as there.
+        subprocess.run(cnfg.venv_cmd_lst, check=True, cwd='/')
 
     def handle_venv_quirks_RHEL(self):
         print('Handling Python virtual environment quirks in RHEL-type distros...')
@@ -7111,7 +7124,10 @@ def setup_python_vir_env():
             # create_virtualenv_with_bootstrap()
 
             print(f'Full venv command: {" ".join(cnfg.venv_cmd_lst)}')
-            subprocess.run(cnfg.venv_cmd_lst, check=True)
+            # From '/': with '-m' Python puts the working folder first on the module path,
+            # so a stray 'venv.py' or 'virtualenv.py' in the folder the installer was started
+            # from would run instead. The command's paths are absolute.
+            subprocess.run(cnfg.venv_cmd_lst, check=True, cwd='/')
 
             if env_ctx.DISTRO_ID in ['openmandriva']:
                 venv_quirks_handler.handle_venv_quirks_OpenMandriva()
@@ -7180,13 +7196,17 @@ def install_pip_packages():
     # Configure build paths to use venv's Python
     # Will this help avoid build issues when venv Python and system Python are different versions?
 
+    # '-I': with '-c' Python puts the working folder first on the module path, and the folder
+    # the installer was started from could hold a stray 'sysconfig.py'. These lines need
+    # nothing from the environment.
     include_path = subprocess.check_output(
-        [venv_python_cmd, '-c', 'import sysconfig; print(sysconfig.get_path("include"))'],
+        [venv_python_cmd, '-I', '-c', 'import sysconfig; print(sysconfig.get_path("include"))'],
         universal_newlines=True
     ).strip()
 
     lib_path = subprocess.check_output(
-        [venv_python_cmd, '-c', 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))'],
+        [venv_python_cmd, '-I', '-c',
+            'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))'],
         universal_newlines=True
     ).strip()
 
@@ -7249,7 +7269,10 @@ def install_pip_packages():
         [venv_pip_cmd, 'install', '--upgrade'] + filtered_pip_pkgs
     ]
     for command in commands:
-        result = subprocess.run(command)
+        # From '/': 'python -m pip' puts the working folder first on the module path, where a
+        # stray 'pip' module would be run instead. The commands name packages only, no
+        # relative paths, so the folder changes nothing else for them.
+        result = subprocess.run(command, cwd='/')
         if result.returncode != 0:
             error(f'Problem installing/upgrading Python packages. Installer exiting.')
             safe_shutdown(1)
