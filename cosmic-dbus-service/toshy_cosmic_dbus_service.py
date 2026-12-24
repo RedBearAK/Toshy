@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261223'
+__version__ = '20261224'
 
 # Reference for generating the protocol modules with pywayland scanner:
 # https://github.com/flacjacket/pywayland/issues/8#issuecomment-987040284
@@ -21,7 +21,6 @@ import os
 import sys
 import dbus
 import time
-import signal
 import struct
 import platform
 import dbus.service
@@ -60,6 +59,7 @@ prepend_to_pythonpath(parent_folder_path, current_folder_path)
 from toshy_common.env_context import detect_environment
 from toshy_common.companion_gate import (gate_companion, too_early_line, quoted,
                                             VERDICT_START, TOO_EARLY_EXIT_STATUS)
+from toshy_common.companion_stop import CompanionStop
 from toshy_common.wayland_string_decoding import check_and_fix_string_decoding, text_or_placeholder
 
 # At start-up, before the Wayland display is connected: pywayland may drop a whole event whose
@@ -87,28 +87,26 @@ if os.name == 'posix' and os.geteuid() == 0:
 # Establish our Wayland client global variable
 wl_client = None
 
-def signal_handler(sig, frame):
-    """handle signals like Ctrl+C"""
-    if sig in (signal.SIGINT, signal.SIGQUIT, signal.SIGTERM):
-        # Perform any cleanup code here before exiting
-        # traceback.print_stack(frame)
-        debug(f'\nSIGINT or SIGQUIT received. Exiting.\n')
-        clean_shutdown()
+# The loop main() runs. From main() on, SIGINT, SIGQUIT and SIGTERM queue a quit on it (before
+# that they exit at once), and the cleanup below runs after it has returned.
+companion_stop = CompanionStop(GLib, debug)
 
 def clean_shutdown(exit_status=0):
+    """Stop with 'exit_status'. From a callback of the running loop, ask the loop to quit (the
+    entry point calls this again once it has returned); otherwise disconnect and exit now."""
+    if companion_stop.loop_is_running():
+        companion_stop.request(exit_status)
+        return
     if wl_client and wl_client.display:  # Check if the display is globally defined and initialized
         try:
             wl_client.display.disconnect()
         except Exception as e:
             error(f"Error disconnecting display: {e}")
-    GLib.MainLoop().quit()  # Stop the GLib main loop if it's running
     sys.exit(exit_status)
 
 
 if platform.system() != 'Windows':
-    signal.signal(signal.SIGINT,    signal_handler)
-    signal.signal(signal.SIGQUIT,   signal_handler)
-    signal.signal(signal.SIGTERM,   signal_handler)
+    companion_stop.install()
 else:
     error(f'This is only meant to run on Linux. Exiting...')
     sys.exit(1)
@@ -435,6 +433,7 @@ def wayland_event_callback(fd, condition, display: Display):
 
 
 def main():
+    companion_stop.defer_to_loop()     # a signal from here on queues the quit
 
     # Initialize the D-Bus main loop
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
@@ -457,14 +456,14 @@ def main():
 
     wl_client.display.roundtrip() # get the event cycle started (callback never gets called without this)
 
-    # Run the main loop
+    # Run the main loop until a stop is asked for
     # dbus.mainloop.glib.DBusGMainLoop().run()
-    GLib.MainLoop().run()
+    return companion_stop.run()
 
 
 if __name__ == "__main__":
-    main()
-    # After main() is done:
-    clean_shutdown()
+    loop_exit_status = main()
+    # After main() is done: disconnect and exit, on the main thread
+    clean_shutdown(loop_exit_status)
 
 # End of file #

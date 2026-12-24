@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261223'
+__version__ = '20261224'
 
 print("(--) Starting Toshy D-Bus service to read the Polo window information state file...", flush=True)
 
@@ -7,7 +7,6 @@ import os
 import sys
 import dbus
 import time
-import signal
 import platform
 import dbus.service
 import dbus.mainloop.glib
@@ -45,6 +44,7 @@ prepend_to_pythonpath(parent_folder_path, current_folder_path)
 # local imports now that path is prepped
 from toshy_common.env_context import detect_environment
 from toshy_common.companion_gate import gate_companion, VERDICT_START
+from toshy_common.companion_stop import CompanionStop
 from toshy_polo_state import (PoloStateReader, state_file_path,
                                 ERR_NO_POLO_APP_CLASS, ERR_NO_POLO_WDW_TITLE)
 
@@ -52,18 +52,12 @@ if os.name == 'posix' and os.geteuid() == 0:
     error("This app should not be run as root/superuser.")
     sys.exit(1)
 
-def signal_handler(sig, frame):
-    """handle signals like Ctrl+C"""
-    if sig in (signal.SIGINT, signal.SIGQUIT, signal.SIGTERM):
-        # Perform any cleanup code here before exiting
-        # traceback.print_stack(frame)
-        debug(f'\nSIGINT or SIGQUIT received. Exiting.\n')
-        sys.exit(0)
+# The loop main() runs. From main() on, SIGINT, SIGQUIT and SIGTERM queue a quit on it (before
+# that they exit at once), and the service exits after it has returned.
+companion_stop = CompanionStop(GLib, debug)
 
 if platform.system() != 'Windows':
-    signal.signal(signal.SIGINT,    signal_handler)
-    signal.signal(signal.SIGQUIT,   signal_handler)
-    signal.signal(signal.SIGTERM,   signal_handler)
+    companion_stop.install()
 else:
     error(f'This is only meant to run on Linux. Exiting...')
     sys.exit(1)
@@ -142,6 +136,7 @@ class DBUS_Object(dbus.service.Object):
 
 
 def main():
+    companion_stop.defer_to_loop()     # a signal from here on queues the quit
     # Initialize the D-Bus main loop
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
 
@@ -162,12 +157,12 @@ def main():
     periodic_check()
     GLib.timeout_add_seconds(CHECK_INTERVAL_SECS, periodic_check)
 
-    # Run the main loop
+    # Run the main loop until a stop is asked for
     # dbus.mainloop.glib.DBusGMainLoop().run()
-    GLib.MainLoop().run()
+    return companion_stop.run()
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
 
 # End of file #
