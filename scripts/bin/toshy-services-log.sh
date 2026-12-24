@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
 #
-# This script uses a custom bash alias in the shebang to show something
-# other than a generic "bash" program name in process list apps like `btop`. 
-# The alias(es) just point to /usr/bin/bash.
-#
 # Show the journalctl output of the Toshy systemd services (session monitor and config).
 
 # Check if the script is being run as root
