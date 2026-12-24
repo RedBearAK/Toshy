@@ -5971,7 +5971,10 @@ def print_uninstall_leftovers():
     what the uninstall did not remove, with the command for each. It runs none of them.
     Elsewhere (an ordinary venv install), nothing."""
     link_path, link_state = runtime_link_state()
-    on_steamos = env_ctx.DISTRO_ID in distro_groups_map['steamos-based']
+    # Read leniently: an unset or unknown distro ID lists the items as on any other distro
+    distro_id = getattr(env_ctx, 'DISTRO_ID', None)
+    on_steamos = distro_id in distro_groups_map['steamos-based']
+    on_nixos = distro_id in distro_groups_map['nixos-based']
     if link_state == 'absent' and not on_steamos:
         return
     xdg_config_home = os.environ.get('XDG_CONFIG_HOME', '')
@@ -6020,12 +6023,22 @@ def print_uninstall_leftovers():
         else:
             show_text('No keep list names them now, so the next SteamOS update removes them.')
     rules_path = os.path.join(udev_rules_dir, '70-toshy-keymapper-input.rules')
-    if os.path.lexists(rules_path):
+    if on_nixos:
+        # The NixOS module ('nix/nixos-module.nix') owns both, the rules in a read-only store
+        # path: no command here removes either.
+        if (os.path.lexists(rules_path)
+                or user_in_group_on_host(cnfg.input_group, cnfg.user_name) is True):
+            show_text(f"The Toshy udev rules and your membership of the '{cnfg.input_group}' "
+                        "group, which come from the NixOS module. They go away when "
+                        "'services.toshy' is removed from your NixOS configuration and the "
+                        "system is rebuilt.", first='  - ')
+    elif os.path.lexists(rules_path):
         show_text(f'The udev rules file {message_path(rules_path)}, which this uninstall kept. '
                     'To remove it and reload the rules:', first='  - ')
         show_command(f"sudo rm '{rules_path}'")
         show_command('sudo udevadm control --reload-rules')
-    print_desktop_leftovers(config_home, show_text, show_command)
+    print_desktop_leftovers(config_home, show_text, show_command,
+                            list_input_group=not on_nixos)
 
 
 # The markers of the block the terminal commands step ('scripts/toshy-bincommands-setup.sh')
@@ -6060,10 +6073,12 @@ def kde_config_value(file_path, group_name, key_name):
     return found_value
 
 
-def print_desktop_leftovers(config_home, show_text, show_command):
+def print_desktop_leftovers(config_home, show_text, show_command, list_input_group=True):
     """For print_uninstall_leftovers(): the desktop changes of the install that the uninstall
     leaves, each only when it is there now, with the command or the place of the setting.
-    Runs none of them. 'show_text' and 'show_command' print a list item and a command."""
+    Runs none of them. 'show_text' and 'show_command' print a list item and a command.
+    'list_input_group' False leaves out the 'input' group item (on NixOS the caller lists
+    it with the rules, as the NixOS module's)."""
     kwinrc_path         = os.path.join(config_home, 'kwinrc')
     shortcuts_path      = os.path.join(config_home, 'kglobalshortcutsrc')
     kdeglobals_path     = os.path.join(config_home, 'kdeglobals')
@@ -6127,7 +6142,7 @@ def print_desktop_leftovers(config_home, show_text, show_command):
                     "other program needs that folder in PATH.", first='  - ')
 
     # The "input" group membership (verify_user_groups())
-    if user_in_group_on_host(cnfg.input_group, cnfg.user_name) is True:
+    if list_input_group and user_in_group_on_host(cnfg.input_group, cnfg.user_name) is True:
         show_text(f"Your membership of the '{cnfg.input_group}' group, which the install adds "
                     "when you are not a member yet. Other programs may need it too. To leave "
                     "the group (from the next login on):", first='  - ')

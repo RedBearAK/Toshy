@@ -10,7 +10,8 @@ is gone; and each desktop change the uninstall leaves is listed only when it is 
 the KWin 'applicationswitcher' script (folder, 'kwinrc' key, or both), the task switcher
 settings and shortcuts, Plasma's 'SingleClick=false', the PATH block in the shell files and
 the 'input' group membership. A setting a user changed back, or the same key in another
-group, is not listed.
+group, is not listed. On NixOS the rules and the group membership are one item that names
+the NixOS module, with no command.
 
 Each case builds a home, a config folder and a udev rules folder in the test's own scratch
 folder, points the installer's 'home_dir', 'udev_rules_dir' and XDG_CONFIG_HOME there, and
@@ -85,6 +86,7 @@ SHORTCUTS_TOSHY = ('[kwin]\nActivate Window Demanding Attention=Meta+Ctrl+A,Meta
                     'Walk Through Windows of Current Application\n'
                     'Walk Through Windows of Current Application Alternative=Alt+`,none,'
                     'Walk Through Windows of Current Application Alternative\n')
+DISTRO_UNSET = object()     # distro_id for an environment record without a DISTRO_ID field
 
 
 class _Leftovers:
@@ -142,8 +144,12 @@ class _Leftovers:
             installer.runtime_link_state = lambda: (os.path.join(self.home, 'runtime'), 'valid')
             installer.user_in_group_on_host = (lambda group_name, user_name:
                                                 group_name == 'input' and self.in_input_group)
-            installer.env_ctx = installer.env_ctx.replace(DISTRO_ID=self.distro_id,
-                                                            DE_MAJ_VER='6')
+            if self.distro_id is DISTRO_UNSET:
+                # A record without the field, as an incomplete environment record would be
+                installer.env_ctx = types.SimpleNamespace(DE_MAJ_VER='6')
+            else:
+                installer.env_ctx = installer.env_ctx.replace(DISTRO_ID=self.distro_id,
+                                                                DE_MAJ_VER='6')
             os.environ['XDG_CONFIG_HOME'] = self.config_home
             builtins.print = lambda *args, **kwargs: printed.append(
                 ' '.join(str(arg) for arg in args))
@@ -288,6 +294,59 @@ def test_folder_only_switcher_and_layout_only_task_switcher():
     return True
 
 
+NIXOS_ITEM = ("The Toshy udev rules and your membership of the 'input' group, which come "
+                "from the NixOS module. They go away when 'services.toshy' is removed from your "
+                "NixOS configuration and the system is rebuilt.")
+
+
+def test_nixos_lists_rules_and_group_as_the_modules():
+    """On NixOS the rules and the group membership come from the NixOS module: one item that
+    says so, no command to remove the rules or to leave the group."""
+    with _Leftovers(distro_id='nixos', rules_kept=True, in_input_group=True,
+                    config_files={'kdeglobals': '[KDE]\nSingleClick=false\n'}) as place:
+        printed = place.run()
+        text = _joined(printed)
+        assert text.count(NIXOS_ITEM) == 1, text
+        for marker in ('sudo rm', 'udevadm', 'gpasswd', 'udev rules file',
+                        'Your membership of the'):
+            assert marker not in text, (marker, text)
+        # The other items are still there
+        assert "'SingleClick=false' in group 'KDE' of '" in text, text
+        assert '        home-manager switch' in printed, printed
+    # Only one of the two present: the item still comes, once
+    for rules_kept, in_input_group in ((True, False), (False, True)):
+        with _Leftovers(distro_id='nixos', rules_kept=rules_kept,
+                        in_input_group=in_input_group) as place:
+            text = _joined(place.run())
+            assert text.count(NIXOS_ITEM) == 1, (rules_kept, in_input_group, text)
+            assert 'gpasswd' not in text and 'sudo rm' not in text, text
+    return True
+
+
+def test_nixos_without_rules_or_group_lists_neither():
+    with _Leftovers(distro_id='nixos') as place:
+        printed = place.run()
+        text = _joined(printed)
+        for marker in ('NixOS module', 'udev', 'gpasswd', "'input' group"):
+            assert marker not in text, (marker, text)
+        assert '        nix-collect-garbage -d' in printed, printed
+    return True
+
+
+def test_rules_and_group_commands_off_nixos():
+    """Another distro with a Nix install, and an environment record without a distro ID,
+    keep the two items with their commands; neither names the NixOS module."""
+    for distro_id in ('opensuse-tumbleweed', DISTRO_UNSET, 'steamos'):
+        with _Leftovers(distro_id=distro_id, rules_kept=True, in_input_group=True) as place:
+            printed = place.run()
+            text = _joined(printed)
+            assert f"        sudo rm '{place.rules_path}'" in printed, (distro_id, printed)
+            assert '        sudo udevadm control --reload-rules' in printed, printed
+            assert "        sudo gpasswd -d 'deckhand' input" in printed, printed
+            assert 'NixOS module' not in text, text
+    return True
+
+
 def test_kde_config_value_reader():
     with _Leftovers() as place:
         file_path = os.path.join(place.scratch, 'somerc')
@@ -310,6 +369,9 @@ def main():
         test_no_desktop_change_present,
         test_irregular_mix_of_changes,
         test_folder_only_switcher_and_layout_only_task_switcher,
+        test_nixos_lists_rules_and_group_as_the_modules,
+        test_nixos_without_rules_or_group_lists_neither,
+        test_rules_and_group_commands_off_nixos,
         test_kde_config_value_reader,
     ]
     score = 0
