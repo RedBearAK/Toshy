@@ -529,7 +529,8 @@ def test_kickstart_starts_a_skipped_config():
             already = config['state'] in ('active', 'activating')
             started_line = 'started Toshy for this desktop session after a gamescope'
             running_line = ('the config service was already started in this desktop session '
-                            '(by the session monitor, or by hand) after a gamescope session')
+                            '(by a start queued behind the session environment gate, by the '
+                            'session monitor, or by hand) after a gamescope session')
             assert (started_line in result['output']) is (not already), (label, result)
             assert (running_line in result['output']) is already, (label, result)
             assert ('removed the refusal marker' in result['output']) is already, (label, result)

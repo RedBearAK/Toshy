@@ -76,29 +76,38 @@ marker_present() {
 # The one place that knows Toshy was started for a desktop session after a gamescope session
 # kept it from starting. A notification can hang on the line this prints. With 'queued' as
 # '$1': the start waits behind the session environment gate, which starts it by itself. With
-# 'running': the config service was started already (by the session monitor at the change of
-# session, or by hand), and this script only removes the marker.
+# 'running': the config service was started already (by a start that had waited behind the
+# session environment gate and went through before this script looked, by the session monitor
+# at the change of session, or by hand), and this script only removes the marker. The marker
+# holds the time of the refusal (seconds since 1970); an empty one (made by hand, or cut short)
+# is said to hold no time.
 started_after_gamescope() {
     local how="${1:-started}"
     local marker_path="${XDG_RUNTIME_DIR:-}/${REFUSAL_MARKER_NAME}"
     marker_present || return 0
-    local refused_at
+    local refused_at refused_text
     refused_at="$(head -c 32 "$marker_path" 2>/dev/null | tr -cd '0-9')"
     rm -f "$marker_path"
+    if [[ -n "$refused_at" ]]; then
+        refused_text="refused at '${refused_at}'"
+    else
+        refused_text='its refusal marker held no time'
+    fi
     if [[ "$how" == 'queued' ]]; then
         echo "Toshy login kickstart: the start of Toshy for this desktop session, after a" \
-                "gamescope session kept it from starting (refused at '${refused_at}'), is" \
-                "queued behind the session environment gate ('${SESSION_ENV_UNIT}')."
+                "gamescope session kept it from starting (${refused_text}), is queued behind" \
+                "the session environment gate ('${SESSION_ENV_UNIT}')."
         return 0
     fi
     if [[ "$how" == 'running' ]]; then
         echo "Toshy login kickstart: the config service was already started in this desktop" \
-                "session (by the session monitor, or by hand) after a gamescope session kept" \
-                "it from starting (refused at '${refused_at}'); removed the refusal marker."
+                "session (by a start queued behind the session environment gate, by the" \
+                "session monitor, or by hand) after a gamescope session kept it from starting" \
+                "(${refused_text}); removed the refusal marker."
         return 0
     fi
     echo "Toshy login kickstart: started Toshy for this desktop session after a gamescope" \
-            "session kept it from starting (refused at '${refused_at}')."
+            "session kept it from starting (${refused_text})."
 }
 
 # After a start: say whether the config service runs now, and if so, hand on to
@@ -382,7 +391,8 @@ case "$config_state" in
         user_systemctl reset-failed "$CONFIG_UNIT" >/dev/null 2>&1
         ;;
     active|activating|reloading)
-        # Started already (by the session monitor or the user): only the marker goes.
+        # Started already (a start queued behind the gate, the session monitor or the user):
+        # only the marker goes.
         started_after_gamescope running
         exit 0
         ;;
