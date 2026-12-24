@@ -341,9 +341,48 @@ def test_gate_companion_output_and_status() -> bool:
     return finish('test_gate_companion_output_and_status', results_lst)
 
 
+UNIT_DIR = os.path.join(REPO_DIR, 'systemd-user-service-units')
+COMPANION_UNITS = ('toshy-cosmic-dbus.service', 'toshy-kwin-dbus.service',
+                   'toshy-polo-dbus.service', 'toshy-wlroots-dbus.service')
+EMPTY_TYPE_PRE_STEP = ("ExecStartPre=/usr/bin/env bash -c 'if [ -z \"$XDG_SESSION_TYPE\" ]; "
+                       "then sleep 3; exit 1; fi'")
+
+
+def test_units_restart_too_early() -> bool:
+    """The "too early" status is non-zero and each companion unit restarts on it, often enough
+    for two minutes of "too early" starts at the shortest try (RestartSec plus one second),
+    and the ExecStartPre step that holds 'default.target' back is still there unchanged."""
+    print('test_units_restart_too_early')
+    results_lst = [report(f'the status is 75 (got {TOO_EARLY_EXIT_STATUS!r})',
+                          TOO_EARLY_EXIT_STATUS == 75)]
+    for unit_name in COMPANION_UNITS:
+        with open(os.path.join(UNIT_DIR, unit_name), encoding='utf-8') as unit_file:
+            unit_lines = [line.strip() for line in unit_file if not line.lstrip().startswith('#')]
+        values = {}
+        for line in unit_lines:
+            key, sep, value = line.partition('=')
+            if sep and key not in values:
+                values[key] = value
+        prevented = values.get('RestartPreventExitStatus', '').split()
+        try:
+            restart_secs = float(values.get('RestartSec', 'x'))
+            burst = int(values.get('StartLimitBurst', 'x'))
+            interval_secs = int(values.get('StartLimitIntervalSec', 'x'))
+        except ValueError:
+            restart_secs = burst = interval_secs = 0
+        results_lst.append(report(
+            f"{unit_name}: Restart={values.get('Restart')!r}, prevented {prevented}, "
+            f"RestartSec={restart_secs}, {burst} starts in {interval_secs} s",
+            values.get('Restart') == 'on-failure' and str(TOO_EARLY_EXIT_STATUS) not in prevented
+            and restart_secs == 5 and burst * (restart_secs + 1) >= 120 and interval_secs >= 120
+            and EMPTY_TYPE_PRE_STEP in unit_lines))
+    return finish('test_units_restart_too_early', results_lst)
+
+
 def main() -> int:
     results_lst = []
-    for test_func in (test_cosmic_login_sequence, test_kde_login_sequence,
+    for test_func in (test_units_restart_too_early, test_cosmic_login_sequence,
+                      test_kde_login_sequence,
                       test_sessions_that_start_as_on_main, test_sessions_too_early,
                       test_verdict_odd_values, test_evidence_record, test_evidence_never_raises,
                       test_too_early_line, test_gate_companion_output_and_status):
