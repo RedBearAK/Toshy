@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # -*- mode: sh -*-
 # vim: set ft=sh:
-SCRIPT_VERSION="20261222"
+SCRIPT_VERSION="20261224"
 
 
 # The start condition ('ExecCondition=') of the Toshy config service and the window context
@@ -19,6 +19,13 @@ SCRIPT_VERSION="20261222"
 # session only when the marker is there, and removes it. 'tshysvc-session-check
 # --leave-marker' only writes the marker (the session monitor uses it when it stops Toshy for
 # a gamescope session), so the marker has one writer.
+#
+# 'tshysvc-session-check --session-kind' asks the same check only what the session is, for the
+# start commands' look before they start the units ('tshysvc-session-env --before-start'):
+# exit 75 when it is a gamescope session, 0 when it is not (a desktop session, or a system with
+# no trace of a gamescope session, by the same fast path), 1 when the check cannot tell (logind
+# not answering, a session that has no desktop name or is closing, no Toshy Python runtime, the
+# check failing). It never leaves the marker: the units' own start condition still decides.
 # Why Toshy stops in Game Mode: 'systemd-user-service-units/README_gamescope_sessions.md'.
 
 REFUSAL_MARKER_NAME='toshy-gamescope-refusal'
@@ -35,6 +42,13 @@ if [[ "${1:-}" == "--leave-marker" ]]; then
     leave_refusal_marker
     exit 0
 fi
+
+SESSION_KIND='no'
+if [[ "${1:-}" == "--session-kind" ]]; then
+    SESSION_KIND='yes'
+fi
+KIND_GAMESCOPE_STATUS=75
+KIND_UNKNOWN_STATUS=1
 
 # The data folders searched for session files: the standard ones first, then the first
 # SESSION_DIRS_LIMIT absolute entries of XDG_DATA_DIRS.
@@ -91,6 +105,8 @@ fi
 # on the session: the check cannot run at all. Its own status, one the check never gives.
 HELPER_FAILED_STATUS=200
 runtime_helper="$HOME/.config/toshy/scripts/toshy-runtime-env.sh"
+check_command='check-start'
+[[ "$SESSION_KIND" == 'yes' ]] && check_command='session-kind'
 check_output="$(
     # shellcheck disable=SC1090
     source "$runtime_helper" 2>&1 || exit "$HELPER_FAILED_STATUS"
@@ -98,9 +114,23 @@ check_output="$(
         echo "The runtime helper '${runtime_helper}' has no 'toshy_gamescope_session'."
         exit "$HELPER_FAILED_STATUS"
     fi
-    toshy_gamescope_session check-start 2>&1
+    toshy_gamescope_session "$check_command" 2>&1
 )"
 check_status=$?
+
+if [[ "$SESSION_KIND" == 'yes' ]]; then
+    # Only a verdict of the check counts; anything else (the helper failing, the time limit's
+    # status, a crash) is "cannot tell". No marker either way.
+    case $check_status in
+        0|"$KIND_GAMESCOPE_STATUS")
+            echo "Toshy session check ($SCRIPT_VERSION): ${check_output:0:600}"
+            exit "$check_status"
+            ;;
+    esac
+    echo "Toshy session check ($SCRIPT_VERSION): cannot tell what kind of session this is" \
+            "(status '${check_status}': '${check_output:0:300}')."
+    exit "$KIND_UNKNOWN_STATUS"
+fi
 
 if [[ $check_status -eq $HELPER_FAILED_STATUS ]]; then
     # Let the helper's message through, judge nothing, leave no marker: the service's own

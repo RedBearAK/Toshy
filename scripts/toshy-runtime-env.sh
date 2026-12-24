@@ -91,7 +91,7 @@ toshy_leave_start_folder() {
 }
 
 # Run the gamescope session check of 'toshy_common/gamescope_session.py' (commands
-# 'check-start' and 'session-desktop ID') with the Toshy Python, from '/' in a subshell, so
+# 'check-start', 'session-kind' and 'session-desktop ID') with the Toshy Python, from '/' in a subshell, so
 # the caller stays in its own folder, and stopped after 30 seconds when 'timeout' exists. The
 # exit status is the check's (see the module); 124 means it was stopped at the time limit.
 toshy_gamescope_session() {

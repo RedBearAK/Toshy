@@ -55,8 +55,13 @@ show_progress() {
 # script prints one line on what the gate waits for or settles on, and the units start without
 # waiting for them ('--no-block'), so this command never sits behind the gate. An install from
 # before the gate has no such script: the units start as they always did.
+# Status 75: the units' own session check says this is a gamescope session ("Game Mode"), where
+# their start condition skips the gate and the units; the script prints nothing then, the
+# units are started all the same (their condition decides and leaves the refusal marker), and
+# the lines at the end say that they do not start in this session.
 SESSION_ENV_SCRIPT="$HOME/.config/toshy/scripts/tshysvc-session-env"
 START_ARGS=()
+GAMESCOPE_SESSION='no'
 if [[ -x "$SESSION_ENV_SCRIPT" ]]; then
     gate_look=("$SESSION_ENV_SCRIPT" --before-start)
     command -v timeout >/dev/null 2>&1 && gate_look=(timeout -k 1 10 "${gate_look[@]}")
@@ -65,7 +70,9 @@ if [[ -x "$SESSION_ENV_SCRIPT" ]]; then
     if [[ $gate_status -ne 0 ]]; then
         START_ARGS=(--no-block)
     fi
-    if [[ $gate_status -ne 0 && $gate_status -ne 1 && $gate_status -ne 3 ]]; then
+    [[ $gate_status -eq 75 ]] && GAMESCOPE_SESSION='yes'
+    if [[ $gate_status -ne 0 && $gate_status -ne 1 && $gate_status -ne 3 \
+            && $gate_status -ne 75 ]]; then
         gate_note="Could not ask whether the desktop session is ready (status ${gate_status});"
         printf '%s\n' "${gate_note} starting the Toshy services without waiting for them."
     fi
@@ -135,14 +142,19 @@ config_start_queued() {
     job_line="$(systemctl --user show -p Job toshy-config.service 2>/dev/null | head -c 200)"
     [[ "$job_line" =~ ^Job=[1-9][0-9]{0,9}([[:space:]]|$) ]]
 }
+# In a gamescope session the starts above are queued behind the gate's start condition for a
+# moment before it skips them: not a start that waits for the gate, so not looked for.
 config_queued='no'
-config_start_queued && config_queued='yes'
+if [[ "$GAMESCOPE_SESSION" == 'no' ]] && config_start_queued; then
+    config_queued='yes'
+fi
 
 # The units' start condition skips the config service in a gamescope session ("Game Mode")
-# without a word on this terminal: say so here. The check leaves the marker when it refuses.
-# A start still queued behind the gate has not been refused (the marker can be left from an
-# earlier session), so the line is printed only when the config service has no job.
-if [[ "$config_queued" == 'no' \
+# without a word on this terminal: say so here, when the session check said so before the
+# starts, or when the config service is inactive and the refusal marker is there. A start
+# still queued behind the gate has not been refused (the marker can be left from an earlier
+# session), so the marker alone counts only when the config service has no job.
+if [[ "$GAMESCOPE_SESSION" == 'yes' ]] || [[ "$config_queued" == 'no' \
         && "$(systemctl --user is-active toshy-config.service 2>/dev/null)" == "inactive" \
         && -n "${XDG_RUNTIME_DIR}" && -f "${XDG_RUNTIME_DIR}/toshy-gamescope-refusal" ]]; then
     echo -e "\nThe config service did not start: this looks like a gamescope session ('Game Mode')." \
@@ -152,7 +164,10 @@ fi
 # The keymapper's problem with ignoring the first modifier key press after startup
 # was fixed in 'xwaykeyz' 1.5.4, so we don't need to have these reminders anymore!
 # echo -e "\nToshy systemd services restarted.\n\nRemember to tap a modifier key before trying shortcuts!\n"
-if [[ "$config_queued" == 'yes' ]]; then
+if [[ "$GAMESCOPE_SESSION" == 'yes' ]]; then
+    echo -e "  done.\nToshy systemd services not started: they do not start in this gamescope" \
+            "session ('Game Mode') and start at the next login to a desktop session.\n"
+elif [[ "$config_queued" == 'yes' ]]; then
     echo -e "  done.\nToshy systemd services queued: their start waits behind the session environment" \
             "gate ('toshy-session-env.service') and goes on by itself when the gate lets it" \
             "through ('toshy-services-status' shows what it waits for).\n"

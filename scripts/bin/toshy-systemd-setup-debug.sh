@@ -292,8 +292,13 @@ echo
 # script prints one line on what the gate waits for or settles on, and the units start without
 # waiting for them ('--no-block'), so this command never sits behind the gate. An install from
 # before the gate has no such script: the units start as they always did.
+# Status 75: the units' own session check says this is a gamescope session ("Game Mode"), where
+# their start condition skips the gate and the units; the script prints nothing then, the
+# units are started all the same (their condition decides and leaves the refusal marker), and
+# the lines at the end say that they do not start in this session.
 SESSION_ENV_SCRIPT="$HOME/.config/toshy/scripts/tshysvc-session-env"
 START_ARGS=()
+GAMESCOPE_SESSION='no'
 if [[ -x "$SESSION_ENV_SCRIPT" ]]; then
     gate_look=("$SESSION_ENV_SCRIPT" --before-start)
     command -v timeout >/dev/null 2>&1 && gate_look=(timeout -k 1 10 "${gate_look[@]}")
@@ -302,7 +307,9 @@ if [[ -x "$SESSION_ENV_SCRIPT" ]]; then
     if [[ $gate_status -ne 0 ]]; then
         START_ARGS=(--no-block)
     fi
-    if [[ $gate_status -ne 0 && $gate_status -ne 1 && $gate_status -ne 3 ]]; then
+    [[ $gate_status -eq 75 ]] && GAMESCOPE_SESSION='yes'
+    if [[ $gate_status -ne 0 && $gate_status -ne 1 && $gate_status -ne 3 \
+            && $gate_status -ne 75 ]]; then
         gate_note="Could not ask whether the desktop session is ready (status ${gate_status});"
         printf '%s\n' "${gate_note} starting the Toshy services without waiting for them."
     fi
@@ -434,6 +441,17 @@ elif [ $ENABLED_COUNT -lt $TOTAL_SERVICES ]; then
 else
     print_warning "Installation completed with issues. Review output above."
     EXIT_CODE=1
+fi
+
+# In a gamescope session ("Game Mode") the units' start condition skipped them, as the session
+# check said before the starts.
+if [[ "$GAMESCOPE_SESSION" == 'yes' ]]; then
+    echo
+    print_info "The config service did not start: this looks like a gamescope session ('Game Mode')."
+    print_info "Toshy starts at the next login to a desktop session ('toshy-services-log' shows why)."
+    not_started_text="Toshy systemd services not started: they do not start in this gamescope"
+    not_started_text+=" session ('Game Mode') and start at the next login to a desktop session."
+    print_info "$not_started_text"
 fi
 
 echo

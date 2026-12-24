@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261222'
+__version__ = '20261224'
 
 # Whether the user's graphical login session is a gamescope session ("Game Mode" on SteamOS,
 # Bazzite, ChimeraOS, Nobara, Jovian-NixOS), where Toshy does not run the keymapper.
@@ -49,6 +49,10 @@ __version__ = '20261222'
 #                         the unit was started with still names gamescope)
 #     session-desktop ID  for the session monitor, at a change of the display session: exit
 #                         0 when logind session ID is a gamescope session, 1 when it is not
+#     session-kind        for the start commands' look before they start the units
+#                         ('tshysvc-session-check --session-kind'): exit 75 when the verdict
+#                         is 'gamescope', 0 when it is 'desktop', 1 when it is 'undetermined'
+#                         (the check cannot tell); it decides nothing about a start
 
 import os
 import sys
@@ -433,6 +437,12 @@ def main(args=None) -> 'int':
         print(f'Session check: Toshy does not start now, because {why_not}: {reason}. '
               f'{LATER_START_WORDS}.')
         return GAMESCOPE_EXIT_STATUS
+    if command == 'session-kind' and len(args) == 1:
+        verdict, reason, _ = session_verdict(env_desktop_name(os.environ))
+        print(f'Session check: {reason}.')
+        if verdict == VERDICT_GAMESCOPE:
+            return GAMESCOPE_EXIT_STATUS
+        return 0 if verdict == VERDICT_DESKTOP else 1
     if command == 'session-desktop' and len(args) == 2:
         desktop = read_session_desktop(args[1])
         if desktop is None:
@@ -444,7 +454,7 @@ def main(args=None) -> 'int':
               f"'{_printable(desktop)}').")
         return 0 if names_gamescope(desktop) else 1
     print(f"Session check: unknown command '{_printable(' '.join(args))}'. Commands: "
-          f"check-start, session-desktop ID.")
+          f"check-start, session-kind, session-desktop ID.")
     return 2
 
 

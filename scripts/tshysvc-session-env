@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # -*- mode: sh -*-
 # vim: set ft=sh:
-SCRIPT_VERSION="20261223"
+SCRIPT_VERSION="20261224"
 
 # The session environment gate ('toshy-session-env.service'): holds back the Toshy services
 # ordered after it (the window context D-Bus services, the config service, the start notice)
@@ -56,7 +56,13 @@ SCRIPT_VERSION="20261223"
 #                       gate would wait). 'toshy-services-status' uses it.
 #   --before-start      the same look for the start commands: nothing printed and exit 0 when
 #                       ready; otherwise one line for the user (what the gate waits for, or
-#                       settles on, and that the services start by themselves) and exit 3 or 1
+#                       settles on, and that the services start by themselves) and exit 3 or 1.
+#                       First it asks the units' own session check what the session is
+#                       ('tshysvc-session-check --session-kind', at most 6 s): in a gamescope
+#                       session ("Game Mode") the units' start condition skips the gate and the
+#                       units, so it prints nothing and exits 75, and the commands say that the
+#                       services do not start in this session. When the check cannot tell, or
+#                       is not installed, the look goes on as above.
 #   --judge-self        judge this script's own environment (its caller's) by the same rule
 #   --judge-file PATH   judge a NUL-separated environment file such as '/proc/<pid>/environ'
 #                       by the same rule; exit 2 when it cannot be read
@@ -66,7 +72,7 @@ SCRIPT_VERSION="20261223"
 #
 # Bash 4.4 and later (no EPOCHREALTIME): time comes from '/proc/uptime', and the pauses are a
 # 'read' with a time limit, so no tool but 'systemctl' (and 'stat' for the owner of an X
-# socket) runs. Only values made of safe characters are taken; any other value (systemd 259
+# socket) runs, besides the session check of '--before-start'. Only values made of safe characters are taken; any other value (systemd 259
 # and later print values with special characters in the $'...' form) is "refused": it counts
 # as set, never as a value, and the lines say so.
 
@@ -74,6 +80,7 @@ LC_ALL=C
 export LC_ALL
 
 SOFT_READY_STATUS=3
+GAMESCOPE_STATUS=75             # '--before-start' in a gamescope session (the check's own status)
 STOPPED_STATUS=4                # stopped (SIGTERM) while waiting; see stopped_while_waiting()
 WAIT_STATUS=1
 USAGE_STATUS=2
@@ -586,6 +593,18 @@ case "$MODE" in
         esac
         ;;
     before-start)
+        # The units' own session check, asked only what the session is (it leaves no marker).
+        # Only its gamescope answer counts; any other status, its time limit included, lets
+        # the look go on.
+        KIND_CHECK="${HOME:-}/.config/toshy/scripts/tshysvc-session-check"
+        if [[ -n "${HOME:-}" && -x "$KIND_CHECK" ]]; then
+            kind_look=("$KIND_CHECK" --session-kind)
+            command -v timeout >/dev/null 2>&1 && kind_look=(timeout -k 1 6 "${kind_look[@]}")
+            "${kind_look[@]}" </dev/null >/dev/null 2>&1
+            if [[ $? -eq $GAMESCOPE_STATUS ]]; then
+                exit "$GAMESCOPE_STATUS"
+            fi
+        fi
         read_manager_environment
         judge
         case "$VERDICT" in
