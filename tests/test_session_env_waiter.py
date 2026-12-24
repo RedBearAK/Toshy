@@ -494,6 +494,10 @@ def test_refused_arguments():
             assert not any(ord(char) < 32 and char != '\n' for char in stderr), (args, stderr)
         assert "unknown argument '--wait-forever'" in world.run_waiter(
             args=['--wait-forever'], timeout=30)[2]
+        # The script runs in the C locale whatever the caller's (the world's LANG is
+        # 'C.UTF-8'), so a non-ASCII letter is shown byte by byte as '?', never as itself.
+        accented_stderr = world.run_waiter(args=['--check-\u00e9t\u00e9'], timeout=30)[2]
+        assert "unknown argument '--check-??t??'" in accented_stderr, accented_stderr
         assert world.calls() == [], world.calls()
 
 
