@@ -324,6 +324,14 @@ if [[ "$MODE" == 'check' ]]; then
     esac
 fi
 
+# Desktops hand their environment to the user manager themselves (and Toshy's autostart entry
+# imports it too); a compositor or window manager started from a text console does that only
+# when its own start-up says so. The waiting lines name the command.
+IMPORT_HINT="A desktop does this by itself; a compositor started from a text console needs a"
+IMPORT_HINT+=" line in its start-up like 'systemctl --user import-environment XDG_SESSION_TYPE"
+IMPORT_HINT+=" WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP' (or 'dbus-update-activation-environment"
+IMPORT_HINT+=" --systemd' with the same names)."
+
 echo "${LOG_PREFIX} (${SCRIPT_VERSION})"
 
 START_CS="$(now_cs)"
@@ -366,10 +374,11 @@ while :; do
         SAID_WAITING='yes'
         echo "${LOG_PREFIX}: waiting for the desktop session's environment in the systemd user" \
                 "manager; missing: ${MISSING}. Seen: ${SUMMARY}. Looking again with" \
-                "'systemctl --user show-environment' until it is complete, with no time limit."
+                "'systemctl --user show-environment' until it is complete, with no time limit." \
+                "${IMPORT_HINT}"
     elif (( NOW_CS >= NEXT_NOTE_CS )); then
         echo "${LOG_PREFIX}: still waiting after $((WAITED_CS / 100)) s; missing: ${MISSING}." \
-                "Seen: ${SUMMARY}."
+                "Seen: ${SUMMARY}. ${IMPORT_HINT}"
         if (( NEXT_NOTE_CS < START_CS + 12000 )); then
             NEXT_NOTE_CS=$((START_CS + 12000))
         else
