@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261223'                        # CLI option "--version" will print this out.
+__version__ = '20261224'                        # CLI option "--version" will print this out.
 
 import os
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'     # prevent this script from creating cache files
@@ -188,6 +188,14 @@ reboot_marker_name      = 'toshy_installer_says_reboot'
 uinput_dev_path         = '/dev/uinput'
 input_dev_dir           = '/dev/input'
 
+# The Nix store, which holds every runtime the Home Manager module links, and the file in a
+# runtime that names the Toshy revision it was built from ('sourceRevisionFile' in
+# 'nix/toshy-runtime.nix'). Module constants so the tests can point them elsewhere.
+nix_store_dir           = '/nix/store'
+runtime_revision_relpath = os.path.join('share', 'toshy', 'source-revision')
+# The longest wait for 'git rev-parse' on this folder, in seconds.
+tree_revision_timeout_s = 10
+
 # set a standard path for duration of script run, to avoid issues with user customized paths
 os.environ['PATH']      = '/bin:/sbin:/usr/bin:/usr/sbin:/usr/local/bin:/usr/local/sbin'
 
@@ -306,6 +314,10 @@ class InstallerSettings:
 
         self.prep_only              = None
         self.nix_install            = None      # "nix-install" command (Nix on a non-NixOS distro)
+        # "--allow-revision-mismatch" of "nix-install" and "install-user-files", and the line
+        # for the closing message when that option let a mismatch through
+        self.allow_revision_mismatch    = None
+        self.revision_mismatch_note     = None
 
         # option flags for the "install" command:
         self.override_distro        = None      # will be a string if not None
@@ -12047,6 +12059,7 @@ def finish_install_with_reboot_check():
         if check_passed is False:
             show_failed_check_line(lb, failed_text, failed_kind)
         show_touchpad_quirk_notice(lb, remapping_works_now=False)
+        show_revision_mismatch_line(lb)
         show_rc_files_reminder(lb)
         show_linked_cfg_file_reminder(lb)
         print(cnfg.separator)
@@ -12081,6 +12094,7 @@ def finish_install_with_reboot_check():
             show_unconfirmed_lines(lb, failed_text, failed_kind)
         show_reason_notes(lb)
         show_touchpad_quirk_notice(lb, remapping_works_now=bool(check_passed))
+        show_revision_mismatch_line(lb)
         show_rc_files_reminder(lb)
         show_linked_cfg_file_reminder(lb)
         print(cnfg.separator)
@@ -12390,6 +12404,8 @@ def run_user_files_sequence(cnfg: InstallerSettings):
         )
         safe_shutdown(1)
 
+    check_runtime_revision(runtime_dir_path)
+
     dot_Xmodmap_warning()
 
     get_environment_info()
@@ -12427,6 +12443,7 @@ def run_user_files_sequence(cnfg: InstallerSettings):
         print(f'{lb}  Tray icon has been (re)started with the updated files.')
     elif cnfg.autostart_tray_icon:
         print(f'{lb}  Tray icon will appear at the next login. (Or run "toshy-tray" now.)')
+    show_revision_mismatch_line(lb)
     show_rc_files_reminder(lb)
     show_linked_cfg_file_reminder(lb)
     print(cnfg.separator)
@@ -12446,6 +12463,10 @@ def run_user_files_sequence(cnfg: InstallerSettings):
 # naming one of these commands after another can carry them over.
 SHARED_INSTALL_OPTIONS = ('--barebones-config', '--fancy-pants', '--skip-gnome-extensions',
                             '--remove-cosmic-compose-key')
+# The option of the two commands that compare the runtime's revision with this folder's
+# (check_runtime_revision()), carried over between those two only.
+REVISION_CHECK_OPTIONS = ('--allow-revision-mismatch',)
+REVISION_CHECK_COMMANDS = ('install-user-files', 'nix-install')
 
 
 def given_cli_options(args):
@@ -12471,6 +12492,8 @@ def given_cli_options(args):
         given_options.append(('--polo-window-info', args.polo_window_info))
     if getattr(args, 'remove_cosmic_compose_key', None):
         given_options.append(('--remove-cosmic-compose-key', args.remove_cosmic_compose_key))
+    if getattr(args, 'allow_revision_mismatch', False):
+        given_options.append(('--allow-revision-mismatch', None))
     return given_options
 
 
@@ -12508,11 +12531,14 @@ def this_file_word():
 def given_options_text(command_name):
     """The options the user gave, as text to append to a command line in advice that names
     'command_name': all of them when it is the command that is running, else only the
-    SHARED_INSTALL_OPTIONS. An option with a value is one word, '--option=value', so a value
+    SHARED_INSTALL_OPTIONS (and the REVISION_CHECK_OPTIONS between the
+    REVISION_CHECK_COMMANDS). An option with a value is one word, '--option=value', so a value
     that starts with a dash pastes as a value. Empty, or starting with a space."""
     option_words = []
     for option_name, option_value in cnfg.given_options:
-        if command_name != cnfg.command_name and option_name not in SHARED_INSTALL_OPTIONS:
+        carried_over = option_name in SHARED_INSTALL_OPTIONS or (
+            option_name in REVISION_CHECK_OPTIONS and command_name in REVISION_CHECK_COMMANDS)
+        if command_name != cnfg.command_name and not carried_over:
             continue
         if option_value is None:
             option_words.append(option_name)
@@ -12605,6 +12631,164 @@ def runtime_link_state():
     if not os.access(os.path.join(link_path, 'bin', 'python'), os.X_OK):
         return link_path, 'broken'
     return link_path, 'valid'
+
+
+# A full commit hash (SHA-1 or SHA-256) as the runtime's revision file holds it, with an
+# optional line end; the word the runtime build writes when its source has no commit; and a
+# full commit hash as 'git rev-parse' prints it.
+runtime_revision_rgx    = re.compile(rb'([0-9a-f]{40}|[0-9a-f]{64})(\r\n|\r|\n)?')
+runtime_no_revision_rgx = re.compile(rb'unknown(\r\n|\r|\n)?')
+git_commit_hash_rgx     = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
+
+
+def path_inside_dir(path_text, dir_path):
+    """True when the resolved 'path_text' is 'dir_path' or lies inside it (both resolved)."""
+    dir_real_path = os.path.realpath(dir_path)
+    return os.path.commonpath([os.path.realpath(path_text), dir_real_path]) == dir_real_path
+
+
+def runtime_source_revision(runtime_dir_path):
+    """The Toshy revision the runtime at 'runtime_dir_path' was built from, as its revision
+    file names it: ('rev', the full lowercase commit hash), or ('unknown', the reason as a
+    phrase) when the runtime is not in the Nix store, has no such file (built before the file
+    existed), has one that leads out of the store, is not a regular file, cannot be read, says
+    'unknown' (a source without a commit: uncommitted changes or a 'path:' input), or holds
+    anything else. Reads at most 101 bytes, from a regular file only."""
+    if not path_inside_dir(runtime_dir_path, nix_store_dir):
+        return 'unknown', (f'the runtime {message_path(runtime_dir_path)} is not in the Nix store '
+                            f'{message_path(nix_store_dir)}')
+    rev_path = os.path.join(runtime_dir_path, runtime_revision_relpath)
+    if not os.path.lexists(rev_path):
+        return 'unknown', ('the runtime records no revision (it was built from a Toshy revision '
+                            'from before the runtime recorded one)')
+    rev_real_path = os.path.realpath(rev_path)
+    if not path_inside_dir(rev_real_path, nix_store_dir):
+        return 'unknown', (f"the runtime's revision file leads out of the Nix store, to "
+                            f'{message_path(rev_real_path)}')
+    try:
+        # O_NONBLOCK: a FIFO in its place cannot block the open; O_NOFOLLOW: the path was
+        # resolved above, so a link that appears in between is refused.
+        rev_fd = os.open(rev_real_path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except OSError as open_err:
+        return 'unknown', f"the runtime's revision file could not be opened ({open_err.strerror})"
+    try:
+        if not stat.S_ISREG(os.fstat(rev_fd).st_mode):
+            return 'unknown', "the runtime's revision file is not a regular file"
+        rev_bytes = os.read(rev_fd, 101)
+    except OSError as read_err:
+        return 'unknown', f"the runtime's revision file could not be read ({read_err.strerror})"
+    finally:
+        os.close(rev_fd)
+    rev_match = runtime_revision_rgx.fullmatch(rev_bytes)
+    if rev_match:
+        return 'rev', rev_match.group(1).decode('ascii')
+    if runtime_no_revision_rgx.fullmatch(rev_bytes):
+        return 'unknown', ('the runtime was built from a source without a commit (uncommitted '
+                            "changes or a 'path:' input)")
+    return 'unknown', "the runtime's revision file holds no commit hash"
+
+
+def tree_source_revision():
+    """The commit of the Toshy folder this script runs from: ('rev', the full commit hash
+    that HEAD names) when the folder is the top of a git checkout and 'git rev-parse' answers
+    within tree_revision_timeout_s; ('unknown', the reason as a phrase) otherwise. A folder
+    unpacked from a download (the bootstrap, a tarball) has no '.git' and records no
+    revision. Uncommitted changes are not looked at."""
+    tree_dir = this_file_dir
+    if not os.path.lexists(os.path.join(tree_dir, '.git')):
+        return 'unknown', (f'the Toshy folder {message_path(tree_dir)} is not a git checkout '
+                            '(a downloaded copy records no revision)')
+    git_path = shutil.which('git')
+    if git_path is None:
+        return 'unknown', "'git' was not found"
+    # Variables such as GIT_DIR in the user's shell would make git answer for another folder.
+    git_env = {env_name: env_value for env_name, env_value in os.environ.items()
+                if not env_name.startswith('GIT_')}
+    try:
+        git_result = subprocess.run([git_path, '-C', tree_dir, 'rev-parse', '--show-toplevel',
+                                        'HEAD'], stdin=DEVNULL, stdout=PIPE, stderr=DEVNULL,
+                                    env=git_env, timeout=tree_revision_timeout_s)
+    except subprocess.TimeoutExpired:
+        return 'unknown', f"'git rev-parse' gave no answer within {tree_revision_timeout_s} s"
+    except OSError as git_err:
+        return 'unknown', f"'git' could not be started ({git_err.strerror})"
+    if git_result.returncode != 0:
+        return 'unknown', (f"'git rev-parse' found no commit in {message_path(tree_dir)} "
+                            f'(exit status {git_result.returncode})')
+    git_lines = os.fsdecode(git_result.stdout[:8192]).splitlines()
+    if len(git_lines) != 2:
+        return 'unknown', "'git rev-parse' gave an answer of an unexpected shape"
+    git_top, head_rev = git_lines
+    if not git_top.startswith('/') or os.path.realpath(git_top) != os.path.realpath(tree_dir):
+        return 'unknown', (f'the Toshy folder {message_path(tree_dir)} is not the top of its git '
+                            'checkout')
+    if not git_commit_hash_rgx.fullmatch(head_rev):
+        return 'unknown', "'git rev-parse' gave no full commit hash"
+    return 'rev', head_rev
+
+
+def check_runtime_revision(runtime_dir_path):
+    """Gate of "nix-install" and "install-user-files", before anything is changed: the runtime
+    runs the user files this command installs, so both must come from the same Toshy
+    revision. When the runtime's revision (runtime_source_revision()) and this folder's
+    (tree_source_revision()) are both known and differ, exits with both named and the
+    commands that bring this folder to the runtime's revision; with
+    '--allow-revision-mismatch' warns instead and keeps a line for the closing message. When
+    one side is not known, says in one line why they were not compared and returns."""
+    print(f"\n§  Comparing the Toshy revisions of the runtime and of this folder...\n"
+            f"{cnfg.separator}")
+    runtime_word, runtime_detail = runtime_source_revision(runtime_dir_path)
+    tree_word, tree_detail = None, None
+    if runtime_word == 'rev':
+        tree_word, tree_detail = tree_source_revision()
+    if runtime_word != 'rev' or tree_word != 'rev':
+        why_text = runtime_detail if runtime_word != 'rev' else tree_detail
+        print(textwrap.fill(f'Revisions not compared: {why_text}.', width=80,
+                            break_on_hyphens=False, break_long_words=False))
+        return
+    runtime_rev, tree_rev = runtime_detail, tree_detail
+    if runtime_rev == tree_rev:
+        print(f"The runtime and this folder are both at Toshy revision '{runtime_rev[:12]}'.")
+        return
+    command_text = f'{this_file_word()} {cnfg.command_name}{given_options_text(cnfg.command_name)}'
+    runtime_real_path = os.path.realpath(runtime_dir_path)
+    if cnfg.allow_revision_mismatch:
+        warn(f"WARNING: The runtime is at Toshy revision '{runtime_rev[:12]}', this folder at "
+                f"'{tree_rev[:12]}'.")
+        warn("Going on, as '--allow-revision-mismatch' asks: the runtime will run user files "
+                "of another revision.")
+        cnfg.revision_mismatch_note = (f"Runtime revision '{runtime_rev[:12]}', user files of "
+                                        f"revision '{tree_rev[:12]}' (allowed by option).")
+        return
+    print()
+    error('ERROR: The Toshy runtime and this Toshy folder come from different revisions.')
+    error('Nothing was changed.')
+    print()
+    print(
+        f"    Runtime:      '{runtime_rev[:12]}', {message_path(runtime_dir_path)}\n"
+        f"                  (leads to {message_path(runtime_real_path)})\n"
+        f"    This folder:  '{tree_rev[:12]}', {message_path(this_file_dir)}\n"
+        '\n'
+        'The runtime runs the user files this command installs, so both must come from\n'
+        "the same revision. To bring this folder to the runtime's revision and install\n"
+        'from it, run these commands (each runs only when the one before it succeeded):\n'
+        f'\n    cd {shell_word(this_file_dir)} &&'
+        '\n    git fetch origin &&'
+        f'\n    git checkout --detach {runtime_rev} &&'
+        f'\n    {command_text}\n'
+        '\n'
+        "To update the runtime as well, run 'toshy-reinstall', which prints the update\n"
+        "steps. To install from this folder anyway (for development), add the option\n"
+        "'--allow-revision-mismatch'.\n"
+    )
+    safe_shutdown(1)
+
+
+def show_revision_mismatch_line(lb):
+    """The closing message's line for a revision mismatch that '--allow-revision-mismatch'
+    let through (check_runtime_revision()); nothing otherwise."""
+    if cnfg.revision_mismatch_note:
+        print(f'{lb}  >>  {cnfg.revision_mismatch_note}')
 
 
 def free_sibling_path(path):
@@ -12770,6 +12954,8 @@ def run_nix_install_sequence(cnfg: InstallerSettings):
         )
         safe_shutdown(1)
 
+    check_runtime_revision(link_path)
+
     dot_Xmodmap_warning()
 
     ask_user_files_questions()
@@ -12876,6 +13062,12 @@ def main():
         help=argparse.SUPPRESS      # pre-answers the Polo helper question (unattended installs)
     )
 
+    revision_mismatch_help      = (
+        'Install even when the runtime (from its "share/toshy/source-revision" file) and this '
+        'folder (its git HEAD) are at different Toshy revisions. For development; the '
+        'mismatch is shown as a warning and in the closing message.'
+    )
+
     subparser_user_files        = subparsers.add_parser(
         'install-user-files',
         help='Install only user-level files/services (runtime/system managed externally)'
@@ -12900,6 +13092,11 @@ def main():
         '--remove-cosmic-compose-key',
         choices=['yes', 'no'],
         help=argparse.SUPPRESS      # pre-answers the COSMIC Compose key question (unattended installs)
+    )
+    subparser_user_files.add_argument(
+        '--allow-revision-mismatch',
+        action='store_true',
+        help=revision_mismatch_help
     )
 
     nix_install_desc            = (
@@ -12934,6 +13131,11 @@ def main():
         '--remove-cosmic-compose-key',
         choices=['yes', 'no'],
         help=argparse.SUPPRESS      # pre-answers the COSMIC Compose key question (unattended installs)
+    )
+    subparser_nix_install.add_argument(
+        '--allow-revision-mismatch',
+        action='store_true',
+        help=revision_mismatch_help
     )
 
     subparser_list_distros      = subparsers.add_parser(
@@ -13056,6 +13258,9 @@ def main():
         if args.remove_cosmic_compose_key:
             cnfg.cosmic_compose_removal_wanted = args.remove_cosmic_compose_key == 'yes'
 
+        if args.allow_revision_mismatch:
+            cnfg.allow_revision_mismatch = True
+
         run_user_files_sequence(cnfg)
         safe_shutdown(0)    # redundant, but that's OK
 
@@ -13073,6 +13278,9 @@ def main():
 
         if args.remove_cosmic_compose_key:
             cnfg.cosmic_compose_removal_wanted = args.remove_cosmic_compose_key == 'yes'
+
+        if args.allow_revision_mismatch:
+            cnfg.allow_revision_mismatch = True
 
         run_nix_install_sequence(cnfg)
         safe_shutdown(0)    # redundant, but that's OK
