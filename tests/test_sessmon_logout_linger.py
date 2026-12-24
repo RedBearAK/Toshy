@@ -486,10 +486,17 @@ def test_stop_during_the_wait_after_a_logout():
         deadline = time.monotonic() + 30
         version_line = proc.stdout.readline()
         assert version_line.startswith('Toshy Session Monitor Service Version:'), version_line
-        # Watching: wait for the first look at the config's state, then end the session.
+        # Watching: wait for the first look at the config's state, then end the session while
+        # the monitor sits in its watch loop's pause, so that the next round of looks sees
+        # the session gone from its first look on.
         while time.monotonic() < deadline and not world.lines_of('systemctl.log'):
             time.sleep(0.05)
         assert world.lines_of('systemctl.log'), 'the monitor never looked at the config'
+        watch_pause = None
+        while time.monotonic() < deadline and watch_pause is None:
+            watch_pause = _pause_child(proc.pid)
+            time.sleep(0.01)
+        assert watch_pause, 'the monitor was never seen in a pause of its watch loop'
         world.write('clock', '20\n')
         stop_line = proc.stdout.readline()
         left_line = proc.stdout.readline()
