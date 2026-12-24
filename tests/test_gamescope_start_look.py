@@ -119,6 +119,8 @@ def test_gamescope_look_matrix():
                                        f'is-active {GATE_UNIT}': ['activating\n', 3],
                                        f'cat {GATE_UNIT}': ['[Unit]\n', 0],
                                        'show -p Job toshy-config.service': ['Job=2113\n', 0],
+                                       'list-jobs --full --no-legend --no-pager': [
+                                           '2113 toshy-config.service start waiting\n', 0],
                                        'is-active toshy-config.service': ['inactive\n', 3]})
                     _session_check_standin(world, kind_status)
                     proc, calls = _run_in_world(world, script_name)

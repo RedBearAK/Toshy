@@ -302,7 +302,8 @@ def test_services_start_starts_each_unit_in_order_without_pauses(tmp_path, look_
     # The end message reads the config service's queued job and then its state after the
     # last start, with no pause anywhere.
     last_start = calls.index(start_call(calls, SESSMON_UNIT))
-    job_read = calls.index(['systemctl', '--user', 'show', '-p', 'Job', CONFIG_UNIT])
+    job_read = calls.index(['systemctl', '--user', 'list-jobs', '--full', '--no-legend',
+                            '--no-pager'])
     state_read = calls.index(['systemctl', '--user', 'is-active', CONFIG_UNIT])
     assert last_start < job_read < state_read, calls
     assert named(calls, 'sleep') == [], calls
@@ -333,7 +334,8 @@ def test_services_restart_keeps_its_order_without_pauses(tmp_path, look_status):
     # The end message reads the config service's queued job and then its state after the
     # last start, with no pause anywhere.
     last_start = calls.index(start_call(calls, SESSMON_UNIT))
-    job_read = calls.index(['systemctl', '--user', 'show', '-p', 'Job', CONFIG_UNIT])
+    job_read = calls.index(['systemctl', '--user', 'list-jobs', '--full', '--no-legend',
+                            '--no-pager'])
     state_read = calls.index(['systemctl', '--user', 'is-active', CONFIG_UNIT])
     assert last_start < job_read < state_read, calls
     assert named(calls, 'sleep') == [], calls
