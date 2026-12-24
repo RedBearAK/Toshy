@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # -*- mode: sh -*-
 # vim: set ft=sh:
-SCRIPT_VERSION="20261223"
+SCRIPT_VERSION="20261224"
 echo "Toshy Config Service Version: $SCRIPT_VERSION"
 
 
@@ -209,7 +209,7 @@ pkill -f "bin/keyszer"
 pkill -f "bin/xkeysnail"
 
 # overcome a possible strange and rare problem connecting to X display
-if command xhost &> /dev/null; then
+if command -v xhost &> /dev/null; then
     if [[ "$XDG_SESSION_TYPE" == "x11" ]]; then
         xhost +local:
     fi
