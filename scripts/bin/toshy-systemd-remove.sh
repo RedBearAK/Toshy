@@ -99,4 +99,12 @@ sleep $DELAY
 
 systemctl --user daemon-reload
 
+# A unit that ended 'failed' (a gate stopped while it waited by a gate script from before
+# its clean stop, a config service left failed) stays listed as 'not-found failed' once its
+# file is gone, until its failure is reset. Errors are ignored: a unit that is not loaded
+# has nothing to reset.
+for service_name in "${service_names[@]}" "$notice_unit" "$gate_unit"; do
+    systemctl --user reset-failed "$service_name" >/dev/null 2>&1
+done
+
 echo -e "\nFinished removing Toshy systemd services.\n"
