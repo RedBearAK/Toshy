@@ -296,12 +296,14 @@ def gather_session_evidence(environ=None, proc_root=None) -> "SessionEvidence":
 
 
 # The end of a "too early" line from a start by systemd: the session environment gate
-# ('toshy-session-env.service') runs before the companion units and should leave this exit
-# nothing to catch, so the line also counts as evidence ("canary") for a later release that
-# removes the exit. A start without systemd (by hand, or on a system without it) has no gate
+# ('toshy-session-env.service') runs before the companion units and lets them through at once
+# on a full ready, or on purpose after a soft or weak ready, when the values stopped changing
+# but are not complete. The line says that it fired after that, and counts as evidence
+# ("canary") of how often this exit still catches something, for a later release that may
+# remove it. A start without systemd (by hand, or on a system without it) has no gate
 # in front of it, so its line has no canary.
-TOO_EARLY_CANARY = ("Toshy start canary: the companion start gate's too-early exit fired; the "
-                    "session environment gate should have waited for this.")
+TOO_EARLY_CANARY = ("Toshy start canary: the companion start gate's too-early exit fired after "
+                    "the session environment gate let the services through.")
 
 
 def too_early_line(log_prefix, reason, evidence=None, environ=None) -> "str":

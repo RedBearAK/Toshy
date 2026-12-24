@@ -293,6 +293,10 @@ def test_too_early_line() -> bool:
     results_lst.append(report('the canary only on a start by systemd (the gate is not in front of a '
                               'start by hand)',
         unit_line.endswith(TOO_EARLY_CANARY) and 'canary' not in hand_line))
+    results_lst.append(report('the canary says the line fired after the session environment gate '
+                              'let the services through, not that the gate should have waited',
+        TOO_EARLY_CANARY.endswith('fired after the session environment gate let the services '
+                                  'through.') and 'should have waited' not in TOO_EARLY_CANARY))
     return finish('test_too_early_line', results_lst)
 
 
