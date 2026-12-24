@@ -40,8 +40,6 @@ USER_SYSD_PATH="$HOME/.config/systemd/user"
 # TOSHY_CFG_PATH="$HOME/.config/toshy"
 # SYSD_UNIT_PATH="$TOSHY_CFG_PATH/systemd-user-service-units"
 
-DELAY=0.5
-
 export PATH="$LOCAL_BIN_PATH:$PATH"
 
 echo -e "\nRemoving Toshy systemd services...\n"
@@ -69,7 +67,6 @@ for service_name in "${service_names[@]}"; do
         if systemctl --user --quiet is-enabled "$service_name"; then
             systemctl --user disable "$service_name"
         fi
-        sleep "$DELAY"
         rm -f "$USER_SYSD_PATH/$service_name"
     fi
 done
@@ -95,8 +92,8 @@ if [ -f "$HOME/.config/autostart/Toshy_Import_Vars.desktop" ]; then
     rm -f "$HOME/.config/autostart/Toshy_Import_Vars.desktop"
 fi
 
-sleep $DELAY
-
+# No pauses: 'stop' returns when the unit's processes have ended, and 'disable' when its
+# links are gone and the manager has reloaded.
 systemctl --user daemon-reload
 
 # A unit that ended 'failed' (a gate stopped while it waited by a gate script from before
