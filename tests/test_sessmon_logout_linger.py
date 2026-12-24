@@ -26,9 +26,11 @@ __version__ = '20261224'
 import os
 import sys
 import time
+import queue
 import shutil
 import signal
 import tempfile
+import threading
 import subprocess
 
 sys.dont_write_bytecode = True
@@ -474,6 +476,28 @@ def _gone(pid):
         return True
 
 
+def _line_reader(stream):
+    """A queue that a thread fills with the lines of 'stream' (None at its end), so that a
+    test can wait for a line with a time limit instead of hanging on a monitor that never
+    prints it."""
+    lines = queue.Queue()
+
+    def pump():
+        for line in stream:
+            lines.put(line)
+        lines.put(None)
+
+    threading.Thread(target=pump, daemon=True).start()
+    return lines
+
+
+def _next_line(lines, deadline):
+    try:
+        return lines.get(timeout=max(0.0, deadline - time.monotonic())) or ''
+    except queue.Empty:
+        return ''
+
+
 def test_stop_during_the_wait_after_a_logout():
     """A real child with the real 'sleep' and clock: a session first, then the test ends it
     (the stand-ins' clock file moves past it). The monitor stops the units, prints its wait
@@ -482,9 +506,10 @@ def test_stop_during_the_wait_after_a_logout():
     world = _LogoutWorld([_session(0, 10, 'c4')], end_at=10 ** 9, clock_start=0,
                          fake_sleep=False)
     proc = world.start()
+    lines = _line_reader(proc.stdout)
     try:
         deadline = time.monotonic() + 30
-        version_line = proc.stdout.readline()
+        version_line = _next_line(lines, deadline)
         assert version_line.startswith('Toshy Session Monitor Service Version:'), version_line
         # Watching: wait for the first look at the config's state, then end the session while
         # the monitor sits in its watch loop's pause, so that the next round of looks sees
@@ -498,8 +523,8 @@ def test_stop_during_the_wait_after_a_logout():
             time.sleep(0.01)
         assert watch_pause, 'the monitor was never seen in a pause of its watch loop'
         world.write('clock', '20\n')
-        stop_line = proc.stdout.readline()
-        left_line = proc.stdout.readline()
+        stop_line = _next_line(lines, deadline)
+        left_line = _next_line(lines, deadline)
         assert stop_line.rstrip('\n') == STOP_LINE, stop_line
         assert left_line.rstrip('\n') == LEFT_STOPPED, left_line
         first_pause = None
@@ -514,8 +539,16 @@ def test_stop_during_the_wait_after_a_logout():
         assert pause and pause != first_pause, 'no second pause seen'
         sent_at = time.monotonic()
         os.kill(proc.pid, signal.SIGTERM)
-        rest_out, rest_err = proc.communicate(timeout=20)
+        proc.wait(timeout=20)
         took = time.monotonic() - sent_at
+        rest_lines = []
+        while True:
+            line = _next_line(lines, time.monotonic() + 5)
+            if not line:
+                break
+            rest_lines.append(line)
+        rest_out = ''.join(rest_lines)
+        rest_err = proc.stderr.read()
         pause_deadline = time.monotonic() + 5
         while time.monotonic() < pause_deadline and not _gone(pause):
             time.sleep(0.02)
