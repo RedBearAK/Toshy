@@ -1,6 +1,6 @@
 __name__ = "xwaykeyz"
 
-__version__ = "1.32.2"
+__version__ = "1.32.4"
 
 __description__ = "A smart, flexible key remapper for Linux/X11."
 

@@ -18,12 +18,184 @@ from i3ipc import Con
 # Removing the typing import to avoid trouble with Python 3.15+
 # from typing import Dict, Optional
 
-from .logger import error, debug, info
+from .logger import error, debug, info, settle_streams
 
 # Provider classes for window context info
 
 
 NO_CONTEXT_WAS_ERROR = {"wm_class": "", "wm_name": "", "wndw_ctxt_error": True}
+
+
+# The wait for a provider's D-Bus service at start-up (wait_for_dbus_object). It has no limit:
+# a session whose service comes up late (a late login, a slow start) still gets remapping.
+DBUS_WAIT_FAST_RETRY_SECONDS    = 0.25              # pause between attempts at first,
+DBUS_WAIT_FAST_PHASE_SECONDS    = 5                 # for this many seconds of waiting,
+DBUS_WAIT_RETRY_SECONDS         = 3                 # then this pause between attempts
+DBUS_WAIT_QUIET_SECONDS         = 1                 # no error line for a wait shorter than this
+DBUS_WAIT_FIRST_REMINDERS       = (15, 30, 60)      # reminder lines at these seconds of waiting,
+DBUS_WAIT_REMINDER_EVERY        = 300               # then at each multiple of this
+DBUS_WAIT_ERROR_TEXT_MAX        = 300               # characters of D-Bus error text in a line
+# D-Bus error names after which the reminder says the service is probably not running: nothing
+# owns the bus name, and bus activation found no service file for it or failed to start one
+# (every org.freedesktop.DBus.Error.Spawn.* error)
+DBUS_WAIT_NOT_RUNNING_NAMES     = ('org.freedesktop.DBus.Error.ServiceUnknown',
+                                   'org.freedesktop.DBus.Error.NameHasNoOwner')
+DBUS_WAIT_NOT_RUNNING_PREFIX    = 'org.freedesktop.DBus.Error.Spawn.'
+# Clock, pause and output flush of that wait, looked up at each call so tests can replace them
+_dbus_wait_clock                = time.monotonic
+_dbus_wait_sleep                = time.sleep
+_dbus_wait_flush                = settle_streams
+
+
+def _log_quietly(log_func, text, flush=False):
+    """Log a line of the D-Bus wait; a failure to log must not stop the wait. With flush, the
+    output streams are flushed after the line, so a reader of a pipe (a journal without the
+    --flush option) sees it while the wait goes on; a failure to flush must not stop it either."""
+    try:
+        log_func(text)
+    except Exception:
+        pass
+    if flush:
+        try:
+            _dbus_wait_flush()
+        except Exception:
+            pass
+
+
+def _dbus_wait_not_running(dbus_error):
+    """True when the D-Bus error name of a failed attempt (dbus-python's get_dbus_name()) says
+    that nothing owns the bus name: ServiceUnknown, NameHasNoOwner or a Spawn error. False for any
+    other name, for no name, and when the name cannot be read; never raises."""
+    try:
+        get_name = getattr(dbus_error, 'get_dbus_name', None)
+        if not callable(get_name):
+            return False
+        name = get_name()
+        if not isinstance(name, str):
+            return False
+        return name in DBUS_WAIT_NOT_RUNNING_NAMES or name.startswith(DBUS_WAIT_NOT_RUNNING_PREFIX)
+    except Exception:
+        return False
+
+
+def _dbus_wait_error_text(dbus_error):
+    """The text of a failed attempt's exception for a line a user sees: one line (line breaks,
+    tabs and other characters that do not print become spaces, runs of spaces one space), cut
+    to DBUS_WAIT_ERROR_TEXT_MAX characters with a mark when longer. Never raises, so an
+    exception whose text cannot be read cannot stop the wait."""
+    try:
+        text = str(dbus_error)
+        text = ' '.join(''.join(char if char.isprintable() else ' ' for char in text).split())
+        if not text:
+            return f"{type(dbus_error).__name__} (no text)"
+        limit = DBUS_WAIT_ERROR_TEXT_MAX
+        if len(text) > limit:
+            text = f"{text[:limit]} [cut at {limit} characters]"
+        return text
+    except Exception:
+        try:
+            return f"{type(dbus_error).__name__} (its text could not be read)"
+        except Exception:
+            return "(the error text could not be read)"
+
+
+def _next_dbus_wait_reminder(elapsed):
+    """The first reminder point (seconds of waiting) after elapsed: one of
+    DBUS_WAIT_FIRST_REMINDERS, then the next multiple of DBUS_WAIT_REMINDER_EVERY.
+    Points the wait has already passed are skipped, so a jump of the clock gives
+    one reminder, not one per missed point."""
+    for point in DBUS_WAIT_FIRST_REMINDERS:
+        if point > elapsed:
+            return point
+    return (int(elapsed // DBUS_WAIT_REMINDER_EVERY) + 1) * DBUS_WAIT_REMINDER_EVERY
+
+
+def wait_for_dbus_object(session_bus, bus_name, object_path, service_desc, dbus_exception):
+    """
+    Return session_bus.get_object(bus_name, object_path), trying again while it
+    raises dbus_exception, for as long as it takes: every
+    DBUS_WAIT_FAST_RETRY_SECONDS for the first DBUS_WAIT_FAST_PHASE_SECONDS of
+    the wait, then every DBUS_WAIT_RETRY_SECONDS. The fast phase is for a
+    service started at the same time as the keymapper, which owns its bus name
+    a fraction of a second after the first attempt; it then answers without a
+    3 s pause. Without a window context the keymapper cannot remap correctly, so it
+    does not start without the service; and since the service may come right
+    long after the keymapper started, the wait has no limit. This runs while
+    the provider is built, before main_loop() grabs any input device.
+
+    A wait that ends within DBUS_WAIT_QUIET_SECONDS of the start of the first
+    attempt logs only debug lines. Otherwise: one line at the first failed
+    attempt at or after that point (what is waited for, and that nothing is
+    remapped until it answers, with that attempt's D-Bus error), a reminder
+    with the seconds waited and the latest attempt's D-Bus error at the first
+    failed attempt at or after each point of _next_dbus_wait_reminder (15, 30
+    and 60 s, then every 5 minutes; one line after a jump of the clock, not one
+    per missed point), and one line with the seconds waited when the service
+    answers after that first line. A reminder adds that the service is probably
+    not running only when the error's D-Bus name says that nothing owns the bus
+    name (_dbus_wait_not_running). In those lines the error is one line of at
+    most DBUS_WAIT_ERROR_TEXT_MAX characters (_dbus_wait_error_text); the full
+    exception text of each attempt goes to the debug log. Each of those lines
+    is followed by a flush of the output streams (_dbus_wait_flush), so a
+    reader of a pipe sees it while the wait goes on. Elapsed time comes from a
+    monotonic clock, counted from the start of the first attempt, so a bus
+    whose every call blocks before it fails gives true times; should the clock
+    still step back, the first line is logged at once rather than never. Any
+    other exception, and KeyboardInterrupt from the pause, reach the caller as
+    before.
+
+    service_desc names what owns bus_name in plain words, such as
+    'the Toshy COSMIC D-Bus service'.
+    """
+    where = f"'{bus_name}' (object '{object_path}')"
+    start = _dbus_wait_clock()
+    announced = False       # the first error line was logged (or tried)
+    next_reminder = None
+    while True:
+        try:
+            proxy = session_bus.get_object(bus_name, object_path)
+        except dbus_exception as dbus_error:
+            now = _dbus_wait_clock()
+            error_text = _dbus_wait_error_text(dbus_error)
+            try:
+                debug_text = f"CTX_WAIT: No answer from {where}:\n\t{dbus_error}"
+            except Exception:
+                debug_text = f"CTX_WAIT: No answer from {where}: {error_text}"
+            _log_quietly(debug, debug_text)
+            elapsed = now - start
+            if not announced:
+                if elapsed >= DBUS_WAIT_QUIET_SECONDS or elapsed < 0:
+                    announced = True
+                    next_reminder = _next_dbus_wait_reminder(max(0.0, elapsed))
+                    _log_quietly(error,
+                        f"CTX_WAIT: Waiting for {service_desc} on D-Bus at {where}, which "
+                        f"tells the keymapper which window has focus. No key is remapped and "
+                        f"no input device is grabbed until it answers; trying again every "
+                        f"{DBUS_WAIT_FAST_RETRY_SECONDS:g} s for the first "
+                        f"{DBUS_WAIT_FAST_PHASE_SECONDS:g} s, then every "
+                        f"{DBUS_WAIT_RETRY_SECONDS:g} s. D-Bus error: {error_text}", flush=True)
+            else:
+                # A clock that went back gives a negative elapsed time, short of every point
+                if elapsed >= next_reminder:
+                    next_reminder = _next_dbus_wait_reminder(elapsed)
+                    hint = ""
+                    if _dbus_wait_not_running(dbus_error):
+                        hint = " (The service is probably not running.)"
+                    _log_quietly(error,
+                        f"CTX_WAIT: (reminder) Still waiting after {int(elapsed)} s for "
+                        f"{service_desc} on D-Bus at {where}; no key is remapped until it "
+                        f"answers. Latest D-Bus error: {error_text}{hint}", flush=True)
+            if 0 <= elapsed < DBUS_WAIT_FAST_PHASE_SECONDS:
+                _dbus_wait_sleep(DBUS_WAIT_FAST_RETRY_SECONDS)
+            else:
+                _dbus_wait_sleep(DBUS_WAIT_RETRY_SECONDS)
+            continue
+        if announced:
+            waited = int(max(0.0, _dbus_wait_clock() - start))
+            _log_quietly(info,
+                f"CTX_WAIT: {service_desc[:1].upper()}{service_desc[1:]} answered on D-Bus at "
+                f"{where} after {waited} s; remapping starts.", flush=True)
+        return proxy
 
 
 class WindowContextProviderInterface(abc.ABC):
@@ -178,18 +350,13 @@ class Wl_Pantheon_WindowContext(WindowContextProviderInterface):
         self.gala_dbus_path     = '/org/pantheon/gala/DesktopInterface'
         self.dbus_svc_name      = 'Pantheon Gala D-Bus service'
 
-        while True:
-            try:
-                self.proxy_gala_svc = self.session_bus.get_object(
-                    self.gala_dbus_obj, self.gala_dbus_path
-                )
-                self.iface_gala_svc = dbus.Interface(
-                    self.proxy_gala_svc, 'org.pantheon.gala.DesktopIntegration'
-                )
-                break
-            except self.DBusException as dbus_error:
-                error(f'Error getting {self.dbus_svc_name} interface.\n\t{dbus_error}')
-            time.sleep(3)
+        self.proxy_gala_svc = wait_for_dbus_object(
+            self.session_bus, self.gala_dbus_obj, self.gala_dbus_path,
+            "Pantheon's window manager Gala", self.DBusException
+        )
+        self.iface_gala_svc = dbus.Interface(
+            self.proxy_gala_svc, 'org.pantheon.gala.DesktopIntegration'
+        )
 
     @classmethod
     def get_supported_environments(cls):
@@ -275,16 +442,11 @@ class Wl_COSMIC_WindowContext(WindowContextProviderInterface):
         self.toshy_dbus_path    = '/org/toshy/Cosmic'
         self.dbus_svc_name      = 'Toshy COSMIC D-Bus service'
 
-        while True:
-            try:
-                self.proxy_toshy_svc = self.session_bus.get_object( self.toshy_dbus_obj,
-                                                                    self.toshy_dbus_path)
-                self.iface_toshy_svc = dbus.Interface(  self.proxy_toshy_svc,
-                                                        self.toshy_dbus_obj)
-                break
-            except self.DBusException as dbus_error:
-                error(f'Error getting {self.dbus_svc_name} interface.\n\t{dbus_error}')
-            time.sleep(3)
+        self.proxy_toshy_svc = wait_for_dbus_object(  self.session_bus, self.toshy_dbus_obj,
+                                                        self.toshy_dbus_path, f'the {self.dbus_svc_name}',
+                                                        self.DBusException)
+        self.iface_toshy_svc = dbus.Interface(  self.proxy_toshy_svc,
+                                                self.toshy_dbus_obj)
 
     @classmethod
     def get_supported_environments(cls):
@@ -361,16 +523,11 @@ class Wl_Polo_WindowContext(WindowContextProviderInterface):
 
         self.init_problem_logging()
 
-        while True:
-            try:
-                self.proxy_toshy_svc = self.session_bus.get_object( self.toshy_dbus_obj,
-                                                                    self.toshy_dbus_path)
-                self.iface_toshy_svc = dbus.Interface(  self.proxy_toshy_svc,
-                                                        self.toshy_dbus_obj)
-                break
-            except self.DBusException as dbus_error:
-                error(f'Error getting {self.dbus_svc_name} interface.\n\t{dbus_error}')
-            time.sleep(3)
+        self.proxy_toshy_svc = wait_for_dbus_object(  self.session_bus, self.toshy_dbus_obj,
+                                                        self.toshy_dbus_path, f'the {self.dbus_svc_name}',
+                                                        self.DBusException)
+        self.iface_toshy_svc = dbus.Interface(  self.proxy_toshy_svc,
+                                                self.toshy_dbus_obj)
 
     def init_problem_logging(self):
         """Starting state of the missing window information lines (log_window_info_problem)."""
@@ -476,16 +633,11 @@ class Wl_Wlroots_WindowContext(WindowContextProviderInterface):
         self.toshy_dbus_path    = '/org/toshy/Wlroots'
         self.dbus_svc_name      = 'Toshy Wlroots D-Bus service'
 
-        while True:
-            try:
-                self.proxy_toshy_svc = self.session_bus.get_object( self.toshy_dbus_obj,
-                                                                    self.toshy_dbus_path)
-                self.iface_toshy_svc = dbus.Interface(  self.proxy_toshy_svc,
-                                                        self.toshy_dbus_obj)
-                break
-            except self.DBusException as dbus_error:
-                error(f'Error getting {self.dbus_svc_name} interface.\n\t{dbus_error}')
-            time.sleep(3)
+        self.proxy_toshy_svc = wait_for_dbus_object(  self.session_bus, self.toshy_dbus_obj,
+                                                        self.toshy_dbus_path, f'the {self.dbus_svc_name}',
+                                                        self.DBusException)
+        self.iface_toshy_svc = dbus.Interface(  self.proxy_toshy_svc,
+                                                self.toshy_dbus_obj)
 
     @classmethod
     def get_supported_environments(cls):
@@ -863,16 +1015,11 @@ class Wl_KWin_WindowContext(WindowContextProviderInterface):
         self.toshy_dbus_obj     = 'org.toshy.Plasma'
         self.toshy_dbus_path    = '/org/toshy/Plasma'
 
-        while True:
-            try:
-                self.proxy_toshy_svc = self.session_bus.get_object( self.toshy_dbus_obj,
-                                                                    self.toshy_dbus_path)
-                self.iface_toshy_svc = dbus.Interface(self.proxy_toshy_svc,
-                                                        self.toshy_dbus_obj)
-                break
-            except self.DBusException as dbus_error:
-                error(f'Error getting Toshy KWIN D-Bus service interface.\n\t{dbus_error}')
-            time.sleep(3)
+        self.proxy_toshy_svc = wait_for_dbus_object(  self.session_bus, self.toshy_dbus_obj,
+                                                        self.toshy_dbus_path, 'the Toshy KWin D-Bus service',
+                                                        self.DBusException)
+        self.iface_toshy_svc = dbus.Interface(  self.proxy_toshy_svc,
+                                                self.toshy_dbus_obj)
 
     @classmethod
     def get_supported_environments(cls):
@@ -936,14 +1083,10 @@ class Wl_Cinnamon_WindowContext(WindowContextProviderInterface):
 
         path_toshy_focused_wdw      = "/app/toshy/ToshyFocusedWindow"
         obj_toshy_focused_wdw       = "app.toshy.ToshyFocusedWindow"
-        proxy_toshy_focused_wdw     = None
 
-        while proxy_toshy_focused_wdw is None:
-            try:
-                proxy_toshy_focused_wdw = session_bus.get_object("org.Cinnamon", path_toshy_focused_wdw)
-            except DBusException as dbus_err:
-                error(f"Problem getting D-Bus object: \n\t{dbus_err}")
-                time.sleep(3)
+        proxy_toshy_focused_wdw     = wait_for_dbus_object( session_bus, "org.Cinnamon",
+                                                            path_toshy_focused_wdw,
+                                                            'the Cinnamon shell', DBusException)
         self.iface_toshy_focused_wdw = dbus.Interface(proxy_toshy_focused_wdw, obj_toshy_focused_wdw)
 
     @classmethod
