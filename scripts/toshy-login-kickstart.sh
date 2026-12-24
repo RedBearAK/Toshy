@@ -12,19 +12,25 @@ SCRIPT_VERSION="20261223"
 #     manager ran it into its start limit before anyone logged in, or it crashed in an earlier
 #     session): reset it and start it, without waiting for the start. A graphical login is
 #     where such a limit is lifted. Only units that are 'failed' at that moment are touched.
-#   - The session environment gate ('toshy-session-env.service') still waits for the
-#     desktop's environment: the start is under way, so one line says so and nothing else is
-#     done (a restart now would start the config service twice).
+#   - The session environment gate ('toshy-session-env.service') was still waiting for the
+#     desktop's environment when this script looked (before the job above), and something
+#     will start the config service once it is through (the session monitor is active or
+#     activating, or the config service has a job queued): the start is under way, so one
+#     line says so and nothing else is done (a restart now would start the config service
+#     twice). A gamescope refusal marker (see the last job) is removed then, with a line: the
+#     queued start is the start it asks for. Otherwise the jobs below go on as before.
 #   - The session monitor is enabled but not running (systemd failed to stop or restart the
 #     user services after a quick logout and login): restart all Toshy services.
-#   - The config service runs, but its keymapper started before the session's environment was
-#     complete: a session variable that the user manager has now (session type, display,
-#     desktop name) is missing from the keymapper's own environment ('/proc/<pid>/environ'),
-#     after a soft-ready gate or on an install without the gate. Restart the config service
-#     once in this login (a marker per login session in XDG_RUNTIME_DIR), and start the
-#     window context D-Bus services that are inactive (one that judged the session not its
-#     own from the incomplete values gets another look). A value that only differs is left
-#     alone.
+#   - The config service runs, but its keymapper started with a session environment that is
+#     not complete by the gate's rule ('tshysvc-session-env --judge-file' on
+#     '/proc/<pid>/environ'), while the user manager's is complete now ('--check'): after a
+#     soft-ready gate, or on an install without the gate. Restart the config service once in
+#     this login (a marker per login session in XDG_RUNTIME_DIR), and start the window context
+#     D-Bus services that are inactive (one that judged the session not its own from the
+#     incomplete values gets another look). A variable the rule does not need (a late
+#     DESKTOP_SESSION, a late Xwayland DISPLAY) never causes a restart; a keymapper holding
+#     type 'tty' while the manager has 'wayland' does. Its line is a "Toshy start canary"
+#     line: the gate should leave it nothing to do.
 #   - Only when the start condition's refusal marker is there (Toshy was kept from starting,
 #     or stopped, for a gamescope session ("Game Mode")): the session monitor runs, but the
 #     config service does not (inactive, or failed with the keymapper's unsupported-
@@ -63,13 +69,21 @@ marker_present() {
 }
 
 # The one place that knows Toshy was started for a desktop session after a gamescope session
-# kept it from starting. A notification can hang on the line this prints.
+# kept it from starting. A notification can hang on the line this prints. With 'queued' as
+# '$1': the start waits behind the session environment gate, which starts it by itself.
 started_after_gamescope() {
+    local how="${1:-started}"
     local marker_path="${XDG_RUNTIME_DIR:-}/${REFUSAL_MARKER_NAME}"
     marker_present || return 0
     local refused_at
     refused_at="$(head -c 32 "$marker_path" 2>/dev/null | tr -cd '0-9')"
     rm -f "$marker_path"
+    if [[ "$how" == 'queued' ]]; then
+        echo "Toshy login kickstart: the start of Toshy for this desktop session, after a" \
+                "gamescope session kept it from starting (refused at '${refused_at}'), is" \
+                "queued behind the session environment gate ('${SESSION_ENV_UNIT}')."
+        return 0
+    fi
     echo "Toshy login kickstart: started Toshy for this desktop session after a gamescope" \
             "session kept it from starting (refused at '${refused_at}')."
 }
@@ -120,17 +134,29 @@ start_failed_companions() {
     done
 }
 
-# The session variables the keymapper's detection reads, compared by config_env_lacks().
-SESSION_VARS=(XDG_SESSION_TYPE WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP
-              DESKTOP_SESSION)
+# The session environment gate's script: its judge modes give the one rule of a complete
+# session environment, shared with the gate and the config service's first-start pause.
+SESSION_ENV_SCRIPT="$HOME/.config/toshy/scripts/tshysvc-session-env"
 ENV_RESTART_MARKER_PREFIX='toshy-kickstart-env-restart'
 
-# Prints the SESSION_VARS that the user manager's environment has (a plain, safe value) and
-# the running keymapper's own environment lacks (unset or empty), space-separated; status 1
-# with nothing printed when nothing lacks or anything cannot be read (the config service not
-# active, no main process, a process not of this user's, no answer from the user manager).
-config_env_lacks() {
-    local props prop_name prop_value config_state='' main_pid='' entry name value var
+# A command with the time limit of the 'systemctl' calls, when 'timeout' is there.
+limited() {
+    if command -v timeout >/dev/null 2>&1; then
+        timeout "$CALL_TIMEOUT_SECS" "$@"
+    else
+        "$@"
+    fi
+}
+
+# Prints why the running keymapper's environment needs a restart: one line from the gate's
+# script on what the keymapper's environment ('/proc/<pid>/environ') lacks by the gate's rule,
+# printed only when the user manager's environment is complete by that rule now. Status 1 with
+# nothing printed otherwise, and whenever anything cannot be read or judged (no gate script,
+# the config service not active, no main process, a process not of this user's, a judge
+# status other than 0, 1 and 3).
+config_env_incomplete() {
+    local props prop_name prop_value config_state='' main_pid='' verdict judge_status
+    [[ -x "$SESSION_ENV_SCRIPT" ]] || return 1
     props="$(user_systemctl show -p ActiveState -p MainPID "$CONFIG_UNIT" 2>/dev/null \
                 | head -c 2000)"
     while IFS='=' read -r prop_name prop_value; do
@@ -142,63 +168,54 @@ config_env_lacks() {
     [[ "$config_state" == 'active' && "$main_pid" =~ ^[1-9][0-9]{0,9}$ ]] || return 1
     local environ_path="/proc/${main_pid}/environ"
     [[ -O "/proc/${main_pid}" && -r "$environ_path" ]] || return 1
-    local -A config_values=() manager_values=()
-    while IFS= read -r -d '' entry; do
-        name="${entry%%=*}"
-        for var in "${SESSION_VARS[@]}"; do
-            if [[ "$name" == "$var" ]]; then
-                config_values[$var]="${entry#*=}"
-            fi
-        done
-    done < "$environ_path"
-    local manager_env
-    manager_env="$(user_systemctl show-environment 2>/dev/null | head -c 200000)" || return 1
-    [[ -n "$manager_env" ]] || return 1
-    while IFS= read -r entry; do
-        [[ "$entry" == *=* ]] || continue
-        name="${entry%%=*}"
-        value="${entry#*=}"
-        [[ ${#value} -le 200 && "$value" =~ ^[A-Za-z0-9_.:/@+,-]+$ ]] || continue
-        for var in "${SESSION_VARS[@]}"; do
-            if [[ "$name" == "$var" ]]; then
-                manager_values[$var]="$value"
-            fi
-        done
-    done <<< "$manager_env"
-    local lacking=''
-    for var in "${SESSION_VARS[@]}"; do
-        if [[ -n "${manager_values[$var]:-}" && -z "${config_values[$var]:-}" ]]; then
-            lacking+="${lacking:+ }${var}"
-        fi
-    done
-    [[ -n "$lacking" ]] || return 1
-    echo "$lacking"
+    limited "$SESSION_ENV_SCRIPT" --check </dev/null >/dev/null 2>&1 || return 1
+    verdict="$(limited "$SESSION_ENV_SCRIPT" --judge-file "$environ_path" </dev/null 2>/dev/null)"
+    judge_status=$?
+    [[ $judge_status -eq 1 || $judge_status -eq 3 ]] || return 1
+    printf '%s\n' "${verdict:-(no verdict text)}"
 }
 
-# The marker that this login session had its restart for incomplete values already, or ''
-# when there is no session id or runtime folder of this user's to keep it in.
+# The marker that this login session had its restart for an incomplete environment already,
+# or '' when there is no session id or runtime folder of this user's to keep it in.
 env_restart_marker() {
     local session_id="${XDG_SESSION_ID:-}" folder="${XDG_RUNTIME_DIR:-}"
     [[ "$session_id" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || return 0
     [[ "$folder" == /* && -d "$folder" && ! -L "$folder" && -O "$folder" ]] || return 0
-    echo "${folder%/}/${ENV_RESTART_MARKER_PREFIX}.${session_id}"
+    printf '%s\n' "${folder%/}/${ENV_RESTART_MARKER_PREFIX}.${session_id}"
 }
 
-# Restart the config service once in this login when its keymapper lacks session variables
-# that the user manager has now, and give the inactive window context D-Bus services another
-# look first. Returns 0 when it restarted, 1 when nothing was done.
+# Restart the config service once in this login when its keymapper's environment is not
+# complete by the gate's rule and the user manager's is, and give the inactive window context
+# D-Bus services another look first. The marker counts only as a regular file of this user's
+# (not a link); anything else at its path means no restart. Returns 0 when it restarted, 1
+# when nothing was done.
 restart_config_with_complete_env() {
-    local lacking marker dbus_unit unit_state unit_file_state
-    lacking="$(config_env_lacks)" || return 1
+    local verdict marker dbus_unit unit_state unit_file_state
+    verdict="$(config_env_incomplete)" || return 1
     marker="$(env_restart_marker)"
-    if [[ -n "$marker" ]] && ! ( set -C; : > "$marker" ) 2>/dev/null; then
-        echo "Toshy login kickstart: the keymapper still lacks ${lacking}, but this login" \
-                "had its restart for that already ('${marker}'); left as it is."
-        return 1
+    if [[ -n "$marker" ]]; then
+        if [[ -f "$marker" && ! -L "$marker" && -O "$marker" ]]; then
+            echo "Toshy login kickstart: the keymapper's environment is still not complete" \
+                    "(${verdict}), but this login had its restart for that already" \
+                    "('${marker}'); left as it is."
+            return 1
+        fi
+        if [[ -e "$marker" || -L "$marker" ]]; then
+            echo "Toshy login kickstart: the keymapper's environment is not complete, but" \
+                    "'${marker}' is there and is not a regular file of this user's, so a" \
+                    "restart could not be kept to once per login; left as it is."
+            return 1
+        fi
+        if ! ( set -C; : > "$marker" ) 2>/dev/null; then
+            echo "Toshy login kickstart: the keymapper's environment is not complete, but the" \
+                    "marker '${marker}' could not be made, so a restart could not be kept to" \
+                    "once per login; left as it is."
+            return 1
+        fi
     fi
-    echo "Toshy login kickstart: the keymapper started before the session's environment was" \
-            "complete (it lacks ${lacking}, which the user manager has now); restarting the" \
-            "config service once."
+    echo "Toshy start canary: the login kickstart found the keymapper started with an" \
+            "environment that is not complete (${verdict}), while the user manager's is" \
+            "complete now; restarting the config service once."
     for dbus_unit in "${DBUS_UNITS[@]}"; do
         unit_state="$(user_systemctl is-active "$dbus_unit" 2>/dev/null)"
         unit_file_state="$(user_systemctl is-enabled "$dbus_unit" 2>/dev/null)"
@@ -208,9 +225,20 @@ restart_config_with_complete_env() {
             user_systemctl start --no-block "$dbus_unit" >/dev/null 2>&1
         fi
     done
-    sleep 0.5
     user_systemctl restart --no-block "$CONFIG_UNIT" >/dev/null 2>&1
     return 0
+}
+
+# Whether something will start the config service once the gate lets it through: the session
+# monitor is active or activating, or the config service has a job queued.
+config_start_coming() {
+    local sessmon_state config_job
+    sessmon_state="$(user_systemctl is-active "$SESSMON_UNIT" 2>/dev/null)"
+    case "$sessmon_state" in
+        active|activating) return 0 ;;
+    esac
+    config_job="$(user_systemctl show -p Job "$CONFIG_UNIT" 2>/dev/null | head -c 200)"
+    [[ "$config_job" =~ ^Job=[1-9][0-9]{0,9}([[:space:]]|$) ]]
 }
 
 sleep 5
@@ -222,12 +250,17 @@ if ! user_systemctl is-enabled "$SESSMON_UNIT" >/dev/null 2>&1; then
     exit 0
 fi
 
+# The gate's state before anything here starts a unit (a companion's start pulls the gate in).
+gate_state_before="$(user_systemctl is-active "$SESSION_ENV_UNIT" 2>/dev/null)"
+
 start_failed_companions
 
-if [[ "$(user_systemctl is-active "$SESSION_ENV_UNIT" 2>/dev/null)" == 'activating' ]]; then
+if [[ "$gate_state_before" == 'activating' ]] && config_start_coming; then
     echo "Toshy login kickstart: the session environment gate ('${SESSION_ENV_UNIT}') still" \
-            "waits for the desktop's environment; the Toshy services start when it is ready." \
-            "'toshy-services-status' shows what it waits for."
+            "waits for the desktop's environment, and the config service's start is queued" \
+            "behind it; the Toshy services start when it is ready. 'toshy-services-status'" \
+            "shows what it waits for."
+    started_after_gamescope queued
     exit 0
 fi
 

@@ -11,11 +11,13 @@ timeline; plus 'sleep' and 'ps' stand-ins) in a folder of the test's own:
     environment of the script's own; kept for a soft-ready gate, a missing gate, a gate whose
     state cannot be read, and an incomplete own environment;
   - the login kickstart ('scripts/toshy-login-kickstart.sh', run whole): it resets and starts
-    only the window context services that are failed (a mix of failed, active, activating and
-    inactive ones), names each; it does nothing more while the gate is activating; it restarts
-    the services as before when the gate is missing and the session monitor is not running;
-    it restarts the config once per login when the keymapper's own environment lacks a session
-    variable that the manager has;
+    only the loaded window context services that are failed (a mix of failed, active,
+    activating, inactive and not-found ones), names each; it does nothing more while the gate
+    was activating at its first look and something will start the config, and removes a
+    gamescope refusal marker then; otherwise it recovers as before; it restarts the config
+    once per login when the keymapper's own environment is not complete by the gate's rule
+    and the manager's is, and leaves variables the rule does not need alone; its marker
+    counts only as a regular file;
   - the start, restart and status commands: one look with the waiter's '--check'; while the
     gate would wait, one line naming what is missing and starts with '--no-block'; when the
     session is ready, or the install has no gate script, the starts as before.
@@ -133,11 +135,20 @@ def test_first_start_pause():
 
 # The login kickstart.
 
+def _install_waiter(world):
+    """The gate's script where the kickstart, the commands and the config look for it."""
+    scripts_dir = world.path('home', '.config', 'toshy', 'scripts')
+    os.makedirs(scripts_dir, exist_ok=True)
+    shutil.copy(WAITER_PATH, os.path.join(scripts_dir, 'tshysvc-session-env'))
+    os.chmod(os.path.join(scripts_dir, 'tshysvc-session-env'), 0o755)
+
+
 def _kickstart_world(world, companions, gate_active='active', sessmon='active', config=None,
-                     extra=None):
+                     config_job='', extra=None):
     """Answers for the kickstart: 'companions' maps unit -> (LoadState, ActiveState, Result,
     UnitFileState)."""
     _add_tools(world)
+    _install_waiter(world)
     restart_path = world.path('home', '.local', 'bin', 'toshy-services-restart')
     os.makedirs(os.path.dirname(restart_path))
     with open(restart_path, 'w', encoding='utf-8') as restart_file:
@@ -149,6 +160,7 @@ def _kickstart_world(world, companions, gate_active='active', sessmon='active', 
         f'is-active {GATE_UNIT}': [f'{gate_active}\n', 0 if gate_active == 'active' else 3],
         'show -p ActiveState -p MainPID toshy-config.service':
             config or ['ActiveState=active\nMainPID=0\n', 0],
+        'show -p Job toshy-config.service': [f'Job={config_job}\n', 0],
     }
     for unit, (load, active, result, file_state) in companions.items():
         answers[f'show -p LoadState -p ActiveState -p Result {unit}'] = [
@@ -184,8 +196,12 @@ MIXED_COMPANIONS = {
 
 
 def test_kickstart_resets_only_failed_companions():
-    with GateWorld([step(0, KDE_ENV)]) as world:
-        _kickstart_world(world, MIXED_COMPANIONS)
+    """Only a loaded unit in the failed state is reset and started: not an active, activating
+    or inactive one, and not a failed one whose unit file is gone ('not-found')."""
+    companions = dict(MIXED_COMPANIONS)
+    companions['toshy-polo-dbus.service'] = ('not-found', 'failed', 'exit-code', 'enabled')
+    with GateWorld([step(0, KDE_ENV, sockets=['run:wayland-0'])]) as world:
+        _kickstart_world(world, companions)
         proc, calls, restarts = _run_kickstart(world)
     changing = _changing(calls)
     assert changing == [['reset-failed', 'toshy-kwin-dbus.service'],
@@ -200,22 +216,52 @@ def test_kickstart_resets_only_failed_companions():
     assert restarts == 0, restarts
 
 
-def test_kickstart_waits_while_the_gate_activates():
-    """The gate activating: the failed companion is still reset first (its start queues behind
-    the gate), then one line names the gate and nothing else is done, even with the session
-    monitor not running (a restart then would start the config service twice)."""
+def _gate_lines(proc):
+    return [line for line in proc.stdout.splitlines() if 'still waits' in line]
+
+
+def test_kickstart_leaves_a_start_queued_behind_the_gate():
+    """The gate activating when the kickstart first looks, and something will start the config
+    (the session monitor active or activating, or a start job of the config queued): the failed
+    companion is still reset (its start queues behind the gate), one line names the gate,
+    nothing else is done, and a gamescope refusal marker is removed with its own line."""
     companions = dict(MIXED_COMPANIONS)
     companions['toshy-kwin-dbus.service'] = ('loaded', 'inactive', 'success', 'enabled')
+    for label, sessmon, job, marker in [
+            ('monitor active', 'active', '', False),
+            ('monitor activating', 'activating', '', True),
+            ('monitor inactive, config start queued', 'inactive', '1234', False)]:
+        with GateWorld([step(0, ['XDG_SESSION_TYPE=tty'])]) as world:
+            _kickstart_world(world, companions, gate_active='activating', sessmon=sessmon,
+                             config_job=job)
+            marker_path = world.path('runtime', 'toshy-gamescope-refusal')
+            if marker:
+                with open(marker_path, 'w', encoding='utf-8') as marker_file:
+                    marker_file.write('1766000000\n')
+            proc, calls, restarts = _run_kickstart(world)
+            marker_left = os.path.exists(marker_path)
+        assert _changing(calls) == [['reset-failed', 'toshy-wlroots-dbus.service'],
+                                    ['start', '--no-block', 'toshy-wlroots-dbus.service']], \
+            (label, calls)
+        assert restarts == 0, (label, restarts)
+        assert len(_gate_lines(proc)) == 1, (label, proc.stdout)
+        gate_look = calls.index(['is-active', GATE_UNIT])
+        assert gate_look < calls.index(['reset-failed', 'toshy-wlroots-dbus.service']), calls
+        assert not marker_left, label
+        assert ("is queued behind the session environment gate" in proc.stdout) is marker, \
+            (label, proc.stdout)
+
+
+def test_kickstart_recovers_when_nothing_will_start_the_config():
+    """The gate activating, but the session monitor inactive and no start of the config queued
+    (a gate pulled in by a companion alone): no early exit; the services are restarted as
+    before."""
+    companions = {unit: ('loaded', 'active', 'success', 'enabled') for unit in COMPANIONS}
     with GateWorld([step(0, ['XDG_SESSION_TYPE=tty'])]) as world:
         _kickstart_world(world, companions, gate_active='activating', sessmon='inactive')
         proc, calls, restarts = _run_kickstart(world)
-    assert _changing(calls) == [['reset-failed', 'toshy-wlroots-dbus.service'],
-                                ['start', '--no-block', 'toshy-wlroots-dbus.service']], calls
-    assert restarts == 0, restarts
-    gate_lines = [line for line in proc.stdout.splitlines() if GATE_UNIT in line]
-    assert len(gate_lines) == 1 and 'still waits' in gate_lines[0], proc.stdout
-    gate_look = calls.index(['is-active', GATE_UNIT])
-    assert gate_look > calls.index(['reset-failed', 'toshy-wlroots-dbus.service']), calls
+    assert restarts == 1 and _gate_lines(proc) == [], (restarts, proc.stdout)
+    assert 'is not running; restarting the Toshy services' in proc.stdout, proc.stdout
 
 
 def test_kickstart_without_a_gate_unit():
@@ -236,54 +282,99 @@ def _keymapper_standin(env):
                             env=env, stdin=subprocess.DEVNULL)
 
 
+RESTART_COMPANIONS = {
+    'toshy-kwin-dbus.service': ('loaded', 'inactive', 'success', 'enabled'),
+    'toshy-cosmic-dbus.service': ('loaded', 'inactive', 'success', 'disabled'),
+    'toshy-polo-dbus.service': ('loaded', 'active', 'success', 'enabled'),
+    'toshy-wlroots-dbus.service': ('loaded', 'inactive', 'success', 'enabled'),
+}
+MANAGER_FULL = KDE_ENV + ['XDG_SESSION_DESKTOP=KDE', 'DESKTOP_SESSION=plasma']
+
+
+def _kickstart_with_keymapper(keymapper_env, manager_env=None, before_run=None, runs=1):
+    keymapper = _keymapper_standin(dict(keymapper_env, PATH='/usr/bin'))
+    results = []
+    try:
+        with GateWorld([step(0, manager_env or MANAGER_FULL,
+                             sockets=['run:wayland-0'])]) as world:
+            _kickstart_world(world, RESTART_COMPANIONS, config=[
+                f'ActiveState=active\nMainPID={keymapper.pid}\n', 0])
+            if before_run:
+                before_run(world)
+            for _ in range(runs):
+                results.append(_run_kickstart(world))
+            marker_made = os.path.isfile(world.path('runtime', 'toshy-kickstart-env-restart.c7'))
+    finally:
+        keymapper.kill()
+        keymapper.wait(timeout=10)
+    return results, marker_made
+
+
+RESTART_CALLS = [['start', '--no-block', 'toshy-kwin-dbus.service'],
+                 ['start', '--no-block', 'toshy-wlroots-dbus.service'],
+                 ['restart', '--no-block', 'toshy-config.service']]
+
+
 def test_kickstart_restarts_a_config_that_started_incomplete():
-    """The keymapper's environment lacks XDG_CURRENT_DESKTOP, which the manager has now: the
-    inactive and enabled companions are started for another look (not a disabled or an active
-    one), the config is restarted once, and a second run in the same login leaves it."""
-    companions = {
-        'toshy-kwin-dbus.service': ('loaded', 'inactive', 'success', 'enabled'),
-        'toshy-cosmic-dbus.service': ('loaded', 'inactive', 'success', 'disabled'),
-        'toshy-polo-dbus.service': ('loaded', 'active', 'success', 'enabled'),
-        'toshy-wlroots-dbus.service': ('loaded', 'inactive', 'success', 'enabled'),
-    }
-    keymapper = _keymapper_standin({'XDG_SESSION_TYPE': 'wayland', 'WAYLAND_DISPLAY': 'wayland-0',
-                                    'PATH': '/usr/bin'})
-    try:
-        with GateWorld([step(0, KDE_ENV + ['XDG_SESSION_DESKTOP=KDE'])]) as world:
-            _kickstart_world(world, companions, config=[
-                f'ActiveState=active\nMainPID={keymapper.pid}\n', 0])
-            proc, calls, restarts = _run_kickstart(world)
-            marker = world.path('runtime', 'toshy-kickstart-env-restart.c7')
-            marker_made = os.path.exists(marker)
-            second_proc, second_calls, _ = _run_kickstart(world)
-    finally:
-        keymapper.kill()
-        keymapper.wait(timeout=10)
-    changing = _changing(calls)
-    assert changing == [['start', '--no-block', 'toshy-kwin-dbus.service'],
-                        ['start', '--no-block', 'toshy-wlroots-dbus.service'],
-                        ['restart', '--no-block', 'toshy-config.service']], changing
-    assert 'it lacks DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP' in proc.stdout, proc.stdout
-    assert marker_made and restarts == 0
-    assert len(_changing(second_calls)) == len(changing), second_calls
-    assert 'had its restart for that already' in second_proc.stdout, second_proc.stdout
+    """The keymapper's environment is not complete by the gate's rule while the manager's is:
+    the inactive and enabled companions are started for another look (not a disabled or an
+    active one), the config is restarted once with a canary line, and a second run in the
+    same login leaves it. Cases: no desktop name; type 'tty' while the manager has 'wayland'."""
+    for label, keymapper_env in [
+            ('no desktop name', {'XDG_SESSION_TYPE': 'wayland', 'WAYLAND_DISPLAY': 'wayland-0'}),
+            ("type 'tty'", {'XDG_SESSION_TYPE': 'tty', 'WAYLAND_DISPLAY': 'wayland-0',
+                            'XDG_CURRENT_DESKTOP': 'KDE'})]:
+        results, marker_made = _kickstart_with_keymapper(keymapper_env, runs=2)
+        (proc, calls, restarts), (second_proc, second_calls, _) = results
+        changing = _changing(calls)
+        assert changing == RESTART_CALLS, (label, changing)
+        assert 'Toshy start canary: the login kickstart found the keymapper' in proc.stdout, \
+            (label, proc.stdout)
+        assert marker_made and restarts == 0, label
+        assert len(_changing(second_calls)) == len(changing), (label, second_calls)
+        assert 'had its restart for that already' in second_proc.stdout, second_proc.stdout
 
 
-def test_kickstart_leaves_a_complete_config():
-    """The keymapper's environment has every session variable the manager has (one value
-    differs): nothing is restarted."""
-    companions = {unit: ('loaded', 'inactive', 'success', 'enabled') for unit in COMPANIONS}
-    keymapper = _keymapper_standin({'XDG_SESSION_TYPE': 'wayland', 'WAYLAND_DISPLAY': 'wayland-1',
-                                    'XDG_CURRENT_DESKTOP': 'KDE', 'DISPLAY': ':0'})
-    try:
-        with GateWorld([step(0, KDE_ENV)]) as world:
-            _kickstart_world(world, companions, config=[
-                f'ActiveState=active\nMainPID={keymapper.pid}\n', 0])
-            proc, calls, restarts = _run_kickstart(world)
-    finally:
-        keymapper.kill()
-        keymapper.wait(timeout=10)
-    assert _changing(calls) == [] and restarts == 0, (calls, proc.stdout)
+def test_kickstart_leaves_a_config_complete_by_the_rule():
+    """A keymapper environment complete by the gate's rule is left alone, even when it lacks
+    variables the rule does not need that the manager has now (DESKTOP_SESSION,
+    XDG_SESSION_DESKTOP, a late Xwayland DISPLAY) or has a different desktop name; and nothing
+    is restarted while the manager's own environment is not complete."""
+    complete = {'XDG_SESSION_TYPE': 'wayland', 'WAYLAND_DISPLAY': 'wayland-0',
+                'XDG_CURRENT_DESKTOP': 'KDE'}
+    for label, keymapper_env, manager_env in [
+            ('late DESKTOP_SESSION, XDG_SESSION_DESKTOP and DISPLAY', complete, None),
+            ('another desktop name', dict(complete, XDG_CURRENT_DESKTOP='plasma'), None),
+            ('manager not complete', {'XDG_SESSION_TYPE': 'tty'},
+                ['XDG_SESSION_TYPE=wayland', 'XDG_CURRENT_DESKTOP=KDE'])]:
+        results, marker_made = _kickstart_with_keymapper(keymapper_env, manager_env)
+        proc, calls, restarts = results[0]
+        assert _changing(calls) == [] and restarts == 0, (label, calls, proc.stdout)
+        assert not marker_made and 'canary' not in proc.stdout, (label, proc.stdout)
+
+
+def test_kickstart_marker_must_be_a_regular_file():
+    """Something other than a regular file at the marker's path (a folder, a link to a file, a
+    named pipe) is no marker and no place to make one: no restart, one line, no hang."""
+    keymapper_env = {'XDG_SESSION_TYPE': 'wayland', 'WAYLAND_DISPLAY': 'wayland-0'}
+
+    def folder(world):
+        os.mkdir(world.path('runtime', 'toshy-kickstart-env-restart.c7'))
+
+    def link(world):
+        with open(world.path('home', 'elsewhere'), 'w', encoding='utf-8'):
+            pass
+        os.symlink(world.path('home', 'elsewhere'),
+                   world.path('runtime', 'toshy-kickstart-env-restart.c7'))
+
+    def pipe(world):
+        os.mkfifo(world.path('runtime', 'toshy-kickstart-env-restart.c7'))
+
+    for maker in (folder, link, pipe):
+        results, _ = _kickstart_with_keymapper(keymapper_env, before_run=maker)
+        proc, calls, restarts = results[0]
+        assert _changing(calls) == [] and restarts == 0, (maker.__name__, calls)
+        assert 'is not a regular file of this user' in proc.stdout, (maker.__name__, proc.stdout)
 
 
 # The start, restart and status commands.
