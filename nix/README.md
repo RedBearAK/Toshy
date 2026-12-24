@@ -225,7 +225,19 @@ partition, which a SteamOS update keeps: `/nix` on SteamOS is a folder of the ho
 partition, and so are the runtime link, the user files and the services. The
 read-only system stays as it is.
 
-Start with the scaffold, from a Toshy checkout or the folder the bootstrap unpacked:
+To get Toshy onto the device, clone it (`git` is on stock SteamOS):
+
+```
+git clone https://github.com/RedBearAK/toshy.git ~/toshy
+cd ~/toshy
+```
+
+The bootstrap one-liner of the main README works too: after its questions it unpacks
+Toshy under `~/Downloads/toshy_<date>_<time>/toshy`, the installer there stops with the
+SteamOS steps (naming the scaffold in that folder), and the bootstrap then says that
+the setup script stopped with instructions and where the folder is.
+
+Start with the scaffold, from that folder:
 
 ```
 bash ./nix/steamos-scaffold.sh
@@ -246,6 +258,13 @@ this order:
    and links it.
 5. `./setup_toshy.py nix-install`, which asks for the sudo password.
 
+`nix-install` asks two questions in the Plasma desktop: whether to install a KWin script
+for macOS-like grouped window switching (Enter installs it), and whether your user can
+run admin commands (answer `y`; the sudo password follows). If its closing lines say
+that `~/.local/bin` is not in PATH in this session, open a new terminal window for the
+`toshy-*` commands. Logging out is only the fallback, and on SteamOS it leads to Game
+Mode.
+
 Steps 2 and 5 are the ones that use sudo. The scaffold also prints the branch and revision of
 the Toshy folder it runs from: the runtime (the flake's Toshy input) and the user files
 (`nix-install` from that folder) must come from the same Toshy revision.
@@ -265,11 +284,19 @@ without them too: the "input" group membership is kept in `/etc/group`, and Stea
 rules give the session user access to `/dev/uinput`. Removing the udev rules when
 uninstalling removes the keep list as well.
 
+To uninstall on SteamOS, run `./setup_toshy.py uninstall` from the Toshy folder. It
+removes the services, commands and launchers, asks whether to remove the udev rules
+(the keep list goes with them), and ends with a list of what it leaves: the Toshy lines
+of the Home Manager configuration and the runtime in the Nix store, the files in `/etc`,
+and the desktop changes of the install, each with the command or the setting to undo
+it. It runs none of those itself.
+
 Tested in a virtual machine of Valve's recovery image (SteamOS 3.8.14, then updated to
 3.9.10, with Python going from 3.13 to 3.14), not on a Steam Deck. In that VM the
 install used about 4 GB in `/nix` and took a few minutes, most of it the Home Manager
 build. After the update Toshy started and remapped at the next login with no step
-by hand.
+by hand. A fresh install by the steps above on SteamOS 3.9.10 (build 20261217.1),
+also in a virtual machine, gave a working Toshy.
 
 ## Upgrading
 
