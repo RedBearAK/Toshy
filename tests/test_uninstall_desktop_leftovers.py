@@ -192,7 +192,7 @@ def test_rules_file_item_when_kept_and_not_when_removed():
     with _Leftovers(rules_kept=True) as place:
         printed = place.run()
         text = _joined(printed)
-        assert f"The udev rules file '{place.rules_path}', which this uninstall kept." in text
+        assert f"The udev rules file '{place.rules_path}', which is still there." in text
         assert f"        sudo rm '{place.rules_path}'" in printed, printed
         assert '        sudo udevadm control --reload-rules' in printed, printed
     with _Leftovers(rules_kept=False) as place:

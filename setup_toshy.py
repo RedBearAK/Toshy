@@ -6033,7 +6033,7 @@ def print_uninstall_leftovers():
                         "'services.toshy' is removed from your NixOS configuration and the "
                         "system is rebuilt.", first='  - ')
     elif os.path.lexists(rules_path):
-        show_text(f'The udev rules file {message_path(rules_path)}, which this uninstall kept. '
+        show_text(f'The udev rules file {message_path(rules_path)}, which is still there. '
                     'To remove it and reload the rules:', first='  - ')
         show_command(f"sudo rm '{rules_path}'")
         show_command('sudo udevadm control --reload-rules')
