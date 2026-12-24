@@ -156,7 +156,7 @@ def _install_waiter(world):
 
 
 def _kickstart_world(world, companions, gate_active='active', sessmon='active', config=None,
-                     config_job='', extra=None):
+                     config_job='', config_active='inactive', extra=None):
     """Answers for the kickstart: 'companions' maps unit -> (LoadState, ActiveState, Result,
     UnitFileState)."""
     _add_tools(world)
@@ -173,6 +173,8 @@ def _kickstart_world(world, companions, gate_active='active', sessmon='active', 
         'show -p ActiveState -p MainPID toshy-config.service':
             config or ['ActiveState=active\nMainPID=0\n', 0],
         'show -p Job toshy-config.service': [f'Job={config_job}\n', 0],
+        'is-active toshy-config.service': [f'{config_active}\n',
+                                           0 if config_active == 'active' else 3],
     }
     for unit, (load, active, result, file_state) in companions.items():
         answers[f'show -p LoadState -p ActiveState -p Result {unit}'] = [
@@ -262,6 +264,31 @@ def test_kickstart_leaves_a_start_queued_behind_the_gate():
         assert not marker_left, label
         assert ("is queued behind the session environment gate" in proc.stdout) is marker, \
             (label, proc.stdout)
+
+
+def test_kickstart_says_a_start_after_its_restart_is_queued():
+    """The session monitor not running: the kickstart restarts the services; when the config
+    service is then inactive with a start job queued (behind a gate that started waiting after
+    the kickstart's first look), its line says the start is queued, not that the config is
+    'inactive', and a refusal marker is handed on as a queued start."""
+    companions = {unit: ('loaded', 'active', 'success', 'enabled') for unit in COMPANIONS}
+    for job, marker in (('1897', True), ('1898', False), ('', False)):
+        with GateWorld([step(0, KDE_ENV)]) as world:
+            _kickstart_world(world, companions, gate_active='inactive', sessmon='inactive',
+                             config_job=job)
+            marker_path = world.path('runtime', 'toshy-gamescope-refusal')
+            if marker:
+                with open(marker_path, 'w', encoding='utf-8') as marker_file:
+                    marker_file.write('1766000000\n')
+            proc, calls, restarts = _run_kickstart(world)
+            marker_left = os.path.exists(marker_path)
+        assert restarts == 1, (job, proc.stdout)
+        queued = "the config service's start is queued behind the session environment gate"
+        assert (queued in proc.stdout) is bool(job), (job, proc.stdout)
+        assert ("is 'inactive' after the start" in proc.stdout) is (not job), (job, proc.stdout)
+        if marker:
+            assert not marker_left and 'is queued behind the session environment gate' \
+                in proc.stdout, proc.stdout
 
 
 def test_kickstart_recovers_when_nothing_will_start_the_config():
@@ -467,6 +494,45 @@ def test_start_commands_block_only_when_fully_ready():
             if script_name == 'toshy-services-restart.sh':
                 gate_stop = calls.index(['stop', GATE_UNIT])
                 assert gate_stop < calls.index(starts[0]), calls
+
+
+GAMESCOPE_LINE = "this looks like a gamescope session ('Game Mode')"
+
+
+def test_start_commands_say_queued_and_not_gamescope():
+    """toshy-services-start and -restart with the gate waiting: the config service is inactive
+    with a start job queued and a refusal marker is left from an earlier session. The
+    gamescope line is printed only when the config service has no job; the closing line says
+    the start is queued behind the gate, or that the services started (restarted)."""
+    closing = {'toshy-services-start.sh': 'Toshy systemd services started.',
+               'toshy-services-restart.sh': 'Toshy systemd services restarted.'}
+    for script_name in ('toshy-services-start.sh', 'toshy-services-restart.sh'):
+        for label, job, config_state, marker, gamescope_said in [
+                ('queued, stale marker', '1897', 'inactive', True, False),
+                ('queued, no marker', '1901', 'inactive', False, False),
+                ('refused (no job, marker)', '', 'inactive', True, True),
+                ('started', '', 'active', True, False),
+                ('job 0 counts as none', '0', 'inactive', True, True)]:
+            with GateWorld([step(0, ['XDG_SESSION_TYPE=tty'])]) as world:
+                _command_world(world)
+                answers = {'list-unit-files': ['', 0],
+                           f'is-active {GATE_UNIT}': ['activating\n', 3],
+                           'show -p Job toshy-config.service': [f'Job={job}\n', 0],
+                           'is-active toshy-config.service': [
+                               f'{config_state}\n', 0 if config_state == 'active' else 3]}
+                world.set_answers(answers)
+                if marker:
+                    with open(world.path('runtime', 'toshy-gamescope-refusal'), 'w',
+                              encoding='utf-8') as marker_file:
+                        marker_file.write('1766000000\n')
+                proc, calls = _run_command(world, script_name)
+            queued_said = 'Toshy systemd services queued: their start waits behind' in proc.stdout
+            has_job = job not in ('', '0')
+            assert (GAMESCOPE_LINE in proc.stdout) is gamescope_said, \
+                (script_name, label, proc.stdout)
+            assert queued_said is has_job, (script_name, label, proc.stdout)
+            assert (closing[script_name] in proc.stdout) is (not has_job), \
+                (script_name, label, proc.stdout)
 
 
 def test_restart_stops_every_waiting_unit_before_the_gate():

@@ -98,6 +98,13 @@ report_config_start() {
             started_after_gamescope
             ;;
         *)
+            if config_job_queued; then
+                echo "Toshy login kickstart: the config service's start is queued behind the" \
+                        "session environment gate ('${SESSION_ENV_UNIT}'); it starts when the gate" \
+                        "lets it through. 'toshy-services-status' shows what it waits for."
+                started_after_gamescope queued
+                return 0
+            fi
             echo "Toshy login kickstart: the config service is '${config_state:-unknown}'" \
                     "after the start; 'toshy-services-log' shows why."
             ;;
@@ -227,6 +234,13 @@ restart_config_with_complete_env() {
     done
     user_systemctl restart --no-block "$CONFIG_UNIT" >/dev/null 2>&1
     return 0
+}
+
+# Whether a start job of the config service is queued (a start that waits behind the gate).
+config_job_queued() {
+    local config_job
+    config_job="$(user_systemctl show -p Job "$CONFIG_UNIT" 2>/dev/null | head -c 200)"
+    [[ "$config_job" =~ ^Job=[1-9][0-9]{0,9}([[:space:]]|$) ]]
 }
 
 # Whether something will start the config service once the gate lets it through: the session

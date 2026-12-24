@@ -87,9 +87,23 @@ systemctl --user start "${START_ARGS[@]}" toshy-config.service
 sleep 0.1
 systemctl --user start toshy-session-monitor.service
 
+# Whether the config service has a job queued: a start that waits behind the session
+# environment gate ('systemctl --user show -p Job', a job number other than 0). The lines
+# below say "queued" then, not "did not start".
+config_start_queued() {
+    local job_line
+    job_line="$(systemctl --user show -p Job toshy-config.service 2>/dev/null | head -c 200)"
+    [[ "$job_line" =~ ^Job=[1-9][0-9]{0,9}([[:space:]]|$) ]]
+}
+config_queued='no'
+config_start_queued && config_queued='yes'
+
 # The units' start condition skips the config service in a gamescope session ("Game Mode")
 # without a word on this terminal: say so here. The check leaves the marker when it refuses.
-if [[ "$(systemctl --user is-active toshy-config.service 2>/dev/null)" == "inactive" \
+# A start still queued behind the gate has not been refused (the marker can be left from an
+# earlier session), so the line is printed only when the config service has no job.
+if [[ "$config_queued" == 'no' \
+        && "$(systemctl --user is-active toshy-config.service 2>/dev/null)" == "inactive" \
         && -n "${XDG_RUNTIME_DIR}" && -f "${XDG_RUNTIME_DIR}/toshy-gamescope-refusal" ]]; then
     echo -e "\nThe config service did not start: this looks like a gamescope session ('Game Mode')." \
             "\nToshy starts at the next login to a desktop session ('toshy-services-log' shows why)."
@@ -98,5 +112,11 @@ fi
 # The keymapper's problem with ignoring the first modifier key press after startup
 # was fixed in 'xwaykeyz' 1.5.4, so we don't need to have these reminders anymore!
 # echo -e "\nToshy systemd services restarted.\n\nRemember to tap a modifier key before trying shortcuts!\n"
-echo -e "\nToshy systemd services restarted.\n"
+if [[ "$config_queued" == 'yes' ]]; then
+    echo -e "\nToshy systemd services queued: their start waits behind the session environment" \
+            "gate ('toshy-session-env.service') and goes on by itself when the gate lets it" \
+            "through ('toshy-services-status' shows what it waits for).\n"
+else
+    echo -e "\nToshy systemd services started.\n"
+fi
 sleep 0.1
