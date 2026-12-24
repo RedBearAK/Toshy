@@ -17,6 +17,14 @@ SCRIPT_VERSION="20261223"
 #     done (a restart now would start the config service twice).
 #   - The session monitor is enabled but not running (systemd failed to stop or restart the
 #     user services after a quick logout and login): restart all Toshy services.
+#   - The config service runs, but its keymapper started before the session's environment was
+#     complete: a session variable that the user manager has now (session type, display,
+#     desktop name) is missing from the keymapper's own environment ('/proc/<pid>/environ'),
+#     after a soft-ready gate or on an install without the gate. Restart the config service
+#     once in this login (a marker per login session in XDG_RUNTIME_DIR), and start the
+#     window context D-Bus services that are inactive (one that judged the session not its
+#     own from the incomplete values gets another look). A value that only differs is left
+#     alone.
 #   - Only when the start condition's refusal marker is there (Toshy was kept from starting,
 #     or stopped, for a gamescope session ("Game Mode")): the session monitor runs, but the
 #     config service does not (inactive, or failed with the keymapper's unsupported-
@@ -112,6 +120,99 @@ start_failed_companions() {
     done
 }
 
+# The session variables the keymapper's detection reads, compared by config_env_lacks().
+SESSION_VARS=(XDG_SESSION_TYPE WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP
+              DESKTOP_SESSION)
+ENV_RESTART_MARKER_PREFIX='toshy-kickstart-env-restart'
+
+# Prints the SESSION_VARS that the user manager's environment has (a plain, safe value) and
+# the running keymapper's own environment lacks (unset or empty), space-separated; status 1
+# with nothing printed when nothing lacks or anything cannot be read (the config service not
+# active, no main process, a process not of this user's, no answer from the user manager).
+config_env_lacks() {
+    local props prop_name prop_value config_state='' main_pid='' entry name value var
+    props="$(user_systemctl show -p ActiveState -p MainPID "$CONFIG_UNIT" 2>/dev/null \
+                | head -c 2000)"
+    while IFS='=' read -r prop_name prop_value; do
+        case "$prop_name" in
+            ActiveState)    config_state="$prop_value" ;;
+            MainPID)        main_pid="$prop_value" ;;
+        esac
+    done <<< "$props"
+    [[ "$config_state" == 'active' && "$main_pid" =~ ^[1-9][0-9]{0,9}$ ]] || return 1
+    local environ_path="/proc/${main_pid}/environ"
+    [[ -O "/proc/${main_pid}" && -r "$environ_path" ]] || return 1
+    local -A config_values=() manager_values=()
+    while IFS= read -r -d '' entry; do
+        name="${entry%%=*}"
+        for var in "${SESSION_VARS[@]}"; do
+            if [[ "$name" == "$var" ]]; then
+                config_values[$var]="${entry#*=}"
+            fi
+        done
+    done < "$environ_path"
+    local manager_env
+    manager_env="$(user_systemctl show-environment 2>/dev/null | head -c 200000)" || return 1
+    [[ -n "$manager_env" ]] || return 1
+    while IFS= read -r entry; do
+        [[ "$entry" == *=* ]] || continue
+        name="${entry%%=*}"
+        value="${entry#*=}"
+        [[ ${#value} -le 200 && "$value" =~ ^[A-Za-z0-9_.:/@+,-]+$ ]] || continue
+        for var in "${SESSION_VARS[@]}"; do
+            if [[ "$name" == "$var" ]]; then
+                manager_values[$var]="$value"
+            fi
+        done
+    done <<< "$manager_env"
+    local lacking=''
+    for var in "${SESSION_VARS[@]}"; do
+        if [[ -n "${manager_values[$var]:-}" && -z "${config_values[$var]:-}" ]]; then
+            lacking+="${lacking:+ }${var}"
+        fi
+    done
+    [[ -n "$lacking" ]] || return 1
+    echo "$lacking"
+}
+
+# The marker that this login session had its restart for incomplete values already, or ''
+# when there is no session id or runtime folder of this user's to keep it in.
+env_restart_marker() {
+    local session_id="${XDG_SESSION_ID:-}" folder="${XDG_RUNTIME_DIR:-}"
+    [[ "$session_id" =~ ^[A-Za-z0-9_-]{1,64}$ ]] || return 0
+    [[ "$folder" == /* && -d "$folder" && ! -L "$folder" && -O "$folder" ]] || return 0
+    echo "${folder%/}/${ENV_RESTART_MARKER_PREFIX}.${session_id}"
+}
+
+# Restart the config service once in this login when its keymapper lacks session variables
+# that the user manager has now, and give the inactive window context D-Bus services another
+# look first. Returns 0 when it restarted, 1 when nothing was done.
+restart_config_with_complete_env() {
+    local lacking marker dbus_unit unit_state unit_file_state
+    lacking="$(config_env_lacks)" || return 1
+    marker="$(env_restart_marker)"
+    if [[ -n "$marker" ]] && ! ( set -C; : > "$marker" ) 2>/dev/null; then
+        echo "Toshy login kickstart: the keymapper still lacks ${lacking}, but this login" \
+                "had its restart for that already ('${marker}'); left as it is."
+        return 1
+    fi
+    echo "Toshy login kickstart: the keymapper started before the session's environment was" \
+            "complete (it lacks ${lacking}, which the user manager has now); restarting the" \
+            "config service once."
+    for dbus_unit in "${DBUS_UNITS[@]}"; do
+        unit_state="$(user_systemctl is-active "$dbus_unit" 2>/dev/null)"
+        unit_file_state="$(user_systemctl is-enabled "$dbus_unit" 2>/dev/null)"
+        if [[ "$unit_state" == 'inactive' && "$unit_file_state" == 'enabled' ]]; then
+            echo "Toshy login kickstart: starting '${dbus_unit}' (inactive) for another look" \
+                    "at the complete session."
+            user_systemctl start --no-block "$dbus_unit" >/dev/null 2>&1
+        fi
+    done
+    sleep 0.5
+    user_systemctl restart --no-block "$CONFIG_UNIT" >/dev/null 2>&1
+    return 0
+}
+
 sleep 5
 
 if [[ "$(ps -p 1 -o comm= 2>/dev/null)" != *systemd* ]]; then
@@ -135,6 +236,11 @@ if ! user_systemctl is-active "$SESSMON_UNIT" >/dev/null 2>&1; then
             "restarting the Toshy services."
     "$HOME/.local/bin/toshy-services-restart"
     report_config_start
+    exit 0
+fi
+
+if restart_config_with_complete_env; then
+    started_after_gamescope
     exit 0
 fi
 
