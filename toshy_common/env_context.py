@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261222'
+__version__ = '20261223'
 
 import os
 import re
@@ -827,6 +827,8 @@ class EnvironmentInfo:
                 'miracle-wm':   ['miracle-wm'],
                 'sway':         ['sway', 'swaywm'],
                 'hyprland':     ['hyprland'],
+                # COSMIC's compositor, the name the window manager table knows it by
+                'cosmic':       ['cosmic-comp'],
             }
 
             for desktop_env, process_names in processes.items():
