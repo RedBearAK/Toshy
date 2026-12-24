@@ -872,8 +872,11 @@ reboot_reason_lines             = {
     'group':        permissions_reboot_line,
     'udev':         permissions_reboot_line,
     'marker':       permissions_reboot_line,
-    'path':         ("ALERT: '~/.local/bin' is not in PATH in this session. Log out and back",
-                        'in (or reboot) for the Toshy terminal commands to be found.'),
+    # The shell files read by a new terminal window get the PATH lines (bincommands setup);
+    # the session's own PATH, which other programs see, changes only at the next login.
+    'path':         ("ALERT: '~/.local/bin' is not in PATH in this session. Open a new",
+                        'terminal window for the Toshy terminal commands to be found. If they',
+                        'are still not found there, log out and back in (or reboot).'),
     'cinnamon':     ('ALERT: The Cinnamon menu hotkey (Ctrl+Escape, for Cmd+Space) takes',
                         'effect after you log out and back in (or reboot).'),
     'polo':         ('ALERT: Polo starts the window information helper at login. Log out',
@@ -881,6 +884,10 @@ reboot_reason_lines             = {
 }
 # The reasons the reboot marker stands for: a later run before the reboot shows them again.
 marker_reboot_reasons           = ('group', 'udev', 'marker')
+# Added to the 'path' line on SteamOS, where the logout it offers as the fallback ends the
+# desktop session.
+steamos_logout_line             = (
+    "On SteamOS a logout leads to Game Mode; 'Switch to Desktop' comes back.",)
 
 
 def add_reboot_reason(reason_word):
@@ -900,8 +907,13 @@ def enable_prompt_for_reboot(reason_word):
 def reason_line_texts(reason_words):
     """The line(s) of reboot_reason_lines for each reason word, each text once."""
     shown_lines = []
+    # Read leniently: the closing must print even with an incomplete environment record
+    on_steamos = getattr(env_ctx, 'DISTRO_ID', None) in distro_groups_map['steamos-based']
     for reason_word in reason_words:
-        for reason_line in reboot_reason_lines.get(reason_word, permissions_reboot_line):
+        reason_lines = reboot_reason_lines.get(reason_word, permissions_reboot_line)
+        if reason_word == 'path' and on_steamos:
+            reason_lines = reason_lines + steamos_logout_line
+        for reason_line in reason_lines:
             if reason_line not in shown_lines:
                 shown_lines.append(reason_line)
     return shown_lines
@@ -3102,9 +3114,16 @@ def exit_with_nixos_guidance():
     safe_shutdown(1)
 
 
+# The exit status of a run that stopped on purpose, changed nothing and printed what to do
+# instead (exit_with_steamos_guidance()). 'scripts/bootstrap.sh' tells it apart from a
+# failure (status 1, or Python's own 1 for an uncaught exception, 2 for a usage error).
+stopped_with_guidance_status    = 5
+
+
 def exit_with_steamos_guidance():
-    """Show the SteamOS install route and exit, from 'install' on SteamOS (ID 'steamos',
-    not overridden with '--override-distro'). Changes nothing."""
+    """Show the SteamOS install route and exit with stopped_with_guidance_status, from
+    'install' on SteamOS (ID 'steamos', not overridden with '--override-distro'). Changes
+    nothing."""
     scaffold_path = os.path.join(this_file_dir, 'nix', 'steamos-scaffold.sh')
     readme_path = os.path.join(this_file_dir, 'nix', 'README.md')
     print()
@@ -3127,7 +3146,7 @@ def exit_with_steamos_guidance():
         "\n"
         f"The \"SteamOS\" section of {message_path(readme_path)} has the details.\n"
     )
-    safe_shutdown(1)
+    safe_shutdown(stopped_with_guidance_status)
 
 
 def is_dnf_repo_enabled(repo_name):
@@ -4541,6 +4560,23 @@ def is_fedora_atomic() -> 'bool':
     return fedora_atomic_check()[0] in (FEDORA_ROUTE_RPM_OSTREE, FEDORA_ROUTE_IMAGE_BUILD)
 
 
+# The distro groups whose systems get their packages with the system image (read-only or
+# transactional), not from a package command run on the system itself.
+image_based_distro_groups   = ('steamos-based', 'fedora-immutables', 'microos-based')
+
+
+def on_image_based_system() -> 'bool':
+    """True on SteamOS, openSUSE MicroOS/Aeon/Kalpa and a Fedora atomic system (by
+    is_fedora_atomic()): the systems the installer already treats as image-based. False
+    when the distro ID is not known."""
+    distro_id = getattr(env_ctx, 'DISTRO_ID', None)
+    if not distro_id:
+        return False
+    if any(distro_id in distro_groups_map[group_name] for group_name in image_based_distro_groups):
+        return True
+    return is_fedora_atomic()
+
+
 # Seconds 'rpm-ostree status' gets to answer before booted_from_container_image() gives up.
 # A module value so tests can shorten it.
 rpm_ostree_status_timeout_s = 10
@@ -5238,8 +5274,11 @@ def install_libinput_dwt_quirk():
         show_task_completed_msg()
         return
 
-    # Install the quirk (elevated so the script sees EUID 0 and runs directly)
+    # Install the quirk (elevated so the script sees EUID 0 and runs directly). On an
+    # image-based system, the script leaves out its package install hints.
     cmd_lst     = [cnfg.priv_elev_cmd, 'bash', script_path, 'install-quirk']
+    if on_image_based_system():
+        cmd_lst.append('--image-based-system')
     result      = subprocess.run(cmd_lst, universal_newlines=True)
 
     if result.returncode != 0:
@@ -5932,7 +5971,10 @@ def print_uninstall_leftovers():
     what the uninstall did not remove, with the command for each. It runs none of them.
     Elsewhere (an ordinary venv install), nothing."""
     link_path, link_state = runtime_link_state()
-    on_steamos = env_ctx.DISTRO_ID in distro_groups_map['steamos-based']
+    # Read leniently: an unset or unknown distro ID lists the items as on any other distro
+    distro_id = getattr(env_ctx, 'DISTRO_ID', None)
+    on_steamos = distro_id in distro_groups_map['steamos-based']
+    on_nixos = distro_id in distro_groups_map['nixos-based']
     if link_state == 'absent' and not on_steamos:
         return
     xdg_config_home = os.environ.get('XDG_CONFIG_HOME', '')
@@ -5949,11 +5991,12 @@ def print_uninstall_leftovers():
 
     print()
     print('Not removed by this uninstall (nothing below was run for you):')
-    show_text(f"The Toshy lines of your Home Manager configuration, in "
-                f"{message_path(os.path.join(hm_dir, 'flake.nix'))} and "
-                f"{message_path(os.path.join(hm_dir, 'home.nix'))}: the 'toshy' input (with "
-                f"'toshy.homeModules.toshy') and 'services.toshy.enable'. Remove them, then run:",
-                first='  - ')
+    # The scaffold's 'home.nix' holds no Toshy line; a configuration of the user's own may.
+    show_text(f"The Toshy lines of your Home Manager configuration in "
+                f"{message_path(os.path.join(hm_dir, 'flake.nix'))}: the 'toshy' input (with "
+                f"'toshy.homeModules.toshy') and 'services.toshy.enable' (in "
+                f"{message_path(os.path.join(hm_dir, 'home.nix'))} if you added one there). "
+                f"Remove them, then run:", first='  - ')
     show_command('home-manager switch')
     if link_state != 'absent':
         show_text(f'That also removes the runtime link {message_path(link_path)}.')
@@ -5979,6 +6022,131 @@ def print_uninstall_leftovers():
             show_command(f"sudo rm '{steamos_keep_list_path}'")
         else:
             show_text('No keep list names them now, so the next SteamOS update removes them.')
+    rules_path = os.path.join(udev_rules_dir, '70-toshy-keymapper-input.rules')
+    if on_nixos:
+        # The NixOS module ('nix/nixos-module.nix') owns both, the rules in a read-only store
+        # path: no command here removes either.
+        if (os.path.lexists(rules_path)
+                or user_in_group_on_host(cnfg.input_group, cnfg.user_name) is True):
+            show_text(f"The Toshy udev rules and your membership of the '{cnfg.input_group}' "
+                        "group, which come from the NixOS module. They go away when "
+                        "'services.toshy' is removed from your NixOS configuration and the "
+                        "system is rebuilt.", first='  - ')
+    elif os.path.lexists(rules_path):
+        show_text(f'The udev rules file {message_path(rules_path)}, which is still there. '
+                    'To remove it and reload the rules:', first='  - ')
+        show_command(f"sudo rm '{rules_path}'")
+        show_command('sudo udevadm control --reload-rules')
+    print_desktop_leftovers(config_home, show_text, show_command,
+                            list_input_group=not on_nixos)
+
+
+# The markers of the block the terminal commands step ('scripts/toshy-bincommands-setup.sh')
+# writes into the shell files, and the files it writes it into.
+path_block_start_line       = '# >>> Toshy: add ~/.local/bin to PATH >>>'
+path_block_end_line         = '# <<< Toshy: add ~/.local/bin to PATH <<<'
+path_block_file_names       = ['.profile', '.bash_profile', '.bash_login', '.bashrc', '.zshrc',
+                                '.zprofile', os.path.join('.config', 'fish', 'config.fish')]
+
+
+def kde_config_value(file_path, group_name, key_name):
+    """The value of 'key_name' in '[group_name]' of the KDE config file 'file_path' (the
+    last one when it is there twice), or None when the file, the group or the key is not
+    there or the file cannot be read. Read only; the file is decoded leniently."""
+    try:
+        with open(file_path, 'r', encoding='utf-8', errors='replace') as config_file:
+            config_lines = config_file.read().splitlines()
+    except OSError:
+        return None
+    found_value = None
+    in_group = False
+    for config_line in config_lines:
+        line_text = config_line.strip()
+        if line_text.startswith('['):
+            in_group = (line_text == f'[{group_name}]')
+            continue
+        if not in_group or '=' not in line_text:
+            continue
+        line_key, line_value = line_text.split('=', 1)
+        if line_key.strip() == key_name:
+            found_value = line_value
+    return found_value
+
+
+def print_desktop_leftovers(config_home, show_text, show_command, list_input_group=True):
+    """For print_uninstall_leftovers(): the desktop changes of the install that the uninstall
+    leaves, each only when it is there now, with the command or the place of the setting.
+    Runs none of them. 'show_text' and 'show_command' print a list item and a command.
+    'list_input_group' False leaves out the 'input' group item (on NixOS the caller lists
+    it with the rules, as the NixOS module's)."""
+    kwinrc_path         = os.path.join(config_home, 'kwinrc')
+    shortcuts_path      = os.path.join(config_home, 'kglobalshortcutsrc')
+    kdeglobals_path     = os.path.join(config_home, 'kdeglobals')
+    de_maj_ver          = getattr(env_ctx, 'DE_MAJ_VER', None)
+    plasma_ver          = de_maj_ver if de_maj_ver in ('5', '6') else '6'
+    kwriteconfig_cmd    = f'kwriteconfig{plasma_ver}'
+
+    # The application switcher KWin script (install_app_switcher_kwin_script(), from the
+    # vendored install script): its package folder and its "Enabled" key in 'kwinrc'
+    switcher_name       = 'applicationswitcher'
+    switcher_dir        = os.path.join(home_dir, '.local', 'share', 'kwin', 'scripts', switcher_name)
+    switcher_key        = f'{switcher_name}Enabled'
+    switcher_dir_there  = os.path.isdir(switcher_dir)
+    switcher_key_there  = kde_config_value(kwinrc_path, 'Plugins', switcher_key) is not None
+    if switcher_dir_there or switcher_key_there:
+        show_text(f"The KWin script '{switcher_name}' (grouped window switching)"
+                    + (f' in {message_path(switcher_dir)}' if switcher_dir_there else '')
+                    + (f", and its key '{switcher_key}' in {message_path(kwinrc_path)}"
+                        if switcher_key_there else '')
+                    + '. To remove it:', first='  - ')
+        if switcher_dir_there:
+            show_command(f'kpackagetool{plasma_ver} -t KWin/Script -r {switcher_name}')
+        if switcher_key_there:
+            show_command(f'{kwriteconfig_cmd} --file kwinrc --group Plugins --key '
+                            f'{switcher_key} --delete')
+
+    # The task switcher settings and shortcuts ('scripts/plasma-task-switcher-fixer.sh'); the
+    # uninstall deletes only '[TabBox] ApplicationsMode'
+    alt_layout = kde_config_value(kwinrc_path, 'TabBoxAlternative', 'LayoutName')
+    alt_shortcut = kde_config_value(shortcuts_path, 'kwin',
+                                    'Walk Through Windows of Current Application Alternative')
+    if alt_layout == 'thumbnail_grid' or (alt_shortcut or '').startswith('Alt+`'):
+        show_text(f"The task switcher settings in {message_path(kwinrc_path)} (groups 'TabBox' "
+                    f"and 'TabBoxAlternative', and the Highlight Window effect turned off) and "
+                    f"the 'Walk Through Windows of Current Application' shortcuts in "
+                    f"{message_path(shortcuts_path)}. Change them back in System Settings, "
+                    f"under Window Management > Task Switcher and Keyboard > Shortcuts > KWin.",
+                    first='  - ')
+
+    # Plasma's single click setting (apply_tweaks_KDE())
+    if (kde_config_value(kdeglobals_path, 'KDE', 'SingleClick') or '').strip() == 'false':
+        show_text(f"'SingleClick=false' in group 'KDE' of {message_path(kdeglobals_path)} "
+                    "(files and folders open with a double click). To go back to Plasma's "
+                    "default:", first='  - ')
+        show_command(f'{kwriteconfig_cmd} --file kdeglobals --group KDE --key SingleClick --delete')
+
+    # The PATH block of the terminal commands step
+    block_files = []
+    for file_name in path_block_file_names:
+        file_path = os.path.join(home_dir, file_name)
+        try:
+            with open(file_path, 'r', encoding='utf-8', errors='replace') as shell_file:
+                if path_block_start_line in shell_file.read().splitlines():
+                    block_files.append(file_path)
+        except OSError:
+            continue
+    if block_files:
+        show_text(f"The lines from '{path_block_start_line}' to '{path_block_end_line}' in "
+                    + ', '.join(message_path(file_path) for file_path in block_files)
+                    + ", which put '~/.local/bin' in PATH. Delete them with an editor if no "
+                    "other program needs that folder in PATH.", first='  - ')
+
+    # The "input" group membership (verify_user_groups())
+    if list_input_group and user_in_group_on_host(cnfg.input_group, cnfg.user_name) is True:
+        show_text(f"Your membership of the '{cnfg.input_group}' group, which the install adds "
+                    "when you are not a member yet. Other programs may need it too. To leave "
+                    "the group (from the next login on):", first='  - ')
+        show_command(f"sudo gpasswd -d '{cnfg.user_name}' {cnfg.input_group}")
 
 
 def verify_user_groups():
@@ -9844,7 +10012,8 @@ def install_bin_commands():
         # when it gets TOSHY_INSTALLER_PATH_STATE=fix). Requires a re-login to take effect.
         print('The "~/.local/bin" folder is not in PATH. It will be added to the shell files '
                 'if they lack it.')
-        print('(Takes effect after logging out and back in, or rebooting.)')
+        print('(Takes effect in a new terminal window; for other programs, after logging out '
+                'and back in.)')
         add_reboot_reason('path')
 
     # Tell the script whether PATH already has '~/.local/bin' ('good': add no block, only

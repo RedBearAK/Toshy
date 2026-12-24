@@ -5,7 +5,7 @@
 # https://github.com/RedBearAK/toshy
 
 # shellcheck disable=SC2034
-VERSION='20260731'
+VERSION='20261223'
 
 # NOTE: This is deliberately the ONLY script in the repo written for POSIX
 # 'sh' instead of the usual '#!/usr/bin/env bash'. It is the one script that
@@ -472,9 +472,20 @@ echo_unbuffered "===============================================================
 echo_unbuffered
 echo_unbuffered
 
+# The setup script's exit status for a run that stopped on purpose, changed nothing and
+# printed instructions (on SteamOS: the Nix route). Same value as
+# 'stopped_with_guidance_status' in setup_toshy.py.
+SETUP_STOPPED_WITH_GUIDANCE=5
+
 # Run the setup script with collected arguments
 # shellcheck disable=SC2086
-if ! ./setup_toshy.py $INSTALL_ARGS; then
+./setup_toshy.py $INSTALL_ARGS
+SETUP_STATUS=$?
+if [ "$SETUP_STATUS" -eq "$SETUP_STOPPED_WITH_GUIDANCE" ]; then
+    echo_unbuffered "The Toshy setup script stopped and printed instructions above."
+    echo_unbuffered "The unpacked Toshy folder is: '$TOSHY_DIR'"
+    exit "$SETUP_STATUS"
+elif [ "$SETUP_STATUS" -ne 0 ]; then
     echo_unbuffered "Setup script execution failed."
     exit 1
 fi

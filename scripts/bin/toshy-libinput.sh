@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/bin/toshy-libinput.sh
 #
-SCRIPT_VERSION="20261222"
+SCRIPT_VERSION="20261223"
 
 # Toshy libinput Diagnostic Utility
 # ----------------------------------
@@ -168,11 +168,40 @@ quirk_entry_is_installed() {
 
 # ── Dependency check ──────────────────────────────────────────────────────────
 
+# Set by the '--image-based-system' option, which the installer gives on an image-based
+# system (SteamOS, Fedora atomic, openSUSE MicroOS/Aeon/Kalpa), where packages come with the
+# image or are layered on it: the package commands below do not apply there, so they are
+# left out.
+IMAGE_BASED_SYSTEM=false
+
+# The line that stands in for the install hints on such a system
+print_image_based_note() {
+    echo -e "         No install hint: on this image-based system the libinput tools may"
+    echo -e "         be part of the system image, come as a layered package (which may"
+    echo -e "         need a reboot to appear), or not be available at all. The quirk"
+    echo -e "         entry works without them; they are needed only to validate it."
+    echo
+}
+
 check_libinput_tools() {
+    # "$1" is 'install-quirk' when the quirk is about to be written: the tools are then
+    # needed only to validate the entry, and the warning says so. Otherwise (the menu)
+    # most operations need them.
+    local for_install=false
+    [[ "${1:-}" == "install-quirk" ]] && for_install=true
+
     # Check for the main libinput dispatcher binary.
     if ! command -v libinput &>/dev/null; then
         echo -e "${YLW}WARNING:${RST} The 'libinput' command was not found."
-        echo -e "         Most operations in this script will not work."
+        if ${for_install}; then
+            echo -e "         The quirk entry can be written without it, but not validated."
+        else
+            echo -e "         Most operations in this script will not work."
+        fi
+        if ${IMAGE_BASED_SYSTEM}; then
+            print_image_based_note
+            return 0
+        fi
         echo -e "         Install the libinput tools package for your distro:"
         echo
         echo -e "  Debian/Ubuntu/Mint:    sudo apt install libinput-tools"
@@ -199,9 +228,17 @@ check_libinput_tools() {
     # work and are not blocked.
     if ! libinput quirks --help &>/dev/null; then
         echo -e "${YLW}WARNING:${RST} The 'libinput quirks' helper is not installed."
-        echo -e "         Quirks-related operations (validation, per-device quirks"
-        echo -e "         lookup, diagnosis) will not work. Other operations such as"
-        echo -e "         the device list and DWT quirk install/remove are unaffected."
+        if ${for_install}; then
+            echo -e "         The quirk entry can be written without it, but not validated."
+        else
+            echo -e "         Quirks-related operations (validation, per-device quirks"
+            echo -e "         lookup, diagnosis) will not work. Other operations such as"
+            echo -e "         the device list and DWT quirk install/remove are unaffected."
+        fi
+        if ${IMAGE_BASED_SYSTEM}; then
+            print_image_based_note
+            return 0
+        fi
         echo
         echo -e "         The base 'libinput' library is present, but the diagnostic"
         echo -e "         tools (which include 'libinput-quirks') ship in a separate"
@@ -900,7 +937,23 @@ do_install_quirk() {
         fi
     fi
 
-    # Validate the result
+    # Validate the result, when the validating command is there. Without it the entry is
+    # written all the same, and that is not a failure (SteamOS 3.9 ships no 'libinput').
+    local missing_validator=""
+    if ! command -v libinput &>/dev/null; then
+        missing_validator="the 'libinput' command is not installed"
+    elif ! libinput quirks --help &>/dev/null; then
+        missing_validator="the 'libinput quirks' helper is not installed"
+    fi
+    if [[ -n "${missing_validator}" ]]; then
+        echo -e "  ${GRN}✓ DWT quirk entry written to '${QUIRKS_FILE}'.${RST}"
+        echo -e "  It could not be validated: ${missing_validator}."
+        echo
+        echo -e "  ${DIM}Note: The compositor must be restarted (log out/in or reboot) for${RST}"
+        echo -e "  ${DIM}the quirk to take effect on the running session.${RST}"
+        echo
+        return 0
+    fi
     local validate_out
     validate_out="$(elev libinput quirks validate 2>&1)"
     if [[ $? -eq 0 ]] && [[ -z "${validate_out}" ]]; then
@@ -986,21 +1039,33 @@ show_cli_usage() {
     echo -e "  ${BLD}version${RST}         Show script version"
     echo -e "  ${BLD}help${RST}            Show this help message"
     echo
+    echo -e "  After a command: ${BLD}--image-based-system${RST} leaves out the package"
+    echo -e "  install hints (for image-based systems)."
+    echo
 }
 
 
 main() {
     # ── CLI command handling (non-interactive, for use by setup_toshy.py) ──────
 
+    # The one option, after the command: '--image-based-system' (see IMAGE_BASED_SYSTEM)
+    if [[ "${2:-}" == "--image-based-system" ]]; then
+        IMAGE_BASED_SYSTEM=true
+    elif [[ -n "${2:-}" ]]; then
+        echo -e "${RED}Unknown option:${RST} $2"
+        show_cli_usage
+        exit 1
+    fi
+
     case "${1:-}" in
         install-quirk)
-            check_libinput_tools
+            check_libinput_tools install-quirk
             detect_elev_cmd
             do_install_quirk
             safe_exit $?
             ;;
         remove-quirk)
-            check_libinput_tools
+            # Removing the entry needs no libinput tool, so there is no warning about them
             detect_elev_cmd
             do_remove_quirk
             safe_exit $?
