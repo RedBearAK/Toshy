@@ -15,7 +15,11 @@ __version__ = '20261223'
 # The gate uses the session type, desktop and window manager as 'env_context' resolves them
 # (the same detection as before, process-list fallback included) and each companion's own
 # rule. "Not mine" stays a clean exit 0 only when it rests on positive information: an X11
-# session, a desktop name or an identified window manager that is another one.
+# session, a desktop name or an identified window manager that is another one, or a Wayland
+# display that is up (its socket is there) in a session where neither a desktop nor a window
+# manager is identified: a compositor that the detection does not know (weston, cage, dwl),
+# which is not the COSMIC, KWin or Polo companion's session. Without that rule those three
+# exited "too early" and were started again until their start limit.
 
 import io
 import os
@@ -100,11 +104,38 @@ def _desktop_identified(desktop_env) -> "bool":
     return bool(word) and word != NONE_DETECTED
 
 
-def companion_verdict(companion, env_ctx) -> "CompanionVerdict":
+def wayland_display_up(environ=None) -> "bool":
+    """Whether the Wayland display that 'WAYLAND_DISPLAY' names is up: its socket exists, is a
+    socket (not a link, not a '.lock' file) and belongs to this user. A relative name is looked
+    up in 'XDG_RUNTIME_DIR' (an absolute folder), an absolute one as it is; a relative name
+    with a slash, an unset or empty variable, or anything that cannot be read is False."""
+    try:
+        environ = os.environ if environ is None else environ
+        display_name = environ.get('WAYLAND_DISPLAY') or ''
+        if not isinstance(display_name, str) or not display_name.strip():
+            return False
+        if display_name.endswith('.lock'):
+            return False
+        if display_name.startswith('/'):
+            socket_path = display_name
+        else:
+            runtime_dir = environ.get('XDG_RUNTIME_DIR') or ''
+            if '/' in display_name or not runtime_dir.startswith('/'):
+                return False
+            socket_path = os.path.join(runtime_dir, display_name)
+        socket_stat = os.lstat(socket_path)
+        return stat.S_ISSOCK(socket_stat.st_mode) and socket_stat.st_uid == os.getuid()
+    except Exception:
+        return False
+
+
+def companion_verdict(companion, env_ctx, display_up=False) -> "CompanionVerdict":
     """Whether the companion 'companion' (a COMPANION_RULES key) starts, exits as not its
     session, or exits as too early, from the resolved 'env_ctx' (an EnvironmentContext or
-    anything with SESSION_TYPE, DESKTOP_ENV and WINDOW_MGR). Never raises for odd values: an
-    unknown companion or a missing context is "too early", the side that gets another try."""
+    anything with SESSION_TYPE, DESKTOP_ENV and WINDOW_MGR) and 'display_up' (True only when
+    the Wayland display's socket is there; see wayland_display_up()). Never raises for odd
+    values: an unknown companion or a missing context is "too early", the side that gets
+    another try."""
     rule = COMPANION_RULES.get(companion)
     if rule is None:
         return CompanionVerdict(VERDICT_TOO_EARLY, f"unknown companion {quoted(companion)}")
@@ -129,6 +160,13 @@ def companion_verdict(companion, env_ctx) -> "CompanionVerdict":
         return CompanionVerdict(VERDICT_NOT_MINE, f"the desktop is {quoted(desktop_env)}")
     if window_mgr_identified(window_mgr) and _resolved_word(window_mgr) not in rule.own_window_mgrs:
         return CompanionVerdict(VERDICT_NOT_MINE, f"the window manager is {quoted(window_mgr)}")
+    if display_up is True and not _desktop_identified(desktop_env) \
+            and not window_mgr_identified(window_mgr):
+        return CompanionVerdict(VERDICT_NOT_MINE,
+                                f"the Wayland display is up, but neither a desktop "
+                                f"({quoted(desktop_env)}) nor a window manager "
+                                f"({quoted(window_mgr)}) is identified: a compositor the "
+                                f"detection does not know, not a {rule.label} session")
     return CompanionVerdict(VERDICT_TOO_EARLY,
                             f"desktop {quoted(desktop_env)} and window manager "
                             f"{quoted(window_mgr)} do not tell yet whether this is a "
@@ -286,7 +324,7 @@ def gate_companion(companion, detect_fn, log_fn, log_prefix):
         sys.stdout.write(held_output.getvalue())
         sys.stdout.flush()
         raise
-    verdict = companion_verdict(companion, env_ctx)
+    verdict = companion_verdict(companion, env_ctx, display_up=wayland_display_up())
     if verdict.kind == VERDICT_TOO_EARLY:
         exit_too_early(log_fn, log_prefix, verdict.reason)
     sys.stdout.write(held_output.getvalue())
