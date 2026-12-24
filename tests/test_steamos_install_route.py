@@ -24,7 +24,7 @@ stubbed first, and the environment, print(), sys.path and sys.prefix are put bac
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (test functions assert, and return True for the standalone score).
 """
-__version__ = '20261222'
+__version__ = '20261223'
 
 import os
 import sys
@@ -530,9 +530,16 @@ def _closing_lines(distro_id, link_state, keep_list_present=False):
         if keep_list_present:
             _fill_keep_folder(place.keep_path)
         installer.cnfg.separator = SEPARATOR_LINE
+        # The rules folder, the home and the group answer: none of the desktop leftovers
+        # and no rules file (the host's own are never looked at)
+        leftover_home = os.path.join(place.scratch, 'home')
+        os.makedirs(leftover_home)
         patched = {'runtime_link_state': lambda: (link_path, link_state),
                     'skipped_tasks_since': lambda count: [],
-                    'print_cosmic_compose_backup_note': lambda: print(COSMIC_NOTE_STANDIN)}
+                    'print_cosmic_compose_backup_note': lambda: print(COSMIC_NOTE_STANDIN),
+                    'udev_rules_dir': os.path.join(place.scratch, 'rules.d'),
+                    'home_dir': leftover_home,
+                    'user_in_group_on_host': lambda group_name, user_name: False}
         saved = {name: getattr(installer, name) for name in patched}
         try:
             for name, value in patched.items():
@@ -569,7 +576,8 @@ def test_uninstall_leftovers_with_a_runtime_link_elsewhere():
         printed, _keep_path, link_path = _closing_lines('arch', link_state)
         text = ' '.join('\n'.join(printed).split())     # wrapped lines read as one
         assert 'Not removed by this uninstall (nothing below was run for you):' in text, text
-        assert "home-manager/flake.nix' and" in text and "home-manager/home.nix':" in text
+        assert "home-manager/flake.nix':" in text, text
+        assert "home-manager/home.nix' if you added one there" in text, text
         assert "the 'toshy' input" in text and "'services.toshy.enable'" in text, text
         assert '        home-manager switch' in printed, printed
         assert f"runtime link '{link_path}'" in text, text

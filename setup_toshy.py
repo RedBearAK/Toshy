@@ -5980,11 +5980,12 @@ def print_uninstall_leftovers():
 
     print()
     print('Not removed by this uninstall (nothing below was run for you):')
-    show_text(f"The Toshy lines of your Home Manager configuration, in "
-                f"{message_path(os.path.join(hm_dir, 'flake.nix'))} and "
-                f"{message_path(os.path.join(hm_dir, 'home.nix'))}: the 'toshy' input (with "
-                f"'toshy.homeModules.toshy') and 'services.toshy.enable'. Remove them, then run:",
-                first='  - ')
+    # The scaffold's 'home.nix' holds no Toshy line; a configuration of the user's own may.
+    show_text(f"The Toshy lines of your Home Manager configuration in "
+                f"{message_path(os.path.join(hm_dir, 'flake.nix'))}: the 'toshy' input (with "
+                f"'toshy.homeModules.toshy') and 'services.toshy.enable' (in "
+                f"{message_path(os.path.join(hm_dir, 'home.nix'))} if you added one there). "
+                f"Remove them, then run:", first='  - ')
     show_command('home-manager switch')
     if link_state != 'absent':
         show_text(f'That also removes the runtime link {message_path(link_path)}.')
@@ -6010,6 +6011,118 @@ def print_uninstall_leftovers():
             show_command(f"sudo rm '{steamos_keep_list_path}'")
         else:
             show_text('No keep list names them now, so the next SteamOS update removes them.')
+    rules_path = os.path.join(udev_rules_dir, '70-toshy-keymapper-input.rules')
+    if os.path.lexists(rules_path):
+        show_text(f'The udev rules file {message_path(rules_path)}, which this uninstall kept. '
+                    'To remove it and reload the rules:', first='  - ')
+        show_command(f"sudo rm '{rules_path}'")
+        show_command('sudo udevadm control --reload-rules')
+    print_desktop_leftovers(config_home, show_text, show_command)
+
+
+# The markers of the block the terminal commands step ('scripts/toshy-bincommands-setup.sh')
+# writes into the shell files, and the files it writes it into.
+path_block_start_line       = '# >>> Toshy: add ~/.local/bin to PATH >>>'
+path_block_end_line         = '# <<< Toshy: add ~/.local/bin to PATH <<<'
+path_block_file_names       = ['.profile', '.bash_profile', '.bash_login', '.bashrc', '.zshrc',
+                                '.zprofile', os.path.join('.config', 'fish', 'config.fish')]
+
+
+def kde_config_value(file_path, group_name, key_name):
+    """The value of 'key_name' in '[group_name]' of the KDE config file 'file_path' (the
+    last one when it is there twice), or None when the file, the group or the key is not
+    there or the file cannot be read. Read only; the file is decoded leniently."""
+    try:
+        with open(file_path, 'r', encoding='utf-8', errors='replace') as config_file:
+            config_lines = config_file.read().splitlines()
+    except OSError:
+        return None
+    found_value = None
+    in_group = False
+    for config_line in config_lines:
+        line_text = config_line.strip()
+        if line_text.startswith('['):
+            in_group = (line_text == f'[{group_name}]')
+            continue
+        if not in_group or '=' not in line_text:
+            continue
+        line_key, line_value = line_text.split('=', 1)
+        if line_key.strip() == key_name:
+            found_value = line_value
+    return found_value
+
+
+def print_desktop_leftovers(config_home, show_text, show_command):
+    """For print_uninstall_leftovers(): the desktop changes of the install that the uninstall
+    leaves, each only when it is there now, with the command or the place of the setting.
+    Runs none of them. 'show_text' and 'show_command' print a list item and a command."""
+    kwinrc_path         = os.path.join(config_home, 'kwinrc')
+    shortcuts_path      = os.path.join(config_home, 'kglobalshortcutsrc')
+    kdeglobals_path     = os.path.join(config_home, 'kdeglobals')
+    plasma_ver          = env_ctx.DE_MAJ_VER if env_ctx.DE_MAJ_VER in ('5', '6') else '6'
+    kwriteconfig_cmd    = f'kwriteconfig{plasma_ver}'
+
+    # The application switcher KWin script (install_app_switcher_kwin_script(), from the
+    # vendored install script): its package folder and its "Enabled" key in 'kwinrc'
+    switcher_name       = 'applicationswitcher'
+    switcher_dir        = os.path.join(home_dir, '.local', 'share', 'kwin', 'scripts', switcher_name)
+    switcher_key        = f'{switcher_name}Enabled'
+    switcher_dir_there  = os.path.isdir(switcher_dir)
+    switcher_key_there  = kde_config_value(kwinrc_path, 'Plugins', switcher_key) is not None
+    if switcher_dir_there or switcher_key_there:
+        show_text(f"The KWin script '{switcher_name}' (grouped window switching)"
+                    + (f' in {message_path(switcher_dir)}' if switcher_dir_there else '')
+                    + (f", and its key '{switcher_key}' in {message_path(kwinrc_path)}"
+                        if switcher_key_there else '')
+                    + '. To remove it:', first='  - ')
+        if switcher_dir_there:
+            show_command(f'kpackagetool{plasma_ver} -t KWin/Script -r {switcher_name}')
+        if switcher_key_there:
+            show_command(f'{kwriteconfig_cmd} --file kwinrc --group Plugins --key '
+                            f'{switcher_key} --delete')
+
+    # The task switcher settings and shortcuts ('scripts/plasma-task-switcher-fixer.sh'); the
+    # uninstall deletes only '[TabBox] ApplicationsMode'
+    alt_layout = kde_config_value(kwinrc_path, 'TabBoxAlternative', 'LayoutName')
+    alt_shortcut = kde_config_value(shortcuts_path, 'kwin',
+                                    'Walk Through Windows of Current Application Alternative')
+    if alt_layout == 'thumbnail_grid' or (alt_shortcut or '').startswith('Alt+`'):
+        show_text(f"The task switcher settings in {message_path(kwinrc_path)} (groups 'TabBox' "
+                    f"and 'TabBoxAlternative', and the Highlight Window effect turned off) and "
+                    f"the 'Walk Through Windows of Current Application' shortcuts in "
+                    f"{message_path(shortcuts_path)}. Change them back in System Settings, "
+                    f"under Window Management > Task Switcher and Keyboard > Shortcuts > KWin.",
+                    first='  - ')
+
+    # Plasma's single click setting (apply_tweaks_KDE())
+    if (kde_config_value(kdeglobals_path, 'KDE', 'SingleClick') or '').strip() == 'false':
+        show_text(f"'SingleClick=false' in group 'KDE' of {message_path(kdeglobals_path)} "
+                    "(files and folders open with a double click). To go back to Plasma's "
+                    "default:", first='  - ')
+        show_command(f'{kwriteconfig_cmd} --file kdeglobals --group KDE --key SingleClick --delete')
+
+    # The PATH block of the terminal commands step
+    block_files = []
+    for file_name in path_block_file_names:
+        file_path = os.path.join(home_dir, file_name)
+        try:
+            with open(file_path, 'r', encoding='utf-8', errors='replace') as shell_file:
+                if path_block_start_line in shell_file.read().splitlines():
+                    block_files.append(file_path)
+        except OSError:
+            continue
+    if block_files:
+        show_text(f"The lines from '{path_block_start_line}' to '{path_block_end_line}' in "
+                    + ', '.join(message_path(file_path) for file_path in block_files)
+                    + ", which put '~/.local/bin' in PATH. Delete them with an editor if no "
+                    "other program needs that folder in PATH.", first='  - ')
+
+    # The "input" group membership (verify_user_groups())
+    if user_in_group_on_host(cnfg.input_group, cnfg.user_name) is True:
+        show_text(f"Your membership of the '{cnfg.input_group}' group, which the install adds "
+                    "when you are not a member yet. Other programs may need it too. To leave "
+                    "the group (from the next login on):", first='  - ')
+        show_command(f"sudo gpasswd -d '{cnfg.user_name}' {cnfg.input_group}")
 
 
 def verify_user_groups():
