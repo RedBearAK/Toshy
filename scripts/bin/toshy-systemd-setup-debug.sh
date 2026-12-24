@@ -286,6 +286,34 @@ echo
 print_info "Enabling and starting Toshy systemd services..."
 echo
 
+# The session environment gate ('toshy-session-env.service'): the services wait behind it
+# until the systemd user manager has the desktop session's environment (with no time limit).
+# One look first ('tshysvc-session-env --check'): when the gate would wait, or the look fails,
+# say so and start the units without waiting for them ('--no-block'), so that this command
+# never sits behind the gate. An install from before the gate has no such script: the
+# units start as they always did.
+SESSION_ENV_SCRIPT="$HOME/.config/toshy/scripts/tshysvc-session-env"
+START_ARGS=()
+if [[ -x "$SESSION_ENV_SCRIPT" ]]; then
+    if command -v timeout >/dev/null 2>&1; then
+        gate_text="$(timeout -k 1 10 "$SESSION_ENV_SCRIPT" --check 2>/dev/null)"
+    else
+        gate_text="$("$SESSION_ENV_SCRIPT" --check 2>/dev/null)"
+    fi
+    gate_status=$?
+    gate_text="${gate_text:0:1000}"
+    if [[ $gate_status -eq 1 ]]; then
+        echo -e "\nThe Toshy services wait for the desktop session and start by themselves" \
+                "when it arrives ('toshy-session-env.service'; 'toshy-services-status' shows" \
+                "the wait); ${gate_text}"
+        START_ARGS=(--no-block)
+    elif [[ $gate_status -ne 0 ]]; then
+        echo -e "\nCould not ask whether the desktop session is ready (status ${gate_status})." \
+                "\nStarting the Toshy services without waiting for them."
+        START_ARGS=(--no-block)
+    fi
+fi
+
 # Enable and start services with detailed error checking
 for service_name in "${SERVICE_FILES[@]}"; do
     echo "--------------------------------------------------------------------------------"
@@ -314,8 +342,10 @@ for service_name in "${SERVICE_FILES[@]}"; do
     fi
     
     # Try to start the service
-    print_info "  Running: systemctl --user start $service_name"
-    START_OUTPUT=$(systemctl --user start "$service_name" 2>&1)
+    SERVICE_START_ARGS=("${START_ARGS[@]}")
+    [[ "$service_name" == "toshy-session-monitor.service" ]] && SERVICE_START_ARGS=()
+    print_info "  Running: systemctl --user start ${SERVICE_START_ARGS[*]} $service_name"
+    START_OUTPUT=$(systemctl --user start "${SERVICE_START_ARGS[@]}" "$service_name" 2>&1)
     START_STATUS=$?
     
     if [ $START_STATUS -eq 0 ]; then

@@ -49,6 +49,33 @@ export SYSTEMD_PAGER=""
 echo -e "\nCurrent status of Toshy systemd services..."
 echo "--------------------------------------------------------------------------------"
 
+# The session environment gate ('toshy-session-env.service'): while it waits, the other units
+# wait behind it. Say so first, with what it waits for (one look by its script, no waiting).
+# An install from before the gate has neither the unit nor the script: nothing is said.
+SESSION_ENV_UNIT='toshy-session-env.service'
+SESSION_ENV_SCRIPT="$HOME/.config/toshy/scripts/tshysvc-session-env"
+gate_state="$(systemctl --user is-active "$SESSION_ENV_UNIT" 2>/dev/null)"
+if [[ "$gate_state" == 'activating' ]]; then
+    gate_text='(its script could not be asked what is missing)'
+    if [[ -x "$SESSION_ENV_SCRIPT" ]]; then
+        if command -v timeout >/dev/null 2>&1; then
+            gate_text="$(timeout -k 1 10 "$SESSION_ENV_SCRIPT" --check 2>/dev/null)"
+        else
+            gate_text="$("$SESSION_ENV_SCRIPT" --check 2>/dev/null)"
+        fi
+        gate_text="${gate_text:0:1000}"
+    fi
+    echo "WAITING: the Toshy services wait for the desktop session ('${SESSION_ENV_UNIT}'" \
+            "is still activating) and start by themselves when it arrives; ${gate_text}"
+    echo "--------------------------------------------------------------------------------"
+fi
+if [[ -f "$HOME/.config/systemd/user/${SESSION_ENV_UNIT}" ]] \
+        || systemctl --user cat "$SESSION_ENV_UNIT" >/dev/null 2>&1; then
+    # Not enabled for login: the units below pull it in at their start.
+    systemctl --user status "$SESSION_ENV_UNIT"
+    echo "--------------------------------------------------------------------------------"
+fi
+
 systemctl --user status toshy-cosmic-dbus.service
 
 echo "--------------------------------------------------------------------------------"

@@ -55,17 +55,20 @@ stop_toshy_services() {
 
 # Function to start Toshy services
 # A D-Bus service that ran out of starts (its unit's start limit) stays failed and systemd
-# refuses to start it again until the limit's interval has passed: 'reset-failed' first.
+# refuses to start it again until the limit's interval has passed: 'reset-failed' first. The
+# starts do not wait ('--no-block'): they queue behind the session environment gate
+# ('toshy-session-env.service') while it waits for the desktop session, and this loop must
+# go on watching the session meanwhile.
 start_toshy_services() {
     if [[ "$STOPPED_BY_ME" == "true" ]]; then
         systemctl --user reset-failed toshy-kwin-dbus.service toshy-cosmic-dbus.service \
             toshy-polo-dbus.service toshy-wlroots-dbus.service >/dev/null 2>&1
-        systemctl --user restart toshy-kwin-dbus.service >/dev/null 2>&1
-        systemctl --user restart toshy-cosmic-dbus.service >/dev/null 2>&1
-        systemctl --user restart toshy-polo-dbus.service >/dev/null 2>&1
-        systemctl --user restart toshy-wlroots-dbus.service >/dev/null 2>&1
+        systemctl --user restart --no-block toshy-kwin-dbus.service >/dev/null 2>&1
+        systemctl --user restart --no-block toshy-cosmic-dbus.service >/dev/null 2>&1
+        systemctl --user restart --no-block toshy-polo-dbus.service >/dev/null 2>&1
+        systemctl --user restart --no-block toshy-wlroots-dbus.service >/dev/null 2>&1
         sleep 0.5
-        systemctl --user restart toshy-config.service >/dev/null 2>&1
+        systemctl --user restart --no-block toshy-config.service >/dev/null 2>&1
         STOPPED_BY_ME="false"
     fi
 }
