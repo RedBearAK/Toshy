@@ -61,6 +61,10 @@ sleep 0.1
 systemctl --user stop toshy-config.service
 sleep 0.1
 systemctl --user stop toshy-start-notice.service
+sleep 0.1
+# The session environment gate stops by itself once no unit that wants it runs; stopped here
+# as well, so that a gate still waiting for the desktop session ends with the services.
+systemctl --user stop toshy-session-env.service >/dev/null 2>&1
 
 echo "Toshy systemd services stopped."
 sleep 0.1

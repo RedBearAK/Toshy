@@ -6,6 +6,17 @@ Description=Toshy Start Notice
 # stop it with the other units.
 StartLimitBurst=5
 StartLimitIntervalSec=60
+# Ordered after the session environment gate ('toshy-session-env.service'), like the config
+# service: the splash needs the display. Only 'tshysvc-config' starts and pokes this unit, and
+# it runs after the gate, so a first start of the notice comes after the gate has let the
+# services through; while it runs, it wants the gate, which then stays active for the session.
+# A notice that is already up stays up when the gate is stopped and waits again (a restart of
+# the services, a new login in a lingering user manager). The splash has no "waiting for the
+# desktop session" text: a long wait (a lingering user manager, an ssh login, a slow boot) has
+# no display to show it on. The gate's log lines, 'toshy-services-status' and the start
+# commands say what the services wait for.
+Wants=toshy-session-env.service
+After=toshy-session-env.service
 
 [Service]
 SyslogIdentifier=toshy-start-notice

@@ -39,7 +39,7 @@ from toshy_common.env_context import EnvironmentContext, detect_environment
 from toshy_common.companion_gate import (companion_verdict, gate_companion,
                                          gather_session_evidence, too_early_line,
                                          VERDICT_START, VERDICT_NOT_MINE, VERDICT_TOO_EARLY,
-                                         TOO_EARLY_EXIT_STATUS)
+                                         TOO_EARLY_EXIT_STATUS, TOO_EARLY_CANARY)
 
 COMPANIONS = ('cosmic', 'kwin', 'polo', 'wlroots')
 START, NOT_MINE, TOO_EARLY = VERDICT_START, VERDICT_NOT_MINE, VERDICT_TOO_EARLY
@@ -290,6 +290,13 @@ def test_too_early_line() -> bool:
             and f'status {TOO_EARLY_EXIT_STATUS}' in line and next_step in line
             and "XDG_SESSION_TYPE='tty'" in line and "'KDE\\nInjected 'line''" in line))
     results_lst.append(report('the Wayland socket is named in the line', "'wayland-0'" in unit_line))
+    results_lst.append(report('the canary only on a start by systemd (the gate is not in front of a '
+                              'start by hand)',
+        unit_line.endswith(TOO_EARLY_CANARY) and 'canary' not in hand_line))
+    results_lst.append(report('the canary says the line fired after the session environment gate '
+                              'let the services through, not that the gate should have waited',
+        TOO_EARLY_CANARY.endswith('fired after the session environment gate let the services '
+                                  'through.') and 'should have waited' not in TOO_EARLY_CANARY))
     return finish('test_too_early_line', results_lst)
 
 
@@ -345,7 +352,9 @@ UNIT_DIR = os.path.join(REPO_DIR, 'systemd-user-service-units')
 COMPANION_UNITS = ('toshy-cosmic-dbus.service', 'toshy-kwin-dbus.service',
                    'toshy-polo-dbus.service', 'toshy-wlroots-dbus.service')
 EMPTY_TYPE_PRE_STEP = ("ExecStartPre=/usr/bin/env bash -c 'if [ -z \"$XDG_SESSION_TYPE\" ]; "
-                       "then sleep 3; exit 1; fi'")
+                       "then echo \"Toshy start canary: the empty session type check fired "
+                       "(XDG_SESSION_TYPE is empty at this start) after the session environment "
+                       "gate let the services through.\"; sleep 3; exit 1; fi'")
 
 
 def test_units_restart_too_early() -> bool:

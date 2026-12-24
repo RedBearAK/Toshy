@@ -1,0 +1,783 @@
+#!/usr/bin/env bash
+# -*- mode: sh -*-
+# vim: set ft=sh:
+SCRIPT_VERSION="20261224"
+
+# The session environment gate ('toshy-session-env.service'): holds back the Toshy services
+# ordered after it (the window context D-Bus services, the config service, the start notice)
+# while the systemd user manager's environment shows no display yet, or while its values are
+# still changing, so that at a login they start once, with the session's values, instead of
+# failing and restarting while the login hands the user manager its environment in steps.
+# It is not a second set of start conditions: a session that has a session type and some
+# display gets through, at worst after a quiet period, and from there the services' own
+# checks decide, as they did before the gate existed.
+#
+# The verdict of one look (judge()), over the values of XDG_SESSION_TYPE, WAYLAND_DISPLAY,
+# DISPLAY and the desktop name (XDG_CURRENT_DESKTOP, else XDG_SESSION_DESKTOP, else
+# DESKTOP_SESSION):
+#
+#   ready   Type 'wayland' with WAYLAND_DISPLAY naming a socket of this user's, or type 'x11'
+#           with DISPLAY set; and a desktop name. Exit 0 at once.
+#   soft    The rule above is not met, whatever the type says (empty, 'tty', 'unspecified',
+#           'mir', anything), but a display is up by its socket: WAYLAND_DISPLAY names a socket
+#           of this user's; or DISPLAY is local (':N', ':N.M') and its X socket is a socket,
+#           not a link, owned by this user or by root (an X server started from a console, or
+#           by a display manager); or the type is 'x11' with DISPLAY set. Exit 3 once nothing
+#           seen has changed for SETTLE_SECS.
+#   weak    The type is set (any value) and the display evidence is of a lesser kind: a
+#           display variable is set but its socket cannot be confirmed (missing, someone
+#           else's, a link, not a socket, a remote DISPLAY, a value this reader refused); or no
+#           display variable is set, but a 'wayland-*' socket of this user's is in the runtime
+#           folder, or the type is 'x11' and an X socket of this user's is there. Exit 3 once
+#           nothing seen has changed for WEAK_SETTLE_SECS. Weaker, because a variable or a
+#           socket left from an earlier session looks the same; measured logins hand over the
+#           display variable at most about 6 s after the type.
+#   wait    No answer from the user manager; no display variable and no display socket of
+#           this user's while a type is set (an ssh login, a lingering user manager before
+#           anyone logs in, a console login, the 'tty' phase of a Pop!_OS login before its
+#           compositor runs); no type and no display that is up. No exit: the gate waits as
+#           long as it takes.
+#
+# Any change in what is seen starts the quiet period again. After a soft or weak verdict
+# (status 3, which the unit counts as success) everything goes on as it did before the gate:
+# the services' own checks decide, and the config service keeps its first-start pause.
+#
+# Waiting: it polls 'systemctl --user show-environment' every 0.25 s for 10 s, every 1 s up to
+# 60 s, then every 5 s. One line at the start names what is missing; a status line at 30 s, at
+# 2 minutes and then every 10 minutes names what is still missing and how long it has waited;
+# one line says when it is ready and after how long. A stop while it waits (SIGTERM) ends it
+# with one line on what it waited for and status 4, which the unit counts as a clean end and
+# no consumer reads as a ready.
+#
+# Modes (at most one argument, two for '--judge-file'; anything else is refused, status 2):
+#   (none)              the gate's wait, for the unit
+#   --check             one look at the user manager's environment, one line; exit 0
+#                       (ready), 3 (soft or weak: let through once nothing changes, or at once
+#                       when the missing values arrive), 1 (the gate would wait).
+#                       'toshy-services-status' uses it.
+#   --before-start      the same look for the start commands: nothing printed and exit 0 when
+#                       ready; otherwise one line for the user (what the gate waits for, or
+#                       settles on, and that the services start by themselves) and exit 3 or 1.
+#                       First it asks the units' own session check what the session is
+#                       ('tshysvc-session-check --session-kind', at most 6 s, with one line
+#                       naming it when it takes longer than about 1 s): in a gamescope
+#                       session ("Game Mode") the units' start condition skips the gate and the
+#                       units, so it prints nothing and exits 75, and the commands say that the
+#                       services do not start in this session. When the check cannot tell, or
+#                       is not installed, the look goes on as above.
+#   --judge-self        judge this script's own environment (its caller's) by the same rule
+#   --judge-file PATH   judge a NUL-separated environment file such as '/proc/<pid>/environ'
+#                       by the same rule; exit 2 when it cannot be read
+#   The two judge modes print one line and exit 0 (complete by the ready rule), 3 (a display
+#   in evidence, soft or weak) or 1 (incomplete). The config service's first-start pause and
+#   the login kickstart's restart use them, so the three agree on what "complete" means.
+#
+# Bash 4.4 and later (no EPOCHREALTIME): time comes from '/proc/uptime', and the pauses are a
+# 'read' with a time limit, so no tool but 'systemctl' (and 'stat' for the owner of an X
+# socket) runs, besides the session check of '--before-start'. Only values made of safe characters are taken; any other value (systemd 259
+# and later print values with special characters in the $'...' form) is "refused": it counts
+# as set, never as a value, and the lines say so.
+
+LC_ALL=C
+export LC_ALL
+
+SOFT_READY_STATUS=3
+GAMESCOPE_STATUS=75             # '--before-start' in a gamescope session (the check's own status)
+STOPPED_STATUS=4                # stopped (SIGTERM) while waiting; see stopped_while_waiting()
+WAIT_STATUS=1
+USAGE_STATUS=2
+SETTLE_SECS=3
+WEAK_SETTLE_SECS=30
+LOG_PREFIX='Toshy session env'
+GATE_UNIT='toshy-session-env.service'
+SESSION_VARS=(XDG_SESSION_TYPE WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_DESKTOP
+              DESKTOP_SESSION)
+SOCKET_SCAN_LIMIT=64            # sockets looked at in one folder
+ENVIRON_ENTRY_LIMIT=8192        # entries read from an environment file
+ENVIRON_ENTRY_CHARS=140000      # longer than the kernel allows one entry (128 KiB)
+
+# One line: the arguments joined by single spaces.
+say() {
+    local IFS=' '
+    printf '%s\n' "$*"
+}
+
+# A value as it may be shown in a line: control and other unprintable characters as '?', and
+# at most 80 characters, with a note when it was cut.
+shown() {
+    local value="$1" text
+    text="${value//[^[:print:]]/?}"
+    if (( ${#text} > 80 )); then
+        text="${text:0:80}... (cut; ${#value} characters in all)"
+    fi
+    printf '%s' "$text"
+}
+
+refuse_arguments() {
+    say "${LOG_PREFIX}: $1; use no argument, or one of '--check', '--before-start'," \
+            "'--judge-self', '--judge-file <path>', '--version'." >&2
+    exit "$USAGE_STATUS"
+}
+
+MODE='wait'
+JUDGE_PATH=''
+if (( $# > 2 )); then
+    refuse_arguments "too many arguments ($#)"
+elif (( $# > 0 )); then
+    case "$1" in
+        --check)            MODE='check' ;;
+        --before-start)     MODE='before-start' ;;
+        --judge-self)       MODE='judge-self' ;;
+        --judge-file)       MODE='judge-file' ;;
+        --version)          MODE='version' ;;
+        '')                 refuse_arguments "an empty argument" ;;
+        *)                  refuse_arguments "unknown argument '$(shown "$1")'" ;;
+    esac
+    if [[ "$MODE" == 'judge-file' ]]; then
+        (( $# == 2 )) || refuse_arguments "'--judge-file' needs the path of an environment file"
+        [[ -n "$2" ]] || refuse_arguments "an empty path after '--judge-file'"
+        JUDGE_PATH="$2"
+    elif (( $# == 2 )); then
+        refuse_arguments "an extra argument '$(shown "$2")'"
+    fi
+fi
+if [[ "$MODE" == 'version' ]]; then
+    say "tshysvc-session-env $SCRIPT_VERSION"
+    exit 0
+fi
+
+# For the tests only, and only with TOSHY_SESSION_ENV_TEST_ONLY set to the word below: a clock
+# file holding the time in hundredths of a second (an existing regular file of this user's,
+# not a link; never created here), read instead of '/proc/uptime' and moved forward instead of
+# pausing; and another folder for the X sockets. A unit's environment has neither.
+TEST_ONLY_WORD='yes-in-a-test'
+TEST_CLOCK_FILE=''
+X11_SOCKET_DIR='/tmp/.X11-unix'
+usable_test_clock() {
+    local path="$1"
+    [[ "$path" == /* && -f "$path" && ! -L "$path" && -O "$path" ]]
+}
+if [[ "${TOSHY_SESSION_ENV_TEST_ONLY:-}" == "$TEST_ONLY_WORD" ]]; then
+    if [[ -n "${TOSHY_SESSION_ENV_TEST_CLOCK:-}" ]]; then
+        if usable_test_clock "$TOSHY_SESSION_ENV_TEST_CLOCK"; then
+            TEST_CLOCK_FILE="$TOSHY_SESSION_ENV_TEST_CLOCK"
+        else
+            say "${LOG_PREFIX}: the test clock" \
+                    "'$(shown "$TOSHY_SESSION_ENV_TEST_CLOCK")' is not a regular file of this" \
+                    "user's; using the real clock." >&2
+        fi
+    fi
+    if [[ "${TOSHY_SESSION_ENV_X11_DIR:-}" == /* ]]; then
+        X11_SOCKET_DIR="${TOSHY_SESSION_ENV_X11_DIR%/}"
+    fi
+fi
+
+# The runtime folder, where a relative WAYLAND_DISPLAY names its socket; '' when
+# XDG_RUNTIME_DIR is not an absolute path (a relative name then names no socket, as in
+# 'toshy_common/companion_gate.py'). The user manager always sets it for its units.
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-}"
+if [[ "$RUNTIME_DIR" != /* ]]; then
+    RUNTIME_DIR=''
+fi
+RUNTIME_DIR="${RUNTIME_DIR%/}"
+
+# The clock, in hundredths of a second. The fallback counts the pauses taken, for a system
+# whose '/proc/uptime' cannot be read.
+FALLBACK_CS=0
+now_cs() {
+    local up='' rest=''
+    if [[ -n "$TEST_CLOCK_FILE" ]]; then
+        read -r up rest < "$TEST_CLOCK_FILE" 2>/dev/null
+        if [[ "$up" =~ ^[0-9]{1,12}$ ]]; then
+            say "$((10#$up))"
+            return 0
+        fi
+    else
+        read -r up rest < /proc/uptime 2>/dev/null
+        if [[ "$up" =~ ^([0-9]{1,12})\.([0-9]{2})$ ]]; then
+            say "$((10#${BASH_REMATCH[1]} * 100 + 10#${BASH_REMATCH[2]}))"
+            return 0
+        fi
+    fi
+    say "$FALLBACK_CS"
+}
+
+# A pause of '$1' hundredths of a second without an outside tool: a 'read' with a time limit
+# on a pipe nobody writes to. The pipe is opened once.
+PAUSE_FD=''
+pause_cs() {
+    local hundredths="$1"
+    FALLBACK_CS=$((FALLBACK_CS + hundredths))
+    if [[ -n "$TEST_CLOCK_FILE" ]]; then
+        if usable_test_clock "$TEST_CLOCK_FILE"; then
+            local now
+            now="$(now_cs)"
+            say "$((now + hundredths))" > "$TEST_CLOCK_FILE"
+            return 0
+        fi
+        say "${LOG_PREFIX}: the test clock is gone or no longer a regular file of" \
+                "this user's; using the real clock." >&2
+        TEST_CLOCK_FILE=''
+    fi
+    if [[ -z "$PAUSE_FD" ]]; then
+        exec {PAUSE_FD}<> <(:) || PAUSE_FD=''
+    fi
+    local secs
+    printf -v secs '%d.%02d' "$((hundredths / 100))" "$((hundredths % 100))"
+    if [[ -n "$PAUSE_FD" ]]; then
+        read -r -t "$secs" -u "$PAUSE_FD" _ 2>/dev/null
+    else
+        # The pipe could not be opened ('/dev/fd' missing): the one outside tool left.
+        sleep "$secs" 2>/dev/null || read -r -t "$secs" _ < /dev/tty 2>/dev/null
+    fi
+    return 0
+}
+
+# Seconds with one decimal, from hundredths.
+secs_text() {
+    local hundredths="$1"
+    say "$((hundredths / 100)).$(((hundredths % 100) / 10))"
+}
+
+# A socket (not a link, not a '.lock' name), and one owned by this user.
+plain_socket() {
+    local path="$1"
+    [[ -n "$path" && "$path" != *.lock && ! -L "$path" && -S "$path" ]]
+}
+own_socket() {
+    plain_socket "$1" && [[ -O "$1" ]]
+}
+
+# An X socket that counts as a display that is up: a socket, not a link, owned by this user or
+# by root (an X server started from a console, or by a display manager, runs as root on many
+# systems). The owner comes from 'stat'; without it the socket is not confirmed.
+x_socket_confirmed() {
+    local path="$1" owner
+    plain_socket "$path" || return 1
+    owner="$(stat -c '%u' -- "$path" 2>/dev/null)"
+    [[ "$owner" =~ ^[0-9]{1,10}$ ]] || return 1
+    [[ "$owner" == "$EUID" || "$owner" == '0' ]]
+}
+
+# The first socket of this user's in the folder '$1' whose name starts with '$2', or nothing.
+first_own_socket() {
+    local folder="$1" prefix="$2" candidate count=0
+    for candidate in "${folder}/${prefix}"*; do
+        count=$((count + 1))
+        (( count > SOCKET_SCAN_LIMIT )) && break
+        if own_socket "$candidate"; then
+            printf '%s' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# The values read by the last look.
+reset_seen() {
+    SEEN_ANSWER='no'            # whether the environment could be read
+    SEEN_SESSION_TYPE=''
+    SEEN_WAYLAND_DISPLAY=''
+    SEEN_DISPLAY=''
+    SEEN_DESKTOP=''
+    SEEN_DESKTOP_VAR=''
+    SEEN_REFUSED=''             # names whose value this reader does not take, comma-separated
+    SEEN_CURRENT_DESKTOP=''
+    SEEN_SESSION_DESKTOP=''
+    SEEN_DESKTOP_SESSION=''
+    TYPE_REFUSED='no'
+    WAYLAND_REFUSED='no'
+    DISPLAY_REFUSED='no'
+}
+
+# One NAME=value of an environment. Only the session variables are kept; a value longer than
+# 200 characters or with characters outside [A-Za-z0-9_.:/@+,-] is refused (set, but no value
+# this reader takes). A later entry of the same name replaces an earlier one.
+take_entry() {
+    local name="$1" value="$2"
+    case "$name" in
+        XDG_SESSION_TYPE|WAYLAND_DISPLAY|DISPLAY|XDG_CURRENT_DESKTOP|XDG_SESSION_DESKTOP|DESKTOP_SESSION) ;;
+        *) return 0 ;;
+    esac
+    local refused='no'
+    if [[ ${#value} -gt 200 || ! "$value" =~ ^[A-Za-z0-9_.:/@+,-]*$ ]]; then
+        refused='yes'
+        value=''
+    fi
+    case "$name" in
+        XDG_SESSION_TYPE)       SEEN_SESSION_TYPE="${value,,}"; TYPE_REFUSED="$refused" ;;
+        WAYLAND_DISPLAY)        SEEN_WAYLAND_DISPLAY="$value"; WAYLAND_REFUSED="$refused" ;;
+        DISPLAY)                SEEN_DISPLAY="$value"; DISPLAY_REFUSED="$refused" ;;
+        XDG_CURRENT_DESKTOP)    SEEN_CURRENT_DESKTOP="$value" ;;
+        XDG_SESSION_DESKTOP)    SEEN_SESSION_DESKTOP="$value" ;;
+        DESKTOP_SESSION)        SEEN_DESKTOP_SESSION="$value" ;;
+    esac
+    local listed=",${SEEN_REFUSED},"
+    listed="${listed//,${name},/,}"
+    listed="${listed#,}"
+    listed="${listed%,}"
+    if [[ "$refused" == 'yes' ]]; then
+        listed+="${listed:+,}${name}"
+    fi
+    SEEN_REFUSED="$listed"
+}
+
+finish_seen() {
+    if [[ -n "$SEEN_CURRENT_DESKTOP" ]]; then
+        SEEN_DESKTOP="$SEEN_CURRENT_DESKTOP"; SEEN_DESKTOP_VAR='XDG_CURRENT_DESKTOP'
+    elif [[ -n "$SEEN_SESSION_DESKTOP" ]]; then
+        SEEN_DESKTOP="$SEEN_SESSION_DESKTOP"; SEEN_DESKTOP_VAR='XDG_SESSION_DESKTOP'
+    elif [[ -n "$SEEN_DESKTOP_SESSION" ]]; then
+        SEEN_DESKTOP="$SEEN_DESKTOP_SESSION"; SEEN_DESKTOP_VAR='DESKTOP_SESSION'
+    fi
+}
+
+read_manager_environment() {
+    reset_seen
+    local output line
+    if ! output="$(systemctl --user show-environment 2>/dev/null)"; then
+        return 1
+    fi
+    SEEN_ANSWER='yes'
+    while IFS= read -r line; do
+        [[ "$line" == *=* ]] || continue
+        take_entry "${line%%=*}" "${line#*=}"
+    done <<< "$output"
+    finish_seen
+    return 0
+}
+
+read_own_environment() {
+    reset_seen
+    SEEN_ANSWER='yes'
+    local name
+    for name in "${SESSION_VARS[@]}"; do
+        if [[ -n "${!name+set}" ]]; then
+            take_entry "$name" "${!name}"
+        fi
+    done
+    finish_seen
+}
+
+# A NUL-separated environment file, at most ENVIRON_ENTRY_LIMIT entries. Status 1 when it is
+# not a readable regular file (a link to one is followed, as for '/proc/<pid>/environ').
+read_environ_file() {
+    local path="$1" entry count=0
+    reset_seen
+    [[ -f "$path" && -r "$path" ]] || return 1
+    SEEN_ANSWER='yes'
+    while IFS= read -r -d '' -n "$ENVIRON_ENTRY_CHARS" entry || [[ -n "$entry" ]]; do
+        count=$((count + 1))
+        (( count > ENVIRON_ENTRY_LIMIT )) && break
+        [[ "$entry" == *=* ]] || continue
+        take_entry "${entry%%=*}" "${entry#*=}"
+    done < "$path" 2>/dev/null
+    finish_seen
+    return 0
+}
+
+# The path of the Wayland socket that a 'WAYLAND_DISPLAY' value names, or '' for a relative
+# value with a slash, or any relative value without a runtime folder (it names no socket).
+wayland_socket_path() {
+    local value="$1"
+    if [[ -z "$value" ]]; then
+        printf '%s' ''
+    elif [[ "$value" == /* ]]; then
+        printf '%s' "$value"
+    elif [[ "$value" == */* || -z "$RUNTIME_DIR" ]]; then
+        printf '%s' ''
+    else
+        printf '%s' "${RUNTIME_DIR}/${value}"
+    fi
+}
+
+# The verdict of the last look, in these globals:
+#   VERDICT      'ready', 'soft', 'weak' or 'wait'
+#   MISSING      what is missing for 'ready', in words ('' when ready)
+#   EVIDENCE     for 'soft' and 'weak': the display evidence, in words
+#   SUMMARY      the values seen and what was found for them, in words
+#   STATE_KEY    a string that changes when anything seen changes
+judge() {
+    VERDICT='wait'
+    MISSING=''
+    EVIDENCE=''
+    local session_type="$SEEN_SESSION_TYPE" wl="$SEEN_WAYLAND_DISPLAY" dsp="$SEEN_DISPLAY"
+    local type_set='no' wl_path='' wl_state='unset' x_socket='' x_state='unset'
+    local spare_wayland='' spare_x=''
+    if [[ -n "$session_type" || "$TYPE_REFUSED" == 'yes' ]]; then
+        type_set='yes'
+    fi
+
+    # WAYLAND_DISPLAY: unset, refused, unusable (a relative name with a slash), own (a socket
+    # of this user's), foreign (a socket of someone else's), not-socket, or missing.
+    if [[ "$WAYLAND_REFUSED" == 'yes' ]]; then
+        wl_state='refused'
+    elif [[ -n "$wl" ]]; then
+        wl_path="$(wayland_socket_path "$wl")"
+        if [[ -z "$wl_path" ]]; then
+            wl_state='unusable'
+        elif own_socket "$wl_path"; then
+            wl_state='own'
+        elif plain_socket "$wl_path"; then
+            wl_state='foreign'
+        elif [[ -e "$wl_path" || -L "$wl_path" ]]; then
+            wl_state='not-socket'
+        else
+            wl_state='missing'
+        fi
+    fi
+
+    # DISPLAY: unset, refused, remote (not ':N' or ':N.M'), confirmed (its X socket counts),
+    # or unconfirmed.
+    if [[ "$DISPLAY_REFUSED" == 'yes' ]]; then
+        x_state='refused'
+    elif [[ -n "$dsp" ]]; then
+        if [[ "$dsp" =~ ^(unix)?:([0-9]{1,5})(\.[0-9]{1,3})?$ ]]; then
+            x_socket="${X11_SOCKET_DIR}/X${BASH_REMATCH[2]}"
+            if x_socket_confirmed "$x_socket"; then
+                x_state='confirmed'
+            else
+                x_state='unconfirmed'
+            fi
+        else
+            x_state='remote'
+        fi
+    fi
+
+    # No display variable at all: a display socket of this user's is lesser evidence.
+    if [[ "$wl_state" == 'unset' && "$x_state" == 'unset' && -n "$RUNTIME_DIR" ]]; then
+        spare_wayland="$(first_own_socket "$RUNTIME_DIR" 'wayland-')"
+    fi
+    if [[ "$wl_state" == 'unset' && "$x_state" == 'unset' ]]; then
+        if [[ "$session_type" == 'x11' ]]; then
+            spare_x="$(first_own_socket "$X11_SOCKET_DIR" 'X')"
+        fi
+    fi
+
+    local type_text="'${session_type}'"
+    [[ "$TYPE_REFUSED" == 'yes' ]] && type_text='(a value this reader refused)'
+    SUMMARY="XDG_SESSION_TYPE ${type_text}, WAYLAND_DISPLAY "
+    case "$wl_state" in
+        unset)          SUMMARY+="''" ;;
+        refused)        SUMMARY+="(a value this reader refused)" ;;
+        unusable)       SUMMARY+="'${wl}' (names no socket)" ;;
+        own)            SUMMARY+="'${wl}' (socket present)" ;;
+        foreign)        SUMMARY+="'${wl}' (socket '${wl_path}' is not this user's)" ;;
+        not-socket)     SUMMARY+="'${wl}' ('${wl_path}' is not a socket)" ;;
+        missing)        SUMMARY+="'${wl}' (no socket '${wl_path}' yet)" ;;
+    esac
+    SUMMARY+=", DISPLAY "
+    case "$x_state" in
+        unset)          SUMMARY+="''" ;;
+        refused)        SUMMARY+="(a value this reader refused)" ;;
+        remote)         SUMMARY+="'${dsp}' (not a local display)" ;;
+        confirmed)      SUMMARY+="'${dsp}' (X socket '${x_socket}')" ;;
+        unconfirmed)    SUMMARY+="'${dsp}' (no X socket '${x_socket}' of this user's or root's)" ;;
+    esac
+    SUMMARY+=", desktop '${SEEN_DESKTOP}'"
+    [[ -n "$SEEN_DESKTOP_VAR" ]] && SUMMARY+=" (from ${SEEN_DESKTOP_VAR})"
+    [[ -n "$spare_wayland" ]] && SUMMARY+=", the Wayland socket '${spare_wayland}' with no display variable set"
+    [[ -n "$spare_x" ]] && SUMMARY+=", the X socket '${spare_x}' with no display variable set"
+    [[ -n "$SEEN_REFUSED" ]] && SUMMARY+="; values not accepted: ${SEEN_REFUSED//,/, }"
+    STATE_KEY="${SEEN_ANSWER}|${SUMMARY}"
+
+    if [[ "$SEEN_ANSWER" != 'yes' ]]; then
+        MISSING="an answer from 'systemctl --user show-environment'"
+        return 0
+    fi
+
+    local display_ready='no'
+    if [[ "$session_type" == 'wayland' && "$wl_state" == 'own' ]]; then
+        display_ready='yes'
+    elif [[ "$session_type" == 'x11' && "$x_state" != 'unset' && "$x_state" != 'refused' ]]; then
+        display_ready='yes'
+    fi
+    if [[ "$display_ready" == 'yes' && -n "$SEEN_DESKTOP" ]]; then
+        VERDICT='ready'
+        return 0
+    fi
+
+    # What is missing for a full ready, in words.
+    local missing=()
+    case "$session_type" in
+        wayland)
+            case "$wl_state" in
+                unset)      missing+=("WAYLAND_DISPLAY") ;;
+                refused)    missing+=("a WAYLAND_DISPLAY value this reader accepts") ;;
+                unusable)   missing+=("a usable WAYLAND_DISPLAY (now '${wl}')") ;;
+                own)        ;;
+                *)          missing+=("the Wayland socket '${wl_path}' of this user's") ;;
+            esac
+            ;;
+        x11)
+            case "$x_state" in
+                unset)      missing+=("DISPLAY") ;;
+                refused)    missing+=("a DISPLAY value this reader accepts") ;;
+            esac
+            ;;
+        *)
+            missing+=("XDG_SESSION_TYPE 'wayland' or 'x11' (now ${type_text})")
+            if [[ "$wl_state" != 'own' && "$x_state" == 'unset' ]]; then
+                missing+=("a display (WAYLAND_DISPLAY with its socket, or DISPLAY)")
+            fi
+            ;;
+    esac
+    [[ -z "$SEEN_DESKTOP" ]] && missing+=("a desktop name (XDG_CURRENT_DESKTOP, XDG_SESSION_DESKTOP or DESKTOP_SESSION)")
+    local item joined=''
+    for item in "${missing[@]}"; do
+        joined+="${joined:+; }${item}"
+    done
+    MISSING="$joined"
+
+    if [[ "$wl_state" == 'own' ]]; then
+        VERDICT='soft'
+        EVIDENCE="the Wayland socket '${wl_path}' that WAYLAND_DISPLAY names"
+    elif [[ "$x_state" == 'confirmed' ]]; then
+        VERDICT='soft'
+        EVIDENCE="the X socket '${x_socket}' of DISPLAY '${dsp}'"
+    elif [[ "$session_type" == 'x11' && "$x_state" != 'unset' && "$x_state" != 'refused' ]]; then
+        VERDICT='soft'
+        EVIDENCE="session type 'x11' with DISPLAY '${dsp}'"
+    elif [[ "$type_set" != 'yes' ]]; then
+        return 0
+    elif [[ "$wl_state" == 'refused' ]]; then
+        VERDICT='weak'
+        EVIDENCE="a session type and a WAYLAND_DISPLAY value this reader refused"
+    elif [[ "$wl_state" != 'unset' ]]; then
+        VERDICT='weak'
+        EVIDENCE="a session type and WAYLAND_DISPLAY '${wl}', whose socket is not confirmed"
+    elif [[ "$x_state" == 'refused' ]]; then
+        VERDICT='weak'
+        EVIDENCE="a session type and a DISPLAY value this reader refused"
+    elif [[ "$x_state" != 'unset' ]]; then
+        VERDICT='weak'
+        EVIDENCE="a session type and DISPLAY '${dsp}', whose X socket is not confirmed"
+    elif [[ -n "$spare_wayland" ]]; then
+        VERDICT='weak'
+        EVIDENCE="a session type and the Wayland socket '${spare_wayland}' of this user's,"
+        EVIDENCE+=" with WAYLAND_DISPLAY unset"
+    elif [[ -n "$spare_x" ]]; then
+        VERDICT='weak'
+        EVIDENCE="session type 'x11' and the X socket '${spare_x}' of this user's, with"
+        EVIDENCE+=" DISPLAY unset"
+    fi
+    return 0
+}
+
+# The quiet period a verdict needs before the gate lets the services through, in seconds.
+settle_secs() {
+    case "$1" in
+        soft)   printf '%s' "$SETTLE_SECS" ;;
+        weak)   printf '%s' "$WEAK_SETTLE_SECS" ;;
+        *)      printf '%s' '' ;;
+    esac
+}
+
+case "$MODE" in
+    check)
+        read_manager_environment
+        judge
+        case "$VERDICT" in
+            ready)
+                say "ready: ${SUMMARY}."
+                exit 0
+                ;;
+            soft|weak)
+                say "settling: ${VERDICT}-ready at the latest once nothing has changed for" \
+                        "$(settle_secs "$VERDICT") s, on ${EVIDENCE}; ready as soon as the" \
+                        "missing values arrive; still missing: ${MISSING}. Seen: ${SUMMARY}."
+                exit "$SOFT_READY_STATUS"
+                ;;
+            *)
+                say "waiting for: ${MISSING}. Seen: ${SUMMARY}."
+                exit "$WAIT_STATUS"
+                ;;
+        esac
+        ;;
+    before-start)
+        # The units' own session check, asked only what the session is (it leaves no marker).
+        # Only its gamescope answer counts; any other status, its time limit included, lets
+        # the look go on.
+        KIND_CHECK="${HOME:-}/.config/toshy/scripts/tshysvc-session-check"
+        # When it takes longer than about 1 s (its Python runtime starting on a slow or busy
+        # system), one line says what the look waits for: a notice of its own in the
+        # background, after a real pause of 1 s (the test clock does not count here), ended as
+        # soon as the check is done, so a quick check adds no line and no time.
+        if [[ -n "${HOME:-}" && -x "$KIND_CHECK" ]]; then
+            kind_look=("$KIND_CHECK" --session-kind)
+            kind_limit_text='with no time limit (no '"'timeout'"' command here)'
+            if command -v timeout >/dev/null 2>&1; then
+                kind_look=(timeout -k 1 6 "${kind_look[@]}")
+                kind_limit_text='for up to 6 s'
+            fi
+            (
+                notice_fd=''
+                exec {notice_fd}<> <(:) 2>/dev/null || notice_fd=''
+                if [[ -n "$notice_fd" ]]; then
+                    read -r -t 1 -u "$notice_fd" _ 2>/dev/null
+                else
+                    sleep 1 2>/dev/null
+                fi
+                say "Asking Toshy's session check ('tshysvc-session-check --session-kind')" \
+                        "whether this is a gamescope session ('Game Mode'); waiting" \
+                        "${kind_limit_text} for its answer."
+            ) &
+            kind_notice_pid=$!
+            "${kind_look[@]}" </dev/null >/dev/null 2>&1
+            kind_status=$?
+            kill "$kind_notice_pid" 2>/dev/null
+            wait "$kind_notice_pid" 2>/dev/null
+            if [[ $kind_status -eq $GAMESCOPE_STATUS ]]; then
+                exit "$GAMESCOPE_STATUS"
+            fi
+        fi
+        read_manager_environment
+        judge
+        case "$VERDICT" in
+            ready)
+                exit 0
+                ;;
+            soft|weak)
+                say "The Toshy services start by themselves as soon as the missing values" \
+                        "arrive (still missing: ${MISSING}), or at the latest once the desktop" \
+                        "session's values have stayed unchanged for $(settle_secs "$VERDICT") s" \
+                        "('${GATE_UNIT}' settles on ${EVIDENCE})." \
+                        "'toshy-services-status' shows the gate."
+                exit "$SOFT_READY_STATUS"
+                ;;
+            *)
+                say "The Toshy services wait for the desktop session and start by" \
+                        "themselves when it arrives ('${GATE_UNIT}' is waiting for:" \
+                        "${MISSING}). 'toshy-services-status' shows the wait."
+                exit "$WAIT_STATUS"
+                ;;
+        esac
+        ;;
+    judge-self|judge-file)
+        if [[ "$MODE" == 'judge-self' ]]; then
+            read_own_environment
+        elif ! read_environ_file "$JUDGE_PATH"; then
+            say "unreadable: '$(shown "$JUDGE_PATH")' is not a readable environment" \
+                    "file."
+            exit "$USAGE_STATUS"
+        fi
+        judge
+        case "$VERDICT" in
+            ready)
+                say "complete: ${SUMMARY}."
+                exit 0
+                ;;
+            soft|weak)
+                say "not complete, a display in evidence (${VERDICT}: ${EVIDENCE});" \
+                        "missing: ${MISSING}. Seen: ${SUMMARY}."
+                exit "$SOFT_READY_STATUS"
+                ;;
+            *)
+                say "incomplete; missing: ${MISSING}. Seen: ${SUMMARY}."
+                exit "$WAIT_STATUS"
+                ;;
+        esac
+        ;;
+esac
+
+# Desktops hand their environment to the user manager themselves (and Toshy's autostart entry
+# imports it too); a compositor or window manager started from a text console does that only
+# when its own start-up says so. The waiting lines name the command.
+IMPORT_HINT="A desktop does this by itself; a compositor started from a text console needs a"
+IMPORT_HINT+=" line in its start-up like 'systemctl --user import-environment XDG_SESSION_TYPE"
+IMPORT_HINT+=" WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP' (or 'dbus-update-activation-environment"
+IMPORT_HINT+=" --systemd' with the same names)."
+
+say "${LOG_PREFIX} (${SCRIPT_VERSION})"
+
+START_CS="$(now_cs)"
+LAST_CHANGE_CS="$START_CS"
+PREVIOUS_KEY=''
+NEXT_NOTE_CS=$((START_CS + 3000))            # 30 s, then 2 minutes, then every 10 minutes
+SAID_WAITING='no'
+
+# A stop while it waits (a 'systemctl --user stop' of the unit, the stop and restart commands,
+# the uninstall) is a clean end: SIGTERM ends the wait with one line naming what it waited for
+# and exits STOPPED_STATUS, which the unit lists in SuccessExitStatus=, so systemd records no
+# failure. Not status 0: a SIGTERM from anything else while no stop job runs would make the
+# start succeed, and the config service's first-start pause skips only on status 0. The trap
+# runs at once in the pause (a 'read' with a time limit returns on a trapped signal) and,
+# during a 'systemctl' call, as soon as that call ends (systemd stops it with the unit).
+stopped_while_waiting() {
+    trap - TERM
+    local stop_cs
+    stop_cs="$(now_cs)"
+    (( stop_cs < START_CS )) && stop_cs="$START_CS"
+    say "${LOG_PREFIX}: stopped (SIGTERM) after $(secs_text "$((stop_cs - START_CS))") s while" \
+            "waiting for: ${MISSING:-its first look at the user manager environment}." \
+            "Not a ready; status ${STOPPED_STATUS}. Seen: ${SUMMARY:-nothing yet}."
+    exit "$STOPPED_STATUS"
+}
+trap stopped_while_waiting TERM
+
+while :; do
+    read_manager_environment
+    judge
+    NOW_CS="$(now_cs)"
+    if (( NOW_CS < START_CS )); then
+        NOW_CS="$START_CS"
+    fi
+    if [[ "$STATE_KEY" != "$PREVIOUS_KEY" ]]; then
+        PREVIOUS_KEY="$STATE_KEY"
+        LAST_CHANGE_CS="$NOW_CS"
+    fi
+    WAITED_CS=$((NOW_CS - START_CS))
+    QUIET_CS=$((NOW_CS - LAST_CHANGE_CS))
+
+    if [[ "$VERDICT" == 'ready' ]]; then
+        say "${LOG_PREFIX}: ready after $(secs_text "$WAITED_CS") s: ${SUMMARY}."
+        exit 0
+    fi
+    SETTLE_NEEDED_CS=-1
+    case "$VERDICT" in
+        soft)   SETTLE_NEEDED_CS=$((SETTLE_SECS * 100)) ;;
+        weak)   SETTLE_NEEDED_CS=$((WEAK_SETTLE_SECS * 100)) ;;
+    esac
+    if (( SETTLE_NEEDED_CS >= 0 && QUIET_CS >= SETTLE_NEEDED_CS )); then
+        say "${LOG_PREFIX}: ${VERDICT}-ready after $(secs_text "$WAITED_CS") s, on" \
+                "${EVIDENCE}, unchanged for $((QUIET_CS / 100)) s; still missing: ${MISSING}." \
+                "The services' own checks decide as before. Seen: ${SUMMARY}."
+        exit "$SOFT_READY_STATUS"
+    fi
+
+    if [[ "$SAID_WAITING" == 'no' ]]; then
+        SAID_WAITING='yes'
+        if (( SETTLE_NEEDED_CS >= 0 )); then
+            say "${LOG_PREFIX}: waiting for the desktop session's environment in the" \
+                    "systemd user manager to stay unchanged for $((SETTLE_NEEDED_CS / 100)) s" \
+                    "(${VERDICT}-ready on ${EVIDENCE}); missing for a full ready: ${MISSING}." \
+                    "Seen: ${SUMMARY}. Looking again with 'systemctl --user show-environment'."
+        else
+            say "${LOG_PREFIX}: waiting for the desktop session's environment in the" \
+                    "systemd user manager; missing: ${MISSING}. Seen: ${SUMMARY}. Looking again" \
+                    "with 'systemctl --user show-environment' until it is complete, with no" \
+                    "time limit. ${IMPORT_HINT}"
+        fi
+    elif (( NOW_CS >= NEXT_NOTE_CS )); then
+        say "${LOG_PREFIX}: still waiting after $((WAITED_CS / 100)) s; missing:" \
+                "${MISSING}. Seen: ${SUMMARY}. ${IMPORT_HINT}"
+        if (( NEXT_NOTE_CS < START_CS + 12000 )); then
+            NEXT_NOTE_CS=$((START_CS + 12000))
+        else
+            NEXT_NOTE_CS=$((NEXT_NOTE_CS + 60000))
+        fi
+        while (( NEXT_NOTE_CS <= NOW_CS )); do
+            NEXT_NOTE_CS=$((NEXT_NOTE_CS + 60000))
+        done
+    fi
+
+    if (( WAITED_CS < 1000 )); then
+        pause_cs 25
+    elif (( WAITED_CS < 6000 )); then
+        pause_cs 100
+    else
+        pause_cs 500
+    fi
+done
+
+# End of file #

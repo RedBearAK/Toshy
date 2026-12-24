@@ -219,6 +219,17 @@ else
     print_error "  Source file not found: $SYSD_UNIT_PATH/$NOTICE_UNIT_FILE"
 fi
 
+# The session environment gate unit is copied only, like the start notice: the units that
+# want it pull it in at their start.
+GATE_UNIT_FILE="toshy-session-env.service"
+if [[ -f "$SYSD_UNIT_PATH/$GATE_UNIT_FILE" ]]; then
+    print_info "  Copying: $GATE_UNIT_FILE (pulled in by the other units, not enabled)"
+    cp -f "$SYSD_UNIT_PATH/$GATE_UNIT_FILE" "$USER_SYSD_PATH/"
+    check_cmd "    cp $GATE_UNIT_FILE"
+else
+    print_error "  Source file not found: $SYSD_UNIT_PATH/$GATE_UNIT_FILE"
+fi
+
 # Copy desktop entry file
 if [[ -f "$DESKTOP_ENTRY_FILE" ]]; then
     print_info "Copying desktop entry file..."
@@ -275,6 +286,51 @@ echo
 print_info "Enabling and starting Toshy systemd services..."
 echo
 
+# The session environment gate ('toshy-session-env.service') holds the services until the
+# user manager has the desktop session's environment, with no time limit. One look by its
+# script first ('tshysvc-session-env --before-start'): unless the session is fully ready, the
+# script prints one line on what the gate waits for or settles on, and the units start without
+# waiting for them ('--no-block'), so this command never sits behind the gate. An install from
+# before the gate has no such script: the units start as they always did.
+# Status 75: the units' own session check says this is a gamescope session ("Game Mode"), where
+# their start condition skips the gate and the units; the script prints nothing then, the
+# units are started all the same (their condition decides and leaves the refusal marker), and
+# the lines at the end say that they do not start in this session.
+SESSION_ENV_SCRIPT="$HOME/.config/toshy/scripts/tshysvc-session-env"
+START_ARGS=()
+GAMESCOPE_SESSION='no'
+if [[ -x "$SESSION_ENV_SCRIPT" ]]; then
+    gate_look=("$SESSION_ENV_SCRIPT" --before-start)
+    command -v timeout >/dev/null 2>&1 && gate_look=(timeout -k 1 10 "${gate_look[@]}")
+    # The look runs in the background and is waited on, so that Ctrl+C or a stop signal ends
+    # the look at once and this command before it changes anything: 'timeout' puts itself in a
+    # process group of its own, out of reach of the terminal's Ctrl+C, and bash runs a trap
+    # only once a foreground child has returned. 'timeout' passes the TERM on to the look.
+    gate_look_pid=''
+    gate_look_interrupted() {
+        [[ -n "$gate_look_pid" ]] && kill -TERM "$gate_look_pid" 2>/dev/null
+        echo
+        echo "Interrupted; the Toshy unit files are in place, but the services were not enabled or started (run 'toshy-systemd-setup-debug' again)."
+        exit "$1"
+    }
+    trap 'gate_look_interrupted 130' INT
+    trap 'gate_look_interrupted 143' TERM
+    "${gate_look[@]}" </dev/null &
+    gate_look_pid=$!
+    wait "$gate_look_pid"
+    gate_status=$?
+    trap - INT TERM
+    if [[ $gate_status -ne 0 ]]; then
+        START_ARGS=(--no-block)
+    fi
+    [[ $gate_status -eq 75 ]] && GAMESCOPE_SESSION='yes'
+    if [[ $gate_status -ne 0 && $gate_status -ne 1 && $gate_status -ne 3 \
+            && $gate_status -ne 75 ]]; then
+        gate_note="Could not ask whether the desktop session is ready (status ${gate_status});"
+        printf '%s\n' "${gate_note} starting the Toshy services without waiting for them."
+    fi
+fi
+
 # Enable and start services with detailed error checking
 for service_name in "${SERVICE_FILES[@]}"; do
     echo "--------------------------------------------------------------------------------"
@@ -303,8 +359,10 @@ for service_name in "${SERVICE_FILES[@]}"; do
     fi
     
     # Try to start the service
-    print_info "  Running: systemctl --user start $service_name"
-    START_OUTPUT=$(systemctl --user start "$service_name" 2>&1)
+    SERVICE_START_ARGS=("${START_ARGS[@]}")
+    [[ "$service_name" == "toshy-session-monitor.service" ]] && SERVICE_START_ARGS=()
+    print_info "  Running: systemctl --user start ${SERVICE_START_ARGS[*]} $service_name"
+    START_OUTPUT=$(systemctl --user start "${SERVICE_START_ARGS[@]}" "$service_name" 2>&1)
     START_STATUS=$?
     
     if [ $START_STATUS -eq 0 ]; then
@@ -399,6 +457,17 @@ elif [ $ENABLED_COUNT -lt $TOTAL_SERVICES ]; then
 else
     print_warning "Installation completed with issues. Review output above."
     EXIT_CODE=1
+fi
+
+# In a gamescope session ("Game Mode") the units' start condition skipped them, as the session
+# check said before the starts.
+if [[ "$GAMESCOPE_SESSION" == 'yes' ]]; then
+    echo
+    print_info "The config service did not start: this looks like a gamescope session ('Game Mode')."
+    print_info "Toshy starts at the next login to a desktop session ('toshy-services-log' shows why)."
+    not_started_text="Toshy systemd services not started: they do not start in this gamescope"
+    not_started_text+=" session ('Game Mode') and start at the next login to a desktop session."
+    print_info "$not_started_text"
 fi
 
 echo

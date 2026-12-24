@@ -1024,7 +1024,7 @@ config_service_name             = 'toshy-config.service'
 
 # How long verify_toshy_in_session() watches the config service, and how often it looks
 # (seconds). A start that fails stays 'active' only until the keymapper exits
-# ('tshysvc-config' sleeps 3 seconds on the first start of a session, then starts the
+# ('tshysvc-config' sleeps up to 3 seconds on the first start of a session, then starts the
 # keymapper); the unit then waits RestartSec=5 and runs ExecStartPre (up to ten half-second
 # waits, 5 seconds) before the next start, all of it not 'active'. The watch lasts that whole
 # restart cycle, 10 seconds: a failed start shows as 'not active' at a look or as a changed
@@ -11704,6 +11704,25 @@ def print_cosmic_compose_backup_note():
         print(f"settings as they were before are kept in {message_path(cosmic_backups[0])}.")
 
 
+def reload_user_manager_after_removal():
+    """After the uninstall removed the Toshy unit files and autostart entries: one 'systemctl
+    --user daemon-reload', so that the user manager drops the units that the autostart
+    generator made from the removed entries. The remove script ('toshy-systemd-remove.sh')
+    reloads too, but before the autostart entries are removed here. A failure (no user manager
+    to reach, in an ssh login without one) is one line; nothing after it depends on it."""
+    cmd_lst = ['systemctl', '--user', 'daemon-reload']
+    try:
+        result = subprocess.run(cmd_lst, stdout=DEVNULL, stderr=PIPE, universal_newlines=True,
+                                errors='replace', timeout=30)
+    except (OSError, subprocess.SubprocessError) as run_err:
+        print(f"Could not reload the systemd user manager after removing the Toshy autostart "
+                f"entries: {run_err!a}")
+        return
+    if result.returncode != 0:
+        print(f"Could not reload the systemd user manager after removing the Toshy autostart "
+                f"entries (exit status {result.returncode}): {result.stderr.strip()[:300]!a}")
+
+
 def uninstall_toshy():
     print(f'\n\n§  Uninstalling Toshy...\n{cnfg.separator}')
 
@@ -11849,6 +11868,9 @@ def uninstall_toshy():
                             check=True)
     except subprocess.CalledProcessError as proc_err:
         error(f'Problem removing Toshy bin commands apps:\n\t{proc_err}')
+
+    if cnfg.systemctl_present and cnfg.init_system == 'systemd':
+        reload_user_manager_after_removal()
 
     # Steps that need elevation come last, so a failed elevation cannot stop the steps above.
     # One elevation serves both when both answers are yes.

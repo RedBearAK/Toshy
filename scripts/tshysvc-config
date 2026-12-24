@@ -12,6 +12,67 @@ echo "Toshy Config Service Version: $SCRIPT_VERSION"
 export PATH=$HOME/.local/bin:$PATH
 
 
+# The session environment gate ('toshy-session-env.service', ordered before this service):
+# whether it reported the session ready in full at this moment. Only an active gate whose
+# script ended with status 0 counts; a soft-ready (status 3), a gate that failed, is missing
+# (an install from before the gate) or cannot be read counts as not ready. Prints a few
+# words on the state for the log line.
+SESSION_ENV_UNIT='toshy-session-env.service'
+session_env_gate_ready() {
+    local props prop_name prop_value load_state='' active_state='' main_status='' result=''
+    if ! command -v systemctl >/dev/null 2>&1; then
+        echo "no 'systemctl'"
+        return 1
+    fi
+    if command -v timeout >/dev/null 2>&1; then
+        props="$(timeout -k 1 5 systemctl --user show -p LoadState -p ActiveState \
+                    -p ExecMainStatus -p Result "$SESSION_ENV_UNIT" 2>/dev/null | head -c 2000)"
+    else
+        props="$(systemctl --user show -p LoadState -p ActiveState -p ExecMainStatus \
+                    -p Result "$SESSION_ENV_UNIT" 2>/dev/null | head -c 2000)"
+    fi
+    while IFS='=' read -r prop_name prop_value; do
+        [[ "$prop_value" =~ ^[A-Za-z0-9_-]{0,40}$ ]] || prop_value='(unreadable)'
+        case "$prop_name" in
+            LoadState)          load_state="$prop_value" ;;
+            ActiveState)        active_state="$prop_value" ;;
+            ExecMainStatus)     main_status="$prop_value" ;;
+            Result)             result="$prop_value" ;;
+        esac
+    done <<< "$props"
+    echo "load state '${load_state}', state '${active_state}', status '${main_status}'," \
+            "result '${result}'"
+    [[ "$load_state" == 'loaded' && "$active_state" == 'active' && "$main_status" == '0' \
+        && "$result" == 'success' ]]
+}
+
+# Whether this script's own environment (the one the keymapper gets) describes the session in
+# full, by the gate's own rule: the gate's script judges it ('tshysvc-session-env
+# --judge-self', exit 0 for complete), so the gate, this pause and the login kickstart agree.
+# Checked here as well as the gate's state, because the gate can still be active from an
+# earlier session in the same user manager. A missing script, a time-out or any other status
+# counts as not complete (the pause stays). Prints the script's verdict line.
+SESSION_ENV_SCRIPT="$HOME/.config/toshy/scripts/tshysvc-session-env"
+own_session_env_complete() {
+    local verdict judge_status
+    if [[ ! -x "$SESSION_ENV_SCRIPT" ]]; then
+        echo "no gate script '${SESSION_ENV_SCRIPT}' to judge it"
+        return 1
+    fi
+    if command -v timeout >/dev/null 2>&1; then
+        verdict="$(timeout -k 1 5 "$SESSION_ENV_SCRIPT" --judge-self </dev/null 2>&1)"
+    else
+        verdict="$("$SESSION_ENV_SCRIPT" --judge-self </dev/null 2>&1)"
+    fi
+    judge_status=$?
+    echo "${verdict:-no verdict} (status ${judge_status})"
+    [[ $judge_status -eq 0 ]]
+}
+
+# The first-start pause: at the first start of this service in a session (no marker file in
+# XDG_RUNTIME_DIR yet), wait 3 s before going on, as Toshy has done since 2023. Skipped only
+# when the session environment gate reported the session ready in full at this moment and
+# this script's own environment is complete too; one line says which happened.
 # If XDG_RUNTIME_DIR is not set or is empty
 if [ -z "${XDG_RUNTIME_DIR}" ]; then
     echo "Toshy Config Svc: XDG_RUNTIME_DIR not set. Unable to determine where to store the marker file."
@@ -21,8 +82,22 @@ else
     MARKER_FILE="${XDG_RUNTIME_DIR}/toshy-service-config.start"
     # Check if a marker file exists
     if [ ! -f "${MARKER_FILE}" ]; then
-        # If it does not exist, wait for a certain time period
-        sleep 3
+        gate_ready='no'
+        gate_state="$(session_env_gate_ready)" && gate_ready='yes'
+        if [[ "$gate_ready" == 'yes' ]] && ! own_verdict="$(own_session_env_complete)"; then
+            gate_ready='no'
+            gate_state+="; but this service's own environment is not complete: ${own_verdict}"
+        fi
+        if [[ "$gate_ready" == 'yes' ]]; then
+            echo "Toshy Config Svc: first start in this session; the session environment gate" \
+                    "('${SESSION_ENV_UNIT}') reported the session ready (${gate_state}), so" \
+                    "no first-start pause."
+        else
+            echo "Toshy Config Svc: first start in this session; the session environment gate" \
+                    "('${SESSION_ENV_UNIT}') did not report the session ready (${gate_state})," \
+                    "so pausing 3 s first, as before."
+            sleep 3
+        fi
         # Create the marker file to signify that the service has started once
         touch "${MARKER_FILE}"
     fi
@@ -164,11 +239,21 @@ fi
 if [[ "$XDG_SESSION_TYPE" == "x11" ]]; then
     # Check if xset is installed
     if command -v xset &> /dev/null; then
-        # Loop until the X server is ready using xset
+        # Loop until the X server is ready using xset. The session environment gate mostly
+        # leaves this nothing to wait for, but it lets the services through on purpose on a
+        # weak ready (the display not confirmed); when this still waits, one "Toshy start
+        # canary" line says so.
+        xset_canary_said=''
         while true; do
             if xset -q &>/dev/null; then
                 break
             else
+                if [[ -z "$xset_canary_said" ]]; then
+                    xset_canary_said='yes'
+                    echo "Toshy start canary: the config service's X server wait acts ('xset -q'" \
+                            "does not reach DISPLAY '${DISPLAY}') after the session environment gate" \
+                            "let the services through." >&2
+                fi
                 echo "Toshy Config Service: X server not ready? Waiting for 'xset -q' to" \
                         "reach DISPLAY '${DISPLAY}'; trying again every 2 seconds until it" \
                         "answers." >&2
@@ -183,6 +268,9 @@ if [[ "$XDG_SESSION_TYPE" == "x11" ]]; then
         sleep $DELAY
     fi
 elif [[ -z "$XDG_SESSION_TYPE" ]]; then
+    echo "Toshy start canary: the config service's empty session type check fired" \
+            "(XDG_SESSION_TYPE is empty at this start) after the session environment gate let" \
+            "the services through." >&2
     sleep 2
     echo "Toshy Config Service: XDG_SESSION_TYPE not set. Restarting service." >&2
     exit 1

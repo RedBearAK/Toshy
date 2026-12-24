@@ -1,0 +1,48 @@
+[Unit]
+Description=Toshy Session Environment Gate
+# The gate in front of the Toshy services: the window context D-Bus services, the config
+# service and the start notice have 'Wants=' and 'After=' on this unit, so they start only
+# once its script ('tshysvc-session-env') lets them through: at once when the user manager has
+# the desktop session's environment (session type, display and its socket, desktop name);
+# after the values stayed unchanged for 3 s, or 30 s for lesser evidence, when a display is in
+# evidence but the values are not complete (a compositor started from a text console); and
+# not while no display is in evidence or the values keep changing. That wait has no time limit
+# (a lingering user manager before anyone logs in, an ssh login before the graphical one, a
+# slow boot), and the log says what it waits for. Not enabled for login (no [Install]
+# section): the units that want it pull it in. It stops by itself once none of them runs
+# ('StopWhenUnneeded='), so the next start of the services looks at the environment again.
+# No start limit is set here, so systemd's default one applies (DefaultStartLimitBurst= and
+# DefaultStartLimitIntervalSec=, 5 starts in 10 s unless changed); only the start's time
+# limit is lifted (TimeoutStartSec= below).
+# The workarounds behind it stay as they were (the units' environment checks, the companion
+# start gate's "too early" status, the restarts); this gate only goes in front of them.
+StopWhenUnneeded=yes
+
+[Service]
+SyslogIdentifier=toshy-session-env
+Type=oneshot
+RemainAfterExit=yes
+# Skip this unit in a gamescope session ("Game Mode"): when the check exits 1, systemd
+# leaves the unit inactive (not failed), and the units after it go on to their own check,
+# which skips them too. Needs systemd 243 or later; older versions warn about an unknown key
+# and start the unit without the check. If the script is missing, systemd counts the failed
+# start of it as a skip and the unit stays off; the units after it then start as before.
+ExecCondition=%h/.config/toshy/scripts/tshysvc-session-check
+Environment=TERM=xterm
+ExecStart=%h/.config/toshy/scripts/tshysvc-session-env
+# If that script is missing or fails, this unit fails at once, and the units after it start
+# as they did before the gate existed ('Wants=' does not hold them back on a failure).
+# No time limit on the wait: the services start when the session is ready, however late.
+TimeoutStartSec=infinity
+# 3 is the script's soft-ready or weak-ready: a display is in evidence and the values stopped
+# changing, but they do not make a full ready (a compositor started from a text console, a
+# session without a desktop name). The unit is active then too, the services' own checks
+# decide as before the gate, and the config service keeps its first-start pause; see the
+# script.
+# 4 is the script's end on SIGTERM while it waits (a stop of this unit by the stop and restart
+# commands or the uninstall): one line in the log, and the unit ends inactive, not failed. It
+# is not 0, so a SIGTERM from elsewhere that makes the start succeed is never read as a ready
+# (the config service's first-start pause skips only on status 0).
+SuccessExitStatus=3 4
+
+# End of file #

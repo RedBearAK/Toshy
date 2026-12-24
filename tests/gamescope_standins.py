@@ -26,7 +26,9 @@ it with a stand-in 'sleep'). The facts of a phase:
                 asking for exactly 'Id' and 'Desktop'), 'units', 'show-environment',
                 'list-unit-files', 'config', and 'systemctl' for every 'systemctl' call)
 
-The config service's state lives in 'config.json' ({'state', 'status'}): 'stop' makes it
+The config service's state lives in 'config.json' ({'state', 'status'}; a 'show' of it gives
+those with LoadState 'loaded', UnitFileState 'enabled' and Result 'exit-code' for a failed one,
+'success' otherwise, and no Job): 'stop' makes it
 inactive with status 0, 'start' and 'restart' active with status 0 (or leave it inactive when
 the phase refuses), 'reset-failed' makes a failed one inactive.
 
@@ -34,7 +36,7 @@ Session facts trimmed from the outputs recorded in a SteamOS guest (Valve's imag
 3.9.10) on 2026-12-22, in the investigation's 'guest-output' folder; each constant names its
 file.
 """
-__version__ = '20261222'
+__version__ = '20261224'
 
 import os
 import sys
@@ -182,7 +184,9 @@ if prog == 'systemctl':
     if words[:1] == ['list-unit-files']:
         part('list-unit-files', ''.join(line + '\n' for line in phase.get('unit_files', [])))
     if words[:1] == ['show'] and words[-1:] == ['toshy-config.service']:
-        part('config', f"ActiveState={{config['state']}}\nExecMainStatus={{config['status']}}\n")
+        result = 'exit-code' if config['state'] == 'failed' else 'success'
+        part('config', f"LoadState=loaded\nActiveState={{config['state']}}\nResult={{result}}\n"
+                       f"ExecMainStatus={{config['status']}}\nUnitFileState=enabled\n")
     if words == ['is-active', 'toshy-config.service']:
         print(config['state'])
         sys.exit(0 if config['state'] == 'active' else 3)

@@ -7,6 +7,14 @@ Description=Toshy Polo D-Bus Service
 # console, ssh with linger) still ends with the unit failed, after about 25 tries.
 StartLimitBurst=25
 StartLimitIntervalSec=300
+# The session environment gate ('toshy-session-env.service'): this unit starts only once the
+# user manager has the desktop session's environment. The check below stays behind it as it
+# was; when it still fires, it logs a "Toshy start canary" line. After 'default.target', like
+# the config service: otherwise 'default.target' (which wants this unit) is ordered after it,
+# and so after the gate, and the user manager's start-up and the session monitor (ordered
+# after 'default.target') would wait while the gate waits.
+Wants=toshy-session-env.service
+After=default.target toshy-session-env.service
 
 [Service]
 SyslogIdentifier=toshy-polo-dbus
@@ -16,7 +24,7 @@ SyslogIdentifier=toshy-polo-dbus
 # the check. If the script is missing, systemd counts the failed start of it as a skip and
 # the unit stays off.
 ExecCondition=%h/.config/toshy/scripts/tshysvc-session-check
-ExecStartPre=/usr/bin/env bash -c 'if [ -z "$XDG_SESSION_TYPE" ]; then sleep 3; exit 1; fi'
+ExecStartPre=/usr/bin/env bash -c 'if [ -z "$XDG_SESSION_TYPE" ]; then echo "Toshy start canary: the empty session type check fired (XDG_SESSION_TYPE is empty at this start) after the session environment gate let the services through."; sleep 3; exit 1; fi'
 # ExecStart=/bin/bash -c 'env TERM=xterm $HOME/.config/toshy/scripts/bin/toshy-polo-dbus-service.sh'
 Environment=TERM=xterm
 ExecStart=%h/.config/toshy/scripts/bin/toshy-polo-dbus-service.sh

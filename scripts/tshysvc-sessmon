@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # -*- mode: sh -*-
 # vim: set ft=sh:
-SCRIPT_VERSION="20261222"
+SCRIPT_VERSION="20261224"
 echo "Toshy Session Monitor Service Version: $SCRIPT_VERSION"
 
 
@@ -48,18 +48,27 @@ stop_toshy_services() {
     systemctl --user stop toshy-wlroots-dbus.service >/dev/null 2>&1
     # The start notice comes back with the config service's next start (it starts it).
     systemctl --user stop toshy-start-notice.service >/dev/null 2>&1
+    # The session environment gate comes back with the next start too (the units want it).
+    systemctl --user stop toshy-session-env.service >/dev/null 2>&1
     STOPPED_BY_ME="true"
 }
 
 # Function to start Toshy services
+# A D-Bus service that ran out of starts (its unit's start limit) stays failed and systemd
+# refuses to start it again until the limit's interval has passed: 'reset-failed' first. The
+# starts do not wait ('--no-block'): they queue behind the session environment gate
+# ('toshy-session-env.service') while it waits for the desktop session, and this loop must
+# go on watching the session meanwhile.
 start_toshy_services() {
     if [[ "$STOPPED_BY_ME" == "true" ]]; then
-        systemctl --user restart toshy-kwin-dbus.service >/dev/null 2>&1
-        systemctl --user restart toshy-cosmic-dbus.service >/dev/null 2>&1
-        systemctl --user restart toshy-polo-dbus.service >/dev/null 2>&1
-        systemctl --user restart toshy-wlroots-dbus.service >/dev/null 2>&1
+        systemctl --user reset-failed toshy-kwin-dbus.service toshy-cosmic-dbus.service \
+            toshy-polo-dbus.service toshy-wlroots-dbus.service >/dev/null 2>&1
+        systemctl --user restart --no-block toshy-kwin-dbus.service >/dev/null 2>&1
+        systemctl --user restart --no-block toshy-cosmic-dbus.service >/dev/null 2>&1
+        systemctl --user restart --no-block toshy-polo-dbus.service >/dev/null 2>&1
+        systemctl --user restart --no-block toshy-wlroots-dbus.service >/dev/null 2>&1
         sleep 0.5
-        systemctl --user restart toshy-config.service >/dev/null 2>&1
+        systemctl --user restart --no-block toshy-config.service >/dev/null 2>&1
         STOPPED_BY_ME="false"
     fi
 }
@@ -136,25 +145,112 @@ check_session_change() {
 # give the session info and config service a bit of time to stabilize
 sleep 2
 
-# check that loginctl is actually going to work right now
-retry=0
-while true; do
-    # suppress all output of command, then check exit status
-    loginctl session-status >/dev/null 2>&1
-    status=$?
-    if [[ $status -eq 0 ]]; then
-        # The command succeeded, so break out of the loop
-        break
-    else
-        # The command failed, so wait for a bit and then try again
-        sleep 2
-        ((retry++))
-        if [[ $retry -gt 10 ]]; then
-            echo "SESSMON_SVC: Attempt to use loginctl failed after 10 attempts. Exiting."
-            exit 1
+# Wait for a login session of this user before watching: 'loginctl session-status' has none to
+# show while nobody has logged in (a lingering user manager starts this unit at boot) and
+# while logind does not answer yet. Neither is evidence that it can never work in this boot,
+# so the wait has no time limit (the old give-up after 20 s turned into a failed unit every
+# 30 s until someone logged in). The only exits for good are the missing 'loginctl' or
+# 'systemctl' above. A look every 2 s, every 5 s after 2 minutes; one line at the start
+# naming what it waits for, reminders after 30 s and 2 minutes and then every 10 minutes, one
+# line when a session appears. A stop (SIGTERM) during the wait ends it cleanly at once.
+SESSION_WAIT_FAST_SECS=2
+SESSION_WAIT_SLOW_SECS=5
+SESSION_WAIT_SLOW_AFTER_SECS=120
+
+# The clock in whole seconds, from '/proc/uptime'. For the tests only, and only with
+# TOSHY_SESSMON_TEST_ONLY set to the word below: TOSHY_SESSMON_TEST_CLOCK, a regular file of
+# this user's (not a link) holding the seconds, is read instead. When neither can be read, the
+# pauses taken so far count.
+SESSMON_TEST_ONLY_WORD='yes-in-a-test'
+SESSION_WAIT_PAUSED_SECS=0
+now_secs() {
+    local up='' rest=''
+    if [[ "${TOSHY_SESSMON_TEST_ONLY:-}" == "$SESSMON_TEST_ONLY_WORD" ]]; then
+        local clock_path="${TOSHY_SESSMON_TEST_CLOCK:-}"
+        if [[ "$clock_path" == /* && -f "$clock_path" && ! -L "$clock_path" \
+                && -O "$clock_path" ]]; then
+            read -r up rest < "$clock_path" 2>/dev/null
         fi
+    else
+        read -r up rest < /proc/uptime 2>/dev/null
     fi
-done
+    if [[ "$up" =~ ^([0-9]{1,12})(\.[0-9]*)?$ ]]; then
+        echo "$((10#${BASH_REMATCH[1]}))"
+    else
+        echo "$SESSION_WAIT_PAUSED_SECS"
+    fi
+}
+
+# One look: status 0 when 'loginctl session-status' shows a session; otherwise its first
+# line of error output (printable characters, at most 200) in SESSION_WAIT_REASON.
+SESSION_WAIT_REASON=''
+session_shown() {
+    local error_text
+    error_text="$(loginctl session-status 2>&1 >/dev/null)" && return 0
+    error_text="${error_text%%$'\n'*}"
+    error_text="${error_text//[^[:print:]]/}"
+    SESSION_WAIT_REASON="${error_text:0:200}"
+    [[ -n "$SESSION_WAIT_REASON" ]] || SESSION_WAIT_REASON='no error text'
+    return 1
+}
+
+SESSION_WAIT_START=0
+SESSION_WAIT_PAUSE_PID=''
+session_wait_stopped() {
+    trap - TERM
+    if [[ -n "$SESSION_WAIT_PAUSE_PID" ]]; then
+        kill "$SESSION_WAIT_PAUSE_PID" 2>/dev/null
+    fi
+    local now
+    now="$(now_secs)"
+    (( now < SESSION_WAIT_START )) && now="$SESSION_WAIT_START"
+    echo "SESSMON_SVC: Stopped (SIGTERM) after $((now - SESSION_WAIT_START)) s while waiting" \
+            "for a login session of user '${USER}'."
+    exit 0
+}
+
+if ! session_shown; then
+    SESSION_WAIT_START="$(now_secs)"
+    trap session_wait_stopped TERM
+    echo "SESSMON_SVC: Waiting for a login session of user '${USER}': 'loginctl" \
+            "session-status' shows none yet ('${SESSION_WAIT_REASON}'). Looking again every" \
+            "${SESSION_WAIT_FAST_SECS} s (every ${SESSION_WAIT_SLOW_SECS} s after" \
+            "${SESSION_WAIT_SLOW_AFTER_SECS} s), with no time limit; the monitor starts" \
+            "watching when one appears."
+    next_note=30
+    while true; do
+        waited=$(( $(now_secs) - SESSION_WAIT_START ))
+        (( waited < 0 )) && waited=0
+        pause_secs="$SESSION_WAIT_FAST_SECS"
+        (( waited >= SESSION_WAIT_SLOW_AFTER_SECS )) && pause_secs="$SESSION_WAIT_SLOW_SECS"
+        # A pause in the background, so that a stop does not wait for it to end.
+        sleep "$pause_secs" &
+        SESSION_WAIT_PAUSE_PID=$!
+        wait "$SESSION_WAIT_PAUSE_PID"
+        SESSION_WAIT_PAUSE_PID=''
+        SESSION_WAIT_PAUSED_SECS=$((SESSION_WAIT_PAUSED_SECS + pause_secs))
+        if session_shown; then
+            break
+        fi
+        waited=$(( $(now_secs) - SESSION_WAIT_START ))
+        (( waited < 0 )) && waited=0
+        if (( waited >= next_note )); then
+            echo "SESSMON_SVC: Still waiting after ${waited} s for a login session of user" \
+                    "'${USER}' ('${SESSION_WAIT_REASON}')."
+            if (( next_note < SESSION_WAIT_SLOW_AFTER_SECS )); then
+                next_note="$SESSION_WAIT_SLOW_AFTER_SECS"
+            else
+                next_note=$((next_note + 600))
+            fi
+            (( next_note <= waited )) && next_note=$((waited + 600))
+        fi
+    done
+    trap - TERM
+    waited=$(( $(now_secs) - SESSION_WAIT_START ))
+    (( waited < 0 )) && waited=0
+    echo "SESSMON_SVC: A login session of user '${USER}' appeared after ${waited} s;" \
+            "watching it now."
+fi
 
 while true; do
     sleep 2
@@ -169,6 +265,7 @@ while true; do
         systemctl --user stop toshy-polo-dbus.service
         systemctl --user stop toshy-wlroots-dbus.service
         systemctl --user stop toshy-start-notice.service
+        systemctl --user stop toshy-session-env.service >/dev/null 2>&1
         # User is logged out entirely if there are no sessions, 
         # so in this case stop the session monitor too:
         systemctl --user stop toshy-session-monitor.service

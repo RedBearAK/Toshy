@@ -49,6 +49,51 @@ show_progress() {
     echo -n "  ."
 }
 
+# The session environment gate ('toshy-session-env.service') holds the services until the
+# user manager has the desktop session's environment, with no time limit. One look by its
+# script first ('tshysvc-session-env --before-start'): unless the session is fully ready, the
+# script prints one line on what the gate waits for or settles on, and the units start without
+# waiting for them ('--no-block'), so this command never sits behind the gate. An install from
+# before the gate has no such script: the units start as they always did.
+# Status 75: the units' own session check says this is a gamescope session ("Game Mode"), where
+# their start condition skips the gate and the units; the script prints nothing then, the
+# units are started all the same (their condition decides and leaves the refusal marker), and
+# the lines at the end say that they do not start in this session.
+SESSION_ENV_SCRIPT="$HOME/.config/toshy/scripts/tshysvc-session-env"
+START_ARGS=()
+GAMESCOPE_SESSION='no'
+if [[ -x "$SESSION_ENV_SCRIPT" ]]; then
+    gate_look=("$SESSION_ENV_SCRIPT" --before-start)
+    command -v timeout >/dev/null 2>&1 && gate_look=(timeout -k 1 10 "${gate_look[@]}")
+    # The look runs in the background and is waited on, so that Ctrl+C or a stop signal ends
+    # the look at once and this command before it changes anything: 'timeout' puts itself in a
+    # process group of its own, out of reach of the terminal's Ctrl+C, and bash runs a trap
+    # only once a foreground child has returned. 'timeout' passes the TERM on to the look.
+    gate_look_pid=''
+    gate_look_interrupted() {
+        [[ -n "$gate_look_pid" ]] && kill -TERM "$gate_look_pid" 2>/dev/null
+        echo
+        echo "Interrupted; the Toshy services were not stopped or started."
+        exit "$1"
+    }
+    trap 'gate_look_interrupted 130' INT
+    trap 'gate_look_interrupted 143' TERM
+    "${gate_look[@]}" </dev/null &
+    gate_look_pid=$!
+    wait "$gate_look_pid"
+    gate_status=$?
+    trap - INT TERM
+    if [[ $gate_status -ne 0 ]]; then
+        START_ARGS=(--no-block)
+    fi
+    [[ $gate_status -eq 75 ]] && GAMESCOPE_SESSION='yes'
+    if [[ $gate_status -ne 0 && $gate_status -ne 1 && $gate_status -ne 3 \
+            && $gate_status -ne 75 ]]; then
+        gate_note="Could not ask whether the desktop session is ready (status ${gate_status});"
+        printf '%s\n' "${gate_note} starting the Toshy services without waiting for them."
+    fi
+fi
+
 echo -e "\nRestarting Toshy systemd services..."
 
 # Ran into a bunch of errors for some reason when running this script on Deepin for
@@ -56,6 +101,14 @@ echo -e "\nRestarting Toshy systemd services..."
 systemctl --user daemon-reload
 
 
+# Every unit that waits behind the session environment gate is stopped before the gate: a
+# stop of the gate while it waits releases the starts queued behind it, and a unit started
+# that way would only be killed again by its own stop here (the config service then reads
+# 'failed'). The session monitor goes first, so that it does not restart the config service.
+systemctl --user stop toshy-session-monitor.service
+show_progress
+systemctl --user stop toshy-config.service
+show_progress
 systemctl --user stop toshy-cosmic-dbus.service
 show_progress
 systemctl --user stop toshy-polo-dbus.service
@@ -65,36 +118,31 @@ show_progress
 systemctl --user stop toshy-wlroots-dbus.service
 show_progress
 
+# The session environment gate looks at the session again at this restart: stopped here, the
+# units started below pull it in afresh. (It would stay active otherwise while the start
+# notice, which wants it, runs; and a new login in the same user manager would not be checked.)
+systemctl --user stop toshy-session-env.service >/dev/null 2>&1
+
 # A D-Bus service that ran out of starts at a slow login (its unit's start limit) stays
 # failed, and systemd refuses a new start until the limit's interval has passed. Clear that,
 # so a restart (by hand, or by the login kickstart at a later login) always starts them.
 systemctl --user reset-failed toshy-cosmic-dbus.service toshy-polo-dbus.service \
     toshy-kwin-dbus.service toshy-wlroots-dbus.service >/dev/null 2>&1
 
-sleep 0.1
-
-systemctl --user start toshy-cosmic-dbus.service
-show_progress
-systemctl --user start toshy-polo-dbus.service
-show_progress
-systemctl --user start toshy-kwin-dbus.service
-show_progress
-systemctl --user start toshy-wlroots-dbus.service
-show_progress
-
-sleep 0.1
-
-systemctl --user stop toshy-session-monitor.service
-show_progress
-
-sleep 0.1
-
-systemctl --user stop toshy-config.service
-show_progress
-
 sleep 0.3
 
-systemctl --user start toshy-config.service
+systemctl --user start "${START_ARGS[@]}" toshy-cosmic-dbus.service
+show_progress
+systemctl --user start "${START_ARGS[@]}" toshy-polo-dbus.service
+show_progress
+systemctl --user start "${START_ARGS[@]}" toshy-kwin-dbus.service
+show_progress
+systemctl --user start "${START_ARGS[@]}" toshy-wlroots-dbus.service
+show_progress
+
+sleep 0.1
+
+systemctl --user start "${START_ARGS[@]}" toshy-config.service
 show_progress
 
 sleep 0.1
@@ -102,9 +150,28 @@ sleep 0.1
 systemctl --user start toshy-session-monitor.service
 show_progress
 
+# Whether the config service has a job queued: a start that waits behind the session
+# environment gate ('systemctl --user show -p Job', a job number other than 0). The lines
+# below say "queued" then, not "did not start".
+config_start_queued() {
+    local job_line
+    job_line="$(systemctl --user show -p Job toshy-config.service 2>/dev/null | head -c 200)"
+    [[ "$job_line" =~ ^Job=[1-9][0-9]{0,9}([[:space:]]|$) ]]
+}
+# In a gamescope session the starts above are queued behind the gate's start condition for a
+# moment before it skips them: not a start that waits for the gate, so not looked for.
+config_queued='no'
+if [[ "$GAMESCOPE_SESSION" == 'no' ]] && config_start_queued; then
+    config_queued='yes'
+fi
+
 # The units' start condition skips the config service in a gamescope session ("Game Mode")
-# without a word on this terminal: say so here. The check leaves the marker when it refuses.
-if [[ "$(systemctl --user is-active toshy-config.service 2>/dev/null)" == "inactive" \
+# without a word on this terminal: say so here, when the session check said so before the
+# starts, or when the config service is inactive and the refusal marker is there. A start
+# still queued behind the gate has not been refused (the marker can be left from an earlier
+# session), so the marker alone counts only when the config service has no job.
+if [[ "$GAMESCOPE_SESSION" == 'yes' ]] || [[ "$config_queued" == 'no' \
+        && "$(systemctl --user is-active toshy-config.service 2>/dev/null)" == "inactive" \
         && -n "${XDG_RUNTIME_DIR}" && -f "${XDG_RUNTIME_DIR}/toshy-gamescope-refusal" ]]; then
     echo -e "\nThe config service did not start: this looks like a gamescope session ('Game Mode')." \
             "\nToshy starts at the next login to a desktop session ('toshy-services-log' shows why)."
@@ -113,5 +180,14 @@ fi
 # The keymapper's problem with ignoring the first modifier key press after startup
 # was fixed in 'xwaykeyz' 1.5.4, so we don't need to have these reminders anymore!
 # echo -e "\nToshy systemd services restarted.\n\nRemember to tap a modifier key before trying shortcuts!\n"
-echo -e "  done.\nToshy systemd services restarted.\n"
+if [[ "$GAMESCOPE_SESSION" == 'yes' ]]; then
+    echo -e "  done.\nToshy systemd services not started: they do not start in this gamescope" \
+            "session ('Game Mode') and start at the next login to a desktop session.\n"
+elif [[ "$config_queued" == 'yes' ]]; then
+    echo -e "  done.\nToshy systemd services queued: their start waits behind the session environment" \
+            "gate ('toshy-session-env.service') and goes on by itself when the gate lets it" \
+            "through ('toshy-services-status' shows what it waits for).\n"
+else
+    echo -e "  done.\nToshy systemd services restarted.\n"
+fi
 sleep 0.1
