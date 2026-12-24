@@ -48,8 +48,11 @@
 # restarts the config once when the keymapper's environment is not complete by that rule and
 # the manager's is ('--judge-file').
 # Where the gate's unit or script is missing (an install from before it), the scripts that
-# read it start the units, pause and recover as they did before the gate. Two things differ
+# read it start the units, pause and recover as they did before the gate. Some things differ
 # from before all the same: the start commands and the login kickstart reset failed window
-# context D-Bus services, and the kickstart's restart for an incomplete environment needs the
-# gate's script, so it does nothing without it.
+# context D-Bus services; the kickstart also resets and starts a config service left failed
+# from before the login (loaded, enabled, no job queued); the kickstart's restart for an
+# incomplete environment needs the gate's script, so it does nothing without it; and the
+# session monitor waits with no time limit for a login session of its user (a lingering user
+# manager starts it before anyone logs in), where it used to give up after 20 s.
 # 

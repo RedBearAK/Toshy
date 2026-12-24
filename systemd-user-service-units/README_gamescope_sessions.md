@@ -126,9 +126,9 @@ the start condition lets Toshy start at once, without starting Python.
 
 - Plasma runs Toshy's login entry "Toshy Systemd Services Kickstart"
   (`scripts/toshy-login-kickstart.sh`). It waits 5 seconds, and when the session monitor runs,
-  the marker is there and the keymapper's service is stopped (or ended with its "unsupported
-  session" status, 78), it starts the window context services and the keymapper again and removes
-  the marker. The start condition now finds a desktop session and lets them start.
+  the marker is there and the keymapper's service is stopped (or failed, for example with its
+  "unsupported session" status, 78), it starts the window context services and the keymapper again
+  and removes the marker. The start condition now finds a desktop session and lets them start.
 - Times in the virtual machine, counted from the moment the desktop session began: the login entry
   ran after 2 to 3 seconds, started the services after about 8 seconds, the keymapper process was
   running after 9 to 10 seconds, and it was remapping (its "Ready to process input" line) after 15
