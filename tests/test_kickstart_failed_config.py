@@ -131,4 +131,45 @@ def test_kickstart_revived_config_with_a_refusal_marker():
     assert 'already started' not in proc.stdout, proc.stdout
 
 
+# Hostile text in the result or exit status of a failed, enabled config service: (label,
+# Result, ExecMainStatus, the result and status the line shows, fragments that must not show).
+HOSTILE_VALUES = [
+    ('a semicolon command in the result', 'exit-code;touch "$GATE_WORLD/hostile-ran"', '78',
+        "(result '(unreadable)', status '78')", ['touch', 'hostile-ran', 'exit-code;']),
+    ('a quote and a command substitution in the status', 'exit-code',
+        "79'$(touch hostile-quote)'", "(result 'exit-code', status '(unreadable)')",
+        ['hostile-quote', '$(', "79'"]),
+    ('a terminal escape in the result, an over-long status', '\x1b]0;owned\x07signal',
+        '7' * 55, "(result '(unreadable)', status '(unreadable)')", ['\x1b', 'owned', '7' * 41]),
+    ('an over-long result of allowed characters', 'start-limit-hit' + '-x' * 15, '1',
+        "(result '(unreadable)', status '1')", ['start-limit-hit-x']),
+]
+
+
+def test_kickstart_hides_hostile_result_and_status():
+    """A failed, enabled config service whose result or exit status holds text that is not a
+    plain word (a command, a quote, a terminal escape, more than 40 characters): it is still
+    reset and started, the line shows '(unreadable)' in its place, and none of that text
+    reaches the output or a 'systemctl' command line."""
+    for label, result, status, shown, fragments in HOSTILE_VALUES:
+        props = [f'LoadState=loaded\nActiveState=failed\nResult={result}\n'
+                 f'ExecMainStatus={status}\nUnitFileState=enabled\n', 0]
+        with GateWorld([step(0, KDE_ENV, sockets=['run:wayland-0'])]) as world:
+            _kickstart_world(world, ALL_COMPANIONS_ACTIVE, extra={CONFIG_PROPS_KEY: props})
+            proc, calls, restarts = _run_kickstart(world)
+            ran = [name for name in ('hostile-ran', 'hostile-quote')
+                   if os.path.exists(world.path(name))
+                   or os.path.exists(os.path.join(REPO_DIR, name))]
+        output = proc.stdout + proc.stderr
+        assert proc.returncode == 0, (label, output)
+        assert _changing(calls) == REVIVE_CALLS, (label, calls)
+        assert (f"Toshy login kickstart: '{CONFIG_UNIT}' is failed {shown}; resetting it and "
+                "starting it.") in proc.stdout.splitlines(), (label, output)
+        for fragment in fragments:
+            assert fragment not in output, (label, fragment, output)
+            for call in calls:
+                assert not any(fragment in word for word in call), (label, fragment, call)
+        assert ran == [], (label, ran)
+        assert restarts == 0, (label, restarts)
+
 # End of file #
