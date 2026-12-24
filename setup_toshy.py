@@ -1119,12 +1119,6 @@ def config_service_exit_status_text():
     return exit_props['ExecMainStatus']
 
 
-def config_service_unsupported_env():
-    """True when the config service's last start ended with the keymapper exiting with
-    keymapper_unsupported_env_status; False when it did not, or when that cannot be read."""
-    return config_service_exit_status_text() == str(keymapper_unsupported_env_status)
-
-
 def runtime_unusable_text():
     """What to tell the user when the config service stopped because the Toshy Python runtime
     does not start: the service's own message says why, and the fix depends on the runtime."""

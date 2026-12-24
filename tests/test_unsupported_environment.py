@@ -35,7 +35,7 @@ closing is run through the harness of 'test_reboot_decision.py'.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261221'
+__version__ = '20261223'
 
 import io
 import os
@@ -299,7 +299,6 @@ class _CheckRun:
                                       else standin_dir)
                 sys.stdout = io.StringIO()
                 self.result = installer.verify_config_service_stable()
-                self.unsupported = installer.config_service_unsupported_env()
         finally:
             sys.stdout = saved_stdout
             if saved_path is None:
@@ -340,7 +339,6 @@ def test_check_names_the_unsupported_session():
         assert "('zwlr_foreign_toplevel_manager_v1')" in failed_text, label
         assert "'toshy-services-restart'" in failed_text, label
         assert failed_text.endswith('the compositor needs support in the keymapper.'), label
-        assert check.unsupported is True, label
     return True
 
 
@@ -385,8 +383,6 @@ def test_check_keeps_the_old_warning():
         assert passed is False, (label, check.result)
         assert failed_kind != installer.check_kind_unsupported, (label, check.result)
         assert expected_part in failed_text, (label, check.result)
-        if check.state == 'failed':
-            assert check.unsupported is False, (label, check.calls)
     return True
 
 
@@ -396,12 +392,11 @@ def test_check_asks_only_when_failed():
     active = _CheckRun(state='active', exit_props=_props()).run()
     assert active.result == (True, None, None), active.result
     show_line = '--user show -p Result -p ExecMainCode -p ExecMainStatus toshy-config.service'
-    # The second call comes from config_service_unsupported_env() of the test itself.
-    assert active.calls.count(show_line) == 1, active.calls
+    assert active.calls.count(show_line) == 0, active.calls
     activating = _CheckRun(state='activating', exit_props=_props()).run()
-    assert activating.calls.count(show_line) == 1, activating.calls
+    assert activating.calls.count(show_line) == 0, activating.calls
     failed = _CheckRun(exit_props=_props(main_status='1')).run()
-    assert failed.calls.count(show_line) == 2, failed.calls
+    assert failed.calls.count(show_line) == 1, failed.calls
     return True
 
 
