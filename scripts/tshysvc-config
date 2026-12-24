@@ -46,10 +46,35 @@ session_env_gate_ready() {
         && "$result" == 'success' ]]
 }
 
+# Whether this script's own environment (the one the keymapper gets) describes the session in
+# full, by the gate's rule: 'wayland' with WAYLAND_DISPLAY and that socket of this user's, or
+# 'x11' with DISPLAY; and a desktop name. Checked here as well as the gate's state, because
+# the gate can still be active from an earlier session in the same user manager.
+own_session_env_complete() {
+    local session_type="${XDG_SESSION_TYPE:-}" wl="${WAYLAND_DISPLAY:-}" wl_path=''
+    session_type="${session_type,,}"
+    if [[ -z "${XDG_CURRENT_DESKTOP:-}${XDG_SESSION_DESKTOP:-}${DESKTOP_SESSION:-}" ]]; then
+        return 1
+    fi
+    if [[ "$session_type" == 'x11' ]]; then
+        [[ -n "${DISPLAY:-}" ]]
+        return
+    fi
+    [[ "$session_type" == 'wayland' && -n "$wl" && "$wl" != *.lock ]] || return 1
+    if [[ "$wl" == /* ]]; then
+        wl_path="$wl"
+    elif [[ "$wl" != */* && "${XDG_RUNTIME_DIR:-}" == /* ]]; then
+        wl_path="${XDG_RUNTIME_DIR%/}/${wl}"
+    else
+        return 1
+    fi
+    [[ -S "$wl_path" && ! -L "$wl_path" && -O "$wl_path" ]]
+}
+
 # The first-start pause: at the first start of this service in a session (no marker file in
 # XDG_RUNTIME_DIR yet), wait 3 s before going on, as Toshy has done since 2023. Skipped only
-# when the session environment gate reported the session ready in full at this moment; one
-# line says which happened.
+# when the session environment gate reported the session ready in full at this moment and
+# this script's own environment is complete too; one line says which happened.
 # If XDG_RUNTIME_DIR is not set or is empty
 if [ -z "${XDG_RUNTIME_DIR}" ]; then
     echo "Toshy Config Svc: XDG_RUNTIME_DIR not set. Unable to determine where to store the marker file."
@@ -59,7 +84,13 @@ else
     MARKER_FILE="${XDG_RUNTIME_DIR}/toshy-service-config.start"
     # Check if a marker file exists
     if [ ! -f "${MARKER_FILE}" ]; then
-        if gate_state="$(session_env_gate_ready)"; then
+        gate_ready='no'
+        gate_state="$(session_env_gate_ready)" && gate_ready='yes'
+        if [[ "$gate_ready" == 'yes' ]] && ! own_session_env_complete; then
+            gate_ready='no'
+            gate_state+="; but this service's own environment is not complete"
+        fi
+        if [[ "$gate_ready" == 'yes' ]]; then
             echo "Toshy Config Svc: first start in this session; the session environment gate" \
                     "('${SESSION_ENV_UNIT}') reported the session ready (${gate_state}), so" \
                     "no first-start pause."

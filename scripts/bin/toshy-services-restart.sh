@@ -93,6 +93,11 @@ show_progress
 systemctl --user stop toshy-wlroots-dbus.service
 show_progress
 
+# The session environment gate looks at the session again at this restart: stopped here, the
+# units started below pull it in afresh. (It would stay active otherwise while the start
+# notice, which wants it, runs; and a new login in the same user manager would not be checked.)
+systemctl --user stop toshy-session-env.service >/dev/null 2>&1
+
 # A D-Bus service that ran out of starts at a slow login (its unit's start limit) stays
 # failed, and systemd refuses a new start until the limit's interval has passed. Clear that,
 # so a restart (by hand, or by the login kickstart at a later login) always starts them.
