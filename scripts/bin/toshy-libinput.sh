@@ -176,10 +176,10 @@ IMAGE_BASED_SYSTEM=false
 
 # The line that stands in for the install hints on such a system
 print_image_based_note() {
-    echo -e "         No install hint: on this image-based system the libinput tools"
-    echo -e "         come with the system image or as a layered package, which the"
-    echo -e "         Toshy installer adds where it can. A layered package may need a"
-    echo -e "         reboot to appear."
+    echo -e "         No install hint: on this image-based system the libinput tools may"
+    echo -e "         be part of the system image, come as a layered package (which may"
+    echo -e "         need a reboot to appear), or not be available at all. The quirk"
+    echo -e "         entry works without them; they are needed only to validate it."
     echo
 }
 
