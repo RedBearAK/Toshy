@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261222'
+__version__ = '20261223'
 
 import os
 import re
@@ -822,6 +822,10 @@ class EnvironmentInfo:
                         break  # Stop checking if any of the processes are found
 
             processes = {
+                # COSMIC's compositor, the name the window manager table knows it by. First,
+                # because a later match overrides an earlier one: with 'cosmic-comp' running
+                # beside another desktop's processes, the entries below keep their results.
+                'cosmic':       ['cosmic-comp'],
                 'kde':          ['plasmashell', 'kwin_ft', 'kwin_wayland', 'kwin_x11', 'kwin'],
                 'gnome':        ['gnome-shell'],
                 'miracle-wm':   ['miracle-wm'],
