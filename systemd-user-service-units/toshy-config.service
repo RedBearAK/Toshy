@@ -18,8 +18,6 @@ Environment=PYTHONUNBUFFERED=1
 ExecCondition=%h/.config/toshy/scripts/tshysvc-session-check
 # ExecStartPre=/bin/bash -c 'env TERM=xterm $HOME/.config/toshy/scripts/toshy-service-config-execstartpre.sh'
 ExecStartPre=%h/.config/toshy/scripts/toshy-service-config-execstartpre.sh
-# ExecStart=/bin/bash -c 'env TERM=xterm $HOME/.config/toshy/scripts/toshy-service-config.sh'
-# ExecStart=%h/.config/toshy/scripts/toshy-service-config.sh
 ExecStart=%h/.config/toshy/scripts/tshysvc-config
 Restart=always
 RestartSec=5
