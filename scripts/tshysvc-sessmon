@@ -211,29 +211,46 @@ session_wait_stopped() {
     exit 0
 }
 
+# Stop the services if the config is up or coming up while no login session is shown. A
+# config that is failed or inactive (stopped by hand, or its start queued behind the session
+# environment gate) is left alone. Status 0 when it stopped them; CFG_SERVICE_STATUS holds
+# the state seen before that.
+stop_config_without_session() {
+    CFG_SERVICE_STATUS="$(systemctl --user is-active toshy-config.service 2>/dev/null)"
+    case "$CFG_SERVICE_STATUS" in
+        active|activating|reloading)
+            stop_toshy_services "it is '${CFG_SERVICE_STATUS}' while no login session of user '${USER}' is shown"
+            return 0
+            ;;
+    esac
+    return 1
+}
+
 # The wait itself, after a look that showed no session (SESSION_WAIT_REASON holds why).
 # '$1' is 'start' for the wait at the monitor's start, 'left' for the wait after the last
-# session of this user ended; '$2', for 'left', is the config service's state at that moment.
-# After a logout the monitor itself starts what it stopped when a session appears, so that
-# wait does not slow down: a login after a long time away starts Toshy as soon as one after a
-# short one.
+# session of this user ended.
+# After a logout every look also stops a config that has come up since the last one (a start
+# that was queued, a restart that was pending, a start by something else): it would run at the
+# login screen or in another user's session, and keep the old session's environment at the
+# next login. The monitor itself starts what it stopped when a session appears, so that wait
+# does not slow down: a login after a long time away starts Toshy as soon as one after a short
+# one.
 wait_for_login_session() {
-    local mode="$1" cfg_status="$2"
+    local mode="$1"
     local slow_after="$SESSION_WAIT_SLOW_AFTER_SECS"
-    local next_note=30 waited=0 pause_secs=0
+    local next_note=30 waited=0 pause_secs=0 stopped_last_look='false'
     SESSION_WAIT_START="$(now_secs)"
     trap session_wait_stopped TERM
     if [[ "$mode" == 'left' ]]; then
         slow_after=''
-        local then_text="the services the monitor stopped start again when it is active."
-        if [[ "$STOPPED_BY_ME" != "true" ]]; then
-            then_text="the monitor stopped no service, so it starts none then"
-            then_text+=" ('toshy-config.service' is '${cfg_status:0:40}')."
-        fi
+        # The state after the stop, if there was one: a stop can end in 'failed'.
+        CFG_SERVICE_STATUS="$(systemctl --user is-active toshy-config.service 2>/dev/null)"
         echo "SESSMON_SVC: No login session of user '${USER}' is left: 'loginctl" \
                 "session-status' shows none ('${SESSION_WAIT_REASON}'). Waiting for the next" \
-                "one, looking again every ${SESSION_WAIT_FAST_SECS} s with no time limit;" \
-                "${then_text}"
+                "one, looking again every ${SESSION_WAIT_FAST_SECS} s with no time limit." \
+                "'toshy-config.service' is now '${CFG_SERVICE_STATUS:-unknown}'; if it comes up" \
+                "meanwhile, the monitor stops it. What the monitor stopped starts again when" \
+                "a session is active, unless the config is 'failed' then."
     else
         echo "SESSMON_SVC: Waiting for a login session of user '${USER}': 'loginctl" \
                 "session-status' shows none yet ('${SESSION_WAIT_REASON}'). Looking again every" \
@@ -259,6 +276,17 @@ wait_for_login_session() {
         fi
         waited=$(( $(now_secs) - SESSION_WAIT_START ))
         (( waited < 0 )) && waited=0
+        if [[ "$mode" == 'left' ]]; then
+            # A config that is up again on look after look is stopped each time, but the stop
+            # is logged only the first time and then along with the reminders.
+            if [[ "$stopped_last_look" == "true" ]] && (( waited < next_note )); then
+                stop_config_without_session >/dev/null || stopped_last_look='false'
+            elif stop_config_without_session; then
+                stopped_last_look='true'
+            else
+                stopped_last_look='false'
+            fi
+        fi
         if (( waited >= next_note )); then
             echo "SESSMON_SVC: Still waiting after ${waited} s for a login session of user" \
                     "'${USER}' ('${SESSION_WAIT_REASON}')."
@@ -291,18 +319,13 @@ while true; do
     # 'default.target' (the manager's start, not a login), and the login kickstart's autostart
     # entry does not run again at a second login on every desktop (COSMIC), so a monitor that
     # stopped itself would leave Toshy off until a reboot or a start by hand. (The self-stop
-    # that stood here never ran: its session count read "0" twice over, "0\n0", when there was
-    # no session, and the branch below with no session id did the stopping.) The stop covers a
-    # config that is still starting too, which the wait would not see come up at the login
-    # screen.
+    # that stood here did not run: its session count read "0" twice over, "0\n0", when no line
+    # named the user, and newer systemd also lists the lingering manager's own session, which
+    # does; the branch below with no session id did the stopping.) The stop covers a config
+    # that is still starting too, and the wait goes on looking for one that comes up later.
     if ! session_shown; then
-        CFG_SERVICE_STATUS="$(systemctl --user is-active toshy-config.service 2>/dev/null)"
-        case "$CFG_SERVICE_STATUS" in
-            active|activating|reloading)
-                stop_toshy_services "no login session of user '${USER}' is shown (logged out)"
-                ;;
-        esac
-        wait_for_login_session 'left' "$CFG_SERVICE_STATUS"
+        stop_config_without_session
+        wait_for_login_session 'left'
     fi
 
     # get the current session ID (number)

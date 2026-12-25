@@ -9,7 +9,8 @@ kickstart's autostart entry does not run again at a second login in the same man
 monitor must not stop itself when no session of its user is left: it stops the Toshy units and
 the session environment gate, waits for the next login session (one line naming what it waits
 for, reminders, a clean end on SIGTERM), and starts what it stopped once that session is
-active, so the gate looks at the new session's environment again.
+active, so the gate looks at the new session's environment again. A config that comes up
+during that wait is stopped too, on the look that sees it.
 
 Stand-ins in a folder of the test's own (the only PATH, with links to a few plain tools):
 'loginctl' answers from a timeline of sessions over a clock file; 'systemctl' logs each call
@@ -105,8 +106,9 @@ exit 1
 
 # Logs '<clock> <arguments>'. Config state changes the test set ('config_events': lines 'time
 # state') are applied once each when the clock has reached them. 'stop' and 'restart' of the
-# config change its state (a failed one stays failed on a stop, as systemd keeps it); a stop
-# of the monitor's own unit ends the monitor with a SIGTERM, as the real stop job would.
+# config change its state (a failed one stays failed on a stop, as systemd keeps it; another
+# one gets the state in 'stop_result', 'inactive' unless the test says otherwise); a stop of
+# the monitor's own unit ends the monitor with a SIGTERM, as the real stop job would.
 SYSTEMCTL_STANDIN = '''#!/bin/sh
 now=0
 [ -f "$WORLD/clock" ] && read -r now < "$WORLD/clock"
@@ -147,7 +149,7 @@ case "$verb" in
         ;;
     stop)
         if [ "$units" = "toshy-config.service" ] && [ "$state" != "failed" ]; then
-            echo "inactive" > "$WORLD/config_state"
+            cat "$WORLD/stop_result" > "$WORLD/config_state"
         fi
         if [ "$units" = "toshy-session-monitor.service" ]; then
             kill -TERM "$(cat "$WORLD/monitor.pid")"
@@ -198,7 +200,7 @@ class _LogoutWorld:
     runtime helper stand-in), the clock and the timeline."""
 
     def __init__(self, timeline, end_at, clock_start=100, config_state='active',
-                 config_events=(), fake_sleep=True):
+                 config_events=(), fake_sleep=True, stop_result='inactive'):
         self.root = tempfile.mkdtemp(prefix='toshy_test_sessmon_logout_')
         for name in ('bin', 'runtime', os.path.join('home', '.config', 'toshy', 'scripts')):
             os.makedirs(os.path.join(self.root, name))
@@ -223,6 +225,7 @@ class _LogoutWorld:
         self.write('clock', f'{clock_start}\n')
         self.write('end_at', f'{end_at}\n')
         self.write('config_state', f'{config_state}\n')
+        self.write('stop_result', f'{stop_result}\n')
         self.write('config_events', ''.join(f'{at} {state}\n' for at, state in config_events))
         self.fake_sleep = fake_sleep
 
@@ -286,15 +289,22 @@ def _session(start, stop, sid, active='yes', owner=USER_NAME):
     return (start, stop, sid, active, owner)
 
 
-def _left_line(then_text):
+def _left_line(config_state):
     return (f"SESSMON_SVC: No login session of user '{USER_NAME}' is left: 'loginctl "
             f"session-status' shows none ('{NO_SESSION_TEXT}'). Waiting for the next one, "
-            f"looking again every 2 s with no time limit; {then_text}")
+            f"looking again every 2 s with no time limit. 'toshy-config.service' is now "
+            f"'{config_state}'; if it comes up meanwhile, the monitor stops it. What the "
+            "monitor stopped starts again when a session is active, unless the config is "
+            "'failed' then.")
 
 
-LEFT_STOPPED = _left_line('the services the monitor stopped start again when it is active.')
-STOP_LINE = ("SESSMON_SVC: Stopping config service because no login session of user "
-             f"'{USER_NAME}' is shown (logged out)")
+def _stop_line(config_state):
+    return (f"SESSMON_SVC: Stopping config service because it is '{config_state}' while no "
+            f"login session of user '{USER_NAME}' is shown")
+
+
+LEFT_STOPPED = _left_line('inactive')
+STOP_LINE = _stop_line('active')
 
 
 def _still_line(seconds):
@@ -358,8 +368,8 @@ def test_logout_without_linger_ends_in_the_wait():
 
 def test_config_failed_or_stopped_before_the_logout():
     """A config failed (or stopped by hand, without the monitor) before the logout: the
-    monitor did not stop it, so it stops nothing at the logout, says so in its wait line, and
-    starts nothing at the next session. Reviving a failed config is the login kickstart's."""
+    monitor did not stop it, so it stops nothing at the logout, names the state in its wait
+    line, and starts nothing at the next session. Reviving a failed config is the login kickstart's."""
     for state in ('failed', 'inactive'):
         world = _LogoutWorld([_session(100, 140, 'c4'), _session(166, 900, 'c9')],
                              end_at=180, config_events=[(120, state)])
@@ -370,9 +380,7 @@ def test_config_failed_or_stopped_before_the_logout():
         finally:
             world.close()
         assert status in (143, -15), (state, status, output)
-        assert said == [_left_line("the monitor stopped no service, so it starts none then "
-                                   f"('toshy-config.service' is '{state}')."),
-                        _appeared_line(26)], (state, said)
+        assert said == [_left_line(state), _appeared_line(26)], (state, said)
         assert changes == [], (state, changes)
         assert final_state == [state], (state, final_state)
 
@@ -380,8 +388,7 @@ def test_config_failed_or_stopped_before_the_logout():
 def test_config_still_starting_at_the_logout():
     """A config that is still starting (or reloading) when the last session ends: the watch
     loop leaves it alone while the session is there, but at the logout the monitor stops it
-    with the rest, as the wait would not see it come up at the login screen, and starts it
-    again at the next session."""
+    with the rest and starts it again at the next session."""
     for state, next_start, next_sid in (('activating', 160, 'c9'), ('reloading', 152, 'c5')):
         world = _LogoutWorld([_session(100, 140, 'c4'), _session(next_start, 900, next_sid)],
                              end_at=next_start + 12, config_events=[(124, state)])
@@ -392,10 +399,94 @@ def test_config_still_starting_at_the_logout():
         finally:
             world.close()
         assert status in (143, -15), (state, status, output)
-        assert said == [STOP_LINE, LEFT_STOPPED, _appeared_line(next_start - 140)], (state, said)
+        assert said == [_stop_line(state), LEFT_STOPPED,
+                        _appeared_line(next_start - 140)], (state, said)
         assert changes == ([(140, change) for change in STOPS] +
                            [(next_start, change) for change in STARTS]), (state, changes)
         assert final_state == ['active'], (state, final_state)
+
+
+def _wait_round(config_events, next_start, **world_options):
+    """A logout at 140 and a new session 'c9' from 'next_start'; returns (the monitor's
+    lines, the changes, the config's final state)."""
+    world = _LogoutWorld([_session(100, 140, 'c4'), _session(next_start, 9000, 'c9')],
+                         end_at=next_start + 14, config_events=config_events, **world_options)
+    try:
+        status, said, output = world.run()
+        changes = world.changes()
+        final_state = world.lines_of('config_state')
+    finally:
+        world.close()
+    assert status in (143, -15), (status, output)
+    return said, changes, final_state
+
+
+def test_queued_config_comes_up_during_the_wait():
+    """A config inactive at the logout (its start queued behind the session environment gate)
+    that comes up during the wait is stopped on the look that sees it, and started again at
+    the next session."""
+    said, changes, final_state = _wait_round([(131, 'inactive'), (149, 'active')], 164)
+    assert said == [LEFT_STOPPED, _stop_line('active'), _appeared_line(24)], said
+    assert changes == ([(150, change) for change in STOPS] +
+                       [(164, change) for change in STARTS]), changes
+    assert final_state == ['active'], final_state
+
+
+def test_config_restarting_at_the_logout():
+    """A config that is 'deactivating' at the logout and comes back ('Restart=always') is
+    stopped in the wait, while it is still starting, and started at the next session."""
+    said, changes, final_state = _wait_round([(139, 'deactivating'), (145, 'activating')], 158)
+    assert said == [_left_line('deactivating'), _stop_line('activating'),
+                    _appeared_line(18)], said
+    assert changes == ([(146, change) for change in STOPS] +
+                       [(158, change) for change in STARTS]), changes
+    assert final_state == ['active'], final_state
+
+
+def test_config_started_late_in_a_long_wait():
+    """The monitor stops the config at the logout; something starts it 13 minutes later and,
+    after a gap, once more. Each start is stopped within one look and logged, and the next
+    session starts the services once."""
+    said, changes, final_state = _wait_round([(921, 'active'), (935, 'reloading')], 960)
+    assert said == [STOP_LINE, LEFT_STOPPED, _still_line(30), _still_line(120),
+                    _still_line(720), _stop_line('active'), _stop_line('reloading'),
+                    _appeared_line(820)], said
+    assert changes == ([(140, change) for change in STOPS] +
+                       [(922, change) for change in STOPS] +
+                       [(936, change) for change in STOPS] +
+                       [(960, change) for change in STARTS]), changes
+    assert final_state == ['active'], final_state
+
+
+def test_config_failing_at_the_logout_stays_failed():
+    """A config that is ending at the logout and turns 'failed' in the wait is left alone: no
+    stop, and no start at the next session."""
+    said, changes, final_state = _wait_round([(140, 'deactivating'), (147, 'failed')], 176)
+    assert said == [_left_line('deactivating'), _still_line(30), _appeared_line(36)], said
+    assert changes == [], changes
+    assert final_state == ['failed'], final_state
+
+
+def test_stop_that_ends_in_failed():
+    """A stop, at the logout or in the wait, that leaves the config 'failed' is not repeated,
+    and the next session does not start the config (as before the wait existed)."""
+    for events, stop_at, lines in (
+            ([], 140, [STOP_LINE, _left_line('failed')]),
+            ([(127, 'inactive'), (151, 'active')], 152, [LEFT_STOPPED, STOP_LINE])):
+        said, changes, final_state = _wait_round(events, 162, stop_result='failed')
+        assert said == lines + [_appeared_line(22)], (stop_at, said)
+        assert changes == [(stop_at, change) for change in STOPS], (stop_at, changes)
+        assert final_state == ['failed'], (stop_at, final_state)
+
+
+def test_stop_that_does_not_hold():
+    """A config that is up again on every look is stopped on every look, but the log names
+    it only at the first look of the wait and with the reminders."""
+    said, changes, _ = _wait_round([], 184, stop_result='active')
+    assert said == [STOP_LINE, _left_line('active'), STOP_LINE, STOP_LINE, _still_line(30),
+                    _appeared_line(44)], said
+    config_stops = [when for when, change in changes if change == STOPS[0]]
+    assert config_stops == list(range(140, 184, 2)), config_stops
 
 
 def test_ssh_session_left():

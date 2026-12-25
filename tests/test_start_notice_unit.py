@@ -152,9 +152,12 @@ def test_the_unit_in_every_list():
     stop_function = stop_function[:stop_function.index('\n}\n')]
     assert f'systemctl --user stop {UNIT_NAME}' in stop_function
     # A full logout stops through that function, and the monitor does not stop itself.
-    logout = sessmon[sessmon.index('    if ! session_shown; then\n        CFG_SERVICE_STATUS'):]
+    logout = sessmon[sessmon.index('    if ! session_shown; then\n        stop_config_without_session\n'):]
     logout = logout[:logout.index('\n    fi\n')]
-    assert 'stop_toshy_services "no login session' in logout
+    assert "wait_for_login_session 'left'" in logout
+    no_session_stop = sessmon[sessmon.index('stop_config_without_session() {'):]
+    no_session_stop = no_session_stop[:no_session_stop.index('\n}\n')]
+    assert 'stop_toshy_services "' in no_session_stop
     assert 'toshy-session-monitor.service' not in sessmon
     versions = _read('scripts', 'toshy_versions.py')
     assert "'scripts', 'tshysvc-start-notice')" in versions
