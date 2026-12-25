@@ -9,7 +9,8 @@ window the service then answers with, and the service's log lines.
 
 Stand-ins inside the service's process: the start gate (says "start"), the keymapper's logger
 (print), the write to '/proc/self/comm', and the KWin script setup, which is a small script that
-says it started and then waits until the test ends it or for SIGTERM. The time limits are shortened
+says it started and then waits until the test ends it or for SIGTERM; the loader's stop() says that
+it ran. The time limits are shortened
 where a test waits for one to pass, and only the limits it waits for; anything else is waited for by
 its event. The names, the order of the calls and the retry pauses are the real ones.
 To see whether the tests hold on a slow machine, run them with 'KWIN_STANDIN_SLOW_S=0.4', which
@@ -82,6 +83,15 @@ def init_with_standin(self, setup_path, *args, **kwargs):
 
 
 child_mod.SetupChild.__init__ = init_with_standin
+real_stop = loader_mod.KWinScriptLoader.stop
+
+
+def stop_with_line(self):
+    real_stop(self)
+    print('LOADER stopped', flush=True)
+
+
+loader_mod.KWinScriptLoader.stop = stop_with_line
 real_open = builtins.open
 builtins.open = lambda file, *args, **kwargs: real_open(
     os.devnull if file == '/proc/self/comm' else file, *args, **kwargs)
@@ -304,6 +314,8 @@ def test_enabled_installed_script_does_not_run_beside_ours_under_its_name(bench)
     service.wait_for(reported_as(FIRST_NAME))
     kwin.do('start')        # a KWin reconfigure later on
     assert kwin.calls()[0] == ('unloadScript', [FIRST_NAME], 1)
+    # In one try: the load is sent only when the unloaded script is gone
+    assert kwin.methods() == FULL_LOAD and 'refused' not in service.text(), service.text()
     assert bench.window() == shipped(FIRST_NAME)
 
 
@@ -497,6 +509,20 @@ def test_file_that_cannot_be_loaded_is_not_given_to_kwin(bench, content):
     assert kwin.calls() == []
 
 
+def test_file_that_goes_away_during_the_load_leads_to_the_setup(bench):
+    # KWin takes the load, and drops the script at start()
+    script = bench.tmp_path / 'main.js'
+    script.write_text('// a script')
+    kwin = bench.kwin(delays={'loadScript': ['held']})
+    service = bench.start_service(dict(REFUSED_LIMIT, REFUSED_LIMIT_S=4.0), script=str(script))
+    kwin.wait_for('"call": "loadScript"')
+    script.unlink()
+    kwin.do('answer')
+    text = service.wait_for('SETUP started')
+    assert f"KWin unloaded '{FIRST_NAME}' at 'start'" in text, text
+    assert 'KWin did not load the script in' in text and '"reported"' not in kwin.read(), text
+
+
 def test_kwin_restart_during_the_setup_loads_after_it_and_never_starts_it_twice(bench):
     bench.hold_setup()
     first = bench.kwin(window=False)
@@ -658,5 +684,6 @@ def test_stop_ends_the_service_in_time(bench, point, signal_name):
     assert status == 0 and f"Signal '{signal_name}' received. Exiting." in text, (status, text)
     assert 'Traceback' not in text and 'unexpected error' not in text, text
     assert text.count('SETUP started') == text.count('SETUP got SIGTERM') == int(point == 'setup'), text
+    assert text.count('LOADER stopped') == 1, text
 
 # End of file #

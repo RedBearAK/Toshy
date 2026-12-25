@@ -6,7 +6,7 @@ The KWin script loader of the Toshy KWin D-Bus service
 ('kwin-dbus-service/toshy_kwin_script_loader.py') step by step, with a stand-in bus, timers and
 clock: each reply, report, error and passing second comes when the test says so, in orders that a
 real bus gives only now and then. 'tests/test_kwin_load_by_path.py' runs the whole service on a
-private bus.
+private bus. Also here: which Python the fallback setup ('toshy_kwin_setup_child.py') runs under.
 """
 __version__ = '20261225'
 
@@ -18,7 +18,8 @@ import pytest
 REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, os.path.join(REPO_DIR, 'kwin-dbus-service'))
 from toshy_kwin_script_loader import (                                      # noqa: E402
-    KWinScriptLoader, INSTALLED_NAME, SECOND_NAME, REFUSED_LIMIT_S, REPORT_LIMIT_S)
+    KWinScriptLoader, PHASE_DONE, PHASE_WAITING, INSTALLED_NAME, SECOND_NAME, REFUSED_LIMIT_S, REPORT_LIMIT_S)
+from toshy_kwin_setup_child import SetupChild                               # noqa: E402
 
 FULL_LOAD   = ['unloadScript', 'unloadScript', 'loadScript', 'start', 'isScriptLoaded']
 
@@ -135,6 +136,105 @@ class Steps:
 @pytest.fixture
 def steps(tmp_path):
     return Steps(tmp_path)
+
+
+# ------------------------------------------------------------------------ whose report it is
+
+
+def test_report_while_the_unload_is_open_is_not_ours(steps):
+    # An earlier copy of the script, which the open call is about to end
+    steps.begin()
+    steps.loader.report_arrived()
+    steps.load_up_to('isScriptLoaded')
+    steps.answer(('isScriptLoaded', True))
+    assert steps.loader.phase == PHASE_WAITING and not steps.succeeded(), steps.text()
+    steps.loader.report_arrived()
+    assert steps.succeeded() == 1
+
+
+@pytest.mark.parametrize('open_call', ['unloadScript', 'loadScript'])
+def test_report_of_the_try_before_does_not_count_for_the_next(steps, open_call):
+    # start() failed, so the script is unloaded and loaded again; a report of the first copy
+    # comes while that goes on
+    steps.begin()
+    steps.load_up_to('start')
+    steps.bus.calls[-1].fail()
+    steps.timers.advance(0.06)
+    steps.load_up_to(open_call)
+    steps.loader.report_arrived()
+    while steps.methods()[-1] != 'isScriptLoaded' or steps.loader.current_call is None:
+        steps.answer((steps.methods()[-1], *{'loadScript': (0,), 'start': ()}.get(
+            steps.methods()[-1], (True,))))
+    steps.answer(('isScriptLoaded', True))
+    assert steps.loader.phase == PHASE_WAITING and not steps.succeeded(), steps.text()
+
+
+def test_report_in_the_kwin_before_does_not_count_for_the_next(steps):
+    steps.begin()
+    steps.load_up_to('isScriptLoaded')
+    steps.loader.report_arrived()
+    steps.answer(('isScriptLoaded', True))
+    assert steps.succeeded() == 1
+    steps.bus.on_owner(':1.8')
+    steps.load_up_to('isScriptLoaded')
+    steps.answer(('isScriptLoaded', True))
+    assert steps.loader.phase == PHASE_WAITING and steps.succeeded() == 1, steps.text()
+    steps.loader.report_arrived()
+    assert steps.succeeded() == 2
+
+
+def test_report_after_a_change_of_kwin_during_the_setup_is_not_ours(steps):
+    steps.begin()
+    steps.load_up_to('isScriptLoaded')
+    steps.answer(('isScriptLoaded', True))
+    steps.loader.give_up('a reason')
+    steps.loader.hold()
+    steps.bus.on_owner(':1.8')
+    steps.loader.report_arrived()                   # the setup's own copy in the new KWin
+    assert steps.loader.phase == PHASE_DONE and 'has come after all' not in steps.text()
+
+
+# ------------------------------------------------------------------------ limits, errors
+
+
+def test_script_that_goes_away_again_does_not_extend_the_wait(steps):
+    steps.begin()
+    began_at = steps.timers.now
+    while not steps.give_ups:
+        assert steps.timers.now - began_at < 3 * REPORT_LIMIT_S, steps.text()
+        if steps.loader.current_call is None:
+            steps.timers.advance(0.25)
+        elif steps.methods()[-1] == 'isScriptLoaded':
+            # Loaded right after each load, and gone at the next look
+            steps.answer(('isScriptLoaded', steps.methods()[-2] == 'start'))
+        else:
+            steps.load_up_to('isScriptLoaded')
+    assert steps.timers.now - began_at <= REPORT_LIMIT_S + 1.0, steps.text()
+    assert steps.methods().count('loadScript') > 3
+
+
+@pytest.mark.parametrize('place', ['owner', 'reply', 'timer', 'report'])
+def test_unexpected_error_in_a_callback_leads_to_the_fallback(steps, place):
+    def broken(*args):
+        raise RuntimeError('broken for the test')
+    if place == 'owner':
+        steps.loader.file_problem = broken
+        steps.begin()
+    else:
+        steps.begin()
+        steps.load_up_to('isScriptLoaded')
+        if place == 'reply':
+            steps.loader.wait_for_report = broken
+            steps.answer(('isScriptLoaded', True))
+        elif place == 'timer':
+            steps.loader.give_up_at_limit = broken
+            steps.timers.advance(REFUSED_LIMIT_S + 1.0)
+        else:
+            steps.answer(('isScriptLoaded', True))
+            steps.loader.succeed = broken
+            steps.loader.report_arrived()
+    assert steps.give_ups == ['unexpected error: RuntimeError: broken for the test']
+    assert steps.loader.phase == PHASE_DONE and steps.timers.timers == {}
 
 
 # ------------------------------------------------------------------------ lost answers
@@ -294,5 +394,29 @@ def test_stop_while_waiting_for_kwin_ends_the_wait(steps):
     steps.loader.stop()
     steps.timers.advance(20.0)
     assert steps.lines == [] and steps.timers.timers == {} and steps.bus.on_owner is None
+
+
+# ------------------------------------------------------------------------ the setup's Python
+
+
+@pytest.mark.parametrize('toshy_python, used', [
+    ('program', True), ('not-executable', False), ('missing', False), ('relative', False),
+    ('', False), (None, False)])
+def test_setup_runs_under_the_launchers_python(tmp_path, monkeypatch, toshy_python, used):
+    program = tmp_path / 'program'
+    for path, mode in ((program, 0o755), (tmp_path / 'not-executable', 0o644)):
+        path.write_text(f'#!/bin/sh\necho "$@" > "{tmp_path}/ran"\n')
+        path.chmod(mode)
+    monkeypatch.chdir(tmp_path)
+    value = {'relative': 'program', '': '', None: None}.get(toshy_python,
+                                                             str(tmp_path / str(toshy_python)))
+    child = SetupChild('the-setup.py', log=lambda level, text: None,
+                       child_watch=lambda pid, callback: None,
+                       environ={} if value is None else {'TOSHY_PYTHON': value})
+    assert child.python() == (str(program) if used else sys.executable)
+    if used:
+        assert child.start() is True
+        assert child.proc.wait(timeout=10) == 0
+        assert (tmp_path / 'ran').read_text() == '-u the-setup.py\n'
 
 # End of file #
