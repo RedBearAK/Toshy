@@ -303,7 +303,7 @@ def test_services_start_starts_each_unit_in_order_without_pauses(tmp_path, look_
     # last start, with no pause anywhere.
     last_start = calls.index(start_call(calls, SESSMON_UNIT))
     job_read = calls.index(['systemctl', '--user', 'list-jobs', '--full', '--no-legend',
-                            '--no-pager'])
+                            '--no-pager', CONFIG_UNIT])
     state_read = calls.index(['systemctl', '--user', 'is-active', CONFIG_UNIT])
     assert last_start < job_read < state_read, calls
     assert named(calls, 'sleep') == [], calls
@@ -335,7 +335,7 @@ def test_services_restart_keeps_its_order_without_pauses(tmp_path, look_status):
     # last start, with no pause anywhere.
     last_start = calls.index(start_call(calls, SESSMON_UNIT))
     job_read = calls.index(['systemctl', '--user', 'list-jobs', '--full', '--no-legend',
-                            '--no-pager'])
+                            '--no-pager', CONFIG_UNIT])
     state_read = calls.index(['systemctl', '--user', 'is-active', CONFIG_UNIT])
     assert last_start < job_read < state_read, calls
     assert named(calls, 'sleep') == [], calls

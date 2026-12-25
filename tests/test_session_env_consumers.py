@@ -155,6 +155,10 @@ def _install_waiter(world):
     os.chmod(os.path.join(scripts_dir, 'tshysvc-session-env'), 0o755)
 
 
+# The 'list-jobs' call of the end messages and the kickstart, the config service as its pattern.
+CONFIG_LIST_JOBS = 'list-jobs --full --no-legend --no-pager toshy-config.service'
+
+
 def _config_start_job_list(job_id):
     """The 'list-jobs' lines with a start job of the config service under 'job_id' (none for
     '' or '0'), after a job of another unit."""
@@ -181,7 +185,7 @@ def _kickstart_world(world, companions, gate_active='active', sessmon='active', 
         'show -p ActiveState -p MainPID toshy-config.service':
             config or ['ActiveState=active\nMainPID=0\n', 0],
         'show -p Job toshy-config.service': [f'Job={config_job}\n', 0],
-        'list-jobs --full --no-legend --no-pager': [_config_start_job_list(config_job), 0],
+        CONFIG_LIST_JOBS: [_config_start_job_list(config_job), 0],
         'is-active toshy-config.service': [f'{config_active}\n',
                                            0 if config_active == 'active' else 3],
     }
@@ -289,7 +293,7 @@ def test_kickstart_does_not_count_the_monitor_as_a_config_start():
             _kickstart_world(world, companions, gate_active='activating', sessmon=sessmon)
             proc, calls, restarts = _run_kickstart(world)
         assert _gate_lines(proc) == [], (sessmon, proc.stdout)
-        assert ['list-jobs', '--full', '--no-legend', '--no-pager'] in calls, (sessmon, calls)
+        assert CONFIG_LIST_JOBS.split() in calls, (sessmon, calls)
         expected_restarts = 0 if sessmon == 'active' else 1
         assert restarts == expected_restarts, (sessmon, restarts, proc.stdout)
 
@@ -545,7 +549,7 @@ def test_start_commands_say_queued_and_not_gamescope():
                 _command_world(world)
                 answers = {'list-unit-files': ['', 0],
                            f'is-active {GATE_UNIT}': ['activating\n', 3],
-                           'list-jobs --full --no-legend --no-pager': [_config_start_job_list(job), 0],
+                           CONFIG_LIST_JOBS: [_config_start_job_list(job), 0],
                            'is-active toshy-config.service': [
                                f'{config_state}\n', 0 if config_state == 'active' else 3]}
                 world.set_answers(answers)

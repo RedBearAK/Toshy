@@ -5,14 +5,23 @@ tests/test_services_queued_message.py
 The end message of 'toshy-services-start' and 'toshy-services-restart' when the config
 service has a job, or none, after the starts:
 
-  - only a start (or restart) job of the config service counts as a start queued behind the
-    session environment gate. The job's type comes from 'systemctl --user list-jobs' (lines
-    "JOB UNIT TYPE STATE"); a stop under way, such as one from 'toshy-services-stop' run a
-    moment before in another terminal, is not a queued start;
+  - only a start, restart or reload-or-start job of the config service counts as a start
+    queued behind the session environment gate, on any of its lines (a 'nop' job can be
+    listed beside it). The job's type comes from 'systemctl --user list-jobs
+    toshy-config.service' (lines "JOB UNIT TYPE STATE"); a stop under way, such as one from
+    'toshy-services-stop' run a moment before in another terminal, is not a queued start;
+  - the config service's name is the pattern of 'list-jobs', so a long list of other jobs does
+    not hide its start; for a 'systemctl' that ignores the pattern the cut of 20000 bytes
+    still holds;
   - a list that cannot be read, a line of another unit or of another shape counts as no start;
   - the config service inactive, failed or deactivating with no start queued and no gamescope
     reason: the message says it is not running, quotes its state, says when a stop of it is
-    under way, and names 'toshy-services-log' and 'toshy-services-start';
+    under way, and names 'toshy-services-log', and 'toshy-services-start' unless the config
+    service is failed (a new start fails again);
+  - the gamescope refusal marker counts only when the config service has no job of any type,
+    as before this change;
+  - the parser is the same function text in both scripts, and the login kickstart's copy
+    carries the same checks;
   - the exit status stays 0, as for any start these commands make today.
 
 The login kickstart's lines read the same way: a stop job of the config service is not a
@@ -55,8 +64,13 @@ def answer(name, default_out='', default_status=0):
             out, status = json.load(answer_file)
     return out, status
 words = [word for word in args if not word.startswith('-')]
-if args == {list_jobs!r}:
+if args[:len({list_jobs!r})] == {list_jobs!r}:
     out, status = answer('list-jobs')
+    patterns = args[len({list_jobs!r}):]
+    # A systemctl that honours the patterns lists only the jobs of the units they name.
+    if patterns and os.path.exists(os.path.join(root, 'honour-patterns')):
+        out = ''.join(line for line in out.splitlines(keepends=True)
+                      if len(line.split()) > 1 and line.split()[1] in patterns)
 elif words == ['is-active', {config!r}]:
     out, status = answer('is-active')
 elif words == ['start', {config!r}]:
@@ -121,6 +135,10 @@ class Scratch:
         write_program(os.path.join(self.home, '.config', 'toshy', 'scripts',
                                    'tshysvc-session-env'), LOOK_STANDIN.format(status=status))
 
+    def honour_patterns(self):
+        with open(os.path.join(self.root, 'honour-patterns'), 'w', encoding='utf-8'):
+            pass
+
     def refusal_marker(self):
         with open(os.path.join(self.runtime, 'toshy-gamescope-refusal'), 'w',
                   encoding='utf-8') as marker_file:
@@ -137,6 +155,20 @@ class Scratch:
                 return [json.loads(line) for line in log_file if line.strip()]
         except FileNotFoundError:
             return []
+
+
+def assert_not_running_line(script_name, result, state, detail, label):
+    """The "not running" line quotes 'detail' and names 'toshy-services-log'; it says that
+    'toshy-services-start' starts the config service unless the config service is failed."""
+    line = next(line for line in result.stdout.splitlines()
+                if NOT_RUNNING[script_name] in line)
+    if state == 'failed':
+        assert line.endswith(f"it is not running {detail}. 'toshy-services-log' shows why."), (
+            label, line)
+        assert 'toshy-services-start' not in line, (label, line)
+    else:
+        assert line.endswith(f"it is not running {detail}. 'toshy-services-log' shows why; "
+                             "'toshy-services-start' starts it."), (label, line)
 
 
 def ending(script_name, result):
@@ -208,6 +240,20 @@ CASES = [
       '0 toshy-config.service start waiting\n'
       '34 toshy-config.service.d start waiting\n', 0],
      'inactive', ['', 0], 1, 'not-running', "(state 'inactive')"),
+    # A 'nop' job listed before the config's start job: the start still counts.
+    ('nop job then start job',
+     ['  12 toshy-config.service nop running\n'
+      '  13 toshy-config.service start waiting\n', 0],
+     'inactive', ['', 0], 1, 'queued', None),
+    # A 'nop' job alone is not a start.
+    ('nop job alone', ['  19 toshy-config.service nop running\n', 0],
+     'inactive', ['', 0], None, 'not-running', "(state 'inactive')"),
+    ('reload-or-start job', ['  14 toshy-config.service reload-or-start waiting\n', 0],
+     'inactive', ['', 0], 1, 'queued', None),
+    # A start job with a stop job listed after it: queued, not "a stop under way".
+    ('start job then stop line', ['  21 toshy-config.service start waiting\n'
+                                  '  22 toshy-config.service stop waiting\n', 0],
+     'inactive', ['', 0], 1, 'queued', None),
     # A state the script does not know as "not running" keeps the old closing line.
     ('no job, state unreadable', ['', 0], '', ['', 0], None, 'started', None),
 ]
@@ -229,29 +275,133 @@ def test_end_message_follows_the_config_job(tmp_path, script_name, label, jobs, 
     assert ending(script_name, result) == expected, (label, result.stdout)
     assert GAMESCOPE_LINE not in result.stdout, (label, result.stdout)
     if expected == 'not-running':
-        line = next(line for line in result.stdout.splitlines()
-                    if NOT_RUNNING[script_name] in line)
-        assert line.endswith(f"it is not running {detail}. 'toshy-services-log' shows why; "
-                             "'toshy-services-start' starts it."), (label, line)
+        assert_not_running_line(script_name, result, state, detail, label)
     calls = scratch.calls()
-    assert LIST_JOBS in calls, (label, calls)
+    assert LIST_JOBS + [CONFIG_UNIT] in calls, (label, calls)
+    assert LIST_JOBS not in calls, (label, calls)
     assert ['--user', 'show', '-p', 'Job', CONFIG_UNIT] not in calls, (label, calls)
 
 
+# The refusal marker there and the config service inactive: the config's jobs, the gate's
+# look status, the closing line expected, the "not running" line's brackets, and whether the
+# gamescope line shows.
+MARKER_CASES = [
+    # No job of any type: the gamescope line and the old closing line, as before.
+    ('no job', '', None, 'started', None, True),
+    # A stop under way: the marker may be left from an earlier session; the stop is said.
+    ('stop job', '  640 toshy-config.service stop running\n', None, 'not-running',
+     "(state 'inactive', a stop of it under way)", False),
+    # A start queued behind the gate has not been refused.
+    ('start job', '  641 toshy-config.service start waiting\n', 1, 'queued', None, False),
+    # A 'nop' job is a job too: the marker does not count.
+    ('nop job', '  642 toshy-config.service nop running\n', None, 'not-running',
+     "(state 'inactive')", False),
+]
+
+
 @pytest.mark.parametrize('script_name', SCRIPTS)
-def test_refusal_marker_keeps_its_lines(tmp_path, script_name):
-    """The config service inactive with no job and the gamescope refusal marker there: the
-    gamescope line and the old closing line, not the new one; with a stop job of the config
-    service listed, the same (no start is queued)."""
-    for jobs in (['', 0], ['  640 toshy-config.service stop running\n', 0]):
-        scratch = Scratch(os.path.join(str(tmp_path), f'jobs-{len(jobs[0])}'))
-        scratch.answer('list-jobs', *jobs)
-        scratch.answer('is-active', 'inactive\n', 3)
-        scratch.refusal_marker()
-        result = scratch.run(script_name)
-        assert result.returncode == 0, (jobs, result.stdout, result.stderr)
-        assert GAMESCOPE_LINE in result.stdout, (jobs, result.stdout)
-        assert ending(script_name, result) == 'started', (jobs, result.stdout)
+@pytest.mark.parametrize('label, jobs, look, expected, detail, gamescope_line', MARKER_CASES,
+                         ids=[case[0] for case in MARKER_CASES])
+def test_refusal_marker_keeps_its_lines(tmp_path, script_name, label, jobs, look, expected,
+                                        detail, gamescope_line):
+    """The config service inactive and the gamescope refusal marker there: the marker counts
+    only when the config service has no job of any type (its condition before this change);
+    with a job listed, the closing line follows the job."""
+    scratch = Scratch(tmp_path)
+    scratch.answer('list-jobs', jobs, 0)
+    scratch.answer('is-active', 'inactive\n', 3)
+    if look is not None:
+        scratch.look(look)
+    scratch.refusal_marker()
+    result = scratch.run(script_name)
+    assert result.returncode == 0, (label, result.stdout, result.stderr)
+    assert (GAMESCOPE_LINE in result.stdout) == gamescope_line, (label, result.stdout)
+    assert ending(script_name, result) == expected, (label, result.stdout)
+    if expected == 'not-running':
+        assert_not_running_line(script_name, result, 'inactive', detail, label)
+
+
+def long_job_list(config_line):
+    """A 'list-jobs' table over 20000 bytes, padded as systemd pads it, with jobs of many
+    other units of several types and name lengths (one very long name, one unit listed twice
+    with a gap) and 'config_line' as its last line."""
+    kinds = ('start', 'stop', 'verify-active', 'restart', 'reload')
+    rows = []
+    for index in range(90):
+        unit = f'app-session-{index:03d}-{"abcdefg"[index % 7] * (1 + index % 4)}.service'
+        rows.append((300 + index, unit, kinds[index % 5], 'waiting' if index % 3 else 'running'))
+    rows.insert(47, (299, 'app-flatpak-org.example.' + 'Viewer' * 36 + '-4242.scope', 'start',
+                      'running'))
+    rows.insert(71, (298, rows[17][1], 'stop', 'waiting'))
+    widths = [max(len(str(row[column])) for row in rows) for column in range(4)]
+    table = ''.join(' '.join(str(cell).ljust(width) for cell, width in zip(row, widths))
+                    .rstrip() + '\n' for row in rows)
+    return table + config_line
+
+
+@pytest.mark.parametrize('script_name', SCRIPTS)
+def test_long_job_list_with_the_pattern_honoured(tmp_path, script_name):
+    """A long list of other units' jobs ahead of the config's start job: with the config
+    service's name honoured as the pattern, only its line comes back and the start is
+    queued."""
+    listing = long_job_list('2113 toshy-config.service start waiting\n')
+    assert len(listing.encode()) > 20000
+    scratch = Scratch(tmp_path)
+    scratch.honour_patterns()
+    scratch.answer('list-jobs', listing, 0)
+    scratch.answer('is-active', 'inactive\n', 3)
+    scratch.look(1)
+    result = scratch.run(script_name)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert ending(script_name, result) == 'queued', result.stdout
+    assert LIST_JOBS + [CONFIG_UNIT] in scratch.calls()
+
+
+@pytest.mark.parametrize('script_name', SCRIPTS)
+def test_long_job_list_with_the_pattern_ignored(tmp_path, script_name):
+    """A 'systemctl' that ignores the pattern and lists every job, the config's start job
+    past the cut of 20000 bytes: the byte cut holds and the start is not counted."""
+    listing = long_job_list('2113 toshy-config.service start waiting\n')
+    assert listing.encode().index(b'2113 toshy-config.service') > 20000
+    scratch = Scratch(tmp_path)
+    scratch.answer('list-jobs', listing, 0)
+    scratch.answer('is-active', 'inactive\n', 3)
+    scratch.look(1)
+    result = scratch.run(script_name)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert ending(script_name, result) == 'not-running', result.stdout
+
+
+def function_text(path, name):
+    """The text of the shell function 'name' in 'path': from its 'name() {' line to the
+    first line that is only '}'."""
+    with open(path, encoding='utf-8') as script_file:
+        lines = script_file.read().splitlines()
+    start = lines.index(f'{name}() {{')
+    end = lines.index('}', start)
+    return '\n'.join(lines[start:end + 1])
+
+
+def test_job_type_parser_copies_stay_in_step():
+    """The two 'scripts/bin' copies of 'config_job_types' are the same text; the login
+    kickstart's copy (its own 'systemctl' wrapper and unit variable) carries the same regular
+    expressions, the same byte cut and the unit as the 'list-jobs' pattern."""
+    import re
+    start_copy = function_text(os.path.join(SCRIPTS_BIN, 'toshy-services-start.sh'),
+                               'config_job_types')
+    restart_copy = function_text(os.path.join(SCRIPTS_BIN, 'toshy-services-restart.sh'),
+                                 'config_job_types')
+    kickstart_copy = function_text(os.path.join(REPO_DIR, 'scripts', 'toshy-login-kickstart.sh'),
+                                   'config_job_types')
+    assert start_copy == restart_copy
+    regexes = re.findall(r'=~ (\S+)', start_copy)
+    assert len(regexes) == 2, regexes
+    assert re.findall(r'=~ (\S+)', kickstart_copy) == regexes, kickstart_copy
+    for copy, unit in ((start_copy, 'toshy-config.service'), (kickstart_copy, '"$CONFIG_UNIT"')):
+        assert 'head -c 20000' in copy, copy
+        assert re.search(r'list-jobs --full --no-legend --no-pager \\\n\s+' + re.escape(unit)
+                         + ' ', copy), copy
+        assert '-n "$job_rest"' in copy, copy
 
 
 # The login kickstart, with the stand-ins of the session environment gate's tests.
@@ -266,7 +416,7 @@ def test_kickstart_does_not_count_a_stop_job_as_a_queued_start():
     from tests.test_session_env_consumers import (_kickstart_world, _run_kickstart,
                                                   COMPANIONS, KDE_ENV)
     companions = {unit: ('loaded', 'active', 'success', 'enabled') for unit in COMPANIONS}
-    list_jobs = 'list-jobs --full --no-legend --no-pager'
+    list_jobs = 'list-jobs --full --no-legend --no-pager toshy-config.service'
     stop_jobs = ('  12 toshy-kwin-dbus.service start waiting\n'
                  '1931 toshy-config.service stop running\n')
     with GateWorld([step(0, KDE_ENV)]) as world:
@@ -283,6 +433,26 @@ def test_kickstart_does_not_count_a_stop_job_as_a_queued_start():
         proc, calls, restarts = _run_kickstart(world)
     assert 'still waits' not in proc.stdout, proc.stdout
     assert list_jobs.split() in calls, calls
+
+
+def test_kickstart_counts_a_start_job_after_a_nop_job():
+    """The login kickstart with the gate activating at its first look: a 'nop' job of the
+    config service listed before its start job (or a reload-or-start job) still counts as the
+    config's start under way, so it says the start still waits; a 'nop' job alone does not."""
+    from tests.session_env_standins import GateWorld, step
+    from tests.test_session_env_consumers import (_kickstart_world, _run_kickstart,
+                                                  COMPANIONS)
+    companions = {unit: ('loaded', 'active', 'success', 'enabled') for unit in COMPANIONS}
+    list_jobs = 'list-jobs --full --no-legend --no-pager toshy-config.service'
+    for jobs, waits in (('2210 toshy-config.service nop running\n'
+                         '2211 toshy-config.service start waiting\n', True),
+                        ('2212 toshy-config.service reload-or-start waiting\n', True),
+                        ('2213 toshy-config.service nop running\n', False)):
+        with GateWorld([step(0, ['XDG_SESSION_TYPE=tty'])]) as world:
+            _kickstart_world(world, companions, gate_active='activating', sessmon='active',
+                             config_job='2211', extra={list_jobs: [jobs, 0]})
+            proc, calls, restarts = _run_kickstart(world)
+        assert ('still waits' in proc.stdout) == waits, (jobs, proc.stdout)
 
 
 # End of file #

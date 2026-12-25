@@ -304,21 +304,38 @@ config_job_queued() {
     [[ "$config_job" =~ ^Job=[1-9][0-9]{0,9}([[:space:]]|$) ]]
 }
 
-# Whether a start job of the config service is queued (a start that waits behind the gate),
-# from 'list-jobs', whose lines are "JOB UNIT TYPE STATE" (the same columns since systemd 239
-# at least): a stop under way is not a start. A line of another unit or of another shape is
-# passed over, and a list that cannot be read counts as no start.
-config_start_job_queued() {
+# The types of the config service's jobs, one per line ('start', 'stop', 'nop', ...), from
+# 'list-jobs', whose lines are "JOB UNIT TYPE STATE". The config service's name is passed as
+# the pattern, so the jobs of other units cannot push its lines past the cut below; each
+# line's unit is still checked, for a 'systemctl' that lists every job anyway. A line of
+# another unit or of another shape is passed over. Prints nothing when the config service
+# has no job or the list cannot be read.
+# Keep in step with the copies in 'scripts/bin/toshy-services-start.sh' and
+# 'scripts/bin/toshy-services-restart.sh'.
+config_job_types() {
     local job_list job_id job_unit job_type job_rest
     job_list="$(SYSTEMD_COLORS=0 user_systemctl list-jobs --full --no-legend --no-pager \
-                    2>/dev/null | head -c 20000; exit "${PIPESTATUS[0]}")" || return 1
+                    "$CONFIG_UNIT" 2>/dev/null | head -c 20000; exit "${PIPESTATUS[0]}")" \
+        || return 0
     while read -r job_id job_unit job_type job_rest; do
         if [[ "$job_id" =~ ^[1-9][0-9]{0,9}$ && "$job_unit" == "$CONFIG_UNIT" \
-                && -n "$job_rest" ]]; then
-            [[ "$job_type" == 'start' || "$job_type" == 'restart' ]]
-            return
+                && "$job_type" =~ ^[a-z-]{1,40}$ && -n "$job_rest" ]]; then
+            printf '%s\n' "$job_type"
         fi
     done <<< "$job_list"
+    return 0
+}
+
+# Whether a start job of the config service is queued (a start that waits behind the gate),
+# from any of its jobs (a unit can show a 'nop' job beside its real one): a stop under way is
+# not a start, and a list that cannot be read counts as no start.
+config_start_job_queued() {
+    local job_type
+    while read -r job_type; do
+        case "$job_type" in
+            start|restart|reload-or-start) return 0 ;;
+        esac
+    done <<< "$(config_job_types)"
     return 1
 }
 

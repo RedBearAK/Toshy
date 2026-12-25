@@ -110,45 +110,58 @@ systemctl --user start "${START_ARGS[@]}" toshy-wlroots-dbus.service
 systemctl --user start "${START_ARGS[@]}" toshy-config.service
 systemctl --user start toshy-session-monitor.service
 
-# The type of the config service's job, if it has one ('start', 'stop', ...), from
-# 'systemctl --user list-jobs', whose lines are "JOB UNIT TYPE STATE" (the same columns since
-# systemd 239 at least). '--no-legend' leaves out the header and footer, '--full' keeps unit
-# names whole, and a line of another unit or of another shape is passed over. Prints nothing
-# when the config service has no job or the list cannot be read.
-config_job_type() {
+# The types of the config service's jobs, one per line ('start', 'stop', 'nop', ...), from
+# 'systemctl --user list-jobs', whose lines are "JOB UNIT TYPE STATE". The config service's
+# name is passed as the pattern, so the jobs of other units cannot push its lines past the
+# cut below; each line's unit is still checked, for a 'systemctl' that lists every job
+# anyway. '--no-legend' leaves out the header and footer, '--full' keeps unit names whole,
+# and a line of another unit or of another shape is passed over. Prints nothing when the
+# config service has no job or the list cannot be read.
+# Keep in step with the copies in 'scripts/bin/toshy-services-restart.sh' and
+# 'scripts/toshy-login-kickstart.sh'.
+config_job_types() {
     local job_list job_id job_unit job_type job_rest
     job_list="$(SYSTEMD_COLORS=0 systemctl --user list-jobs --full --no-legend --no-pager \
-                    2>/dev/null | head -c 20000; exit "${PIPESTATUS[0]}")" || return 0
+                    toshy-config.service 2>/dev/null | head -c 20000; exit "${PIPESTATUS[0]}")" \
+        || return 0
     while read -r job_id job_unit job_type job_rest; do
         if [[ "$job_id" =~ ^[1-9][0-9]{0,9}$ && "$job_unit" == 'toshy-config.service' \
                 && "$job_type" =~ ^[a-z-]{1,40}$ && -n "$job_rest" ]]; then
             printf '%s\n' "$job_type"
-            return 0
         fi
     done <<< "$job_list"
     return 0
 }
 # Whether the config service has a start queued: a start that waits behind the session
-# environment gate. The lines below say "queued" then, not "did not start". Any other job is
-# not a start: a stop under way (from 'toshy-services-stop' run a moment before) cancels the
-# start above or stops the config service again right after it.
-config_job="$(config_job_type)"
+# environment gate, from any of its jobs (a unit can show a 'nop' job beside its real one).
+# The lines below say "queued" then, not "did not start". A stop under way (from
+# 'toshy-services-stop' run a moment before) is not a start: it cancels the start above or
+# stops the config service again right after it.
+config_jobs="$(config_job_types)"
+config_start_job='no'
+config_stop_job='no'
+while read -r config_job; do
+    case "$config_job" in
+        start|restart|reload-or-start) config_start_job='yes' ;;
+        stop)                          config_stop_job='yes' ;;
+    esac
+done <<< "$config_jobs"
 # In a gamescope session the starts above are queued behind the gate's start condition for a
 # moment before it skips them: not a start that waits for the gate, so not looked for.
 config_queued='no'
-if [[ "$GAMESCOPE_SESSION" == 'no' ]] && [[ "$config_job" == 'start' \
-        || "$config_job" == 'restart' ]]; then
+if [[ "$GAMESCOPE_SESSION" == 'no' && "$config_start_job" == 'yes' ]]; then
     config_queued='yes'
 fi
 config_state="$(systemctl --user is-active toshy-config.service 2>/dev/null | head -c 200)"
 
 # The units' start condition skips the config service in a gamescope session ("Game Mode")
 # without a word on this terminal: say so here, when the session check said so before the
-# starts, or when the config service is inactive and the refusal marker is there. A start
-# still queued behind the gate has not been refused (the marker can be left from an earlier
-# session), so the marker alone counts only when the config service has no job.
+# starts, or when the config service is inactive and the refusal marker is there. A job of
+# the config service still listed (a start queued behind the gate, a stop under way) means
+# it was not refused just now (the marker can be left from an earlier session), so the
+# marker alone counts only when the config service has no job of any type.
 refusal_said='no'
-if [[ "$GAMESCOPE_SESSION" == 'yes' ]] || [[ "$config_queued" == 'no' \
+if [[ "$GAMESCOPE_SESSION" == 'yes' ]] || [[ -z "$config_jobs" \
         && "$config_state" == "inactive" \
         && -n "${XDG_RUNTIME_DIR}" && -f "${XDG_RUNTIME_DIR}/toshy-gamescope-refusal" ]]; then
     refusal_said='yes'
@@ -157,13 +170,18 @@ if [[ "$GAMESCOPE_SESSION" == 'yes' ]] || [[ "$config_queued" == 'no' \
 fi
 
 # The config service not running after its start, with no start queued and no gamescope
-# reason given above: say so, with its state, and whether a stop of it is under way.
+# reason given above: say so, with its state, and whether a stop of it is under way. A
+# failed config service fails again on a new start, so the advice to start it is left out.
 config_down_note=''
+config_down_advice="'toshy-services-log' shows why; 'toshy-services-start' starts it."
 if [[ "$refusal_said" == 'no' && "$config_queued" == 'no' ]]; then
     case "$config_state" in
         inactive|failed|deactivating)
             config_down_note="state '${config_state}'"
-            [[ "$config_job" == 'stop' ]] && config_down_note+=", a stop of it under way"
+            if [[ "$config_stop_job" == 'yes' && "$config_start_job" == 'no' ]]; then
+                config_down_note+=", a stop of it under way"
+            fi
+            [[ "$config_state" == 'failed' ]] && config_down_advice="'toshy-services-log' shows why."
             ;;
     esac
 fi
@@ -180,8 +198,7 @@ elif [[ "$config_queued" == 'yes' ]]; then
             "through ('toshy-services-status' shows what it waits for).\n"
 elif [[ -n "$config_down_note" ]]; then
     echo -e "\nToshy systemd services started, but not the config service: it is not running" \
-            "(${config_down_note}). 'toshy-services-log' shows why; 'toshy-services-start'" \
-            "starts it.\n"
+            "(${config_down_note}). ${config_down_advice}\n"
 else
     echo -e "\nToshy systemd services started.\n"
 fi
