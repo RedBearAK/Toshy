@@ -447,6 +447,7 @@ def test_names_match_the_code_that_defines_them():
     for key in ('caption', 'resource_class', 'resource_name'):
         assert f'self.{key:<18} = "NO_DATA"' in kwin_source.replace("'", '"'), key
         assert f"'{key}':" in kwin_source, key
+    assert "'has_window':" in kwin_source and '"has_window":' in script
     assert "keys=(caption resource_class resource_name)" in script
     assert "placeholders=(NO_DATA NO_DATA NO_DATA)" in script
     # wlroots.

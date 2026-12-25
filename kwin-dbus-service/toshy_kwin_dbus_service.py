@@ -127,6 +127,7 @@ class DBUS_Object(dbus.service.Object):
 
     def forget_window(self):
         """Hold no window, as before the first report"""
+        self.has_window         = False
         self.caption            = "NO_DATA"
         self.resource_class     = "NO_DATA"
         self.resource_name      = "NO_DATA"
@@ -137,6 +138,7 @@ class DBUS_Object(dbus.service.Object):
         self.caption            = str(caption)
         self.resource_class     = str(resource_class)
         self.resource_name      = str(resource_name)
+        self.has_window         = True
         # debug(f'{LOG_PFX}: Active window attributes:'
         #         f"\n\t caption        = '{self.caption}'"
         #         f"\n\t resource_class = '{self.resource_class}'"
@@ -148,9 +150,15 @@ class DBUS_Object(dbus.service.Object):
     @dbus.service.method(TOSHY_KWIN_DBUS_SVC_IFACE, out_signature='a{sv}')
     def GetActiveWindow(self):
         # debug(f'{LOG_PFX}: GetActiveWindow() called...')
+        # The keymapper (xwaykeyz, Wl_KWin_WindowContext) and 'toshy-kwin-script-kickstart.sh'
+        # rely on the name 'has_window' and on its being a boolean; the keymapper logs an error
+        # when it is missing. False: no window reported since this service started or KWin
+        # restarted, and the three strings are placeholders. True: a window was reported since
+        # then, not that the KWin script is still running.
         return {    'caption':          self.caption,
                     'resource_class':   self.resource_class,
-                    'resource_name':    self.resource_name }
+                    'resource_name':    self.resource_name,
+                    'has_window':       self.has_window }
 
 
 def main():
