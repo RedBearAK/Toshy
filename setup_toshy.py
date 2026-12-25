@@ -12404,11 +12404,12 @@ def run_user_files_sequence(cnfg: InstallerSettings):
         )
         safe_shutdown(1)
 
+    # Before the revision gate, whose advice differs on NixOS (env_ctx.DISTRO_ID).
+    get_environment_info()
+
     check_runtime_revision(runtime_dir_path)
 
     dot_Xmodmap_warning()
-
-    get_environment_info()
 
     # Deliberately no supported-distro gate here: nothing below involves a
     # native package manager, so unknown distro IDs (e.g. 'nixos') are fine.
@@ -12700,7 +12701,7 @@ def tree_source_revision():
                             '(a downloaded copy records no revision)')
     git_path = shutil.which('git')
     if git_path is None:
-        return 'unknown', "'git' was not found"
+        return 'unknown', "'git' was not found on the installer's search path"
     # Variables such as GIT_DIR in the user's shell would make git answer for another folder.
     git_env = {env_name: env_value for env_name, env_value in os.environ.items()
                 if not env_name.startswith('GIT_')}
@@ -12750,7 +12751,20 @@ def check_runtime_revision(runtime_dir_path):
     if runtime_rev == tree_rev:
         print(f"The runtime and this folder are both at Toshy revision '{runtime_rev[:12]}'.")
         return
-    command_text = f'{this_file_word()} {cnfg.command_name}{given_options_text(cnfg.command_name)}'
+    # On NixOS (where "nix-install" refuses before this gate), "install-user-files" runs
+    # through the wrapper with the runtime's python, as run_nix_install_sequence() advises
+    # there: a NixOS without 'python3' on PATH cannot start this script by its shebang.
+    # The README section for updating the runtime differs there too.
+    on_nixos = getattr(env_ctx, 'DISTRO_ID', None) == 'nixos'
+    if on_nixos and cnfg.command_name == 'install-user-files':
+        command_text = (
+            f"bash {shell_word(os.path.join(this_file_dir, 'nix', 'install-user-files.sh'))}"
+            f"{given_options_text('install-user-files')}")
+    else:
+        command_text = (f'{this_file_word()} {cnfg.command_name}'
+                        f'{given_options_text(cnfg.command_name)}')
+    update_section_name = 'Upgrading' if on_nixos else 'Updating or switching branch'
+    readme_path = os.path.join(this_file_dir, 'nix', 'README.md')
     runtime_real_path = os.path.realpath(runtime_dir_path)
     if cnfg.allow_revision_mismatch:
         warn(f"WARNING: The runtime is at Toshy revision '{runtime_rev[:12]}', this folder at "
@@ -12777,8 +12791,11 @@ def check_runtime_revision(runtime_dir_path):
         f'\n    git checkout --detach {runtime_rev} &&'
         f'\n    {command_text}\n'
         '\n'
-        "To update the runtime as well, run 'toshy-reinstall', which prints the update\n"
-        "steps. To install from this folder anyway (for development), add the option\n"
+        'To move the runtime to another revision instead (an update, or a switch of\n'
+        f'branch), follow the section "{update_section_name}" of:\n'
+        f'\n    {message_path(readme_path)}\n'
+        '\n'
+        'To install from this folder anyway (for development), add the option\n'
         "'--allow-revision-mismatch'.\n"
     )
     safe_shutdown(1)

@@ -158,10 +158,13 @@ class _Scratch:
         return folder_path, head_rev
 
 
-def _run_gate(scratch, runtime_dir, command_name='nix-install', allow=False):
-    """check_runtime_revision() on runtime_dir with output captured. Returns (output text,
-    exited, the closing message's line or '')."""
-    saved = {attr_name: getattr(installer, attr_name) for attr_name in ('error', 'warn')}
+def _run_gate(scratch, runtime_dir, command_name='nix-install', allow=False, distro_id=None,
+              given_options=None):
+    """check_runtime_revision() on runtime_dir with output captured, with the detected
+    distro distro_id (None: not detected yet) and the options given_options. Returns (output
+    text, exited, the closing message's line or '')."""
+    saved = {attr_name: getattr(installer, attr_name) for attr_name in ('error', 'warn',
+                                                                        'env_ctx')}
     if not hasattr(installer, 'cnfg'):
         installer.cnfg = installer.InstallerSettings()
     saved_cnfg = installer.cnfg
@@ -175,6 +178,10 @@ def _run_gate(scratch, runtime_dir, command_name='nix-install', allow=False):
         installer.cnfg.allow_revision_mismatch = True if allow else None
         if allow:
             installer.cnfg.given_options = [('--allow-revision-mismatch', None)]
+        if given_options is not None:
+            installer.cnfg.given_options = list(given_options)
+        if distro_id is not None:
+            installer.env_ctx = installer.env_ctx.replace(DISTRO_ID=distro_id)
         installer.error = lambda *args, **kwargs: print('(EE)', *args)
         installer.warn = lambda *args, **kwargs: print('(WW)', *args)
         sys.stdout = sys.stderr = out_stream
@@ -358,7 +365,8 @@ def test_tree_revision_odd_git_answers():
             word, detail = installer.tree_source_revision()
         finally:
             os.environ['PATH'] = saved_path
-        assert (word, detail) == ('unknown', "'git' was not found"), detail
+        assert (word, detail) == ('unknown', "'git' was not found on the installer's search "
+                                             'path'), detail
         installer.tree_revision_timeout_s = 1
         word, detail = _with_stand_in_git(scratch, f"exec '{shutil.which('sleep')}' 20\n")
         assert word == 'unknown' and 'no answer within 1 s' in detail, detail
@@ -439,6 +447,11 @@ def test_gate_differing_revisions_stop():
                               f'    {installer.this_file_word()} {command_name}\n')
             assert expected_block in output_text, (label, output_text)
             assert "'--allow-revision-mismatch'" in output_text, (label, output_text)
+            readme_word = installer.message_path(os.path.join(installer.this_file_dir, 'nix',
+                                                              'README.md'))
+            assert ('follow the section "Updating or switching branch" of:\n\n'
+                    f'    {readme_word}\n') in output_text, (label, output_text)
+            assert 'toshy-reinstall' not in output_text, (label, output_text)
             assert closing_text == '', (label, closing_text)
             assert os.listdir(scratch.home) == before
             os.remove(os.path.join(scratch.home, '.local', 'state', 'toshy', 'runtime'))
@@ -506,15 +519,17 @@ def test_gate_unknown_sides_go_on():
                                                           'install-user-files')
         finally:
             os.environ['PATH'] = saved_path
-        _assert_not_compared('no git', output_text, exited, closing_text, "'git' was not found")
+        _assert_not_compared('no git', output_text, exited, closing_text,
+                             "'git' was not found on the installer's search path")
     return True
 
 
 # ---- The two commands: the gate comes before anything is changed ----
 
-def _run_sequence(scratch, command_name, runtime_dir, allow=False):
+def _run_sequence(scratch, command_name, runtime_dir, allow=False, distro_id='steamos'):
     """Run the command's sequence on the scratch home with every step after the gate
-    stubbed. Returns (output text, steps reached, exited)."""
+    stubbed and the environment detection naming distro_id. Returns (output text, steps
+    reached, exited)."""
     stubbed_names = ('home_dir', 'error', 'warn', 'get_environment_info', 'env_ctx',
                      *STEPS_AFTER_GATE)
     saved_attrs = {attr_name: getattr(installer, attr_name) for attr_name in stubbed_names}
@@ -539,7 +554,7 @@ def _run_sequence(scratch, command_name, runtime_dir, allow=False):
         installer.warn = lambda *args, **kwargs: print('(WW)', *args)
 
         def stand_in_environment_info():
-            installer.env_ctx = installer.env_ctx.replace(DISTRO_ID='steamos')
+            installer.env_ctx = installer.env_ctx.replace(DISTRO_ID=distro_id)
         installer.get_environment_info = stand_in_environment_info
         for step_name in STEPS_AFTER_GATE:
             def stand_in_step(*args, step_name=step_name, **kwargs):
@@ -597,6 +612,93 @@ def test_sequences_stop_before_their_first_step():
             assert not exited and steps_reached == ['dot_Xmodmap_warning'], (
                 command_name, steps_reached, output_text)
             assert f"both at Toshy revision '{head_rev[:12]}'" in output_text, output_text
+    return True
+
+
+def test_gate_advice_per_distro():
+    """The refusal's last command and the README section it names: on NixOS,
+    "install-user-files" through 'nix/install-user-files.sh' with the options carried over
+    and the "Upgrading" section; elsewhere, and before the distro is detected, the command
+    that ran and "Updating or switching branch". The README is the folder's own, by its full
+    path; 'toshy-reinstall' is not named."""
+    cases = [
+        ('install-user-files', 'nixos', [('--barebones-config', None)], 'toshy', 'wrapper',
+         'Upgrading'),
+        ('install-user-files', 'nixos', [], 'toshy folder with spaces', 'wrapper', 'Upgrading'),
+        ('install-user-files', 'fedora', [('--fancy-pants', None)], 'toshy', 'script',
+         'Updating or switching branch'),
+        ('nix-install', 'steamos', [('--barebones-config', None),
+                                    ('--remove-cosmic-compose-key', 'no')], 'toshy-checkout',
+         'script', 'Updating or switching branch'),
+        ('install-user-files', None, [], 'toshy', 'script', 'Updating or switching branch'),
+        ('install-user-files', 'nixos', [('--remove-cosmic-compose-key', 'yes'),
+                                         ('--fancy-pants', None)], 'toshy-checkout-2',
+         'wrapper', 'Upgrading'),
+    ]
+    with _Scratch() as scratch:
+        for case_idx, (command_name, distro_id, given_options, folder_name, command_kind,
+                       section_name) in enumerate(cases):
+            scratch.toshy_folder(f'{folder_name}-{case_idx}', commit_count=1 + case_idx % 2)
+            runtime_dir = scratch.runtime(f'distro{case_idx}-toshy-runtime',
+                                          (OLDER_REV, SHA256_REV, RUNTIME_REV)[case_idx % 3]
+                                          .encode())
+            output_text, exited, _ = _run_gate(scratch, runtime_dir, command_name,
+                                               distro_id=distro_id, given_options=given_options)
+            label = (command_name, distro_id, given_options)
+            assert exited and REFUSAL_TEXT in output_text, (label, output_text)
+            options_text = ''.join(
+                ' ' + (option_name if option_value is None else f'{option_name}={option_value}')
+                for option_name, option_value in given_options)
+            if command_kind == 'wrapper':
+                wrapper_path = os.path.join(installer.this_file_dir, 'nix', 'install-user-files.sh')
+                last_line = f'    bash {installer.shell_word(wrapper_path)}{options_text}\n'
+                assert 'setup_toshy.py install-user-files' not in output_text, (label, output_text)
+            else:
+                last_line = f'    {installer.this_file_word()} {command_name}{options_text}\n'
+                assert 'install-user-files.sh' not in output_text, (label, output_text)
+            assert 'git checkout --detach ' in output_text and (
+                ' &&\n' + last_line) in output_text, (label, last_line, output_text)
+            readme_word = installer.message_path(os.path.join(installer.this_file_dir, 'nix',
+                                                              'README.md'))
+            assert (f'follow the section "{section_name}" of:\n\n    {readme_word}\n'
+                    in output_text), (label, output_text)
+            assert 'toshy-reinstall' not in output_text, (label, output_text)
+    return True
+
+
+def test_wrapper_passes_options_through():
+    """'nix/install-user-files.sh' hands every argument to the installer, so the option the
+    refusal carries over ('--allow-revision-mismatch' among them) reaches it."""
+    wrapper_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'nix',
+                                'install-user-files.sh')
+    with open(wrapper_path) as wrapper_file:
+        wrapper_text = wrapper_file.read()
+    assert ('exec "${runtime_dir}/bin/python" "$setup_script" install-user-files "$@"'
+            in wrapper_text), 'the wrapper no longer passes its arguments through'
+    return True
+
+
+def test_user_files_sequence_on_nixos_names_the_wrapper():
+    """Through run_user_files_sequence(): the distro is detected before the gate, so on NixOS
+    the refusal names the wrapper; on another distro the script; matching revisions pass."""
+    with _Scratch() as scratch:
+        _, head_rev = scratch.toshy_folder('toshy', commit_count=2)
+        wrapper_word = installer.shell_word(os.path.join(installer.this_file_dir, 'nix',
+                                                         'install-user-files.sh'))
+        for case_idx, (distro_id, rev_text) in enumerate([
+                ('nixos', OLDER_REV), ('arch', RUNTIME_REV), ('nixos', SHA256_REV),
+                ('nixos', head_rev)]):
+            runtime_dir = scratch.runtime(f'useq{case_idx}-toshy-runtime', rev_text.encode())
+            output_text, steps_reached, exited = _run_sequence(
+                scratch, 'install-user-files', runtime_dir, distro_id=distro_id)
+            if rev_text == head_rev:
+                assert not exited and steps_reached == ['dot_Xmodmap_warning'], output_text
+                continue
+            assert exited and steps_reached == [] and REFUSAL_TEXT in output_text, output_text
+            assert (f'    bash {wrapper_word}\n' in output_text) == (distro_id == 'nixos'), (
+                distro_id, output_text)
+            assert (f'    {installer.this_file_word()} install-user-files\n' in output_text) == (
+                distro_id != 'nixos'), (distro_id, output_text)
     return True
 
 
@@ -717,6 +819,9 @@ def main():
         test_gate_override_warns_and_records,
         test_gate_unknown_sides_go_on,
         test_sequences_stop_before_their_first_step,
+        test_gate_advice_per_distro,
+        test_wrapper_passes_options_through,
+        test_user_files_sequence_on_nixos_names_the_wrapper,
         test_gate_sits_before_the_questions_in_both_sequences,
         test_option_parsing_and_carry_over,
         test_option_in_help,
