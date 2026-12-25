@@ -25,7 +25,7 @@ two places in the same order: '$XDG_STATE_HOME/toshy/runtime', then
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261213'
+__version__ = '20261224'
 
 import os
 import sys
@@ -46,8 +46,9 @@ OS_RELEASE_PATH = '/etc/os-release'
 SYSTEM_FLAKE_PATH = '/etc/nixos/flake.nix'
 STAND_IN_TOOLS = ('curl', 'wget', 'git', 'sudo', 'nix', 'nixos-rebuild', 'home-manager')
 
-# The refusal names what it found: 'link' for a symbolic link, else 'folder' or 'file'.
-REFUSAL_TEXT = 'ERROR: Found a Toshy runtime '
+# The refusal names what it found: 'link' for a symbolic link, else 'folder' or 'file'. It
+# starts with 'ERROR: ' except for a link with a usable python, the normal state of the route.
+REFUSAL_TEXT = 'Found a Toshy runtime '
 NORMAL_PATH_TEXT = 'This usually works but could potentially break'
 CANCEL_TEXT = 'Toshy reinstall canceled.'
 NO_FLAKE_TEXT = 'ERROR: No system flake with a \'toshy\' input was found'

@@ -712,7 +712,7 @@ def test_user_files_closing_notice():
                                                 stand_ins, env_values)
     label = 'user-files closing'
     assert exit_code == 0, f'{label}: exit code {exit_code!r}: {output_text!r}'
-    assert steps_run == ['dot_Xmodmap_warning', 'get_environment_info',
+    assert steps_run == ['get_environment_info', 'dot_Xmodmap_warning',
                          'ask_user_files_questions', 'install_user_files_steps'], steps_run
     assert 'Toshy user-files setup complete.' in output_text, output_text
     _check_closing_notice(label, output_text)

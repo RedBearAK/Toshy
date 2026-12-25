@@ -8,8 +8,9 @@
 #
 # Nix on a distro other than NixOS ('setup_toshy.py nix-install'): when the
 # Home Manager runtime link exists, stops before the bootstrap and prints
-# the update steps for that route ('setup_toshy.py install' refuses there
-# too, so this is the same refusal, before any download or question).
+# the update steps for that route, as one block of commands joined with
+# '&&' ('setup_toshy.py install' refuses there too, so this stop comes
+# before any download or question).
 #
 # NixOS: performs the equivalent "refresh" for a flake-managed install:
 # advances the pinned toshy flake input to the current branch tip, rebuilds
@@ -18,7 +19,7 @@
 # revision, preserving the runtime/user-files coupling.
 
 # shellcheck disable=SC2034
-SCRIPT_VERSION='20261213'
+SCRIPT_VERSION='20261224'
 
 # Prints "new" when 'nix --version' (given as the argument) is the reference
 # Nix, in the plain form 'nix (Nix) X.Y.Z', at 2.19 or later, where
@@ -60,6 +61,49 @@ print_flake_update_cmds() {
         *)      echo "${indent}${new_cmd}"
                 echo "${indent}(Nix before 2.19: ${old_cmd})" ;;
     esac
+}
+
+# The path of the file in a runtime that names the Toshy revision it was built from
+# ('sourceRevisionFile' in nix/toshy-runtime.nix).
+runtime_rev_relpath='share/toshy/source-revision'
+
+# Prints the state of the revision file of the runtime given as the argument, read by
+# that runtime's python: a regular file only (anything else is never opened, so a FIFO
+# cannot block), at most 101 bytes (a bound on memory and time only: anything longer
+# than a hash and its line end is "malformed" whether read in full or not); one word
+# and, for "rev" and "unreadable", a detail: "absent", "unreadable <reason>",
+# "rev <hash>" (a full lowercase commit hash, the whole file, with an optional LF, CRLF
+# or CR), "unknown", or "malformed". A python that gives no answer is "unreadable".
+read_runtime_rev_state() {
+    local runtime_dir="$1" rev_state
+    rev_state="$("${runtime_dir}/bin/python" -I -c '
+import os, re, stat, sys
+rev_path = sys.argv[1]
+if not os.path.lexists(rev_path):
+    print("absent"); sys.exit()
+try:
+    rev_stat = os.stat(rev_path)
+except OSError as stat_err:
+    print("unreadable", stat_err.strerror); sys.exit()
+if not stat.S_ISREG(rev_stat.st_mode):
+    print("unreadable", "not a regular file"); sys.exit()
+try:
+    with open(rev_path, "rb") as rev_file:
+        rev_bytes = rev_file.read(101)
+except OSError as read_err:
+    print("unreadable", read_err.strerror); sys.exit()
+rev_match = re.fullmatch(rb"([0-9a-f]{40}|[0-9a-f]{64})(\r\n|\r|\n)?", rev_bytes)
+if rev_match:
+    print("rev", rev_match.group(1).decode("ascii"))
+elif re.fullmatch(rb"unknown(\r\n|\r|\n)?", rev_bytes):
+    print("unknown")
+else:
+    print("malformed")
+' "${runtime_dir}/${runtime_rev_relpath}" 2>/dev/null)"
+    if [[ -z "$rev_state" ]]; then
+        rev_state='unreadable the runtime python gave no answer'
+    fi
+    printf '%s\n' "$rev_state"
 }
 
 echo        # blank line to separate from command
@@ -124,40 +168,155 @@ done
 # 'source toshy-venv' export it, so it says nothing about the route.
 # ---------------------------------------------------------------------------
 if [[ "$os_release_id" != "nixos" ]] && [[ -n "$runtime_link" ]]; then
-    if [[ "$runtime_kind" == link ]]; then
-        echo "ERROR: Found a Toshy runtime link at '${runtime_link}'"
+    # A link with a usable python is the normal state of this route, and the steps below are
+    # its update; anything else at the place (a folder, a file, a link without a usable
+    # python) is reported as an error.
+    if [[ "$runtime_kind" == link && -x "${runtime_link}/bin/python" ]]; then
+        echo "Found a Toshy runtime link at '${runtime_link}'"
         echo "pointing to '$(readlink "$runtime_link")'."
+        echo "Toshy runs here on the Nix runtime from Home Manager. On this route an update"
+        echo "goes through Home Manager and a Toshy folder, so 'toshy-reinstall' does not"
+        echo "run the bootstrap or the 'install' command. Nothing was changed."
     else
-        echo "ERROR: Found a Toshy runtime ${runtime_kind} at '${runtime_link}'."
+        if [[ "$runtime_kind" == link ]]; then
+            echo "ERROR: Found a Toshy runtime link at '${runtime_link}'"
+            echo "pointing to '$(readlink "$runtime_link")'."
+        else
+            echo "ERROR: Found a Toshy runtime ${runtime_kind} at '${runtime_link}'."
+        fi
+        if [[ ! -x "${runtime_link}/bin/python" ]]; then
+            echo "There is no executable '${runtime_link}/bin/python'."
+        fi
+        echo "While it is there, 'toshy-reinstall' does not run the bootstrap or"
+        echo "the 'install' command. Nothing was changed."
     fi
-    if [[ ! -x "${runtime_link}/bin/python" ]]; then
-        echo "There is no executable '${runtime_link}/bin/python'."
+    echo
+
+    # The Toshy folder of the steps, as the user types it: the first of '~/toshy' (where the
+    # SteamOS route of nix/README.md clones it), '~/toshy-checkout', '~/toshy-checkout-2' and
+    # so on that is a git checkout of Toshy (fetched) or has nothing there (cloned into).
+    # A folder counts as a checkout of Toshy when it has a '.git' and a 'setup_toshy.py'.
+    toshy_folder_name=''
+    toshy_folder_word=''
+    toshy_folder_action=''
+    for folder_name in toshy toshy-checkout toshy-checkout-{2..20}; do
+        folder_path="${HOME}/${folder_name}"
+        if [[ -d "$folder_path" && -e "${folder_path}/.git" && -f "${folder_path}/setup_toshy.py" ]]; then
+            toshy_folder_action='fetch'
+        elif [[ ! -e "$folder_path" && ! -L "$folder_path" ]]; then
+            toshy_folder_action='clone'
+        else
+            continue
+        fi
+        toshy_folder_name="$folder_name"
+        # shellcheck disable=SC2088  # the folder as the user would type it, printed, not opened
+        toshy_folder_word="~/${folder_name}"
+        break
+    done
+
+    # The runtime's revision file, which the switch replaces with the new runtime's: the
+    # commands bring the Toshy folder to the revision it names.
+    rev_file_path="${runtime_link}/share/toshy/source-revision"
+    if [[ "$runtime_link" == "$HOME/.local/state/toshy/runtime" ]]; then
+        # shellcheck disable=SC2088  # the path as the user would type it, printed, not opened
+        rev_file_word='~/.local/state/toshy/runtime/share/toshy/source-revision'
+    else
+        rev_file_word="$(printf '%q' "$rev_file_path")"
     fi
-    echo "While it is there, 'toshy-reinstall' does not run the bootstrap or"
-    echo "the 'install' command. Nothing was changed."
-    echo
-    echo "To stay on the Nix runtime, run these steps in order. The commands assume"
-    echo "your Home Manager flake is at '~/.config/home-manager'; if it is"
-    echo "elsewhere, use your folder."
-    echo
-    echo "1. If you are switching branch, set the 'toshy' input of the flake to"
-    echo "   github:RedBearAK/toshy/main or github:RedBearAK/toshy/dev_beta."
-    echo "2. Update the lock of the 'toshy' input:"
+
+    nix_version_text="$(nix --version 2>/dev/null)"
+    nix_kind="$(nix_version_kind "$nix_version_text")"
     # shellcheck disable=SC2088  # the folder as the user would type it, printed, not opened
-    print_flake_update_cmds "$(nix --version 2>/dev/null)" '~/.config/home-manager' "       "
-    echo "3. Apply it:"
-    echo "       home-manager switch"
-    echo "4. Read the revision the lock records for the 'toshy' input:"
-    echo "       nix flake metadata ~/.config/home-manager"
-    echo "5. From a checkout at that revision, run 'nix-install' (it needs sudo/doas/run0"
-    echo "   rights for your user):"
-    echo "       git clone https://github.com/RedBearAK/toshy.git"
-    echo "       cd toshy"
-    echo "       git checkout <revision>"
-    echo "       ./setup_toshy.py nix-install"
-    echo "   Without those rights, run this instead; it installs only the user files,"
-    echo "   and the udev rules and the \"input\" group membership then need an admin:"
-    echo "       ./setup_toshy.py install-user-files"
+    flake_update_cmd='nix flake update toshy --refresh --flake ~/.config/home-manager'
+    # shellcheck disable=SC2088
+    old_flake_update_cmd='nix flake lock --update-input toshy --refresh ~/.config/home-manager'
+    if [[ "$nix_kind" == old ]]; then
+        flake_update_cmd="$old_flake_update_cmd"
+    fi
+
+    # A runtime whose revision file says "unknown" was built from a source without a commit
+    # (a 'path:' input, a tree with uncommitted changes): the runtime the switch builds from
+    # it says the same, so a checkout of "its revision" cannot work. Read only through a
+    # usable python; anything else gets the block below.
+    runtime_rev_word=''
+    if [[ -x "${runtime_link}/bin/python" ]]; then
+        runtime_rev_state="$(read_runtime_rev_state "$runtime_link")"
+        runtime_rev_word="${runtime_rev_state%% *}"
+    fi
+
+    if [[ "$runtime_rev_word" == unknown ]]; then
+        echo "This runtime was built from a Toshy source that records no revision (a"
+        echo "'path:' input of the Home Manager flake, or a source with uncommitted"
+        echo "changes), so no Toshy folder can be brought to its revision. To update,"
+        echo "update the 'toshy' input of your Home Manager flake and apply it:"
+        echo
+        echo "    ${flake_update_cmd} &&"
+        echo "    home-manager switch"
+        echo
+        echo "Then run './setup_toshy.py nix-install' from that source's own folder, so the"
+        echo "user files come from the same source as the runtime (it asks for the sudo"
+        echo "password). Without sudo/doas/run0 rights for your user, run"
+        echo "'./setup_toshy.py install-user-files' there instead: it installs only the"
+        echo "user files, and the udev rules and the \"input\" group membership then need"
+        echo "an admin."
+        echo
+        echo "The commands assume your Home Manager flake is at '~/.config/home-manager'; if"
+        echo "it is elsewhere, use your folder."
+        if [[ "$nix_kind" != new && "$nix_kind" != old ]]; then
+            echo "With Nix before 2.19, the first command is spelled:"
+            echo "    ${old_flake_update_cmd} &&"
+        fi
+    elif [[ -z "$toshy_folder_word" ]]; then
+        echo "To update Toshy on this route, a Toshy folder is needed, but '~/toshy',"
+        echo "'~/toshy-checkout' and '~/toshy-checkout-2' to '~/toshy-checkout-20' are all"
+        echo "taken by something that is not a git checkout of Toshy. Move one of them"
+        echo "away, then run 'toshy-reinstall' again for the update steps."
+    else
+        if [[ "$toshy_folder_action" == fetch ]]; then
+            folder_cmd="git -C ${toshy_folder_word} fetch origin"
+            folder_text="fetch the new commits into the Toshy folder '${toshy_folder_word}'"
+        else
+            folder_cmd="git clone https://github.com/RedBearAK/toshy.git ${toshy_folder_word}"
+            folder_text="clone Toshy into the folder '${toshy_folder_word}'"
+        fi
+        if [[ "$toshy_folder_name" != toshy ]]; then
+            echo "There is something at '~/toshy' that is not a git checkout of Toshy, so"
+            echo "the commands below use '${toshy_folder_word}' instead."
+            echo
+        fi
+        echo "To update, run the commands below. They can be pasted as one block: each"
+        echo "runs only when the one before it succeeded. They update the 'toshy' input of"
+        echo "your Home Manager flake, ${folder_text},"
+        echo "build and link the new runtime with 'home-manager switch', bring the folder"
+        echo "to the revision that runtime was built from, and install the user files from"
+        echo "it with 'nix-install' (it asks for the sudo password)."
+        echo
+        echo "The switch and 'nix-install' belong together: after the switch alone, the new"
+        echo "runtime runs with the old user files until 'nix-install' has run."
+        echo
+        echo "    ${flake_update_cmd} &&"
+        echo "    ${folder_cmd} &&"
+        echo "    home-manager switch &&"
+        echo "    cd ${toshy_folder_word} &&"
+        echo "    git checkout --detach \"\$(cat ${rev_file_word})\" &&"
+        echo "    ./setup_toshy.py nix-install"
+        echo
+        echo "If git refuses the checkout because of local changes in the Toshy folder,"
+        echo "commit or stash them ('git stash') and run the commands again."
+        echo
+        echo "The commands assume your Home Manager flake is at '~/.config/home-manager'; if"
+        echo "it is elsewhere, use your folder. If you are switching branch, first set the"
+        echo "'toshy' input of the flake to github:RedBearAK/toshy/main or"
+        echo "github:RedBearAK/toshy/dev_beta."
+        if [[ "$nix_kind" != new && "$nix_kind" != old ]]; then
+            echo "With Nix before 2.19, the first command is spelled:"
+            echo "    ${old_flake_update_cmd} &&"
+        fi
+        echo "Without sudo/doas/run0 rights for your user, end with"
+        echo "'./setup_toshy.py install-user-files' instead of 'nix-install': it installs"
+        echo "only the user files, and the udev rules and the \"input\" group membership"
+        echo "then need an admin."
+    fi
     echo
     echo "To use the normal install instead, disable 'services.toshy' in Home Manager"
     echo "and run 'home-manager switch', which removes a link it made there (remove a"
@@ -165,7 +324,7 @@ if [[ "$os_release_id" != "nixos" ]] && [[ -n "$runtime_link" ]]; then
     echo "then run:"
     echo "    toshy-reinstall"
     echo
-    echo "Details: 'Nix on a non-NixOS distro' in nix/README.md in the Toshy repo."
+    echo "Details: 'Updating or switching branch' in nix/README.md in the Toshy repo."
     echo
     exit 1
 fi
@@ -324,19 +483,17 @@ fi
 
 # ---------------------------------------------------------------------------
 # The runtime must come from the locked revision too. The runtime build writes
-# the revision of its Toshy source into the file 'runtime_rev_relpath' below
-# (named by 'sourceRevisionFile' in nix/toshy-runtime.nix); only this script
-# reads that file. With Home Manager as a NixOS module, the rebuild above moved
+# the revision of its Toshy source into the file 'runtime_rev_relpath' (named
+# by 'sourceRevisionFile' in nix/toshy-runtime.nix), which
+# read_runtime_rev_state() above reads. With Home Manager as a NixOS module, the rebuild above moved
 # the link to a runtime of the locked revision; standalone Home Manager has its
 # own lock, which the rebuild does not touch. Compared only when both sides
 # name a commit; otherwise a short message says why not, except where the runtime
 # claims a revision that cannot be read, or lacks the file that the locked
 # revision writes.
 # ---------------------------------------------------------------------------
-runtime_rev_relpath='share/toshy/source-revision'
 rev_file_marker="  sourceRevisionFile = \"${runtime_rev_relpath}\";"
 runtime_target="$(readlink -f "$runtime_link")"
-runtime_rev_file="${runtime_link}/${runtime_rev_relpath}"
 manual_install_cmd="$(printf 'cd %q && %q ./setup_toshy.py install-user-files' \
                         "$src_tmp_dir" "${runtime_link}/bin/python")"
 
@@ -362,39 +519,7 @@ print_stop_advice() {
     echo "    ${manual_install_cmd}"
 }
 
-# The state of the runtime's revision file, read by the runtime's python: a
-# regular file only (anything else is never opened, so a FIFO cannot block),
-# at most 101 bytes (a bound on memory and time only: anything longer than a hash and
-# its line end is "malformed" whether read in full or not); one word and, for "rev" and "unreadable", a detail:
-# "absent", "unreadable <reason>", "rev <hash>" (a full lowercase commit hash,
-# the whole file, with an optional LF, CRLF or CR), "unknown", or "malformed".
-runtime_rev_state="$("${runtime_link}/bin/python" -I -c '
-import os, re, stat, sys
-rev_path = sys.argv[1]
-if not os.path.lexists(rev_path):
-    print("absent"); sys.exit()
-try:
-    rev_stat = os.stat(rev_path)
-except OSError as stat_err:
-    print("unreadable", stat_err.strerror); sys.exit()
-if not stat.S_ISREG(rev_stat.st_mode):
-    print("unreadable", "not a regular file"); sys.exit()
-try:
-    with open(rev_path, "rb") as rev_file:
-        rev_bytes = rev_file.read(101)
-except OSError as read_err:
-    print("unreadable", read_err.strerror); sys.exit()
-rev_match = re.fullmatch(rb"([0-9a-f]{40}|[0-9a-f]{64})(\r\n|\r|\n)?", rev_bytes)
-if rev_match:
-    print("rev", rev_match.group(1).decode("ascii"))
-elif re.fullmatch(rb"unknown(\r\n|\r|\n)?", rev_bytes):
-    print("unknown")
-else:
-    print("malformed")
-' "$runtime_rev_file" 2>/dev/null)"
-if [[ -z "$runtime_rev_state" ]]; then
-    runtime_rev_state='unreadable the runtime python gave no answer'
-fi
+runtime_rev_state="$(read_runtime_rev_state "$runtime_link")"
 runtime_rev_word="${runtime_rev_state%% *}"
 runtime_rev_detail="${runtime_rev_state#* }"
 
