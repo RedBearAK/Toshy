@@ -377,6 +377,27 @@ def test_config_failed_or_stopped_before_the_logout():
         assert final_state == [state], (state, final_state)
 
 
+def test_config_still_starting_at_the_logout():
+    """A config that is still starting (or reloading) when the last session ends: the watch
+    loop leaves it alone while the session is there, but at the logout the monitor stops it
+    with the rest, as the wait would not see it come up at the login screen, and starts it
+    again at the next session."""
+    for state, next_start, next_sid in (('activating', 160, 'c9'), ('reloading', 152, 'c5')):
+        world = _LogoutWorld([_session(100, 140, 'c4'), _session(next_start, 900, next_sid)],
+                             end_at=next_start + 12, config_events=[(124, state)])
+        try:
+            status, said, output = world.run()
+            changes = world.changes()
+            final_state = world.lines_of('config_state')
+        finally:
+            world.close()
+        assert status in (143, -15), (state, status, output)
+        assert said == [STOP_LINE, LEFT_STOPPED, _appeared_line(next_start - 140)], (state, said)
+        assert changes == ([(140, change) for change in STOPS] +
+                           [(next_start, change) for change in STARTS]), (state, changes)
+        assert final_state == ['active'], (state, final_state)
+
+
 def test_ssh_session_left():
     """The desktop session ends while an ssh session of the user is open, and logind shows
     the ssh session: it is a login session to the monitor, as before. No wait, no stop of the
