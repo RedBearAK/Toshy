@@ -77,10 +77,10 @@ export PATH="{keymapper_bin}:$PATH"
 COMPANION_COMMANDS = ('toshy-kwin-dbus-service', 'toshy-cosmic-dbus-service',
                       'toshy-polo-dbus-service', 'toshy-wlroots-dbus-service')
 
-STOP_ORDER = ('toshy-cosmic-dbus.service', 'toshy-polo-dbus.service',
+STOP_ORDER = ('toshy-session-monitor.service',
+              'toshy-cosmic-dbus.service', 'toshy-polo-dbus.service',
               'toshy-kwin-dbus.service', 'toshy-wlroots-dbus.service',
-              'toshy-session-monitor.service', 'toshy-config.service',
-              'toshy-start-notice.service')
+              'toshy-config.service', 'toshy-start-notice.service')
 
 
 def write_program(path, text, executable=True):
@@ -397,8 +397,8 @@ def test_systemd_remove_stops_and_disables_without_pauses(tmp_path):
     scratch = Scratch(tmp_path)
     # The Polo unit is left out: a unit without a file is skipped, but its failure is still
     # reset at the end.
-    names = COMPANION_UNITS[:2] + ('toshy-kde-dbus.service',) + COMPANION_UNITS[2:] + (
-        CONFIG_UNIT, SESSMON_UNIT)
+    names = (SESSMON_UNIT,) + COMPANION_UNITS[:2] + ('toshy-kde-dbus.service',) + (
+        COMPANION_UNITS[2:] + (CONFIG_UNIT,))
     units = tuple(unit for unit in names if unit != 'toshy-polo-dbus.service')
     user_units = os.path.join(scratch.home, '.config', 'systemd', 'user')
     for unit in units + ('toshy-start-notice.service', GATE_UNIT):
