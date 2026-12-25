@@ -18,8 +18,10 @@ starts; remaps and stuck keys checked each time):
     the start stops everything again itself;
   - the four companion launchers stop an old instance and start the new one without a pause
     (0.5 s before): the services ask for their bus name with queueing allowed, so a new
-    instance waits in the bus's queue for the old owner. The KWin launcher starts nothing
-    else: the service loads the KWin script itself, once it has the name;
+    instance waits in the bus's queue for the old owner. The measurement above covered the
+    other three. The KWin launcher kept its pause then, for the KWin script setup it started
+    beside the service; it starts nothing else now, because the service has KWin load the
+    script itself, once it has the name;
   - 'toshy-services-start' and 'toshy-services-restart' run their stops and starts in their
     order without a 'sleep' (0.6 s of pauses each before), and read the config service's
     queued job and 'is-active' for the end message after the last start. The key check tool
@@ -43,7 +45,7 @@ first on PATH for 'systemctl', 'ps', 'pkill', 'xhost', 'sleep' and the Python ru
 the scratch home for the commands the scripts call. Every stand-in only appends its name and
 arguments to a log in the scratch folder. Nothing outside it is started, stopped or written.
 """
-__version__ = '20261224'
+__version__ = '20261225'
 
 import os
 import sys

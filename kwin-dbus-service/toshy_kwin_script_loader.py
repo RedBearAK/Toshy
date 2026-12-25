@@ -13,19 +13,24 @@ next event loop pass):
   1. unloadScript() for both names below, so no earlier copy runs beside the new one;
   2. loadScript(path, name), start(), isScriptLoaded(name).
 
-The name is the installed script's, so an enabled installed copy never runs beside ours. But
-start() unloads a script whose installed package is disabled in KWin's settings, ours too
-under that name; then the script is loaded again under a second name, which no package has.
+The name is the installed script's, so an enabled installed copy does not run beside ours
+while ours has that name. But start() unloads a script whose installed package is disabled in
+KWin's settings, ours too under that name; then the script is loaded again under a second
+name, which no package has. An installed script enabled after that does run beside ours, until
+the next load; both report the same window.
 
 Only a report counts as success (report_arrived(), called for each NotifyActiveWindow):
-loadScript() accepts a missing file, and isScriptLoaded() then says true. A failed or refused
-call is retried from step 1 (Plasma 5.27 answers 'UnknownObject' for a moment after its bus
-name appears), except once the script is known to be loaded or has reported: then only the
-question whether it is still loaded is asked again. When REFUSED_LIMIT_S passes without a
-loaded script, or REPORT_LIMIT_S after that without a report, or when the file is missing,
-'on_give_up(reason)' is called and nothing more is asked of this KWin; the script stays
-loaded, and a later report is used. When no script is known to be loaded then, KWin is asked
-for a start() first: it loads an enabled installed script, which our tries had unloaded.
+loadScript() accepts a missing file, and isScriptLoaded() says true for it until start(). KWin
+(5.27 and 6.x) has another thread read the file at start(), so the report normally follows the
+reply; it is taken in either order.
+
+A failed or refused call is retried from step 1 (Plasma 5.27 answers 'UnknownObject' for a
+moment after its bus name appears), except once the script is known to be loaded or has
+reported: then only the question whether it is still loaded is asked again. When
+REFUSED_LIMIT_S passes without a loaded script, or REPORT_LIMIT_S after that without a report,
+or when the file is missing, 'on_give_up(reason)' is called. A script that is loaded stays so,
+and a later report is used. When none is known to be loaded, KWin is asked for one more start(),
+which loads an enabled installed script (our tries had unloaded it).
 
 While 'org.kde.KWin' has no owner the loader waits for it, without a limit. A new owner (KWin
 was restarted) gets the script loaded again. The calls are addressed to the owner's unique
@@ -223,7 +228,7 @@ class KWinScriptLoader:
             self.retry(f"KWin refused 'loadScript' for '{self.script_name}' (answered "
                         f"{answer})")
             return
-        # The script runs and reports during start(): the report comes before the reply
+        # From here on, not from the reply to start(): a report can come before that
         self.report_expected = True
         self.call('start', (), self.on_started)
 
@@ -237,7 +242,7 @@ class KWinScriptLoader:
             self.wait_for_report()
 
     def script_gone(self) -> None:
-        """KWin's start() unloaded the script"""
+        """KWin dropped the script: at start(), or since (then also for another caller)"""
         self.report_expected = self.report_seen = False     # its report counts no more
         if self.script_name == INSTALLED_NAME:
             self.log('--', f"KWin unloaded '{INSTALLED_NAME}' at 'start' (it does when the "
@@ -305,8 +310,9 @@ class KWinScriptLoader:
         return False
 
     def give_up(self, reason: 'str') -> None:
-        """Ask nothing more of this KWin. 'report_expected' stays: a script that is loaded
-        stays loaded, and its first report still gets its line."""
+        """End the load for this KWin. 'report_expected' stays: a script that is loaded stays
+        loaded, and its first report still gets its line. When none is known to be loaded, KWin
+        is asked to start the installed one."""
         none_loaded = self.phase == PHASE_LOADING and self.tries > 0 and not self.report_seen
         self.abandon()
         self.phase = PHASE_DONE
