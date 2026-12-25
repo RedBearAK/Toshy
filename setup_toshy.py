@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261224'                        # CLI option "--version" will print this out.
+__version__ = '20261225'                        # CLI option "--version" will print this out.
 
 import os
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'     # prevent this script from creating cache files
@@ -11715,7 +11715,7 @@ def installed_or_shipped_script(installed_path, *shipped_parts):
 
 
 # The D-Bus services that 'toshy-config-start' starts in the background on systems without
-# systemd ('toshy-config-stop' does not stop them). The KWin one is stopped in the KDE step.
+# systemd ('toshy-config-stop' does not stop them). The KWin one is stopped after the KDE step.
 nonsystemd_dbus_service_scripts = [
     os.path.join('cosmic-dbus-service', 'toshy_cosmic_dbus_service.py'),
     os.path.join('polo-dbus-service', 'toshy_polo_dbus_service.py'),
@@ -11891,7 +11891,9 @@ def uninstall_toshy():
             remove_kwin_script_without_kpackagetool(kwin_script_name, kpackagetool_cmd,
                                                     f'kwriteconfig{KDE_ver}')
 
-        # kill the KDE D-Bus service script
+    # kill the KWin D-Bus service script, which also runs outside of KDE where the window manager is
+    # 'kwin_wayland' (LXQt). Before the unload below: a running service can load the script again
+    if env_ctx.DESKTOP_ENV in ['kde', 'plasma'] or env_ctx.WINDOW_MGR == 'kwin_wayland':
         cmd_lst = ['pkill', '-u', cnfg.user_name, '-f', 'toshy_kwin_dbus_service']
         stop_by_pkill(cmd_lst, 'the Toshy KWin D-Bus service script')
 
