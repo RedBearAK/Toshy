@@ -12,9 +12,10 @@
 #     to add to that configuration by hand.
 #   - Never overwrites or edits a file, never runs sudo, never installs Nix and never runs
 #     'home-manager switch'. Those steps are printed for you to run.
-#   - Leaves the read-only system as it is. Everything Toshy needs on this route lives in
-#     the home partition ('/nix' on SteamOS is a folder of the home partition), which an
-#     OS update keeps.
+#   - Leaves the read-only system as it is. The Toshy runtime, the user files and the
+#     services live in the home partition ('/nix' on SteamOS is a folder of the home
+#     partition), which an OS update keeps. The 'nix-install' step also writes a few
+#     files in '/etc'.
 #
 # Usage:  bash ./nix/steamos-scaffold.sh [--dev-beta | --toshy-url URL]
 #   --dev-beta        the Toshy input follows the dev_beta branch instead of main
@@ -25,7 +26,7 @@
 # configuration folder follows XDG_CONFIG_HOME as Home Manager does.
 
 # shellcheck disable=SC2034
-SCRIPT_VERSION='20261222'
+SCRIPT_VERSION='20261224'
 
 os_release_file="${TOSHY_SCAFFOLD_OS_RELEASE:-/etc/os-release}"
 
@@ -197,8 +198,9 @@ print_manual_lines() {
 print_remaining_steps() {
     local step=1
     echo "Remaining steps, in order. The read-only system stays as it is: none of these"
-    echo "steps runs 'steamos-readonly disable', and all of them write only to your home"
-    echo "partition, which a SteamOS update keeps."
+    echo "steps runs 'steamos-readonly disable'. The Toshy runtime, the user files and the"
+    echo "services go to your home partition, which a SteamOS update keeps. The last step"
+    echo "also writes a few files in '/etc' (see the \"SteamOS\" section of nix/README.md)."
     echo ""
     echo "${step}. sudo needs a password for '${user_name}'. SteamOS has none at first; set one"
     echo "   if you have not already (skip if you have):"

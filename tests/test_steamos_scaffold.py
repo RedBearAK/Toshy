@@ -115,6 +115,7 @@ def _assert_steps_printed(output):
         position = found_at + len(expected)
     assert "steamos-readonly disable" in output     # named only to say it is not run
     assert 'read-only system stays as it is' in output, output
+    assert "also writes a few files in '/etc'" in output, output
 
 
 def test_fresh_home_gets_both_files():

@@ -17,8 +17,8 @@ show.
   one beginning was well under a second.
 - Toshy runs only in Desktop Mode. When you switch to Game Mode, Toshy's keymapper is stopped
   about a second after Game Mode's session begins. When you come back to Desktop Mode, it starts
-  again on its own; in the virtual machine it was remapping 15 to 17 seconds after the desktop
-  session began.
+  again on its own; in the virtual machine it was remapping well within half a minute of the
+  desktop session beginning.
 - On a Steam Deck, Toshy does not take the Deck's own controls (the controller's built-in
   keyboard interface and the power and volume buttons). It matters only with an external keyboard.
 - Leaving the keymapper running through Game Mode, doing nothing there, and taking over again on
@@ -129,11 +129,12 @@ the start condition lets Toshy start at once, without starting Python.
   the marker is there and the keymapper's service is stopped (or failed, for example with its
   "unsupported session" status, 78), it starts the window context services and the keymapper again
   and removes the marker. The start condition now finds a desktop session and lets them start.
-- Times in the virtual machine, counted from the moment the desktop session began: the login entry
-  ran after 2 to 3 seconds, started the services after about 8 seconds, the keymapper process was
-  running after 9 to 10 seconds, and it was remapping (its "Ready to process input" line) after 15
-  to 17 seconds. About 6 of those seconds were the keymapper setting up its devices, which is
-  likely faster on real hardware.
+- Times in the first runs in the virtual machine (later runs were often a few seconds faster),
+  counted from the moment the desktop session began: the login entry ran after 2 to 3 seconds,
+  started the services after about 8 seconds, the keymapper process was running after 9 to 10
+  seconds, and it was remapping (its "Ready to process input" line) after 15 to 17 seconds. About
+  6 of those seconds were the keymapper setting up its devices, which is likely faster on real
+  hardware.
 
 **Booting straight into Desktop Mode** is the ordinary case: the services start as on any other
 system (in the virtual machine, the keymapper was running 4 seconds after the desktop session
@@ -148,8 +149,8 @@ ordinary laptop keyboard and is remapped as usual. Pointing devices are only rea
 ## Why the keymapper does not stay running through Game Mode
 
 The idea: start the keymapper once in Desktop Mode, let it stay through Game Mode doing nothing
-("passive"), and let it take over again at once on the way back, saving most of the 15 seconds or
-so. Each reason below is marked **measured**, **read from code**, or **needs a real Deck**. They
+("passive"), and let it take over again at once on the way back, saving most of the time a restart
+takes. Each reason below is marked **measured**, **read from code**, or **needs a real Deck**. They
 are in order of weight.
 
 1. **It would come back tied to the old desktop.** *Measured, and read from code.* The keymapper
@@ -206,9 +207,10 @@ If someone wants to try it, the measurements suggest it would need at least:
 - testing on a real Deck: Game Mode with Steam reading input, an external keyboard in a game, the
   power button's long press, and suspend and resume.
 
-The likely gain is most of the 15 to 17 seconds seen in the virtual machine, of which 5 are the
-fixed wait in the login entry and about 6 are device setup; part of that could also be won by
-shortening those two steps, without keeping anything running through Game Mode.
+The likely gain is most of the time Toshy takes to return (the times under "Arriving in Desktop
+Mode" above), of which 5 seconds are the fixed wait in the login entry and a good part of the rest
+is device setup; part of that could also be won by shortening those two steps, without keeping
+anything running through Game Mode.
 
 ## How this was measured
 
