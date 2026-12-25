@@ -50,11 +50,15 @@ echo "Stopping Toshy systemd services..."
 
 # No pauses between the stops: 'systemctl --user stop' returns when the unit's processes have
 # ended, so each stop is complete before the next one starts.
+# The session monitor goes first: when it has stopped the services for an inactive session
+# and that session turns active again, it starts the companions and the config service
+# (queued behind the session environment gate), so a monitor still running here could start
+# again what is stopped below.
+systemctl --user stop toshy-session-monitor.service
 systemctl --user stop toshy-cosmic-dbus.service
 systemctl --user stop toshy-polo-dbus.service
 systemctl --user stop toshy-kwin-dbus.service
 systemctl --user stop toshy-wlroots-dbus.service
-systemctl --user stop toshy-session-monitor.service
 systemctl --user stop toshy-config.service
 systemctl --user stop toshy-start-notice.service
 # The session environment gate stops by itself once no unit that wants it runs; stopped here

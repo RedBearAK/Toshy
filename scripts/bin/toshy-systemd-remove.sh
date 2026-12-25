@@ -48,14 +48,17 @@ echo -e "\nRemoving Toshy systemd services...\n"
 
 
 # Include "toshy-kde-dbus.service" to clean up from previous installations
+# The session monitor goes first, so that it does not start again what is stopped after it
+# (it starts the companions and the config service when a session it stopped them for turns
+# active again).
 service_names=(
+    "toshy-session-monitor.service"
     "toshy-cosmic-dbus.service"
     "toshy-polo-dbus.service"
     "toshy-kde-dbus.service"
     "toshy-kwin-dbus.service"
     "toshy-wlroots-dbus.service"
     "toshy-config.service"
-    "toshy-session-monitor.service"
 )
 
 # Each unit is stopped whatever 'is-active' says: a unit whose start is queued behind the
