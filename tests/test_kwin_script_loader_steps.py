@@ -18,7 +18,7 @@ import pytest
 REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, os.path.join(REPO_DIR, 'kwin-dbus-service'))
 from toshy_kwin_script_loader import (                                      # noqa: E402
-    KWinScriptLoader, PHASE_DONE, PHASE_WAITING, INSTALLED_NAME, SECOND_NAME, REFUSED_LIMIT_S, REPORT_LIMIT_S)
+    KWinScriptLoader, PHASE_DONE, PHASE_WAITING, SECOND_NAME, REFUSED_LIMIT_S, REPORT_LIMIT_S)
 from toshy_kwin_setup_child import SetupChild                               # noqa: E402
 
 FULL_LOAD   = ['unloadScript', 'unloadScript', 'loadScript', 'start', 'isScriptLoaded']

@@ -510,17 +510,21 @@ def test_file_that_cannot_be_loaded_is_not_given_to_kwin(bench, content):
 
 
 def test_file_that_goes_away_during_the_load_leads_to_the_setup(bench):
-    # KWin takes the load, and drops the script at start()
+    # KWin takes the load, and drops the script after start(). One look can still find it loaded,
+    # from which moment the limit for the report counts.
     script = bench.tmp_path / 'main.js'
     script.write_text('// a script')
     kwin = bench.kwin(delays={'loadScript': ['held']})
-    service = bench.start_service(dict(REFUSED_LIMIT, REFUSED_LIMIT_S=4.0), script=str(script))
+    limits = dict(REFUSED_LIMIT, REFUSED_LIMIT_S=4.0, REPORT_LIMIT_S=4.0)
+    service = bench.start_service(limits, script=str(script))
     kwin.wait_for('"call": "loadScript"')
     script.unlink()
     kwin.do('answer')
     text = service.wait_for('SETUP started')
     assert f"KWin unloaded '{FIRST_NAME}' at 'start'" in text, text
-    assert 'KWin did not load the script in' in text and '"reported"' not in kwin.read(), text
+    assert ('KWin did not load the script in' in text
+            or 'the script is loaded, but no report' in text), text
+    assert '"reported"' not in kwin.read(), text
 
 
 def test_kwin_restart_during_the_setup_loads_after_it_and_never_starts_it_twice(bench):
