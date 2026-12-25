@@ -175,4 +175,78 @@ def test_report_of_a_script_that_is_gone_does_not_count_at_the_limit(steps):
     assert len(steps.give_ups) == 1 and not steps.succeeded(), steps.text()
     assert f"KWin does not keep '{SECOND_NAME}' loaded" in steps.give_ups[0]
 
+
+# ------------------------------------------------------------------------ the start() at a give-up
+
+
+def give_up_on_refusals(steps):
+    """Each try's load is refused until the limit"""
+    for _ in range(100):
+        if steps.give_ups:
+            return
+        if steps.loader.current_call is not None:
+            steps.load_up_to('loadScript')
+            steps.answer(('loadScript', -1))
+        steps.timers.advance(0.3)
+    raise AssertionError(steps.text())
+
+
+def test_give_up_without_a_loaded_script_starts_the_installed_one(steps):
+    steps.begin()
+    give_up_on_refusals(steps)
+    assert steps.methods()[-2:] == ['loadScript', 'start'] and len(steps.give_ups) == 1
+    # Its reply is followed by one more, then nothing
+    steps.bus.calls[-1].reply()
+    steps.bus.calls[-1].reply()
+    steps.timers.advance(30.0)
+    assert steps.methods()[-3:] == ['loadScript', 'start', 'start']
+    # What it started reports: one line, however often
+    steps.loader.report_arrived()
+    steps.loader.report_arrived()
+    assert steps.text().count('has come after all') == 1 and len(steps.give_ups) == 1
+
+
+@pytest.mark.parametrize('case', ['new-owner', 'same-owner-again', 'error'])
+def test_no_second_start_into_a_new_load(steps, case):
+    steps.begin()
+    give_up_on_refusals(steps)
+    last_start = steps.bus.calls[-1]
+    if case == 'error':
+        last_start.fail()
+        assert steps.bus.calls[-1] is last_start
+        return
+    steps.bus.on_owner('')
+    steps.bus.on_owner(':1.9' if case == 'new-owner' else ':1.7')
+    count = len(steps.bus.calls)
+    last_start.reply()
+    assert len(steps.bus.calls) == count and steps.bus.calls[-1].method == 'unloadScript'
+
+
+@pytest.mark.parametrize('case', ['loaded', 'no-file'])
+def test_no_start_at_a_give_up_when_the_script_is_loaded_or_nothing_was_unloaded(steps, case):
+    if case == 'no-file':
+        steps.script.unlink()
+    steps.begin()
+    if case == 'loaded':
+        for _ in range(int(REPORT_LIMIT_S) + 1):
+            if steps.methods()[-1] == 'unloadScript':
+                steps.load_up_to('isScriptLoaded')
+            if steps.loader.current_call is not None:
+                steps.answer(('isScriptLoaded', True))
+            steps.timers.advance(1.0)
+    assert len(steps.give_ups) == 1, steps.text()
+    assert steps.methods().count('start') == int(case == 'loaded')
+
+
+def test_give_up_reaches_the_fallback_when_the_bus_refuses_the_start(steps):
+    steps.begin()
+    steps.load_up_to('loadScript')
+
+    def refuse(*args, **kwargs):
+        raise Failure('org.freedesktop.DBus.Error.Disconnected')
+    steps.bus.call_async = refuse
+    steps.answer(('loadScript', -1))
+    steps.timers.advance(REFUSED_LIMIT_S + 1.0)
+    assert len(steps.give_ups) == 1 and "Could not ask KWin for 'start'" in steps.text()
+
 # End of file #

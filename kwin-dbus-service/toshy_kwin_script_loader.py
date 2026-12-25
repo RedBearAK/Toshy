@@ -24,7 +24,8 @@ name appears), except once the script is known to be loaded or has reported: the
 question whether it is still loaded is asked again. When REFUSED_LIMIT_S passes without a
 loaded script, or REPORT_LIMIT_S after that without a report, or when the file is missing,
 'on_give_up(reason)' is called and nothing more is asked of this KWin; the script stays
-loaded, and a later report is used.
+loaded, and a later report is used. When no script is known to be loaded then, KWin is asked
+for a start() first: it loads an enabled installed script, which our tries had unloaded.
 
 While 'org.kde.KWin' has no owner the loader waits for it, without a limit. A new owner (KWin
 was restarted) gets the script loaded again. The calls are addressed to the owner's unique
@@ -52,6 +53,7 @@ REFUSED_LIMIT_S         = 20.0      # from the first call until the script is lo
 # From then until its first report. The active window can be null for about 2 s after a login,
 # and the script itself looks for one for 10 s, so this is longer than both.
 REPORT_LIMIT_S          = 15.0
+LAST_START_LIMIT_S      = 600.0     # the reply to the start() at a give-up; nothing waits for it
 TICK_S                  = 1.0       # how often limits and due lines are looked at
 LIMITED_WAIT_EVERY_S    = 5.0       # a line this often during a wait that has a limit
 
@@ -293,10 +295,38 @@ class KWinScriptLoader:
     def give_up(self, reason: 'str') -> None:
         """Ask nothing more of this KWin. 'report_expected' stays: a script that is loaded
         stays loaded, and its first report still gets its line."""
+        none_loaded = self.phase == PHASE_LOADING and self.tries > 0 and not self.report_seen
         self.abandon()
         self.phase = PHASE_DONE
         self.log('WW', f"Loading the KWin script by path did not work: {reason}")
+        if none_loaded:
+            self.start_installed_script()
         self.on_give_up(reason)
+
+    def start_installed_script(self) -> None:
+        """Each try unloaded the installed name, so KWin may be left without any Toshy script:
+        have it load an enabled installed one itself, which start() does. A KWin that did not
+        answer works off our calls in one go when it does again, and drops a script only after
+        that, so this start() can find the name still taken: its reply, however late, is
+        followed by one more. Nothing waits for either. The fallback meets a loaded script
+        then, or one that loads while it works, which its reload allows for."""
+        owner = self.kwin_owner
+        self.report_expected = True         # a report from here on is of what this starts
+
+        def start_again(*reply):
+            if self.phase == PHASE_DONE and self.kwin_owner == owner:
+                self.send_start(owner, lambda *reply: None)
+        self.log('--', f"Asking KWin to start the installed script '{INSTALLED_NAME}', if it is "
+                        "enabled")
+        self.send_start(owner, start_again)
+
+    def send_start(self, owner: 'str', on_reply) -> None:
+        """start() outside the load: no try depends on it, and an error changes nothing"""
+        try:
+            self.bus.call_async(owner, KWIN_SCRIPTING_PATH, KWIN_SCRIPTING_IFACE, 'start', '', (),
+                                on_reply, lambda call_err: None, timeout=LAST_START_LIMIT_S)
+        except Exception as send_err:
+            self.log('--', f"Could not ask KWin for 'start': {self.error_text(send_err)}")
 
     # ---------------------------------------------------------------- limits and lines
 

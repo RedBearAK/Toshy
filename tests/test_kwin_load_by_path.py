@@ -273,6 +273,9 @@ def shipped(name):
     return ('standin.app', f'{name} from {MAIN_JS}')
 
 
+INSTALLED_WINDOW = ('standin.app', f'{FIRST_NAME} from installed')
+
+
 # ------------------------------------------------------------------------ the load
 
 
@@ -435,9 +438,42 @@ def test_kwin_that_keeps_refusing_leads_to_one_setup(bench):
     service = bench.start_service(REFUSED_LIMIT)
     text = service.wait_for('SETUP ends')
     assert "KWin refused 'loadScript'" in text and 'KWin did not load the script in' in text, text
+    # Asked at the end to start an installed script, and nothing more after that
+    kwin.wait_for('"answered": "start"', 2)
     count = len(kwin.calls())
     service.read(1.5)
     assert len(kwin.calls()) == count and service.text().count('SETUP started') == 1
+    assert kwin.methods()[-2:] == ['start', 'start'] and kwin.methods().count('start') == 2
+
+
+def test_installed_script_runs_again_after_a_give_up(bench):
+    # Each try unloaded it. The second KWin gets no setup, which would load it otherwise
+    service = bench.start_service(REFUSED_LIMIT)
+    for count in (1, 2):
+        kwin = bench.kwin(own=False, refusals=10000, package='enabled')
+        kwin.do('start')        # as KWin does at its own start
+        kwin.do('own')
+        service.wait_for('has come after all', count)
+        assert kwin.calls()[0] == ('unloadScript', [FIRST_NAME], 1)
+        assert bench.window() == INSTALLED_WINDOW
+        kwin.close()
+    assert service.text().count('SETUP started') == 1, service.text()
+    assert 'not starting it again' in service.text(), service.text()
+
+
+def test_installed_script_runs_again_in_a_kwin_that_was_stuck(bench):
+    # It works off all calls at once then: the first start() comes before the script is dropped
+    kwin = bench.kwin(package='enabled')
+    kwin.do('start')
+    kwin.wait_for('"reported"')
+    kwin.process.send_signal(signal.SIGSTOP)
+    service = bench.start_service(dict(REFUSED_LIMIT, CALL_LIMIT_S=0.6))
+    service.wait_for('SETUP started')
+    assert bench.window() == ('NO_DATA', 'NO_DATA')
+    kwin.process.send_signal(signal.SIGCONT)
+    service.wait_for('has come after all')
+    assert bench.window() == INSTALLED_WINDOW
+    assert set(kwin.methods()) == {'unloadScript', 'start'}, kwin.calls()
 
 
 def test_calls_without_a_reply_lead_to_the_setup(bench):
