@@ -68,6 +68,7 @@ _STANDINS = {
     'pkill':            '#!/bin/sh\n' + _LOGGER_LINE + 'exit 1\n',
     'systemctl':        '#!/bin/sh\n' + _LOGGER_LINE + 'exit 0\n',
     'kwriteconfig6':    '#!/bin/sh\n' + _LOGGER_LINE + 'exit 0\n',
+    'gdbus':            '#!/bin/sh\n' + _LOGGER_LINE + 'exit 0\n',
     'sudo':             '#!/bin/sh\n' + _LOGGER_LINE + 'exit 1\n',
     'kpackagetool6':    ('#!/bin/sh\n' + _LOGGER_LINE +
                          'if [ -n "$4" ] && [ -d "$HOME/.local/share/kwin/scripts/$4" ]; then\n'
@@ -195,6 +196,7 @@ def run_uninstall(system):
                                    user_name='toshytester', valid_KDE_vers=['6', '5', '4', '3'],
                                    barebones_config=False, priv_elev_cmd='sudo'),
         env_ctx=types.SimpleNamespace(DESKTOP_ENV='kde', DE_MAJ_VER='6', SESSION_TYPE='wayland',
+                                      WINDOW_MGR='kwin_wayland',
                                       DISTRO_ID='opensuse-tumbleweed'),
         get_environment_info=lambda: None,
         remove_desktop_tweaks=lambda: tweaks_calls.append('called'),
