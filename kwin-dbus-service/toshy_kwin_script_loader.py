@@ -94,8 +94,6 @@ class KWinScriptLoader:
         self.phase              = PHASE_DONE
         self.kwin_owner         = None      # unique name, '' for no owner, None before we know
         self.owner_watch        = None
-        self.held               = False     # the fallback runs: load nothing meanwhile
-        self.load_when_released = False
 
         # The state of the load for the current owner
         self.script_name        = INSTALLED_NAME
@@ -136,18 +134,6 @@ class KWinScriptLoader:
         """The service got a NotifyActiveWindow call"""
         self.guarded(self.on_report)()
 
-    def hold(self) -> None:
-        """The fallback works on KWin's scripts: load nothing until release()"""
-        self.held = True
-
-    def release(self) -> None:
-        """The fallback has ended; load the script if KWin was restarted meanwhile"""
-        self.held = False
-        if self.load_when_released:
-            self.load_when_released = False
-            if self.kwin_owner:
-                self.guarded(self.begin_load)()
-
     # ---------------------------------------------------------------- KWin's bus name
 
     def on_owner(self, owner) -> None:
@@ -162,7 +148,6 @@ class KWinScriptLoader:
         if not first_answer and self.on_kwin_changed is not None:
             self.on_kwin_changed()
         if not owner:
-            self.load_when_released = False
             self.phase = PHASE_NO_KWIN
             self.lines = WaitLines(self.clock)
             self.start_ticking()
@@ -170,12 +155,8 @@ class KWinScriptLoader:
                 self.log('--', f"KWin's bus name '{KWIN_BUS_NAME}' has no owner any more; "
                                 "the KWin script is loaded again when it returns")
             return
-        if self.held:
-            self.load_when_released = True
-            self.phase = PHASE_DONE
-            self.log('--', f"KWin's bus name '{KWIN_BUS_NAME}' has a new owner; the KWin "
-                            "script is loaded once the KWin script setup has ended")
-            return
+        # Also while the fallback runs: its reload and this load both end with a start() after
+        # their own load, so whichever is last leaves a script running
         self.begin_load()
 
     # ---------------------------------------------------------------- the load

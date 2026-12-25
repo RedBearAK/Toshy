@@ -12,14 +12,23 @@ __version__ = '20261225'
 
 import os
 import sys
+import itertools
+import subprocess
 
 import pytest
 
 REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, os.path.join(REPO_DIR, 'kwin-dbus-service'))
 from toshy_kwin_script_loader import (                                      # noqa: E402
-    KWinScriptLoader, PHASE_DONE, PHASE_WAITING, SECOND_NAME, REFUSED_LIMIT_S, REPORT_LIMIT_S)
+    KWinScriptLoader, PHASE_DONE, PHASE_WAITING, INSTALLED_NAME, SECOND_NAME, REFUSED_LIMIT_S,
+    REPORT_LIMIT_S)
+from toshy_kwin_script_reload import KWIN_SCRIPT_REL_PATH, KWinScriptReloader   # noqa: E402
 from toshy_kwin_setup_child import SetupChild                               # noqa: E402
+
+# For the load beside the setup's reload: how far the load gets before each call of the reload (a
+# whole load is 5 steps), and which of these calls KWin finds in its queue with the load's last one
+LOADER_STEPS = (0, 2, 3, 5)
+QUEUED = [(False, False, False, False), (True, True, True, True), (True, False, False, True)]
 
 FULL_LOAD   = ['unloadScript', 'unloadScript', 'loadScript', 'start', 'isScriptLoaded']
 
@@ -188,10 +197,11 @@ def test_report_after_a_change_of_kwin_during_the_setup_is_not_ours(steps):
     steps.load_up_to('isScriptLoaded')
     steps.answer(('isScriptLoaded', True))
     steps.loader.give_up('a reason')
-    steps.loader.hold()
     steps.bus.on_owner(':1.8')
     steps.loader.report_arrived()                   # the setup's own copy in the new KWin
-    assert steps.loader.phase == PHASE_DONE and 'has come after all' not in steps.text()
+    steps.load_up_to('isScriptLoaded')
+    steps.answer(('isScriptLoaded', True))
+    assert steps.loader.phase == PHASE_WAITING and not steps.succeeded(), steps.text()
 
 
 # ------------------------------------------------------------------------ limits, errors
@@ -364,13 +374,6 @@ def test_kwin_change_is_told_for_each_owner_but_the_first(steps):
         assert len(steps.kwin_changes) == expected, (told, steps.kwin_changes)
 
 
-def test_kwin_change_is_told_while_the_setup_runs(steps):
-    steps.begin()
-    steps.loader.hold()
-    steps.bus.on_owner(':1.8')
-    assert steps.kwin_changes == [':1.8']
-
-
 def test_no_owner_at_the_start_is_no_change(steps):
     steps.begin(owner='')
     assert steps.kwin_changes == []
@@ -396,6 +399,107 @@ def test_stop_while_waiting_for_kwin_ends_the_wait(steps):
     assert steps.lines == [] and steps.timers.timers == {} and steps.bus.on_owner is None
 
 
+# ------------------------------------------------------------------------ beside the fallback
+
+
+class ScriptingModel:
+    """KWin's script list for two callers. An unloaded script goes at the next loop pass, a
+    started one reports there (when there is an active window)."""
+
+    def __init__(self, package, window, on_report):
+        self.package, self.window, self.on_report = package, window, on_report
+        self.loaded, self.leaving, self.running, self.reports = set(), set(), set(), 0
+
+    def loop_pass(self):
+        for name in self.leaving:
+            self.loaded.discard(name)
+            self.running.discard(name)
+        self.leaving = set()
+        for _ in range(self.reports if self.window else 0):
+            self.on_report()
+        self.reports = 0
+
+    def serve(self, method, args):
+        name = args[-1] if args else INSTALLED_NAME
+        if method == 'unloadScript':
+            self.leaving |= {name} & self.loaded
+            return name in self.loaded
+        if method == 'loadScript':
+            if name in self.loaded:
+                return -1
+            self.loaded.add(name)
+            return len(self.loaded) - 1
+        if method == 'isScriptLoaded':
+            return name in self.loaded
+        assert method == 'start', method
+        if self.package == 'disabled':
+            self.leaving |= {name} & self.loaded
+        elif self.package == 'enabled':
+            self.loaded.add(name)
+        self.reports += len(self.loaded - self.running - self.leaving)
+        self.running |= self.loaded
+        return None
+
+
+def run_beside_the_reload(steps, data_home, turns, package, window):
+    """The loader and the setup's reload of the installed script in one new KWin. 'turns' has
+    one (loader steps, queued) for each of the reload's calls: how far the loader gets before
+    it, and whether that call was in KWin's queue by then, so that no loop pass comes between."""
+    kwin = ScriptingModel(package, window, steps.loader.report_arrived)
+    turns = iter(turns)
+
+    def loader_step(then_pass=True):
+        if steps.loader.current_call is None:
+            steps.timers.advance(0.25)
+            return
+        call = steps.bus.calls[-1]
+        value = kwin.serve(call.method, call.args)
+        if then_pass:
+            kwin.loop_pass()
+        call.reply(*(() if value is None else (value,)))
+
+    def tool(cmd_lst, **_kwargs):
+        count, queued = next(turns, (0, False))
+        for step in range(count):
+            loader_step(then_pass=not (queued and step == count - 1))
+        value = kwin.serve(cmd_lst[3].rpartition('.')[2], cmd_lst[4:])
+        if not queued:
+            kwin.loop_pass()
+        return subprocess.CompletedProcess(cmd_lst, 0, str(value).lower(), '')
+
+    def sleep(seconds):
+        kwin.loop_pass()
+        steps.timers.advance(seconds)
+    steps.begin()
+    KWinScriptReloader(log=steps.lines.append, qdbus_cmd='qdbus', runner=tool, sleep=sleep,
+                       clock=steps.timers.clock,
+                       environ={'XDG_DATA_HOME': str(data_home)}).reload_script()
+    for _ in range(400):
+        if steps.loader.phase == PHASE_DONE:
+            break
+        loader_step()
+    kwin.loop_pass()
+    return kwin
+
+
+@pytest.mark.parametrize('window', [True, False], ids=['window', 'no-window'])
+@pytest.mark.parametrize('package', ['enabled', 'disabled', None])
+def test_a_script_runs_after_a_load_beside_the_setups_reload(tmp_path, package, window):
+    # KWin was restarted while the setup runs. In whatever order their calls come, a script is
+    # left running, and the loader takes its report
+    script = tmp_path / KWIN_SCRIPT_REL_PATH
+    script.parent.mkdir(parents=True)
+    script.write_text('// a script')
+    for counts in itertools.product(LOADER_STEPS, repeat=4):
+        for queued in QUEUED:
+            steps = Steps(tmp_path)
+            turns = list(zip(counts, queued))
+            kwin = run_beside_the_reload(steps, tmp_path, turns, package, window)
+            assert kwin.running, (turns, steps.text())
+            assert steps.succeeded() == int(window), (turns, steps.text())
+            assert len(steps.give_ups) == int(not window), (turns, steps.text())
+
+
 # ------------------------------------------------------------------------ the setup's Python
 
 
@@ -415,7 +519,7 @@ def test_setup_runs_under_the_launchers_python(tmp_path, monkeypatch, toshy_pyth
                        environ={} if value is None else {'TOSHY_PYTHON': value})
     assert child.python() == (str(program) if used else sys.executable)
     if used:
-        assert child.start() is True
+        child.start()
         assert child.proc.wait(timeout=10) == 0
         assert (tmp_path / 'ran').read_text() == '-u the-setup.py\n'
 

@@ -179,8 +179,8 @@ def main():
     # the script setup runs once, as this instance's child. All of it happens in callbacks of
     # the loop, none of which waits.
     def run_script_setup(reason):
-        if companion_stop.stop_requested() is None and setup_child.start():
-            script_loader.hold()
+        if companion_stop.stop_requested() is None:
+            setup_child.start()
 
     script_loader = KWinScriptLoader(session_bus, GLib, shipped_script_path(parent_folder_path),
                                         log=service_log, on_give_up=run_script_setup,
@@ -188,8 +188,7 @@ def main():
                                         on_kwin_changed=service_object.forget_window)
     setup_child = SetupChild(KWIN_SCRIPT_SETUP_PATH, log=service_log,
                                 child_watch=lambda pid, callback: GLib.child_watch_add(
-                                    GLib.PRIORITY_DEFAULT, pid, callback),
-                                on_ended=script_loader.release)
+                                    GLib.PRIORITY_DEFAULT, pid, callback))
     name_owner = BusNameOwner(session_bus, TOSHY_KWIN_DBUS_SVC_IFACE,
                                 on_owned=script_loader.begin, log=service_log,
                                 clock=time.monotonic)
