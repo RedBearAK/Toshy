@@ -20,7 +20,7 @@ scratch folder, and the questions are answered with no.
 
 'setup_toshy.py' is imported as a module the way 'test_run_unless_missing.py' does it.
 """
-__version__ = '20261223'
+__version__ = '20261225'
 
 import io
 import os
@@ -68,6 +68,7 @@ _STANDINS = {
     'pkill':            '#!/bin/sh\n' + _LOGGER_LINE + 'exit 1\n',
     'systemctl':        '#!/bin/sh\n' + _LOGGER_LINE + 'exit 0\n',
     'kwriteconfig6':    '#!/bin/sh\n' + _LOGGER_LINE + 'exit 0\n',
+    'gdbus':            '#!/bin/sh\n' + _LOGGER_LINE + 'exit 0\n',
     'sudo':             '#!/bin/sh\n' + _LOGGER_LINE + 'exit 1\n',
     'kpackagetool6':    ('#!/bin/sh\n' + _LOGGER_LINE +
                          'if [ -n "$4" ] && [ -d "$HOME/.local/share/kwin/scripts/$4" ]; then\n'
@@ -175,7 +176,7 @@ class _Patched:
 _ENV_NAMES = ('HOME', 'USER', 'PATH', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_DATA_HOME')
 
 
-def run_uninstall(system):
+def run_uninstall(system, desktop_env='kde', window_mgr='kwin_wayland'):
     """Run uninstall_toshy() against 'system' and return (output, error texts, exit code,
     exception text or None). Every answer is 'n' after the first 'y'."""
     answers = iter(['y'])
@@ -194,7 +195,8 @@ def run_uninstall(system):
                                    init_system='systemd', toshy_dir_path=system.toshy,
                                    user_name='toshytester', valid_KDE_vers=['6', '5', '4', '3'],
                                    barebones_config=False, priv_elev_cmd='sudo'),
-        env_ctx=types.SimpleNamespace(DESKTOP_ENV='kde', DE_MAJ_VER='6', SESSION_TYPE='wayland',
+        env_ctx=types.SimpleNamespace(DESKTOP_ENV=desktop_env, DE_MAJ_VER='6', SESSION_TYPE='wayland',
+                                      WINDOW_MGR=window_mgr,
                                       DISTRO_ID='opensuse-tumbleweed'),
         get_environment_info=lambda: None,
         remove_desktop_tweaks=lambda: tweaks_calls.append('called'),

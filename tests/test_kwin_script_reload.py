@@ -2,9 +2,11 @@
 """
 tests/test_kwin_script_reload.py
 
-Checks the reload of the Toshy KWin script when the Toshy KWin D-Bus service starts
+Checks the reload of the installed Toshy KWin script
 ('kwin-dbus-service/toshy_kwin_script_reload.py', called from the end of
-'kwin-dbus-service/toshy_kwin_script_setup.py'), and the load report in the KWin script.
+'kwin-dbus-service/toshy_kwin_script_setup.py', which the Toshy KWin D-Bus service starts once
+when loading the shipped script by path brought no window report), and the load report in the
+KWin script.
 
 The D-Bus tools are stand-ins on a private PATH ('tests/kwin_reload_standins.py') that log
 each call and answer from a scenario: real replies in the form of 'dbus-send', 'gdbus' and
@@ -24,7 +26,7 @@ it the same way is checked only in guests.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261223'
+__version__ = '20261225'
 
 import os
 import re

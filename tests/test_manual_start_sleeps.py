@@ -16,11 +16,12 @@ starts; remaps and stuck keys checked each time):
     at first, which the pause stood in for;
   - 'toshy-config-restart' runs the stop and then the start without a pause (0.5 s before):
     the start stops everything again itself;
-  - the COSMIC, Polo and wlroots launchers stop an old instance and start the new one without
-    a pause (0.5 s before): the services ask for their bus name with queueing allowed, so a
-    new instance waits in the bus's queue for the old owner. The KWin launcher keeps its
-    pause before it starts the KWin script setup, which asks the bus name whether the service
-    already holds a window and must not get its answer from the old instance.
+  - the four companion launchers stop an old instance and start the new one without a pause
+    (0.5 s before): the services ask for their bus name with queueing allowed, so a new
+    instance waits in the bus's queue for the old owner. The measurement above covered the
+    other three. The KWin launcher kept its pause then, for the KWin script setup it started
+    beside the service; it starts nothing else now, because the service has KWin load the
+    script itself, once it has the name;
   - 'toshy-services-start' and 'toshy-services-restart' run their stops and starts in their
     order without a 'sleep' (0.6 s of pauses each before), and read the config service's
     queued job and 'is-active' for the end message after the last start. The key check tool
@@ -44,7 +45,7 @@ first on PATH for 'systemctl', 'ps', 'pkill', 'xhost', 'sleep' and the Python ru
 the scratch home for the commands the scripts call. Every stand-in only appends its name and
 arguments to a log in the scratch folder. Nothing outside it is started, stopped or written.
 """
-__version__ = '20261224'
+__version__ = '20261225'
 
 import os
 import sys
@@ -256,7 +257,7 @@ def test_config_restart_starts_right_after_the_stop(tmp_path):
     assert calls == [['toshy-config-stop'], ['toshy-config-start']], calls
 
 
-@pytest.mark.parametrize('desktop', ['cosmic', 'polo', 'wlroots'])
+@pytest.mark.parametrize('desktop', ['cosmic', 'kwin', 'polo', 'wlroots'])
 def test_companion_launcher_starts_the_service_right_after_the_stop(tmp_path, desktop):
     scratch = Scratch(tmp_path)
     result = scratch.run(f'toshy-{desktop}-dbus-service.sh')
@@ -265,26 +266,6 @@ def test_companion_launcher_starts_the_service_right_after_the_stop(tmp_path, de
     service_path = os.path.join(scratch.toshy, f'{desktop}-dbus-service', f'{service_file}.py')
     assert scratch.calls() == [['pkill', '-f', service_file],
                                ['python-standin', '-u', service_path]], scratch.calls()
-
-
-def test_kwin_launcher_keeps_its_pause_before_the_script_setup(tmp_path):
-    # The KWin script setup asks 'org.toshy.Plasma' whether the service already holds a
-    # window; an old instance still owning the name would answer for the new one. Until
-    # that is waited for by its condition, the launcher pauses after its stop.
-    scratch = Scratch(tmp_path)
-    result = scratch.run('toshy-kwin-dbus-service.sh')
-    assert result.returncode == 0, (result.stdout, result.stderr)
-    setup_path = os.path.join(scratch.toshy, 'kwin-dbus-service', 'toshy_kwin_script_setup.py')
-    service_path = os.path.join(scratch.toshy, 'kwin-dbus-service',
-                                'toshy_kwin_dbus_service.py')
-    calls = scratch.wait_for_calls(['python-standin'])
-    deadline = time.monotonic() + 15
-    while len(named(calls, 'python-standin')) < 2 and time.monotonic() < deadline:
-        time.sleep(0.05)
-        calls = scratch.calls()
-    assert calls[:2] == [['pkill', '-f', 'toshy_kwin_dbus_service'], ['sleep', '0.5']], calls
-    assert sorted(calls[2:]) == sorted([['python-standin', setup_path],
-                                        ['python-standin', '-u', service_path]]), calls
 
 
 @pytest.mark.parametrize('look_status', LOOK_STATUSES)

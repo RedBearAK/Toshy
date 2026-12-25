@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261224'                        # CLI option "--version" will print this out.
+__version__ = '20261225'                        # CLI option "--version" will print this out.
 
 import os
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'     # prevent this script from creating cache files
@@ -11682,6 +11682,28 @@ def remove_kwin_script_without_kpackagetool(kwin_script_name, kpackagetool_cmd, 
         error(f"Problem resetting the Toshy KWin script's key in 'kwinrc':\n\t{proc_err}")
 
 
+def unload_kwin_script_by_path():
+    """Have the running KWin drop the Toshy KWin script. The KWin D-Bus service loads it by its
+    path, on any desktop where KWin runs the Wayland session, so removing the installed script
+    does not end it: it would run on, reporting to nobody, until the next login. The names are
+    the two in 'kwin-dbus-service/toshy_kwin_script_loader.py'. Runs after the service was
+    stopped, which would otherwise load the script again after a restart of KWin."""
+    for kwin_script_name in ('toshy-dbus-notifyactivewindow',
+                                'toshy-dbus-notifyactivewindow-by-path'):
+        cmd_lst = ['gdbus', 'call', '--session', '--timeout', '5', '--dest', 'org.kde.KWin',
+                    '--object-path', '/Scripting',
+                    '--method', 'org.kde.kwin.Scripting.unloadScript', kwin_script_name]
+        try:
+            if run_unless_missing(subprocess.run, cmd_lst, 'unloading the Toshy KWin script',
+                                    check=True, stderr=DEVNULL, stdout=DEVNULL) is None:
+                return
+        except subprocess.CalledProcessError:
+            print("KWin did not answer, so a running Toshy KWin script stays loaded until the "
+                    "next login.")
+            return
+    print("Unloaded the Toshy KWin script from KWin (if it was loaded).")
+
+
 def installed_or_shipped_script(installed_path, *shipped_parts):
     """Path of a script the uninstall runs: the installed copy, or, when that copy (or the
     config folder it points into) is gone, the copy shipped beside this installer. The
@@ -11693,7 +11715,7 @@ def installed_or_shipped_script(installed_path, *shipped_parts):
 
 
 # The D-Bus services that 'toshy-config-start' starts in the background on systems without
-# systemd ('toshy-config-stop' does not stop them). The KWin one is stopped in the KDE step.
+# systemd ('toshy-config-stop' does not stop them). The KWin one is stopped after the KDE step.
 nonsystemd_dbus_service_scripts = [
     os.path.join('cosmic-dbus-service', 'toshy_cosmic_dbus_service.py'),
     os.path.join('polo-dbus-service', 'toshy_polo_dbus_service.py'),
@@ -11869,9 +11891,14 @@ def uninstall_toshy():
             remove_kwin_script_without_kpackagetool(kwin_script_name, kpackagetool_cmd,
                                                     f'kwriteconfig{KDE_ver}')
 
-        # kill the KDE D-Bus service script
+    # kill the KWin D-Bus service script, which also runs outside of KDE where the window manager is
+    # 'kwin_wayland' (LXQt). Before the unload below: a running service can load the script again
+    if env_ctx.DESKTOP_ENV in ['kde', 'plasma'] or env_ctx.WINDOW_MGR == 'kwin_wayland':
         cmd_lst = ['pkill', '-u', cnfg.user_name, '-f', 'toshy_kwin_dbus_service']
         stop_by_pkill(cmd_lst, 'the Toshy KWin D-Bus service script')
+
+    if env_ctx.WINDOW_MGR == 'kwin_wayland':
+        unload_kwin_script_by_path()
 
     # try to remove the KDE D-Bus service autostart file
     # autostart_dir_path  = os.path.join(home_dir, '.config', 'autostart')
@@ -12305,7 +12332,8 @@ def run_install_sequence(cnfg: InstallerSettings):
         install_bin_commands()
         install_desktop_apps()
 
-        # Python D-Bus service script also does this, but this will refresh if script changes
+        # The KWin D-Bus service loads the shipped script by path; the installed copy is what its
+        # fallback (the script setup) works with
         if env_ctx.DESKTOP_ENV in ['kde', 'plasma']:
             setup_kwin_dbus_script()
 
@@ -12355,7 +12383,8 @@ def install_user_files_steps():
     install_bin_commands()
     install_desktop_apps()
 
-    # Python D-Bus service script also does this, but this will refresh if script changes
+    # The KWin D-Bus service loads the shipped script by path; the installed copy is what its
+    # fallback (the script setup) works with
     if env_ctx.DESKTOP_ENV in ['kde', 'plasma']:
         setup_kwin_dbus_script()
 

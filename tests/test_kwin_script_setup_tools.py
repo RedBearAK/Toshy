@@ -2,11 +2,12 @@
 """
 tests/test_kwin_script_setup_tools.py
 
-Checks the tool check in 'kwin-dbus-service/toshy_kwin_script_setup.py', the script the
-KWin D-Bus service launcher starts in the background at login to install the Toshy KWin
-script. Without 'kpackagetool6' or 'kwriteconfig6' it must log one line naming the missing
-program and exit with code 1 before running anything, instead of a FileNotFoundError
-traceback; with both present it goes on to run them.
+Checks the tool check in 'kwin-dbus-service/toshy_kwin_script_setup.py', the script that
+installs the Toshy KWin script. The KWin D-Bus service starts it as its child, once, when
+having KWin load the script by path did not lead to a window report. Without 'kpackagetool6'
+or 'kwriteconfig6' it must log one line naming the missing program and exit with code 1 before
+running anything, instead of a FileNotFoundError traceback; with both present it goes on to
+run them.
 
 The script is loaded from its file with stand-ins for its two imports (the keymapper's
 logger and the environment detector), a Wayland KDE 6 environment, and a PATH holding only
@@ -15,7 +16,7 @@ stand-in programs. Signal handlers, sys.path and PYTHONPATH are put back afterwa
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261213'
+__version__ = '20261225'
 
 import os
 import sys
