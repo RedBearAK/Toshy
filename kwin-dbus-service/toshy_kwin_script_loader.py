@@ -57,7 +57,7 @@ LAST_START_LIMIT_S      = 600.0     # the reply to the start() at a give-up; not
 TICK_S                  = 1.0       # how often limits and due lines are looked at
 LIMITED_WAIT_EVERY_S    = 5.0       # a line this often during a wait that has a limit
 
-PHASE_NO_KWIN           = 'no-kwin'     # 'org.kde.KWin' has no owner
+PHASE_NO_KWIN           = 'no-kwin'     # 'org.kde.KWin' has no owner that we know of
 PHASE_LOADING           = 'loading'     # the calls, and the pauses between tries
 PHASE_WAITING           = 'waiting'     # loaded; no report yet
 PHASE_DONE              = 'done'        # reported, or given up
@@ -112,6 +112,11 @@ class KWinScriptLoader:
     def begin(self) -> None:
         """Watch for KWin and load the script into it, now or when it appears"""
         if self.owner_watch is None:
+            # A wait from here on: dbus-python passes on who the owner is and that there is
+            # none, but logs any other error to that question at debug level only
+            self.phase = PHASE_NO_KWIN
+            self.lines = WaitLines(self.clock)
+            self.start_ticking()
             self.owner_watch = self.bus.watch_name_owner(KWIN_BUS_NAME,
                                                             self.guarded(self.on_owner))
 
@@ -349,8 +354,10 @@ class KWinScriptLoader:
         waited = self.lines.elapsed()
         if self.phase == PHASE_NO_KWIN:
             if self.lines.due():
-                self.log('WW', f"Waiting for KWin: its bus name '{KWIN_BUS_NAME}' has no "
-                                "owner. The KWin script is loaded as soon as it has one "
+                problem = ("has no owner" if self.kwin_owner is not None else
+                            "has no known owner (the bus has not answered who owns it)")
+                self.log('WW', f"Waiting for KWin: its bus name '{KWIN_BUS_NAME}' {problem}. "
+                                "The KWin script is loaded as soon as it has one "
                                 f"({waited:.0f} s so far)")
             return True
         if self.clock() >= self.limit_at:

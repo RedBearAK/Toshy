@@ -275,4 +275,24 @@ def test_no_owner_at_the_start_is_no_change(steps):
     steps.begin(owner='')
     assert steps.kwin_changes == []
 
+
+def test_wait_for_an_owner_the_bus_does_not_name_is_told(steps):
+    steps.loader.begin()
+    assert steps.lines == []
+    steps.timers.advance(11.0)
+    waits = [line for line in steps.lines if "Waiting for KWin: its bus name 'org.kde.KWin'" in line]
+    assert len(waits) == 2 and 'the bus has not answered who owns it' in waits[0], steps.text()
+    # KWin's name can still get an owner that the bus does tell about
+    steps.bus.on_owner(':1.7')
+    assert steps.methods() == ['unloadScript']
+    steps.timers.advance(3.0)
+    assert steps.text().count('Waiting for KWin') == 2, steps.text()
+
+
+def test_stop_while_waiting_for_kwin_ends_the_wait(steps):
+    steps.loader.begin()
+    steps.loader.stop()
+    steps.timers.advance(20.0)
+    assert steps.lines == [] and steps.timers.timers == {} and steps.bus.on_owner is None
+
 # End of file #
