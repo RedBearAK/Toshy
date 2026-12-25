@@ -18,7 +18,7 @@ The start notice's unit, its launcher and its place among the other Toshy units:
     other units, shown by 'toshy-services-status', and listed by 'toshy-versions'; it is in no
     enable or disable list.
 """
-__version__ = '20261222'
+__version__ = '20261224'
 
 import os
 import re
@@ -151,9 +151,14 @@ def test_the_unit_in_every_list():
     stop_function = sessmon[sessmon.index('stop_toshy_services() {'):]
     stop_function = stop_function[:stop_function.index('\n}\n')]
     assert f'systemctl --user stop {UNIT_NAME}' in stop_function
-    logout = sessmon[sessmon.index('if [[ "$SESSION_COUNT" == "0" ]]'):]
-    logout = logout[:logout.index('continue')]
-    assert f'systemctl --user stop {UNIT_NAME}' in logout
+    # A full logout stops through that function, and the monitor does not stop itself.
+    logout = sessmon[sessmon.index('    if ! session_shown; then\n        stop_config_without_session\n'):]
+    logout = logout[:logout.index('\n    fi\n')]
+    assert "wait_for_login_session 'left'" in logout
+    no_session_stop = sessmon[sessmon.index('stop_config_without_session() {'):]
+    no_session_stop = no_session_stop[:no_session_stop.index('\n}\n')]
+    assert 'stop_toshy_services "' in no_session_stop
+    assert 'toshy-session-monitor.service' not in sessmon
     versions = _read('scripts', 'toshy_versions.py')
     assert "'scripts', 'tshysvc-start-notice')" in versions
     assert "'scripts', 'toshy-start-notice.py')" in versions
