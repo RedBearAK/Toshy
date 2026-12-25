@@ -141,8 +141,8 @@ class KWinScriptLoader:
                 self.log('--', f"KWin's bus name '{KWIN_BUS_NAME}' has no owner any more; "
                                 "the KWin script is loaded again when it returns")
             return
-        # Also while the fallback runs: its reload and this load each end with a start() after
-        # their own load, so the last one leaves a script running
+        # Also while the fallback runs: its reload and this load normally each end with a
+        # start() after their own load, and this one loads again when its script is gone
         self.begin_load()
 
     # ---------------------------------------------------------------- the load
@@ -211,9 +211,9 @@ class KWinScriptLoader:
         """KWin dropped the script: at start(), or since, for another caller"""
         self.report_expected = self.report_seen = False     # its report counts no more
         if self.script_name == INSTALLED_NAME:
-            self.log('--', f"KWin unloaded '{INSTALLED_NAME}' at 'start' (it does when the "
-                            "installed script is disabled in its settings); loading as "
-                            f"'{SECOND_NAME}'")
+            self.log('--', f"KWin does not keep '{INSTALLED_NAME}' loaded (it unloads it "
+                            "at 'start' when the installed script is disabled in its settings, "
+                            f"or another caller did); loading as '{SECOND_NAME}'")
             self.script_name = SECOND_NAME
             self.try_load()
             return

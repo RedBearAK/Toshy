@@ -522,7 +522,7 @@ def test_file_that_goes_away_during_the_load_leads_to_the_setup(bench):
     script.unlink()
     kwin.do('answer')
     text = service.wait_for('SETUP started')
-    assert f"KWin unloaded '{FIRST_NAME}' at 'start'" in text, text
+    assert f"KWin does not keep '{FIRST_NAME}' loaded" in text, text
     assert ('KWin did not load the script in' in text
             or 'the script is loaded, but no report' in text), text
     assert '"reported"' not in kwin.read(), text
