@@ -12330,7 +12330,8 @@ def run_install_sequence(cnfg: InstallerSettings):
         install_bin_commands()
         install_desktop_apps()
 
-        # Python D-Bus service script also does this, but this will refresh if script changes
+        # The KWin D-Bus service loads the shipped script by path; the installed copy is what its
+        # fallback (the script setup) works with
         if env_ctx.DESKTOP_ENV in ['kde', 'plasma']:
             setup_kwin_dbus_script()
 
@@ -12380,7 +12381,8 @@ def install_user_files_steps():
     install_bin_commands()
     install_desktop_apps()
 
-    # Python D-Bus service script also does this, but this will refresh if script changes
+    # The KWin D-Bus service loads the shipped script by path; the installed copy is what its
+    # fallback (the script setup) works with
     if env_ctx.DESKTOP_ENV in ['kde', 'plasma']:
         setup_kwin_dbus_script()
 
