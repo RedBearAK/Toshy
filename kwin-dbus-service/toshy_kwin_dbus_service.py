@@ -45,6 +45,9 @@ prepend_to_pythonpath(parent_folder_path, current_folder_path)
 from toshy_common.env_context import detect_environment
 from toshy_common.companion_gate import gate_companion, VERDICT_START
 from toshy_common.companion_stop import CompanionStop
+from toshy_kwin_bus_name import BusNameOwner
+from toshy_kwin_setup_child import SetupChild
+from toshy_kwin_script_loader import KWinScriptLoader, shipped_script_path
 
 if os.name == 'posix' and os.geteuid() == 0:
     error("This app should not be run as root/superuser.")
@@ -79,7 +82,7 @@ start_verdict, env_ctx = gate_companion('kwin', detect_environment, debug, LOG_P
 
 
 # Adding 'lxqt' as a possible desktop environment where 'kwin_wayland' might be used.
-# TODO: Add a way to auto-install the KWin script in LXQt? Or will it already auto-install?
+# (The script is not installed there: main() below has KWin load it by path.)
 # if env_ctx.SESSION_TYPE == 'wayland' and env_ctx.DESKTOP_ENV in ['kde', 'plasma', 'lxqt']:
 
 # Switching to looking for 'kwin_wayland' as window manager, instead of desktop environment.
@@ -107,13 +110,19 @@ else:
 TOSHY_KWIN_DBUS_SVC_PATH        = '/org/toshy/Plasma'
 TOSHY_KWIN_DBUS_SVC_IFACE       = 'org.toshy.Plasma'
 
+KWIN_SCRIPT_SETUP_PATH          = os.path.join(current_folder_path, 'toshy_kwin_script_setup.py')
+
+
+def service_log(level: 'str', text: 'str') -> None:
+    print(f'({level}) {LOG_PFX}: {text}', flush=True)
+
 
 class DBUS_Object(dbus.service.Object):
     """Class to handle D-Bus interactions"""
     def __init__(self, session_bus, object_path, interface_name):
         super().__init__(session_bus, object_path)
         self.interface_name     = interface_name
-        self.dbus_svc_bus_name  = dbus.service.BusName(interface_name, bus=session_bus)
+        self.on_report          = None      # called after each NotifyActiveWindow
         self.caption            = "NO_DATA"
         self.resource_class     = "NO_DATA"
         self.resource_name      = "NO_DATA"
@@ -129,6 +138,8 @@ class DBUS_Object(dbus.service.Object):
         #         f"\n\t resource_class = '{self.resource_class}'"
         #         f"\n\t resource_name  = '{self.resource_name}'"
         # )
+        if self.on_report is not None:
+            self.on_report()
 
     @dbus.service.method(TOSHY_KWIN_DBUS_SVC_IFACE, out_signature='a{sv}')
     def GetActiveWindow(self):
@@ -146,9 +157,10 @@ def main():
     # Connect to the session bus
     session_bus = dbus.SessionBus()
 
-    # Create the DBUS_Object
+    # Create the DBUS_Object (its bus name is asked for below)
     try:
-        DBUS_Object(session_bus, TOSHY_KWIN_DBUS_SVC_PATH, TOSHY_KWIN_DBUS_SVC_IFACE)
+        service_object = DBUS_Object(session_bus, TOSHY_KWIN_DBUS_SVC_PATH,
+                                        TOSHY_KWIN_DBUS_SVC_IFACE)
     except DBusException as dbus_error:
         error(f"{LOG_PFX}: Error occurred while creating D-Bus service object:\n\t{dbus_error}")
         sys.exit(1)
@@ -157,9 +169,44 @@ def main():
     if companion_stop.stop_requested() is not None:
         return companion_stop.stop_requested()
 
-    # Run the main loop until a stop is asked for
-    # dbus.mainloop.glib.DBusGMainLoop().run()
-    return companion_stop.run()
+    # Once this instance owns the bus name (at once, or when an earlier instance that still
+    # holds it has ended), it has KWin load the shipped script by path, and again after each
+    # restart of KWin. When that brings no window report, the script setup runs once, as this
+    # instance's child. All of it happens in callbacks of the loop, none of which waits.
+    def run_script_setup(reason):
+        if companion_stop.stop_requested() is None and setup_child.start():
+            script_loader.hold()
+
+    script_loader = KWinScriptLoader(session_bus, GLib, shipped_script_path(parent_folder_path),
+                                        log=service_log, on_give_up=run_script_setup,
+                                        clock=time.monotonic)
+    setup_child = SetupChild(KWIN_SCRIPT_SETUP_PATH, log=service_log,
+                                child_watch=lambda pid, callback: GLib.child_watch_add(
+                                    GLib.PRIORITY_DEFAULT, pid, callback),
+                                on_ended=script_loader.release)
+    name_owner = BusNameOwner(session_bus, TOSHY_KWIN_DBUS_SVC_IFACE,
+                                on_owned=script_loader.begin, log=service_log,
+                                clock=time.monotonic)
+    service_object.on_report = script_loader.report_arrived
+
+    # Every way out from here ends the setup if it still runs
+    try:
+        try:
+            if not name_owner.request():
+                return 1
+        except DBusException as dbus_error:
+            error(f"{LOG_PFX}: Error occurred while asking for the bus name "
+                    f"'{TOSHY_KWIN_DBUS_SVC_IFACE}':\n\t{dbus_error}")
+            return 1
+        if not name_owner.owned:
+            GLib.timeout_add_seconds(1, name_owner.queue_tick)
+
+        # Run the main loop until a stop is asked for (at once when one was asked for already)
+        # dbus.mainloop.glib.DBusGMainLoop().run()
+        return companion_stop.run()
+    finally:
+        script_loader.stop()
+        setup_child.stop()
 
 
 if __name__ == "__main__":

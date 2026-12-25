@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Reload the installed Toshy KWin script when the Toshy KWin D-Bus service starts, so the
-script reports the active window at load and the service holds a real window without the
-user switching windows. Used by 'toshy_kwin_script_setup.py', which the service launcher
-starts in the background on every start of the service.
+Reload the installed Toshy KWin script, so the script reports the active window at load and
+the service holds a real window without the user switching windows. Used by
+'toshy_kwin_script_setup.py', which the service starts once when loading the shipped script by
+path ('toshy_kwin_script_loader.py') did not lead to a window report.
 
 The steps, each D-Bus call made with a command line tool and a time limit:
   1. wait (bounded) for the service to answer GetActiveWindow; when it already holds a
@@ -26,7 +26,7 @@ D-Bus tool, no answer from the service, the lock kept by another reload and no w
 Every failure is one log line naming the call and its reply. refresh_active_window() does
 not raise: an unexpected error is logged and leads to the kickstart.
 """
-__version__ = '20261222'
+__version__ = '20261224'
 
 import os
 import time

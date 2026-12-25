@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261222'
+__version__ = '20261224'
 
 import os
 import sys
@@ -16,7 +16,8 @@ from subprocess import DEVNULL
 from xwaykeyz.lib.logger import debug, error
 
 # Independent module/script to deal with installing KWin script, if necessary
-# Called by the KDE D-Bus launcher script
+# Started by the KWin D-Bus service (as its child, once) when loading the script by path did
+# not lead to a window report
 
 # Add paths to avoid errors like ModuleNotFoundError or ImportError
 home_dir            = os.path.expanduser("~")
@@ -253,9 +254,8 @@ def setup_kwin2dbus_script():
     kwriteconfig_cmd        = f'kwriteconfig{KDE_ver}'
 
     # The script cannot be installed without the package tool, nor kept enabled without
-    # kwriteconfig. A missing one is logged once and this script exits. It runs in the
-    # background of the KWin D-Bus service launcher, so its exit neither stops nor restarts
-    # that service.
+    # kwriteconfig. A missing one is logged once and this script exits. It is a child of the
+    # KWin D-Bus service, which its exit neither stops nor restarts.
     for tool_cmd in (kpackagetool_cmd, kwriteconfig_cmd):
         if not shutil.which(tool_cmd):
             error(f"{LOG_PFX}: Command {tool_cmd!a} not found, so the Toshy KWin script cannot "

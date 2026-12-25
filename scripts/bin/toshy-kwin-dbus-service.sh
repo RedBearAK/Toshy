@@ -22,19 +22,15 @@ FILE_NAME="toshy_kwin_dbus_service"
 
 pkill -f "${FILE_NAME}"
 
-# A pause for the stopped instance to end, kept here (the other three launchers have none):
-# the KWin script setup started below asks the bus name whether the service already holds a
-# window, and an old instance still holding the name would answer for this one, which then
-# starts without a window and without the reload that would give it one.
-sleep 0.5
+# No pause after the stop, and no KWin script setup started here: the service waits in the
+# bus's queue while an old instance still holds its bus name, and only once it has the name
+# does it have KWin load the KWin script (whose first report then reaches the new instance).
+# It starts the setup itself, when that brings no report.
 
 # Resolve and activate the Toshy Python runtime (venv or external). With no usable runtime the
 # helper says why; exit 79, which the unit lists in RestartPreventExitStatus (no restart loop).
 # shellcheck disable=SC1091
 source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 79
-
-# start the script (unattached) that will deal with KWin script setup and kickstart
-nohup "${TOSHY_PYTHON}" "${TOSHY_KWIN}/toshy_kwin_script_setup.py" &
 
 # start the script that will create the D-Bus object/interface
 # use "-u" option on Python to enable unbuffered output mode

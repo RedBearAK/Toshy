@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261223'
+__version__ = '20261224'
 
 
 # Script to get and print out the versions of various Toshy components. 
@@ -134,6 +134,10 @@ show_all_modules    = '--all' in user_args or '-a' in user_args
 # ~/.config/toshy/kwin-dbus-service/toshy_kwin_dbus_service.py
 # ~/.config/toshy/wlroots-dbus-service/toshy_wlroots_dbus_service.py
 
+# ~/.config/toshy/kwin-dbus-service/toshy_kwin_bus_name.py
+# ~/.config/toshy/kwin-dbus-service/toshy_kwin_wait_lines.py
+# ~/.config/toshy/kwin-dbus-service/toshy_kwin_script_loader.py
+# ~/.config/toshy/kwin-dbus-service/toshy_kwin_setup_child.py
 # ~/.config/toshy/kwin-dbus-service/toshy_kwin_script_setup.py
 # ~/.config/toshy/kwin-dbus-service/toshy_kwin_script_reload.py
 # ~/.config/toshy/scripts/toshy-start-splash.py
@@ -233,6 +237,14 @@ kwin_dbus_path          = os.path.join(toshy_dir_path,
 wlroots_dbus_path       = os.path.join(toshy_dir_path,
                             'wlroots-dbus-service', 'toshy_wlroots_dbus_service.py')
 
+kwin_bus_name_path      = os.path.join(toshy_dir_path,
+                            'kwin-dbus-service', 'toshy_kwin_bus_name.py')
+kwin_wait_lines_path    = os.path.join(toshy_dir_path,
+                            'kwin-dbus-service', 'toshy_kwin_wait_lines.py')
+kwin_script_loader_path = os.path.join(toshy_dir_path,
+                            'kwin-dbus-service', 'toshy_kwin_script_loader.py')
+kwin_setup_child_path   = os.path.join(toshy_dir_path,
+                            'kwin-dbus-service', 'toshy_kwin_setup_child.py')
 kwin_script_path        = os.path.join(toshy_dir_path,
                             'kwin-dbus-service', 'toshy_kwin_script_setup.py')
 kwin_script_reload_path = os.path.join(toshy_dir_path,
@@ -372,6 +384,10 @@ components = [
     ("D-Bus Service: KWin",         kwin_dbus_path),
     ("D-Bus Service: Wlroots",      wlroots_dbus_path),
     (None, None),                   # Spacing
+    ("KWin Service: Bus Name",      kwin_bus_name_path),
+    ("KWin Service: Wait Lines",    kwin_wait_lines_path),
+    ("KWin Script Loader",          kwin_script_loader_path),
+    ("KWin Script Setup Child",     kwin_setup_child_path),
     ("KWin Script Helper",          kwin_script_path),
     ("KWin Script Reload",          kwin_script_reload_path),
     (None, None),                   # Spacing
