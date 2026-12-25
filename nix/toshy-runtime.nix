@@ -97,8 +97,11 @@ let
   # The Toshy revision this runtime is built from, written to the file named
   # by sourceRevisionFile: the full commit hash of a flake source that has
   # one, "unknown" when Nix gives the source none (a dirty tree, a path
-  # input). Only toshy-reinstall reads it, to check that the runtime matches
-  # the revision it installs the user files from. toshy-reinstall also looks
+  # input). toshy-reinstall reads it, on NixOS to check that the runtime
+  # matches the revision it installs the user files from, and elsewhere for
+  # the update steps it prints; "nix-install" and "install-user-files" of
+  # setup_toshy.py compare it with the Toshy folder's commit before they
+  # change anything. toshy-reinstall also looks
   # for the sourceRevisionFile line below, exactly as written, in the locked
   # revision's copy of this file to learn whether that revision writes the
   # file: keep the line as it is.
