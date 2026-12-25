@@ -6061,8 +6061,9 @@ def print_uninstall_leftovers():
     print('Not removed by this uninstall (nothing below was run for you):')
     # The scaffold's 'home.nix' holds no Toshy line; a configuration of the user's own may.
     show_text(f"The Toshy lines of your Home Manager configuration in "
-                f"{message_path(os.path.join(hm_dir, 'flake.nix'))}: the 'toshy' input (with "
-                f"'toshy.homeModules.toshy') and 'services.toshy.enable' (in "
+                f"{message_path(os.path.join(hm_dir, 'flake.nix'))}: the 'toshy' input, the "
+                f"word 'toshy' in the arguments of 'outputs' (if it is there), "
+                f"'toshy.homeModules.toshy' and 'services.toshy.enable' (in "
                 f"{message_path(os.path.join(hm_dir, 'home.nix'))} if you added one there). "
                 f"Remove them, then run:", first='  - ')
     show_command('home-manager switch')

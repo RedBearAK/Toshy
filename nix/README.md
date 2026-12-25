@@ -7,9 +7,10 @@ Status: **experimental.** The NixOS setup was verified in a NixOS VM (Plasma 6,
 Wayland): the keymapper with per-window context, the services, the tray icon,
 the preferences app and the terminal commands. It has not been verified on
 real NixOS hardware yet; the `nix-install` route for other distros has
-been tested in containers. Please report successes and failures on the
-GitHub issue tracker, ideally with build logs and the output of
-`toshy-versions` when you get far enough for that to work.
+been tested in containers, and on SteamOS in a virtual machine. Please
+report successes and failures on the GitHub issue tracker, ideally with
+build logs and the output of `toshy-versions` when you get far enough for
+that to work.
 
 For the full record of missteps and corrections made while building this
 support (useful before touching these files), see `DEVELOPMENT_NOTES.md`
@@ -251,10 +252,10 @@ then `toshy-reinstall` again).
 On SteamOS (the Steam Deck's system, in Desktop Mode), Toshy installs with Nix and
 Home Manager, and `./setup_toshy.py install` stops with a pointer here. The normal
 install would need the read-only system turned off, and the next SteamOS update
-removes what it installed. On this route everything Toshy needs lives in the home
-partition, which a SteamOS update keeps: `/nix` on SteamOS is a folder of the home
-partition, and so are the runtime link, the user files and the services. The
-read-only system stays as it is.
+removes what it installed. On this route the Toshy runtime, the user files and the
+services live in the home partition, which a SteamOS update keeps (`/nix` on SteamOS is
+a folder of the home partition). `nix-install` also writes a few files in `/etc`, named
+below. The read-only system stays as it is.
 
 To get Toshy onto the device, clone it (`git` is on stock SteamOS):
 
