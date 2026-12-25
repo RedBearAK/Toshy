@@ -514,6 +514,7 @@ keyboards_Apple = [
     'Magic Keyboard',
     'Mitsumi Electric Apple Extended USB Keyboard',
     'MX Keys Mac Keyboard',
+    'Logitech K811 Keyboard',
     'Griffin Technology, Inc. iMate, USB To ADB Adaptor',
     '.*USB to ADB Adapt.*'  # ADB device is pretty much guaranteed to be an Apple (or NeXT) keyboard
 ]
