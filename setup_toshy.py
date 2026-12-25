@@ -12058,8 +12058,8 @@ def finish_install_with_reboot_check():
         show_reboot_reason_lines(lb)
         if check_passed is False:
             show_failed_check_line(lb, failed_text, failed_kind)
-        show_touchpad_quirk_notice(lb, remapping_works_now=False)
         show_revision_mismatch_line(lb)
+        show_touchpad_quirk_notice(lb, remapping_works_now=False)
         show_rc_files_reminder(lb)
         show_linked_cfg_file_reminder(lb)
         print(cnfg.separator)
@@ -12093,8 +12093,8 @@ def finish_install_with_reboot_check():
         if check_passed is False:
             show_unconfirmed_lines(lb, failed_text, failed_kind)
         show_reason_notes(lb)
-        show_touchpad_quirk_notice(lb, remapping_works_now=bool(check_passed))
         show_revision_mismatch_line(lb)
+        show_touchpad_quirk_notice(lb, remapping_works_now=bool(check_passed))
         show_rc_files_reminder(lb)
         show_linked_cfg_file_reminder(lb)
         print(cnfg.separator)
@@ -12787,8 +12787,9 @@ def check_runtime_revision(runtime_dir_path):
 def show_revision_mismatch_line(lb):
     """The closing message's line for a revision mismatch that '--allow-revision-mismatch'
     let through (check_runtime_revision()); nothing otherwise."""
-    if cnfg.revision_mismatch_note:
-        print(f'{lb}  >>  {cnfg.revision_mismatch_note}')
+    mismatch_note = getattr(cnfg, 'revision_mismatch_note', None)
+    if isinstance(mismatch_note, str) and mismatch_note:
+        print(f'{lb}  >>  {mismatch_note}')
 
 
 def free_sibling_path(path):
