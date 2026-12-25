@@ -210,6 +210,14 @@ and the runtime match even when the branch moved during the update. Older Nix
 versions (before 2.19) spell the first command
 `nix flake lock --update-input toshy --refresh ~/.config/home-manager`.
 
+A runtime built from a source that records no revision (a `path:` input, or a
+source with uncommitted changes, whose runtime records `unknown`) gives the
+fifth line nothing to check out, so the block stops there after the switch.
+For such a runtime, update the input and run `home-manager switch`, then run
+`./setup_toshy.py nix-install` from that source's own folder; `toshy-reinstall`
+prints these steps instead of the block when the current runtime records
+`unknown`.
+
 The switch and `nix-install` belong together: after `home-manager switch`
 alone, the new runtime runs with the old user files until `nix-install` has
 run from the matching folder.

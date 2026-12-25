@@ -63,6 +63,49 @@ print_flake_update_cmds() {
     esac
 }
 
+# The path of the file in a runtime that names the Toshy revision it was built from
+# ('sourceRevisionFile' in nix/toshy-runtime.nix).
+runtime_rev_relpath='share/toshy/source-revision'
+
+# Prints the state of the revision file of the runtime given as the argument, read by
+# that runtime's python: a regular file only (anything else is never opened, so a FIFO
+# cannot block), at most 101 bytes (a bound on memory and time only: anything longer
+# than a hash and its line end is "malformed" whether read in full or not); one word
+# and, for "rev" and "unreadable", a detail: "absent", "unreadable <reason>",
+# "rev <hash>" (a full lowercase commit hash, the whole file, with an optional LF, CRLF
+# or CR), "unknown", or "malformed". A python that gives no answer is "unreadable".
+read_runtime_rev_state() {
+    local runtime_dir="$1" rev_state
+    rev_state="$("${runtime_dir}/bin/python" -I -c '
+import os, re, stat, sys
+rev_path = sys.argv[1]
+if not os.path.lexists(rev_path):
+    print("absent"); sys.exit()
+try:
+    rev_stat = os.stat(rev_path)
+except OSError as stat_err:
+    print("unreadable", stat_err.strerror); sys.exit()
+if not stat.S_ISREG(rev_stat.st_mode):
+    print("unreadable", "not a regular file"); sys.exit()
+try:
+    with open(rev_path, "rb") as rev_file:
+        rev_bytes = rev_file.read(101)
+except OSError as read_err:
+    print("unreadable", read_err.strerror); sys.exit()
+rev_match = re.fullmatch(rb"([0-9a-f]{40}|[0-9a-f]{64})(\r\n|\r|\n)?", rev_bytes)
+if rev_match:
+    print("rev", rev_match.group(1).decode("ascii"))
+elif re.fullmatch(rb"unknown(\r\n|\r|\n)?", rev_bytes):
+    print("unknown")
+else:
+    print("malformed")
+' "${runtime_dir}/${runtime_rev_relpath}" 2>/dev/null)"
+    if [[ -z "$rev_state" ]]; then
+        rev_state='unreadable the runtime python gave no answer'
+    fi
+    printf '%s\n' "$rev_state"
+}
+
 echo        # blank line to separate from command
 
 os_release_id=''
@@ -191,7 +234,39 @@ if [[ "$os_release_id" != "nixos" ]] && [[ -n "$runtime_link" ]]; then
         flake_update_cmd="$old_flake_update_cmd"
     fi
 
-    if [[ -z "$toshy_folder_word" ]]; then
+    # A runtime whose revision file says "unknown" was built from a source without a commit
+    # (a 'path:' input, a tree with uncommitted changes): the runtime the switch builds from
+    # it says the same, so a checkout of "its revision" cannot work. Read only through a
+    # usable python; anything else gets the block below.
+    runtime_rev_word=''
+    if [[ -x "${runtime_link}/bin/python" ]]; then
+        runtime_rev_state="$(read_runtime_rev_state "$runtime_link")"
+        runtime_rev_word="${runtime_rev_state%% *}"
+    fi
+
+    if [[ "$runtime_rev_word" == unknown ]]; then
+        echo "This runtime was built from a Toshy source that records no revision (a"
+        echo "'path:' input of the Home Manager flake, or a source with uncommitted"
+        echo "changes), so no Toshy folder can be brought to its revision. To update,"
+        echo "update the 'toshy' input of your Home Manager flake and apply it:"
+        echo
+        echo "    ${flake_update_cmd} &&"
+        echo "    home-manager switch"
+        echo
+        echo "Then run './setup_toshy.py nix-install' from that source's own folder, so the"
+        echo "user files come from the same source as the runtime (it asks for the sudo"
+        echo "password). Without sudo/doas/run0 rights for your user, run"
+        echo "'./setup_toshy.py install-user-files' there instead: it installs only the"
+        echo "user files, and the udev rules and the \"input\" group membership then need"
+        echo "an admin."
+        echo
+        echo "The commands assume your Home Manager flake is at '~/.config/home-manager'; if"
+        echo "it is elsewhere, use your folder."
+        if [[ "$nix_kind" != new && "$nix_kind" != old ]]; then
+            echo "With Nix before 2.19, the first command is spelled:"
+            echo "    ${old_flake_update_cmd} &&"
+        fi
+    elif [[ -z "$toshy_folder_word" ]]; then
         echo "To update Toshy on this route, a Toshy folder is needed, but '~/toshy',"
         echo "'~/toshy-checkout' and '~/toshy-checkout-2' to '~/toshy-checkout-20' are all"
         echo "taken by something that is not a git checkout of Toshy. Move one of them"
@@ -405,19 +480,17 @@ fi
 
 # ---------------------------------------------------------------------------
 # The runtime must come from the locked revision too. The runtime build writes
-# the revision of its Toshy source into the file 'runtime_rev_relpath' below
-# (named by 'sourceRevisionFile' in nix/toshy-runtime.nix); only this script
-# reads that file. With Home Manager as a NixOS module, the rebuild above moved
+# the revision of its Toshy source into the file 'runtime_rev_relpath' (named
+# by 'sourceRevisionFile' in nix/toshy-runtime.nix), which
+# read_runtime_rev_state() above reads. With Home Manager as a NixOS module, the rebuild above moved
 # the link to a runtime of the locked revision; standalone Home Manager has its
 # own lock, which the rebuild does not touch. Compared only when both sides
 # name a commit; otherwise a short message says why not, except where the runtime
 # claims a revision that cannot be read, or lacks the file that the locked
 # revision writes.
 # ---------------------------------------------------------------------------
-runtime_rev_relpath='share/toshy/source-revision'
 rev_file_marker="  sourceRevisionFile = \"${runtime_rev_relpath}\";"
 runtime_target="$(readlink -f "$runtime_link")"
-runtime_rev_file="${runtime_link}/${runtime_rev_relpath}"
 manual_install_cmd="$(printf 'cd %q && %q ./setup_toshy.py install-user-files' \
                         "$src_tmp_dir" "${runtime_link}/bin/python")"
 
@@ -443,39 +516,7 @@ print_stop_advice() {
     echo "    ${manual_install_cmd}"
 }
 
-# The state of the runtime's revision file, read by the runtime's python: a
-# regular file only (anything else is never opened, so a FIFO cannot block),
-# at most 101 bytes (a bound on memory and time only: anything longer than a hash and
-# its line end is "malformed" whether read in full or not); one word and, for "rev" and "unreadable", a detail:
-# "absent", "unreadable <reason>", "rev <hash>" (a full lowercase commit hash,
-# the whole file, with an optional LF, CRLF or CR), "unknown", or "malformed".
-runtime_rev_state="$("${runtime_link}/bin/python" -I -c '
-import os, re, stat, sys
-rev_path = sys.argv[1]
-if not os.path.lexists(rev_path):
-    print("absent"); sys.exit()
-try:
-    rev_stat = os.stat(rev_path)
-except OSError as stat_err:
-    print("unreadable", stat_err.strerror); sys.exit()
-if not stat.S_ISREG(rev_stat.st_mode):
-    print("unreadable", "not a regular file"); sys.exit()
-try:
-    with open(rev_path, "rb") as rev_file:
-        rev_bytes = rev_file.read(101)
-except OSError as read_err:
-    print("unreadable", read_err.strerror); sys.exit()
-rev_match = re.fullmatch(rb"([0-9a-f]{40}|[0-9a-f]{64})(\r\n|\r|\n)?", rev_bytes)
-if rev_match:
-    print("rev", rev_match.group(1).decode("ascii"))
-elif re.fullmatch(rb"unknown(\r\n|\r|\n)?", rev_bytes):
-    print("unknown")
-else:
-    print("malformed")
-' "$runtime_rev_file" 2>/dev/null)"
-if [[ -z "$runtime_rev_state" ]]; then
-    runtime_rev_state='unreadable the runtime python gave no answer'
-fi
+runtime_rev_state="$(read_runtime_rev_state "$runtime_link")"
 runtime_rev_word="${runtime_rev_state%% *}"
 runtime_rev_detail="${runtime_rev_state#* }"
 

@@ -147,6 +147,22 @@ class _Scratch:
             _write_file(os.path.join(runtime_dir, 'share', 'toshy', 'source-revision'), rev_text)
         return runtime_dir
 
+    def reading_runtime(self, store_name, rev_bytes):
+        """A runtime whose 'bin/python' is this Python, so the script can read its revision
+        file, which holds rev_bytes (None: no file). Becomes the one the link leads to."""
+        runtime_dir = os.path.join(self.path, 'nix', 'store', store_name)
+        os.makedirs(os.path.join(runtime_dir, 'bin'))
+        os.symlink(sys.executable, os.path.join(runtime_dir, 'bin', 'python'))
+        if rev_bytes is not None:
+            rev_path = os.path.join(runtime_dir, 'share', 'toshy', 'source-revision')
+            os.makedirs(os.path.dirname(rev_path))
+            with open(rev_path, 'wb') as rev_file:
+                rev_file.write(rev_bytes)
+        os.remove(self.link)
+        os.symlink(runtime_dir, self.link)
+        self.old_runtime = runtime_dir
+        return runtime_dir
+
     def checkout(self, folder_name):
         folder_path = os.path.join(self.home, folder_name)
         os.makedirs(os.path.join(folder_path, '.git'))
@@ -343,6 +359,77 @@ def test_error_heading_only_for_a_real_error():
     return True
 
 
+NO_REVISION_TEXT = 'This runtime was built from a Toshy source that records no revision'
+
+
+def _no_revision_lines(output_text):
+    """The indented command lines of the text for a runtime without a revision."""
+    output_lines = output_text.splitlines()
+    intro_idx = next(line_idx for line_idx, line in enumerate(output_lines)
+                     if line.startswith(NO_REVISION_TEXT))
+    start_idx = next(line_idx for line_idx in range(intro_idx, len(output_lines))
+                     if output_lines[line_idx].startswith('    '))
+    return output_lines[start_idx:output_lines.index('', start_idx)]
+
+
+def test_runtime_without_a_revision():
+    """A current runtime whose file says "unknown" (a 'path:' input, uncommitted changes):
+    the update and the switch, then 'nix-install' from that source's own folder, with no
+    checkout line and no folder search. A runtime that names a commit, one without the
+    file and one with a malformed file get the block."""
+    unknown_cases = [
+        (b'unknown', 'nix (Nix) 2.31.2', NEW_UPDATE_LINE, False, None),
+        (b'unknown\n', 'nix (Nix) 2.18.1', OLD_UPDATE_LINE, False, 'checkout'),
+        (b'unknown\r\n', 'nix (Nix) 2.24.9', NEW_UPDATE_LINE, False, 'file'),
+        (b'unknown', '', NEW_UPDATE_LINE, True, 'checkout'),
+    ]
+    for case_idx, (rev_bytes, nix_version, update_line, note_expected,
+                   toshy_state) in enumerate(unknown_cases):
+        with _Scratch(os_release_idx=case_idx, nix_version=nix_version) as scratch:
+            scratch.reading_runtime(f'pathinput{case_idx}-toshy-runtime', rev_bytes)
+            if toshy_state == 'checkout':
+                scratch.checkout('toshy')
+            elif toshy_state == 'file':
+                _write_file(os.path.join(scratch.home, 'toshy'), 'not a folder\n')
+            exit_status, output_text = scratch.print_steps()
+            label = (rev_bytes, nix_version, toshy_state)
+            assert exit_status == 1 and NO_REVISION_TEXT in output_text, (label, output_text)
+            assert _no_revision_lines(output_text) == [update_line, '    home-manager switch'], (
+                label, output_text)
+            flat_text = ' '.join(output_text.split())
+            assert ("Then run './setup_toshy.py nix-install' from that source's own folder"
+                    in flat_text), (label, output_text)
+            assert "'./setup_toshy.py install-user-files' there instead" in flat_text, label
+            for absent_text in (BLOCK_INTRO, 'git checkout', 'source-revision', 'git clone',
+                                'fetch origin', "There is something at '~/toshy'", 'ERROR'):
+                assert absent_text not in output_text, (label, absent_text, output_text)
+            note_text = f'With Nix before 2.19, the first command is spelled:\n{OLD_UPDATE_LINE}\n'
+            assert (note_text in output_text) == note_expected, (label, output_text)
+            assert 'To use the normal install instead' in output_text, label
+            # The two commands, pasted: in order, and the switch only after the update.
+            block_text = '\n'.join(_no_revision_lines(output_text))
+            for shell_path in _shells():
+                proc, calls = scratch.run_block(shell_path, block_text)
+                assert len(calls) == 2 and calls[1] == 'home-manager switch', (shell_path, calls)
+                assert proc.returncode == 0, (shell_path, proc.stderr)
+                proc, calls = scratch.run_block(shell_path, block_text, TEST_FAIL_AT='nix')
+                assert len(calls) == 1 and proc.returncode != 0, (shell_path, calls)
+    other_cases = [
+        ('a commit', NEW_REV.encode() + b'\n'),
+        ('no file', None),
+        ('malformed', b'unknown-ish\n'),
+    ]
+    for case_idx, (label, rev_bytes) in enumerate(other_cases):
+        with _Scratch(os_release_idx=case_idx + 1) as scratch:
+            scratch.reading_runtime(f'other{case_idx}-toshy-runtime', rev_bytes)
+            scratch.checkout('toshy')
+            exit_status, output_text = scratch.print_steps()
+            assert exit_status == 1 and NO_REVISION_TEXT not in output_text, (label, output_text)
+            assert _block_lines(output_text) == _expected_block(NEW_UPDATE_LINE, '~/toshy',
+                                                                'fetch'), (label, output_text)
+    return True
+
+
 # ---- The printed block, pasted into a shell ----
 
 def _printed_block(scratch):
@@ -453,6 +540,7 @@ def main():
         test_nix_version_spellings,
         test_revision_file_under_moved_state_home,
         test_error_heading_only_for_a_real_error,
+        test_runtime_without_a_revision,
         test_block_runs_in_order_when_all_succeed,
         test_block_stops_at_the_first_failure,
         test_block_under_zsh_when_installed,
