@@ -1,0 +1,545 @@
+#!/usr/bin/env python3
+"""
+tests/test_kwin_load_by_path.py
+
+The Toshy KWin D-Bus service has KWin load the shipped KWin script by path once it owns its bus
+name. These tests run the real service script on a private dbus-daemon against a stand-in KWin
+('tests/kwin_scripting_standin.py', a process of its own) and look at the calls KWin got, the
+window the service then answers with, and the service's log lines.
+
+Stand-ins inside the service's process: the start gate (says "start"), the keymapper's logger
+(print), the write to '/proc/self/comm', and the KWin script setup, which is a small script that
+says it started and then waits for its time or for SIGTERM. The time limits are shortened where a
+test waits for one; the names, the order of the calls and the retry pauses are the real ones.
+
+The children need a Python with 'gi', 'dbus' and 'cffi' and a 'dbus-daemon' (as in
+'tests/test_companion_stop_signal.py', whose fixtures are used); skipped without them.
+"""
+__version__ = '20261224'
+
+import os
+import json
+import time
+import signal
+import selectors
+import subprocess
+
+import pytest
+
+from tests.test_companion_stop_signal import child_python, private_bus     # noqa: F401 (fixtures)
+
+TESTS_DIR       = os.path.dirname(os.path.abspath(__file__))
+REPO_DIR        = os.path.dirname(TESTS_DIR)
+SERVICE_PATH    = os.path.join(REPO_DIR, 'kwin-dbus-service', 'toshy_kwin_dbus_service.py')
+STANDIN_PATH    = os.path.join(TESTS_DIR, 'kwin_scripting_standin.py')
+MAIN_JS         = os.path.join(REPO_DIR, 'kwin-script', 'kde5_kde6_merged',
+                               'toshy-dbus-notifyactivewindow', 'contents', 'code', 'main.js')
+FIRST_NAME      = 'toshy-dbus-notifyactivewindow'
+SECOND_NAME     = 'toshy-dbus-notifyactivewindow-by-path'
+# The calls of one try, up to a name that KWin keeps
+FULL_LOAD       = ['unloadScript', 'unloadScript', 'loadScript', 'start', 'isScriptLoaded']
+
+REACH_LIMIT_S   = 15.0
+EXIT_LIMIT_S    = 2.5
+SHORT_LIMITS    = {'CALL_LIMIT_S': 0.6, 'REFUSED_LIMIT_S': 2.0, 'REPORT_LIMIT_S': 1.2,
+                   'TICK_S': 0.1, 'LIMITED_WAIT_EVERY_S': 0.5}
+
+RUNNER_CODE = r'''
+import os, sys, json, types, builtins, runpy
+repo_dir, service_path, options = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+sys.path[:0] = [repo_dir, os.path.join(repo_dir, 'kwin-dbus-service')]
+
+
+def log_line(*args, **kwargs):
+    print(*args, flush=True)
+
+
+for name in ('xwaykeyz', 'xwaykeyz.lib', 'xwaykeyz.lib.logger'):
+    sys.modules[name] = types.ModuleType(name)
+sys.modules['xwaykeyz'].lib = sys.modules['xwaykeyz.lib']
+sys.modules['xwaykeyz.lib'].logger = sys.modules['xwaykeyz.lib.logger']
+sys.modules['xwaykeyz.lib.logger'].__dict__.update(debug=log_line, error=log_line, VERBOSE=False)
+
+from toshy_common import companion_gate
+companion_gate.gate_companion = lambda *args: (
+    companion_gate.CompanionVerdict(companion_gate.VERDICT_START, 'stand-in gate'), None)
+
+import toshy_kwin_script_loader as loader_mod
+import toshy_kwin_setup_child as child_mod
+for constant, value in options['constants'].items():
+    assert hasattr(loader_mod, constant), constant
+    setattr(loader_mod, constant, value)
+real_init = child_mod.SetupChild.__init__
+
+
+def init_with_standin(self, setup_path, *args, **kwargs):
+    assert os.path.isfile(setup_path), setup_path
+    real_init(self, options['setup_path'], *args, **kwargs)
+
+
+child_mod.SetupChild.__init__ = init_with_standin
+real_open = builtins.open
+builtins.open = lambda file, *args, **kwargs: real_open(
+    os.devnull if file == '/proc/self/comm' else file, *args, **kwargs)
+runpy.run_path(service_path, run_name='__main__')
+'''
+
+SETUP_CODE = r'''
+import os, sys, time, signal
+
+
+def on_term(signum, frame):
+    print('SETUP got SIGTERM', flush=True)
+    os._exit(0)
+
+
+signal.signal(signal.SIGTERM, on_term)
+print('SETUP started', len(sys.argv), flush=True)
+time.sleep(float(os.environ['SETUP_RUNS_S']))
+print('SETUP ends', flush=True)
+'''
+
+ASK_CODE = r'''
+import sys, dbus
+bus = dbus.SessionBus()
+reply = bus.call_blocking('org.toshy.Plasma', '/org/toshy/Plasma', 'org.toshy.Plasma',
+                            'GetActiveWindow', '', (), timeout=5)
+print(reply['resource_class'], reply['caption'], sep='|')
+'''
+
+HOLD_NAME_CODE = r'''
+import sys, time, dbus
+bus = dbus.SessionBus()
+assert bus.request_name('org.toshy.Plasma', 0) == 1
+print('HOLDING', flush=True)
+sys.stdin.readline()
+'''
+
+
+class Child:
+    """A child process whose output (stdout and stderr) is collected"""
+
+    def __init__(self, cmd_lst, env, cwd):
+        self.output     = b''
+        self.process    = subprocess.Popen(cmd_lst, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                           stderr=subprocess.STDOUT, env=env, cwd=cwd)
+        self.selector   = selectors.DefaultSelector()
+        self.selector.register(self.process.stdout, selectors.EVENT_READ)
+
+    def read(self, seconds=0.0):
+        """Collect what comes within 'seconds'"""
+        deadline = time.monotonic() + seconds
+        while True:
+            left = max(0.0, deadline - time.monotonic())
+            for _key, _events in self.selector.select(timeout=min(left, 0.05)):
+                chunk = os.read(self.process.stdout.fileno(), 65536)
+                if not chunk:
+                    return self.text()
+                self.output += chunk
+            if left == 0.0:
+                return self.text()
+
+    def text(self):
+        return self.output.decode('utf-8', 'replace')
+
+    def wait_for(self, wanted, count=1, limit=REACH_LIMIT_S):
+        deadline = time.monotonic() + limit
+        while self.read(0.02).count(wanted) < count:
+            assert time.monotonic() < deadline and self.process.poll() is None, \
+                f"no {count} x '{wanted}' within {limit} s:\n{self.text()}"
+        return self.text()
+
+    def close(self):
+        if self.process.stdout.closed:
+            return
+        if self.process.poll() is None:
+            self.process.kill()
+        self.process.wait()
+        self.read(0.1)
+        self.selector.close()
+        self.process.stdin.close()
+        self.process.stdout.close()
+
+
+class KWin(Child):
+    """One stand-in KWin process"""
+
+    def do(self, verb, **fields):
+        done = f'"done": "{verb}"'
+        count = self.read().count(done)
+        self.process.stdin.write(json.dumps(dict(fields, do=verb)).encode() + b'\n')
+        self.process.stdin.flush()
+        self.wait_for(done, count + 1)
+
+    def calls(self):
+        """(method, arguments, result) of each call served so far"""
+        lines = [json.loads(line) for line in self.read().splitlines() if line.startswith('{')]
+        return [(line['call'], line['args'], line['result']) for line in lines if 'call' in line]
+
+    def methods(self):
+        return [method for method, _args, _result in self.calls()]
+
+
+class Bench:
+    def __init__(self, python, bus_address, tmp_path):
+        self.python, self.tmp_path = python, tmp_path
+        self.env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=bus_address, SETUP_RUNS_S='0.2')
+        for name in ('PYTHONPATH', 'TOSHY_PYTHON'):
+            self.env.pop(name, None)
+        self.children = []
+        self.service = None
+        for name, code in (('runner', RUNNER_CODE), ('setup', SETUP_CODE), ('ask', ASK_CODE),
+                           ('hold', HOLD_NAME_CODE)):
+            (tmp_path / f'{name}.py').write_text(code)
+
+    def child(self, kind, *args):
+        child = kind([self.python, '-I', '-B', '-u', *args], self.env, str(self.tmp_path))
+        self.children.append(child)
+        return child
+
+    def kwin(self, own=True, publish=True, **settings):
+        kwin = self.child(KWin, STANDIN_PATH)
+        kwin.wait_for('"up"')
+        if settings:
+            kwin.do('set', **settings)
+        if publish:
+            kwin.do('publish')
+        if own:
+            kwin.do('own')
+        return kwin
+
+    def start_service(self, limits=None, script=None):
+        constants = dict(limits or {})
+        if script is not None:
+            constants['SCRIPT_REL_PATH'] = script
+        options = {'constants': constants, 'setup_path': str(self.tmp_path / 'setup.py')}
+        self.service = self.child(Child, str(self.tmp_path / 'runner.py'), REPO_DIR,
+                                  SERVICE_PATH, json.dumps(options))
+        return self.service
+
+    def window(self):
+        """(resource class, caption) from the service's GetActiveWindow"""
+        result = subprocess.run([self.python, '-I', '-B', str(self.tmp_path / 'ask.py')],
+                                env=self.env, capture_output=True, text=True, timeout=20)
+        assert result.returncode == 0, (result.stderr, self.service.read())
+        return tuple(result.stdout.strip().split('|', 1))
+
+    def close(self):
+        for child in reversed(self.children):
+            child.close()
+
+
+@pytest.fixture
+def bench(child_python, private_bus, tmp_path):                             # noqa: F811
+    bench = Bench(child_python, private_bus, tmp_path)
+    try:
+        yield bench
+    finally:
+        bench.close()
+
+
+def reported_as(name):
+    return f"loaded by path as '{name}', reported the active window"
+
+
+def shipped(name):
+    return ('standin.app', f'{name} from {MAIN_JS}')
+
+
+# ------------------------------------------------------------------------ the load
+
+
+def test_load_at_service_start(bench):
+    kwin = bench.kwin()
+    service = bench.start_service()
+    service.wait_for(reported_as(FIRST_NAME))
+    assert kwin.calls() == [('unloadScript', [FIRST_NAME], 0), ('unloadScript', [SECOND_NAME], 0),
+                            ('loadScript', [MAIN_JS, FIRST_NAME], 0), ('start', [], None),
+                            ('isScriptLoaded', [FIRST_NAME], 1)]
+    assert bench.window() == shipped(FIRST_NAME)
+    # Further reports are taken as they come and lead to nothing more
+    kwin.do('report')
+    kwin.do('report')
+    service.read(1.3)
+    assert kwin.methods() == FULL_LOAD
+    assert 'SETUP' not in service.text() and '(WW)' not in service.text(), service.text()
+
+
+def test_enabled_installed_script_does_not_run_beside_ours(bench):
+    kwin = bench.kwin(package='enabled')
+    kwin.do('start')
+    service = bench.start_service()
+    service.wait_for(reported_as(FIRST_NAME))
+    kwin.do('start')        # a KWin reconfigure later on
+    assert kwin.calls()[0] == ('unloadScript', [FIRST_NAME], 1)
+    assert bench.window() == shipped(FIRST_NAME)
+
+
+def test_answer_before_the_first_report_is_the_placeholder(bench):
+    kwin = bench.kwin(window=False)
+    service = bench.start_service()
+    service.wait_for('waiting for its first report')
+    assert bench.window() == ('NO_DATA', 'NO_DATA')
+    kwin.do('set', window=True)
+    kwin.do('report')
+    service.wait_for(reported_as(FIRST_NAME))
+    assert bench.window() == shipped(FIRST_NAME)
+    assert 'SETUP' not in service.text()
+
+
+def test_kwin_arriving_late(bench):
+    service = bench.start_service()
+    service.wait_for("Waiting for KWin: its bus name 'org.kde.KWin' has no owner")
+    kwin = bench.kwin()
+    service.wait_for(reported_as(FIRST_NAME))
+    assert kwin.methods() == FULL_LOAD
+    assert bench.window() == shipped(FIRST_NAME)
+
+
+@pytest.mark.parametrize('answer', ['UnknownObject', 'UnknownMethod'])
+def test_scripting_object_missing_right_after_the_name_appears(bench, answer):
+    service = bench.start_service()
+    kwin = bench.kwin(publish=False)
+    if answer == 'UnknownObject':
+        kwin.do('set', unknown=True)
+        kwin.do('publish')
+        text = service.wait_for(answer)
+        time.sleep(0.4)
+        kwin.do('set', unknown=False)
+    else:
+        text = service.wait_for(answer)
+        time.sleep(0.2)
+        kwin.do('publish')
+    assert "'unloadScript' was an error" in text, text
+    service.wait_for(reported_as(FIRST_NAME))
+    assert kwin.methods() == FULL_LOAD
+    # One line for the same answer, however often it came
+    assert service.text().count(answer) == 1 and 'SETUP' not in service.text()
+
+
+def test_refused_load_is_tried_again_from_the_unload(bench):
+    kwin = bench.kwin(refusals=3)
+    service = bench.start_service()
+    service.wait_for(reported_as(FIRST_NAME) + ' (try 4)')
+    assert kwin.methods() == FULL_LOAD[:3] * 3 + FULL_LOAD
+    assert [result for method, _, result in kwin.calls() if method == 'loadScript'] == [-1, -1, -1, 0]
+    assert 'SETUP' not in service.text()
+
+
+def test_disabled_installed_script_leads_to_the_second_name(bench):
+    kwin = bench.kwin(package='disabled')
+    service = bench.start_service()
+    service.wait_for(reported_as(SECOND_NAME))
+    assert [args[1] for method, args, _ in kwin.calls() if method == 'loadScript'] == \
+        [FIRST_NAME, SECOND_NAME]
+    assert bench.window() == shipped(SECOND_NAME)
+    # Seen right after start(), not only while a report was awaited
+    assert 'waiting for its first report' not in service.text(), service.text()
+    # The next service instance ends the copy the first one left in KWin
+    service.process.terminate()
+    assert service.process.wait(timeout=EXIT_LIMIT_S) == 0
+    kwin.do('set', package=None)
+    count = len(kwin.calls())
+    bench.start_service().wait_for(reported_as(FIRST_NAME))
+    assert kwin.calls()[count:count + 2] == [('unloadScript', [FIRST_NAME], 0),
+                                             ('unloadScript', [SECOND_NAME], 1)]
+
+
+def test_script_unloaded_while_its_report_is_awaited(bench):
+    kwin = bench.kwin(window=False)
+    service = bench.start_service({'TICK_S': 0.1})
+    service.wait_for('waiting for its first report')
+    kwin.do('set', package='disabled', window=True)
+    kwin.do('start')
+    service.wait_for(reported_as(SECOND_NAME))
+    assert bench.window() == shipped(SECOND_NAME)
+
+
+# ------------------------------------------------------------------------ the fallback
+
+
+def test_no_report_leads_to_one_setup(bench):
+    kwin = bench.kwin(window=False)
+    service = bench.start_service(SHORT_LIMITS)
+    text = service.wait_for('SETUP ends')
+    assert 'no report of an active window came within 1.2 s' in text, text
+    assert text.index('Still waiting for the KWin script') < text.index('SETUP started'), text
+    service.read(1.5)
+    assert service.text().count('SETUP started') == 1, service.text()
+    # The script stays loaded, and a window that comes later is taken
+    assert kwin.methods().count('unloadScript') == 2
+    kwin.do('set', window=True)
+    kwin.do('report')
+    service.wait_for('has come after all')
+    assert bench.window() == shipped(FIRST_NAME)
+
+
+def test_kwin_that_keeps_refusing_leads_to_one_setup(bench):
+    kwin = bench.kwin(refusals=10000)
+    service = bench.start_service(SHORT_LIMITS)
+    text = service.wait_for('SETUP ends')
+    assert "KWin refused 'loadScript'" in text and 'KWin did not load the script in' in text, text
+    count = len(kwin.calls())
+    service.read(1.5)
+    assert len(kwin.calls()) == count and service.text().count('SETUP started') == 1
+
+
+def test_calls_without_a_reply_lead_to_the_setup(bench):
+    bench.kwin(delays={'unloadScript': [None] * 50})
+    service = bench.start_service(SHORT_LIMITS)
+    text = service.wait_for('SETUP started')
+    assert "'unloadScript' was an error: 'org.freedesktop.DBus.Error.NoReply'" in text, text
+
+
+@pytest.mark.parametrize('content', [None, '', 'folder'], ids=['missing', 'empty', 'folder'])
+def test_file_that_cannot_be_loaded_is_not_given_to_kwin(bench, content):
+    script = bench.tmp_path / 'main.js'
+    if content == 'folder':
+        script.mkdir()
+    elif content is not None:
+        script.write_text(content)
+    kwin = bench.kwin()
+    service = bench.start_service(script=str(script))
+    text = service.wait_for('SETUP started')
+    assert f"the KWin script file '{script}' " in text, text
+    assert kwin.calls() == []
+
+
+def test_kwin_restart_during_the_setup_loads_after_it_and_never_starts_it_twice(bench):
+    bench.env['SETUP_RUNS_S'] = '1.5'
+    first = bench.kwin(window=False)
+    service = bench.start_service(SHORT_LIMITS)
+    service.wait_for('SETUP started')
+    first.close()
+    second = bench.kwin(window=False)
+    service.wait_for('loaded once the KWin script setup has ended')
+    assert second.calls() == [] and 'SETUP ends' not in service.text()
+    service.wait_for('SETUP ends')
+    service.wait_for('waiting for its first report', 2)
+    text = service.wait_for('not starting it again')
+    assert text.count('SETUP started') == 1, text
+
+
+# ------------------------------------------------------------------------ KWin restarting
+
+
+def test_kwin_restarts_at_irregular_intervals(bench):
+    kwin = bench.kwin()
+    service = bench.start_service()
+    service.wait_for(reported_as(FIRST_NAME))
+    for count, (up_s, gone_s) in enumerate([(0.0, 0.3), (0.9, 0.0), (0.05, 1.4), (0.0, 0.0)], 2):
+        service.read(up_s)
+        kwin.close()
+        service.read(gone_s)
+        kwin = bench.kwin(package=(None, 'enabled', 'disabled')[count % 3])
+        service.wait_for('reported the active window', count)
+        assert kwin.methods()[:5] == FULL_LOAD
+        assert bench.window() == shipped(SECOND_NAME if count % 3 == 2 else FIRST_NAME)
+    assert 'SETUP' not in service.text(), service.text()
+
+
+@pytest.mark.parametrize('method', ['unloadScript', 'loadScript', 'start', 'isScriptLoaded'])
+def test_kwin_ending_in_the_middle_of_a_load(bench, method):
+    first = bench.kwin(delays={method: [None]}, window=False)
+    service = bench.start_service(dict(SHORT_LIMITS, CALL_LIMIT_S=5.0))
+    first.wait_for(f'"call": "{method}"')
+    first.close()
+    if method == 'loadScript':
+        # Without KWin for longer than a load may take: that is a wait, not a failed load
+        service.read(SHORT_LIMITS['REFUSED_LIMIT_S'] + 1.0)
+        assert 'SETUP' not in service.text() and 'trying again' not in service.text(), service.text()
+    second = bench.kwin()
+    service.wait_for(reported_as(FIRST_NAME))
+    assert second.methods() == FULL_LOAD
+    assert bench.window() == shipped(FIRST_NAME)
+
+
+def test_late_reply_of_an_earlier_attempt_is_ignored(bench):
+    # KWin's name goes and comes on the same connection while a call is open, so its late
+    # reply does reach the service: a refusal, and the new attempt's own load is open then
+    kwin = bench.kwin(refusals=1, delays={'loadScript': [0.8, 1.6]})
+    service = bench.start_service()
+    kwin.wait_for('"call": "loadScript"')
+    kwin.do('release')
+    kwin.do('own')
+    kwin.wait_for('"answered": "loadScript"', 2)
+    service.wait_for(reported_as(FIRST_NAME))
+    assert kwin.methods() == FULL_LOAD[:3] + FULL_LOAD
+    assert 'refused' not in service.text(), service.text()
+
+
+def test_reply_after_the_call_limit_is_ignored(bench):
+    kwin = bench.kwin(delays={'loadScript': [1.0, 0.0]})
+    service = bench.start_service({'CALL_LIMIT_S': 0.4})
+    service.wait_for(reported_as(FIRST_NAME) + ' (try 2)')
+    kwin.wait_for('"answered": "loadScript"')
+    service.read(0.5)
+    assert kwin.methods() == FULL_LOAD[:3] + FULL_LOAD
+    assert 'NoReply' in service.text()
+
+
+# ------------------------------------------------------------------------ the bus name, stops
+
+
+def test_nothing_is_loaded_while_an_old_instance_holds_the_name(bench):
+    kwin = bench.kwin()
+    old = bench.child(Child, str(bench.tmp_path / 'hold.py'))
+    old.wait_for('HOLDING')
+    service = bench.start_service()
+    service.wait_for("Waiting for the bus name 'org.toshy.Plasma'")
+    assert kwin.calls() == []
+    old.process.stdin.write(b'\n')
+    old.process.stdin.flush()
+    text = service.wait_for(reported_as(FIRST_NAME))
+    assert "owns the bus name 'org.toshy.Plasma' after" in text, text
+    assert kwin.methods() == FULL_LOAD
+    assert bench.window() == shipped(FIRST_NAME)
+
+
+# Where the service is when the signal comes, and what the stand-in KWin is made to do for it
+STOP_POINTS = {
+    'queued':       None,
+    'no-kwin':      None,
+    'unload-open':  dict(delays={'unloadScript': [None]}),
+    'load-open':    dict(delays={'loadScript': [None]}),
+    'start-open':   dict(delays={'start': [None]}, window=False),
+    'retrying':     dict(refusals=10000),
+    'no-report':    dict(window=False),
+    'setup':        dict(window=False),
+    'reported':     dict(),
+}
+STOP_CASES = [('queued', 'SIGTERM'), ('no-kwin', 'SIGINT'), ('unload-open', 'SIGQUIT'),
+              ('load-open', 'SIGTERM'), ('start-open', 'SIGINT'), ('retrying', 'SIGTERM'),
+              ('retrying', 'SIGQUIT'), ('no-report', 'SIGTERM'), ('no-report', 'SIGINT'),
+              ('setup', 'SIGTERM'), ('setup', 'SIGQUIT'), ('setup', 'SIGINT'),
+              ('reported', 'SIGQUIT')]
+
+
+@pytest.mark.parametrize('point, signal_name', STOP_CASES,
+                         ids=[f'{point}-{name}' for point, name in STOP_CASES])
+def test_stop_ends_the_service_in_time(bench, point, signal_name):
+    bench.env['SETUP_RUNS_S'] = '60'
+    if point == 'queued':
+        bench.child(Child, str(bench.tmp_path / 'hold.py')).wait_for('HOLDING')
+    kwin = None if STOP_POINTS[point] is None else bench.kwin(**STOP_POINTS[point])
+    service = bench.start_service(SHORT_LIMITS if point == 'setup' else None)
+    if point == 'queued':
+        service.wait_for("Waiting for the bus name 'org.toshy.Plasma'")
+    elif point == 'no-kwin':
+        service.wait_for('Waiting for KWin')
+    elif point.endswith('-open'):
+        kwin.wait_for(f'"call": "{point.split("-")[0]}')
+    else:
+        service.wait_for({'retrying': "KWin refused 'loadScript'", 'setup': 'SETUP started',
+                          'no-report': 'waiting for its first report',
+                          'reported': reported_as(FIRST_NAME)}[point])
+    sent_at = time.monotonic()
+    service.process.send_signal(getattr(signal, signal_name))
+    status = service.process.wait(timeout=EXIT_LIMIT_S)
+    assert time.monotonic() - sent_at < EXIT_LIMIT_S
+    text = service.read(0.5)
+    assert status == 0 and f"Signal '{signal_name}' received. Exiting." in text, (status, text)
+    assert 'Traceback' not in text and 'unexpected error' not in text, text
+    assert text.count('SETUP started') == text.count('SETUP got SIGTERM') == int(point == 'setup'), text
+
+# End of file #
