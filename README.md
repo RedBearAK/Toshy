@@ -456,6 +456,8 @@ git checkout --detach "$(cat ~/.local/state/toshy/runtime/share/toshy/source-rev
 ./setup_toshy.py nix-install
 ```
 
+If git refuses the checkout because of local changes in the Toshy folder, commit or stash them (`git stash`) and run the commands again.  
+
 ◊  
 
 ## How to Uninstall

@@ -38,6 +38,8 @@ NEW_REV = 'c4f7b2347f3b0a94ee9cd8da39893849ad924873'
 OLD_REV = 'edb0ca5e2915373ec539c216d09c17b9e26e97c2'
 
 BLOCK_INTRO = 'To update, run the commands below.'
+LOCAL_CHANGES_TEXT = ('If git refuses the checkout because of local changes in the Toshy folder,\n'
+                      "commit or stash them ('git stash') and run the commands again.\n")
 NEW_UPDATE_LINE = '    nix flake update toshy --refresh --flake ~/.config/home-manager &&'
 OLD_UPDATE_LINE = '    nix flake lock --update-input toshy --refresh ~/.config/home-manager &&'
 DEFAULT_REV_WORD = '~/.local/state/toshy/runtime/share/toshy/source-revision'
@@ -281,6 +283,8 @@ def test_steps_per_folder_state():
             assert 'ERROR' not in output_text, (label, output_text)
             assert f"Found a Toshy runtime link at '{scratch.link}'" in output_text, label
             assert 'The switch and \'nix-install\' belong together' in output_text, label
+            assert ('    ./setup_toshy.py nix-install\n\n' + LOCAL_CHANGES_TEXT) in output_text, (
+                label, output_text)
             assert "'./setup_toshy.py install-user-files' instead of 'nix-install'" in output_text
             assert 'git clone https://github.com/RedBearAK/toshy.git\n' not in output_text, label
             assert 'nix flake metadata' not in output_text, label
@@ -401,7 +405,8 @@ def test_runtime_without_a_revision():
                     in flat_text), (label, output_text)
             assert "'./setup_toshy.py install-user-files' there instead" in flat_text, label
             for absent_text in (BLOCK_INTRO, 'git checkout', 'source-revision', 'git clone',
-                                'fetch origin', "There is something at '~/toshy'", 'ERROR'):
+                                'fetch origin', "There is something at '~/toshy'", 'ERROR',
+                                'If git refuses the checkout', "'git stash'"):
                 assert absent_text not in output_text, (label, absent_text, output_text)
             note_text = f'With Nix before 2.19, the first command is spelled:\n{OLD_UPDATE_LINE}\n'
             assert (note_text in output_text) == note_expected, (label, output_text)

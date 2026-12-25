@@ -301,6 +301,9 @@ if [[ "$os_release_id" != "nixos" ]] && [[ -n "$runtime_link" ]]; then
         echo "    git checkout --detach \"\$(cat ${rev_file_word})\" &&"
         echo "    ./setup_toshy.py nix-install"
         echo
+        echo "If git refuses the checkout because of local changes in the Toshy folder,"
+        echo "commit or stash them ('git stash') and run the commands again."
+        echo
         echo "The commands assume your Home Manager flake is at '~/.config/home-manager'; if"
         echo "it is elsewhere, use your folder. If you are switching branch, first set the"
         echo "'toshy' input of the flake to github:RedBearAK/toshy/main or"

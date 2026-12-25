@@ -210,6 +210,9 @@ and the runtime match even when the branch moved during the update. Older Nix
 versions (before 2.19) spell the first command
 `nix flake lock --update-input toshy --refresh ~/.config/home-manager`.
 
+If git refuses the checkout because of local changes in the Toshy folder,
+commit or stash them (`git stash`) and run the commands again.
+
 A runtime built from a source that records no revision (a `path:` input, or a
 source with uncommitted changes, whose runtime records `unknown`) gives the
 fifth line nothing to check out, so the block stops there after the switch.
@@ -232,9 +235,9 @@ from. When they differ, it stops, names both, and prints the commands that
 bring the folder to the runtime's revision; `--allow-revision-mismatch` lets a
 developer go on anyway, with a warning. When one side cannot be known (a folder
 from a download, which records no revision, no `git`, or a runtime built from
-uncommitted changes or a `path:` input, which records `unknown`), it says so in
-one line and goes on. Uncommitted changes in a checkout at the runtime's commit
-pass.
+uncommitted changes or a `path:` input, which records `unknown`), it prints a
+"Revisions not compared" message and goes on. Uncommitted changes in a
+checkout at the runtime's commit pass.
 
 While the runtime link exists, `toshy-reinstall` does not run the bootstrap:
 it stops before any download or question and prints these steps for the Toshy

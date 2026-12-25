@@ -52,6 +52,9 @@ STEPS_AFTER_GATE = ('dot_Xmodmap_warning', 'ask_user_files_questions',
 
 NOT_COMPARED_TEXT = 'Revisions not compared: '
 REFUSAL_TEXT = 'ERROR: The Toshy runtime and this Toshy folder come from different revisions.'
+LOCAL_CHANGES_TEXT = (
+    'If git refuses the checkout because of local changes in this folder, commit or\n'
+    "stash them ('git stash') and run the commands again.\n")
 
 
 class _Reached(Exception):
@@ -445,7 +448,8 @@ def test_gate_differing_revisions_stop():
                               '    git fetch origin &&\n'
                               f'    git checkout --detach {runtime_rev} &&\n'
                               f'    {installer.this_file_word()} {command_name}\n')
-            assert expected_block in output_text, (label, output_text)
+            assert (expected_block + '\n' + LOCAL_CHANGES_TEXT) in output_text, (
+                label, output_text)
             assert "'--allow-revision-mismatch'" in output_text, (label, output_text)
             readme_word = installer.message_path(os.path.join(installer.this_file_dir, 'nix',
                                                               'README.md'))
@@ -658,6 +662,7 @@ def test_gate_advice_per_distro():
                 assert 'install-user-files.sh' not in output_text, (label, output_text)
             assert 'git checkout --detach ' in output_text and (
                 ' &&\n' + last_line) in output_text, (label, last_line, output_text)
+            assert (last_line + '\n' + LOCAL_CHANGES_TEXT) in output_text, (label, output_text)
             readme_word = installer.message_path(os.path.join(installer.this_file_dir, 'nix',
                                                               'README.md'))
             assert (f'follow the section "{section_name}" of:\n\n    {readme_word}\n'

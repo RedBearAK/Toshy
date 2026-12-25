@@ -12791,6 +12791,9 @@ def check_runtime_revision(runtime_dir_path):
         f'\n    git checkout --detach {runtime_rev} &&'
         f'\n    {command_text}\n'
         '\n'
+        'If git refuses the checkout because of local changes in this folder, commit or\n'
+        "stash them ('git stash') and run the commands again.\n"
+        '\n'
         'To move the runtime to another revision instead (an update, or a switch of\n'
         f'branch), follow the section "{update_section_name}" of:\n'
         f'\n    {message_path(readme_path)}\n'
