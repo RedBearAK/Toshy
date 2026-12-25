@@ -45,7 +45,7 @@ FULL_LOAD       = ['unloadScript', 'unloadScript', 'loadScript', 'start', 'isScr
 
 REACH_LIMIT_S   = 15.0
 EXIT_LIMIT_S    = 2.5
-SHORT_TICKS     = {'TICK_S': 0.1, 'LIMITED_WAIT_EVERY_S': 0.5}
+SHORT_TICKS     = {'TICK_S': 0.1}
 REPORT_LIMIT    = dict(SHORT_TICKS, REPORT_LIMIT_S=1.2)     # for a script that never reports
 REFUSED_LIMIT   = dict(SHORT_TICKS, REFUSED_LIMIT_S=2.0)    # for one that is never loaded
 
@@ -431,9 +431,10 @@ def test_lost_answer_after_the_report(bench, method, dropped):
 
 def test_no_report_leads_to_one_setup(bench):
     kwin = bench.kwin(window=False)
-    service = bench.start_service(REPORT_LIMIT)
+    # Long enough for the line at 1 s
+    service = bench.start_service(dict(SHORT_TICKS, REPORT_LIMIT_S=2.5))
     text = service.wait_for('SETUP ends')
-    assert 'no report of an active window came within 1.2 s' in text, text
+    assert 'no report of an active window came within 2.5 s' in text, text
     assert text.index('Still waiting for the KWin script') < text.index('SETUP started'), text
     service.read(1.5)
     assert service.text().count('SETUP started') == 1, service.text()

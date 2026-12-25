@@ -60,7 +60,6 @@ REFUSED_LIMIT_S         = 20.0      # from the first call until the script is lo
 REPORT_LIMIT_S          = 15.0
 LAST_START_LIMIT_S      = 600.0     # the reply to the start() at a give-up; nothing waits for it
 TICK_S                  = 1.0       # how often limits and due lines are looked at
-LIMITED_WAIT_EVERY_S    = 5.0       # a line this often during a wait that has a limit
 
 PHASE_NO_KWIN           = 'no-kwin'     # 'org.kde.KWin' has no owner that we know of
 PHASE_LOADING           = 'loading'     # the calls, and the pauses between tries
@@ -172,8 +171,7 @@ class KWinScriptLoader:
             self.give_up(problem)
             return
         self.limit_at           = self.clock() + REFUSED_LIMIT_S
-        self.lines              = WaitLines(self.clock, points=(),
-                                            every_s=LIMITED_WAIT_EVERY_S)
+        self.lines              = WaitLines(self.clock)
         self.start_ticking()
         self.try_load()
 
@@ -240,7 +238,7 @@ class KWinScriptLoader:
             # Once for this owner, so a script that goes away again cannot extend the wait
             self.was_loaded = True
             self.limit_at   = self.clock() + REPORT_LIMIT_S
-            self.lines      = WaitLines(self.clock, points=(), every_s=LIMITED_WAIT_EVERY_S)
+            self.lines      = WaitLines(self.clock)
         if self.report_seen:
             self.succeed()
             return

@@ -24,6 +24,7 @@ from toshy_kwin_script_loader import (                                      # no
     REPORT_LIMIT_S)
 from toshy_kwin_script_reload import KWIN_SCRIPT_REL_PATH, KWinScriptReloader   # noqa: E402
 from toshy_kwin_setup_child import SetupChild                               # noqa: E402
+from toshy_kwin_wait_lines import WaitLines                                 # noqa: E402
 
 # For the load beside the setup's reload: how far the load gets before each call of the reload (a
 # whole load is 5 steps), and which of these calls KWin finds in its queue with the load's last one
@@ -261,6 +262,24 @@ def test_lost_answer_after_the_report_only_asks_again(steps, lost):
     assert steps.methods()[count:] == ['isScriptLoaded'] and not steps.succeeded()
     steps.answer(('isScriptLoaded', True))
     assert steps.succeeded() == 1 and steps.give_ups == [], steps.text()
+
+
+def test_every_wait_says_so_at_1_10_30_and_60_seconds_and_each_5_minutes(steps):
+    steps.loader.begin()                            # a wait for KWin, without a limit
+    lines, said_at = WaitLines(steps.timers.clock), []
+    for pause in [0.5] * 1300 + [700.0, 0.5, 199.0, 0.5]:       # one long pause: a suspend
+        steps.timers.now += pause
+        if lines.due():
+            said_at.append(lines.elapsed())
+    assert said_at == [1.0, 10.0, 30.0, 60.0, 300.0, 600.0, 1350.0, 1549.5]
+    # The two waits with a limit
+    steps.bus.on_owner(':1.7')
+    steps.timers.advance(REFUSED_LIMIT_S - 1.0)
+    assert steps.text().count('Still waiting for KWin to load the script') == 2, steps.text()
+    steps.load_up_to('isScriptLoaded')
+    steps.answer(('isScriptLoaded', True))
+    steps.timers.advance(REPORT_LIMIT_S - 1.0)
+    assert steps.text().count("Still waiting for the KWin script's first report") == 2, steps.text()
 
 
 def test_report_counts_at_the_limit_when_no_answer_comes(steps):
