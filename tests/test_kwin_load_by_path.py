@@ -516,6 +516,23 @@ def test_kwin_restart_during_the_setup_loads_after_it_and_never_starts_it_twice(
 # ------------------------------------------------------------------------ KWin restarting
 
 
+def test_window_of_an_ended_kwin_is_forgotten(bench):
+    kwin = bench.kwin()
+    service = bench.start_service()
+    service.wait_for(reported_as(FIRST_NAME))
+    assert bench.window() == shipped(FIRST_NAME)
+    kwin.close()
+    service.wait_for('has no owner any more')
+    assert bench.window() == ('NO_DATA', 'NO_DATA')
+    kwin = bench.kwin(window=False)
+    service.wait_for('waiting for its first report')
+    assert bench.window() == ('NO_DATA', 'NO_DATA')
+    kwin.do('set', window=True)
+    kwin.do('report')
+    service.wait_for(reported_as(FIRST_NAME), 2)
+    assert bench.window() == shipped(FIRST_NAME)
+
+
 def test_kwin_restarts_at_irregular_intervals(bench):
     kwin = bench.kwin()
     service = bench.start_service()

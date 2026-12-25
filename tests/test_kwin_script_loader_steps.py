@@ -96,10 +96,12 @@ class Steps:
         self.script = tmp_path / 'main.js'
         self.script.write_text('// a script')
         self.timers, self.bus, self.lines, self.give_ups = Timers(), Bus(), [], []
+        self.kwin_changes = []
         self.loader = KWinScriptLoader(
             self.bus, self.timers, str(self.script),
             log=lambda level, text: self.lines.append(f'({level}) {text}'),
-            on_give_up=self.give_ups.append, clock=self.timers.clock)
+            on_give_up=self.give_ups.append, clock=self.timers.clock,
+            on_kwin_changed=lambda: self.kwin_changes.append(self.loader.kwin_owner))
 
     def methods(self):
         return [call.method for call in self.bus.calls]
@@ -248,5 +250,29 @@ def test_give_up_reaches_the_fallback_when_the_bus_refuses_the_start(steps):
     steps.answer(('loadScript', -1))
     steps.timers.advance(REFUSED_LIMIT_S + 1.0)
     assert len(steps.give_ups) == 1 and "Could not ask KWin for 'start'" in steps.text()
+
+
+# ------------------------------------------------------------------------ KWin's bus name
+
+
+def test_kwin_change_is_told_for_each_owner_but_the_first(steps):
+    steps.loader.begin()
+    told = []
+    for owner, expected in ((':1.7', 0), (':1.7', 0), (':1.8', 1), ('', 2), ('', 2), (':1.9', 3)):
+        steps.bus.on_owner(owner)
+        told.append(owner)
+        assert len(steps.kwin_changes) == expected, (told, steps.kwin_changes)
+
+
+def test_kwin_change_is_told_while_the_setup_runs(steps):
+    steps.begin()
+    steps.loader.hold()
+    steps.bus.on_owner(':1.8')
+    assert steps.kwin_changes == [':1.8']
+
+
+def test_no_owner_at_the_start_is_no_change(steps):
+    steps.begin(owner='')
+    assert steps.kwin_changes == []
 
 # End of file #

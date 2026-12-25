@@ -72,15 +72,19 @@ class KWinScriptLoader:
     """
     'bus' is a dbus-python bus with a main loop, 'glib' the GLib module, 'log(level, text)'
     takes the lines, 'on_give_up(reason)' starts the fallback, 'clock' is a monotonic clock.
+    'on_kwin_changed()', when given, is called when KWin's bus name loses its owner or gets
+    another one: what the script in the earlier KWin reported is not true any more.
     """
 
-    def __init__(self, bus, glib, script_path: 'str', log, on_give_up, clock):
+    def __init__(self, bus, glib, script_path: 'str', log, on_give_up, clock,
+                    on_kwin_changed=None):
         self.bus                = bus
         self.glib               = glib
         self.script_path        = script_path
         self.log                = log
         self.on_give_up         = on_give_up
         self.clock              = clock
+        self.on_kwin_changed    = on_kwin_changed
 
         self.phase              = PHASE_DONE
         self.kwin_owner         = None      # unique name, '' for no owner, None before we know
@@ -144,6 +148,9 @@ class KWinScriptLoader:
         self.kwin_owner         = owner
         self.report_expected    = False     # what comes now is not a report of our load
         self.abandon()
+        # Not at the first answer: a script that was there before this service may have reported
+        if not first_answer and self.on_kwin_changed is not None:
+            self.on_kwin_changed()
         if not owner:
             self.load_when_released = False
             self.phase = PHASE_NO_KWIN

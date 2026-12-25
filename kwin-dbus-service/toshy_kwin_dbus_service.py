@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261224'
+__version__ = '20261225'
 
 print("(--) Starting Toshy D-Bus service to receive updates from KWin script...", flush=True)
 
@@ -123,6 +123,10 @@ class DBUS_Object(dbus.service.Object):
         super().__init__(session_bus, object_path)
         self.interface_name     = interface_name
         self.on_report          = None      # called after each NotifyActiveWindow
+        self.forget_window()
+
+    def forget_window(self):
+        """Hold no window, as before the first report"""
         self.caption            = "NO_DATA"
         self.resource_class     = "NO_DATA"
         self.resource_name      = "NO_DATA"
@@ -171,15 +175,17 @@ def main():
 
     # Once this instance owns the bus name (at once, or when an earlier instance that still
     # holds it has ended), it has KWin load the shipped script by path, and again after each
-    # restart of KWin. When that brings no window report, the script setup runs once, as this
-    # instance's child. All of it happens in callbacks of the loop, none of which waits.
+    # restart of KWin (whose old window is forgotten then). When that brings no window report,
+    # the script setup runs once, as this instance's child. All of it happens in callbacks of
+    # the loop, none of which waits.
     def run_script_setup(reason):
         if companion_stop.stop_requested() is None and setup_child.start():
             script_loader.hold()
 
     script_loader = KWinScriptLoader(session_bus, GLib, shipped_script_path(parent_folder_path),
                                         log=service_log, on_give_up=run_script_setup,
-                                        clock=time.monotonic)
+                                        clock=time.monotonic,
+                                        on_kwin_changed=service_object.forget_window)
     setup_child = SetupChild(KWIN_SCRIPT_SETUP_PATH, log=service_log,
                                 child_watch=lambda pid, callback: GLib.child_watch_add(
                                     GLib.PRIORITY_DEFAULT, pid, callback),
