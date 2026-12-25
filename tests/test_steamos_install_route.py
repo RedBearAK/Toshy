@@ -580,6 +580,8 @@ def test_uninstall_leftovers_with_a_runtime_link_elsewhere():
         assert "home-manager/flake.nix':" in text, text
         assert "home-manager/home.nix' if you added one there" in text, text
         assert "the 'toshy' input" in text and "'services.toshy.enable'" in text, text
+        # 'home-manager switch' fails when the input is gone and this argument is still there
+        assert "the word 'toshy' in the arguments of 'outputs'" in text, text
         assert '        home-manager switch' in printed, printed
         assert f"runtime link '{link_path}'" in text, text
         assert '        nix-collect-garbage -d' in printed, printed
