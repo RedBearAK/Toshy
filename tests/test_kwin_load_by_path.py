@@ -382,6 +382,35 @@ def test_script_unloaded_while_its_report_is_awaited(bench):
     assert bench.window() == shipped(SECOND_NAME)
 
 
+def test_lost_answer_during_the_wait_does_not_unload_the_script(bench):
+    kwin = bench.kwin(window=False, delays={'isScriptLoaded': [0, None, 0.1, None]})
+    service = bench.start_service(dict(SHORT_TICKS, CALL_LIMIT_S=1.5))
+    service.wait_for("'isScriptLoaded' was an error")
+    kwin.wait_for('"call": "isScriptLoaded"', 5)
+    kwin.do('set', window=True)
+    kwin.do('report')
+    service.wait_for(reported_as(FIRST_NAME))
+    assert kwin.methods()[:5] == FULL_LOAD
+    assert set(kwin.methods()[5:]) == {'isScriptLoaded'}, kwin.methods()
+
+
+@pytest.mark.parametrize('dropped', [False, True], ids=['kept', 'dropped'])
+@pytest.mark.parametrize('method', ['start', 'isScriptLoaded'])
+def test_lost_answer_after_the_report(bench, method, dropped):
+    # The script is not unloaded for it, but one that KWin dropped meanwhile is loaded again
+    kwin = bench.kwin(delays={method: [None]})
+    service = bench.start_service(dict(SHORT_TICKS, CALL_LIMIT_S=1.5))
+    kwin.wait_for(f'"call": "{method}"')
+    kwin.wait_for('"reported"')
+    if dropped:
+        kwin.do('set', package='disabled')
+        kwin.do('start')
+    name = SECOND_NAME if dropped else FIRST_NAME
+    service.wait_for(reported_as(name))
+    assert kwin.methods().count('loadScript') == (2 if dropped else 1), kwin.calls()
+    assert kwin.calls()[-1] == ('isScriptLoaded', [name], 1)
+
+
 # ------------------------------------------------------------------------ the fallback
 
 

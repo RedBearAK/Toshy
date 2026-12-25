@@ -20,16 +20,18 @@ under that name; then the script is loaded again under a second name, which no p
 Only a report counts as success (report_arrived(), called for each NotifyActiveWindow):
 loadScript() accepts a missing file, and isScriptLoaded() then says true. A failed or refused
 call is retried from step 1 (Plasma 5.27 answers 'UnknownObject' for a moment after its bus
-name appears). When REFUSED_LIMIT_S passes without a loaded script, or REPORT_LIMIT_S after
-that without a report, or when the file is missing, 'on_give_up(reason)' is called and
-nothing more is asked of this KWin; the script stays loaded, and a later report is used.
+name appears), except once the script is known to be loaded or has reported: then only the
+question whether it is still loaded is asked again. When REFUSED_LIMIT_S passes without a
+loaded script, or REPORT_LIMIT_S after that without a report, or when the file is missing,
+'on_give_up(reason)' is called and nothing more is asked of this KWin; the script stays
+loaded, and a later report is used.
 
 While 'org.kde.KWin' has no owner the loader waits for it, without a limit. A new owner (KWin
 was restarted) gets the script loaded again. The calls are addressed to the owner's unique
 name, so they never reach another KWin than the one they were meant for, and a reply is used
 only while the call it belongs to is the current one.
 """
-__version__ = '20261224'
+__version__ = '20261225'
 
 import os
 
@@ -222,6 +224,7 @@ class KWinScriptLoader:
 
     def script_gone(self) -> None:
         """KWin's start() unloaded the script"""
+        self.report_expected = self.report_seen = False     # its report counts no more
         if self.script_name == INSTALLED_NAME:
             self.log('--', f"KWin unloaded '{INSTALLED_NAME}' at 'start' (it does when the "
                             "installed script is disabled in its settings); loading as "
@@ -260,6 +263,16 @@ class KWinScriptLoader:
         self.phase = PHASE_DONE
         self.log('--', f"The KWin script, loaded by path as '{name}', reported the active "
                         f"window{'' if tries == 1 else f' (try {tries})'}")
+
+    def call_failed(self, problem: 'str') -> None:
+        # The script is loaded, as far as we know (it was, or it has reported): do not unload it
+        # over a lost answer. The next tick asks again; only 'not loaded' leads to a new load.
+        if self.phase == PHASE_WAITING or self.report_seen:
+            if problem != self.last_problem:
+                self.last_problem = problem
+                self.log('--', f"{problem}; asking again")
+            return
+        self.retry(problem)
 
     def retry(self, problem: 'str') -> None:
         """Try again from the first call after a pause (the ticks watch the limit)"""
@@ -314,12 +327,16 @@ class KWinScriptLoader:
             else:
                 self.log('--', "Still waiting for KWin to load the script: "
                                 f"{self.last_problem or 'no reply yet'} {left}")
-        if self.phase == PHASE_WAITING and self.current_call is None:
-            # A start() by someone else may have unloaded it (a disabled installed script)
+        if self.current_call is None and self.pause_timer is None:
+            # Loaded, as far as we know. A start() by someone else may have unloaded it (a
+            # disabled installed script), or the last call got no answer
             self.call('isScriptLoaded', (self.script_name,), self.on_looked)
         return True
 
     def give_up_at_limit(self) -> None:
+        if self.report_seen:
+            self.succeed()
+            return
         if self.phase == PHASE_WAITING:
             self.give_up(f"the script is loaded, but no report of an active window came "
                             f"within {REPORT_LIMIT_S:g} s")
@@ -331,7 +348,7 @@ class KWinScriptLoader:
 
     def call(self, method: 'str', args: 'tuple', on_reply) -> None:
         """Send one call to KWin's scripting object. 'on_reply' gets the reply's values; an
-        error or no reply within the limit leads to a retry."""
+        error or no reply within the limit goes to call_failed()."""
         self.end_call()
         token = self.current_call = object()
 
@@ -343,8 +360,8 @@ class KWinScriptLoader:
         def failed(call_err):
             if token is self.current_call:
                 self.current_call = self.pending_call = None
-                self.retry(f"KWin's answer to '{method}' was an error: "
-                            f"{self.error_text(call_err)}")
+                self.call_failed(f"KWin's answer to '{method}' was an error: "
+                                    f"{self.error_text(call_err)}")
 
         try:
             pending_call = self.bus.call_async(self.kwin_owner, KWIN_SCRIPTING_PATH,

@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""
+tests/test_kwin_script_loader_steps.py
+
+The KWin script loader of the Toshy KWin D-Bus service
+('kwin-dbus-service/toshy_kwin_script_loader.py') step by step, with a stand-in bus, timers and
+clock: each reply, report, error and passing second comes when the test says so, in orders that a
+real bus gives only now and then. 'tests/test_kwin_load_by_path.py' runs the whole service on a
+private bus.
+"""
+__version__ = '20261225'
+
+import os
+import sys
+
+import pytest
+
+REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+sys.path.insert(0, os.path.join(REPO_DIR, 'kwin-dbus-service'))
+from toshy_kwin_script_loader import (                                      # noqa: E402
+    KWinScriptLoader, INSTALLED_NAME, SECOND_NAME, REFUSED_LIMIT_S, REPORT_LIMIT_S)
+
+FULL_LOAD   = ['unloadScript', 'unloadScript', 'loadScript', 'start', 'isScriptLoaded']
+
+
+class Timers:
+    """GLib's timers on a clock that only advance() moves"""
+
+    def __init__(self):
+        self.now, self.last_id, self.timers = 100.0, 0, {}
+
+    def clock(self):
+        return self.now
+
+    def timeout_add(self, interval_ms, callback):
+        self.last_id += 1
+        self.timers[self.last_id] = [self.now + interval_ms / 1000, interval_ms, callback]
+        return self.last_id
+
+    def source_remove(self, timer_id):
+        del self.timers[timer_id]
+
+    def advance(self, seconds):
+        end = self.now + seconds
+        while True:
+            due = [(timer[0], timer_id) for timer_id, timer in self.timers.items() if timer[0] <= end]
+            if not due:
+                break
+            self.now, timer_id = min(due)
+            timer = self.timers[timer_id]
+            if timer[2]():
+                timer[0] = self.now + timer[1] / 1000
+            else:
+                self.timers.pop(timer_id, None)
+        self.now = end
+
+
+class Failure(Exception):
+    def get_dbus_name(self):
+        return self.args[0]
+
+
+class Call:
+    def __init__(self, owner, method, args, on_reply, on_error):
+        self.owner, self.method, self.args = owner, method, args
+        self.reply, self.on_error, self.cancelled = on_reply, on_error, False
+
+    def cancel(self):
+        self.cancelled = True
+
+    def fail(self, name='org.freedesktop.DBus.Error.NoReply'):
+        self.on_error(Failure(name))
+
+
+class Bus:
+    """Keeps the calls; the test answers them"""
+
+    def __init__(self):
+        self.calls, self.on_owner = [], None
+
+    def watch_name_owner(self, _name, callback):
+        self.on_owner = callback
+        return self
+
+    def cancel(self):
+        self.on_owner = None
+
+    def call_async(self, owner, _path, _iface, method, signature, args, on_reply, on_error, timeout):
+        assert timeout > 0 and signature == 's' * len(args)
+        self.calls.append(Call(owner, method, args, on_reply, on_error))
+        return self.calls[-1]
+
+
+class Steps:
+    def __init__(self, tmp_path):
+        self.script = tmp_path / 'main.js'
+        self.script.write_text('// a script')
+        self.timers, self.bus, self.lines, self.give_ups = Timers(), Bus(), [], []
+        self.loader = KWinScriptLoader(
+            self.bus, self.timers, str(self.script),
+            log=lambda level, text: self.lines.append(f'({level}) {text}'),
+            on_give_up=self.give_ups.append, clock=self.timers.clock)
+
+    def methods(self):
+        return [call.method for call in self.bus.calls]
+
+    def answer(self, *expected):
+        """Answer the open call, for each (method, reply values...)"""
+        for method, *values in expected:
+            call = self.bus.calls[-1]
+            assert call.method == method and not call.cancelled, (method, self.methods())
+            call.reply(*values)
+
+    def load_up_to(self, method):
+        """From the unload: answer all calls before 'method', which is left open"""
+        for step, values in zip(FULL_LOAD, ((True,), (False,), (0,), (), (True,))):
+            if step == method:
+                break
+            self.answer((step, *values))
+        assert self.methods()[-1] == method
+
+    def begin(self, owner=':1.7'):
+        self.loader.begin()
+        self.bus.on_owner(owner)
+
+    def text(self):
+        return '\n'.join(self.lines)
+
+    def succeeded(self):
+        return self.text().count('reported the active window')
+
+
+@pytest.fixture
+def steps(tmp_path):
+    return Steps(tmp_path)
+
+
+# ------------------------------------------------------------------------ lost answers
+
+
+@pytest.mark.parametrize('lost', ['start', 'isScriptLoaded'])
+def test_lost_answer_after_the_report_only_asks_again(steps, lost):
+    steps.begin()
+    steps.load_up_to(lost)
+    steps.loader.report_arrived()
+    steps.bus.calls[-1].fail()
+    count = len(steps.bus.calls)
+    steps.timers.advance(1.0)
+    assert steps.methods()[count:] == ['isScriptLoaded'] and not steps.succeeded()
+    steps.answer(('isScriptLoaded', True))
+    assert steps.succeeded() == 1 and steps.give_ups == [], steps.text()
+
+
+def test_report_counts_at_the_limit_when_no_answer_comes(steps):
+    steps.begin()
+    steps.load_up_to('isScriptLoaded')
+    steps.loader.report_arrived()
+    for _ in range(int(REFUSED_LIMIT_S)):
+        if not steps.bus.calls[-1].cancelled and steps.loader.current_call is not None:
+            steps.bus.calls[-1].fail()
+        steps.timers.advance(1.0)
+    assert steps.succeeded() == 1 and steps.give_ups == [], steps.text()
+    assert steps.methods().count('unloadScript') == 2
+
+
+def test_report_of_a_script_that_is_gone_does_not_count_at_the_limit(steps):
+    steps.begin()
+    steps.load_up_to('isScriptLoaded')
+    steps.answer(('isScriptLoaded', False))         # a disabled package: on to the second name
+    steps.load_up_to('isScriptLoaded')
+    steps.loader.report_arrived()
+    steps.answer(('isScriptLoaded', False))
+    steps.timers.now += REFUSED_LIMIT_S             # the limit passes during the pause
+    steps.loader.on_tick()
+    assert len(steps.give_ups) == 1 and not steps.succeeded(), steps.text()
+    assert f"KWin does not keep '{SECOND_NAME}' loaded" in steps.give_ups[0]
+
+# End of file #

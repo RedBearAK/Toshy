@@ -33,7 +33,7 @@ never answered, "held" for one that the command 'answer' answers), "unknown" (Tr
 is answered with UnknownObject and not counted as served).
 'KWIN_STANDIN_SLOW_S' in the environment makes each call block the process that long first, to
 see whether the tests hold on a slow machine.
-Each call served and each command done is one JSON line on stdout.
+Each call served, each report sent and each command done is one JSON line on stdout.
 """
 __version__ = '20261225'
 
@@ -173,6 +173,7 @@ def report(name, script):
         bus.call_async('org.toshy.Plasma', '/org/toshy/Plasma', 'org.toshy.Plasma',
                         'NotifyActiveWindow', 'sss',
                         (f'{name} from {script.path}', 'standin.app', 'standin'), None, None)
+        say(reported=name)
 
 
 def command(order):
