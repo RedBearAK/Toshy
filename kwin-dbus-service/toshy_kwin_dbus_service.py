@@ -173,11 +173,9 @@ def main():
     if companion_stop.stop_requested() is not None:
         return companion_stop.stop_requested()
 
-    # Once this instance owns the bus name (at once, or when an earlier instance that still
-    # holds it has ended), it has KWin load the shipped script by path, and again after each
-    # restart of KWin (whose old window is forgotten then). When that brings no window report,
-    # the script setup runs once, as this instance's child. All of it happens in callbacks of
-    # the loop, none of which waits.
+    # Once this instance owns the bus name, KWin loads the shipped script by path, and again
+    # after each restart of KWin. When that brings no window report, the script setup runs once,
+    # as this instance's child. All of it happens in callbacks of the loop; none may block.
     def run_script_setup(reason):
         if companion_stop.stop_requested() is None:
             setup_child.start()

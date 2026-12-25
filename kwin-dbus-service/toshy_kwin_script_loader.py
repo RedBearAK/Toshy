@@ -1,41 +1,28 @@
 #!/usr/bin/env python3
 """
 Have KWin load the shipped Toshy KWin script by its file path, for the Toshy KWin D-Bus
-service. The service starts this once it owns its bus name, because the script reports the
-active window to that name when it loads.
+service, which starts this once it owns its bus name (the script reports the active window to
+that name when it loads). The calls are asynchronous, so the service's loop keeps serving.
 
-The calls go to KWin's '/Scripting' object over the service's own bus connection. They are
-asynchronous with a time limit each, so the service's loop keeps serving and a stop signal is
-honoured between any two of them. Each call waits for the reply to the one before (sent
-without waiting, KWin can refuse the load, because it drops an unloaded script only on its
-next event loop pass):
+One try is unloadScript() for both names below, loadScript(path, name), start() and
+isScriptLoaded(name), each sent after the reply to the one before: KWin drops an unloaded
+script only on its next event loop pass, and refuses a load of that name until then.
 
-  1. unloadScript() for both names below, so no earlier copy runs beside the new one;
-  2. loadScript(path, name), start(), isScriptLoaded(name).
+The name is the installed script's, so that an enabled installed copy does not run beside ours.
+But start() unloads a script whose installed package is disabled in KWin's settings, ours too
+under that name; then ours is loaded under a second name, which no package has. Two copies can
+run under the two names until the next load; both report the same window.
 
-The name is the installed script's, so an enabled installed copy does not run beside ours
-while ours has that name. But start() unloads a script whose installed package is disabled in
-KWin's settings, ours too under that name; then the script is loaded again under a second
-name, which no package has. An installed script enabled after that does run beside ours, until
-the next load; both report the same window.
+Only a report counts as success (report_arrived()): loadScript() accepts a missing file, and
+isScriptLoaded() says true for it until start(). The report comes after or before the reply to
+start(), because another thread of KWin reads the file.
 
-Only a report counts as success (report_arrived(), called for each NotifyActiveWindow):
-loadScript() accepts a missing file, and isScriptLoaded() says true for it until start(). KWin
-(5.27 and 6.x) has another thread read the file at start(), so the report normally follows the
-reply; it is taken in either order.
+A failed call starts a new try (Plasma 5.27 answers 'UnknownObject' for a moment after its bus
+name appears). Once the script is loaded or has reported, only isScriptLoaded() is asked again:
+a lost answer must not unload a working script. At a limit, or when the file cannot be read,
+'on_give_up(reason)' is called.
 
-A failed or refused call is retried from step 1 (Plasma 5.27 answers 'UnknownObject' for a
-moment after its bus name appears), except once the script is known to be loaded or has
-reported: then only the question whether it is still loaded is asked again. When
-REFUSED_LIMIT_S passes without a loaded script, or REPORT_LIMIT_S after that without a report,
-or when the file is missing, 'on_give_up(reason)' is called. A script that is loaded stays so,
-and a later report is used. When none is known to be loaded, KWin is asked for one more start(),
-which loads an enabled installed script (our tries had unloaded it).
-
-While 'org.kde.KWin' has no owner the loader waits for it, without a limit. A new owner (KWin
-was restarted) gets the script loaded again. The calls are addressed to the owner's unique
-name, so they never reach another KWin than the one they were meant for, and a reply is used
-only while the call it belongs to is the current one.
+Calls go to the unique name of KWin's owner, so none reaches a KWin that was started later.
 """
 __version__ = '20261225'
 
@@ -55,10 +42,10 @@ SCRIPT_REL_PATH         = os.path.join('kwin-script', 'kde5_kde6_merged', INSTAL
 CALL_LIMIT_S            = 5.0       # the reply to one call
 RETRY_PAUSES_S          = (0.05, 0.1, 0.2, 0.5, 1.0)    # between tries, the last repeats
 REFUSED_LIMIT_S         = 20.0      # from the first call until the script is loaded
-# From then until its first report. The active window can be null for about 2 s after a login,
-# and the script itself looks for one for 10 s, so this is longer than both.
+# From then until its first report: longer than the 10 s for which the script looks for an
+# active window (there can be none for about 2 s after a login)
 REPORT_LIMIT_S          = 15.0
-LAST_START_LIMIT_S      = 600.0     # the reply to the start() at a give-up; nothing waits for it
+LAST_START_LIMIT_S      = 600.0     # the reply to start() at a give-up; nothing waits for it
 TICK_S                  = 1.0       # how often limits and due lines are looked at
 
 PHASE_NO_KWIN           = 'no-kwin'     # 'org.kde.KWin' has no owner that we know of
@@ -77,7 +64,7 @@ class KWinScriptLoader:
     'bus' is a dbus-python bus with a main loop, 'glib' the GLib module, 'log(level, text)'
     takes the lines, 'on_give_up(reason)' starts the fallback, 'clock' is a monotonic clock.
     'on_kwin_changed()', when given, is called when KWin's bus name loses its owner or gets
-    another one: what the script in the earlier KWin reported is not true any more.
+    another one: the window reported by the earlier KWin is not true any more.
     """
 
     def __init__(self, bus, glib, script_path: 'str', log, on_give_up, clock,
@@ -114,8 +101,8 @@ class KWinScriptLoader:
     def begin(self) -> None:
         """Watch for KWin and load the script into it, now or when it appears"""
         if self.owner_watch is None:
-            # A wait from here on: dbus-python passes on who the owner is and that there is
-            # none, but logs any other error to that question at debug level only
+            # The wait counts from here: dbus-python only logs an error to the question for the
+            # owner, at debug level
             self.phase = PHASE_NO_KWIN
             self.lines = WaitLines(self.clock)
             self.start_ticking()
@@ -154,8 +141,8 @@ class KWinScriptLoader:
                 self.log('--', f"KWin's bus name '{KWIN_BUS_NAME}' has no owner any more; "
                                 "the KWin script is loaded again when it returns")
             return
-        # Also while the fallback runs: its reload and this load both end with a start() after
-        # their own load, so whichever is last leaves a script running
+        # Also while the fallback runs: its reload and this load each end with a start() after
+        # their own load, so the last one leaves a script running
         self.begin_load()
 
     # ---------------------------------------------------------------- the load
@@ -207,7 +194,7 @@ class KWinScriptLoader:
             self.retry(f"KWin refused 'loadScript' for '{self.script_name}' (answered "
                         f"{answer})")
             return
-        # From here on, not from the reply to start(): a report can come before that
+        # From here on: a report can come before the reply to start()
         self.report_expected = True
         self.call('start', (), self.on_started)
 
@@ -221,7 +208,7 @@ class KWinScriptLoader:
             self.wait_for_report()
 
     def script_gone(self) -> None:
-        """KWin dropped the script: at start(), or since (then also for another caller)"""
+        """KWin dropped the script: at start(), or since, for another caller"""
         self.report_expected = self.report_seen = False     # its report counts no more
         if self.script_name == INSTALLED_NAME:
             self.log('--', f"KWin unloaded '{INSTALLED_NAME}' at 'start' (it does when the "
@@ -263,8 +250,8 @@ class KWinScriptLoader:
                         f"window{'' if tries == 1 else f' (try {tries})'}")
 
     def call_failed(self, problem: 'str') -> None:
-        # The script is loaded, as far as we know (it was, or it has reported): do not unload it
-        # over a lost answer. The next tick asks again; only 'not loaded' leads to a new load.
+        # Loaded, as far as we know: the next tick asks again, and only 'not loaded' leads to a
+        # new load
         if self.phase == PHASE_WAITING or self.report_seen:
             if problem != self.last_problem:
                 self.last_problem = problem
@@ -273,7 +260,7 @@ class KWinScriptLoader:
         self.retry(problem)
 
     def retry(self, problem: 'str') -> None:
-        """Try again from the first call after a pause (the ticks watch the limit)"""
+        """A new try after a pause (the ticks watch the limit)"""
         if problem != self.last_problem:
             self.last_problem = problem
             self.log('--', f"{problem}; trying again")
@@ -289,9 +276,8 @@ class KWinScriptLoader:
         return False
 
     def give_up(self, reason: 'str') -> None:
-        """End the load for this KWin. 'report_expected' stays: a script that is loaded stays
-        loaded, and its first report still gets its line. When none is known to be loaded, KWin
-        is asked to start the installed one."""
+        """End the load for this KWin. A script that is loaded stays so, and its first report
+        still gets a line ('report_expected' is kept)."""
         none_loaded = self.phase == PHASE_LOADING and self.tries > 0 and not self.report_seen
         self.abandon()
         self.phase = PHASE_DONE
@@ -301,12 +287,10 @@ class KWinScriptLoader:
         self.on_give_up(reason)
 
     def start_installed_script(self) -> None:
-        """Each try unloaded the installed name, so KWin may be left without any Toshy script:
-        have it load an enabled installed one itself, which start() does. A KWin that did not
-        answer works off our calls in one go when it does again, and drops a script only after
-        that, so this start() can find the name still taken: its reply, however late, is
-        followed by one more. Nothing waits for either. The fallback meets a loaded script
-        then, or one that loads while it works, which its reload allows for."""
+        """Each try unloaded the installed script; start() loads it again if it is enabled. The
+        reply is followed by a second start(): a KWin that was frozen works off all our calls
+        in one go and drops the unloaded script only after them, so the first start() finds the
+        name still taken. Nothing waits for either."""
         owner = self.kwin_owner
         self.report_expected = True         # a report from here on is of what this starts
 
@@ -357,8 +341,8 @@ class KWinScriptLoader:
                 self.log('--', "Still waiting for KWin to load the script: "
                                 f"{self.last_problem or 'no reply yet'} {left}")
         if self.current_call is None and self.pause_timer is None:
-            # Loaded, as far as we know. A start() by someone else may have unloaded it (a
-            # disabled installed script), or the last call got no answer
+            # Another caller's start() may have unloaded the script (a disabled installed one),
+            # or the last call got no answer
             self.call('isScriptLoaded', (self.script_name,), self.on_looked)
         return True
 
@@ -376,8 +360,8 @@ class KWinScriptLoader:
     # ---------------------------------------------------------------- calls and timers
 
     def call(self, method: 'str', args: 'tuple', on_reply) -> None:
-        """Send one call to KWin's scripting object. 'on_reply' gets the reply's values; an
-        error or no reply within the limit goes to call_failed()."""
+        """Send one call to KWin. 'on_reply' gets the reply's values; an error, or no reply
+        within the limit, goes to call_failed()."""
         self.end_call()
         token = self.current_call = object()
 
@@ -425,8 +409,8 @@ class KWinScriptLoader:
         self.pause_timer = self.tick_timer = None
 
     def guarded(self, callback):
-        """'callback' for the main loop or dbus-python, which would only print an exception
-        and leave this loader waiting: an unexpected error leads to the fallback instead"""
+        """'callback' with an unexpected error leading to the fallback: GLib and dbus-python
+        would only print it and leave this loader waiting"""
         def run(*args):
             try:
                 return callback(*args)
