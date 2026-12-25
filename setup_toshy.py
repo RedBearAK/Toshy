@@ -1214,6 +1214,52 @@ def stopped_service_result(state_text, failed_text):
     return False, failed_text, check_kind_service
 
 
+class WatchDotsLine:
+    """
+    The line of spaced dots that verify_config_service_stable() prints during its watch, so
+    the wait shows that it goes on: one dot for each whole second waited, whatever the poll
+    step (a step shorter than a second gives a dot every few looks, a longer one several dots
+    at once), and never more dots than the watch has seconds. Plain characters with no
+    newline until end(), so a pipe or a log file gets the same line. A write that fails (a
+    closed or broken stdout) stops the dots and never reaches the watch.
+    """
+    dot_text = '  .'
+
+    def __init__(self, total_secs):
+        self.total_secs = total_secs
+        self.dots_shown = 0
+        self.wrote_any = False
+        self.write_failed = False
+
+    def _write(self, out_text):
+        try:
+            print(out_text, end='', flush=True)
+        except (OSError, ValueError):
+            # ValueError: print() to a closed file object.
+            self.write_failed = True
+            return
+        self.wrote_any = True
+
+    def show_waited(self, waited_secs):
+        """Print the dots due after 'waited_secs' seconds of the watch that are not printed
+        yet."""
+        try:
+            # The small margin keeps a sum of fractional steps (ten of 0.1) on its second.
+            whole_secs = min(int(waited_secs + 1e-6), self.total_secs)
+        except (TypeError, ValueError, OverflowError):
+            return
+        while self.dots_shown < whole_secs and not self.write_failed:
+            self.dots_shown += 1
+            self._write(self.dot_text)
+
+    def end(self):
+        """End the line of dots with a newline, when any dot was printed (tried even after a
+        failed dot, so a stdout that recovered goes on with a fresh line)."""
+        if self.wrote_any:
+            self._write('\n')
+            self.wrote_any = False
+
+
 def verify_config_service_stable():
     """
     (True, None, None) when the config service is active now, at each look during the watch,
@@ -1236,17 +1282,27 @@ def verify_config_service_stable():
             f"{config_service_watch_secs} seconds (ends early if")
     print("it stops), then looking for the keymapper's virtual keyboard...")
     waited_secs = 0
-    while waited_secs < config_service_watch_secs:
-        step_secs = min(config_service_poll_secs, config_service_watch_secs - waited_secs)
-        config_service_watch_sleep(step_secs)
-        waited_secs += step_secs
-        look_state = config_service_state()
-        if look_state != 'active':
-            if look_state is None:
-                return False, unasked_text, check_kind_session
-            return stopped_service_result(look_state, (
-                f"{service_words} stopped running during the check (state "
-                f"'{look_state}' after about {waited_secs} seconds)."))
+    look_state = 'active'
+    dots_line = WatchDotsLine(config_service_watch_secs)
+    # The dots line ends on every way out of the loop (an early end, an exception, Ctrl+C), so
+    # whatever is printed next starts on a line of its own.
+    try:
+        while waited_secs < config_service_watch_secs:
+            step_secs = min(config_service_poll_secs, config_service_watch_secs - waited_secs)
+            config_service_watch_sleep(step_secs)
+            waited_secs += step_secs
+            dots_line.show_waited(waited_secs)
+            look_state = config_service_state()
+            if look_state != 'active':
+                break
+    finally:
+        dots_line.end()
+    if look_state != 'active':
+        if look_state is None:
+            return False, unasked_text, check_kind_session
+        return stopped_service_result(look_state, (
+            f"{service_words} stopped running during the check (state "
+            f"'{look_state}' after about {waited_secs} seconds)."))
     restarts_after = config_service_restarts()
     if restarts_after is None:
         return False, unasked_text, check_kind_session
