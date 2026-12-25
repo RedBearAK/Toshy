@@ -6,8 +6,9 @@ tests/test_kwin_kickstart_context_check.py
 the window context service. After its own sleep it asks the service named by its argument
 ('kwin' or 'wlroots') with 'busctl --user --json=short call ... GetActiveWindow':
 
-  - a reply that holds a window (strictly parsed: any field differs from the service's
-    placeholder) means no dialog;
+  - a reply that holds a window (strictly parsed: the KWin service's boolean 'has_window' is
+    true, or without that entry any field differs from the service's placeholder) means no
+    dialog;
   - doubt (no or another argument, no tool, no answer, a hang, a placeholder reply, a reply
     that does not parse) with no start splash up means the dialog at once;
   - doubt while the start notice service is active with a status text that begins with
@@ -24,10 +25,10 @@ The script runs in a scratch folder with stand-ins first and alone on PATH: 'sle
 (records, returns at once), 'busctl' and 'systemctl' (answer from scripted lists, the last
 answer repeating), 'logger' and the dialog programs (record). 'timeout' is the real one.
 'systemctl' answers 'show -p ActiveState -p StatusText' with one of SHOW_ANSWERS.
-Replies are built the way busctl's JSON output prints a{sv} of strings: compact, with
-quotes, backslashes and newlines escaped.
+Replies are built the way busctl's JSON output prints a{sv} of strings and booleans: compact,
+with quotes, backslashes and newlines escaped.
 """
-__version__ = '20261222'
+__version__ = '20261225'
 
 import os
 import re
@@ -67,7 +68,8 @@ if name == 'zenity' and sys.argv[1:] == ['--help-info']:
 
 def busctl_reply(fields):
     """A GetActiveWindow reply as 'busctl --json=short' prints it."""
-    data = {key: {'type': 's', 'data': value} for key, value in fields}
+    data = {key: {'type': 'b' if isinstance(value, bool) else 's', 'data': value}
+            for key, value in fields}
     return json.dumps({'type': 'a{sv}', 'data': [data]}, separators=(',', ':'),
                       ensure_ascii=False) + '\n'
 
@@ -257,6 +259,58 @@ def test_doubt_with_no_splash_shows_the_dialog_at_once(tmp_path):
         assert named(calls, 'systemctl') == [['systemctl', '--user', 'show', '-p',
                                               'ActiveState', '-p', 'StatusText',
                                               'toshy-start-notice.service']], reason
+
+
+def _with_flag(fields, value, position):
+    return fields[:position] + [('has_window', value)] + fields[position:]
+
+
+def test_has_window_decides_at_any_position(tmp_path):
+    named_no_data = [('caption', 'NO_DATA'), ('resource_class', 'NO_DATA'),
+                     ('resource_name', 'NO_DATA')]
+    tricky = [('resource_name', 'Mail'), ('caption', '"has_window":{"type":"b","data":false},'),
+              ('resource_class', 'thunderbird')]
+    for number, (fields, value) in enumerate([(KWIN_WINDOW, True), (named_no_data, True),
+                                              (KWIN_EMPTY, False), (tricky, True),
+                                              (KWIN_WINDOW, False)]):
+        for position in range(len(fields) + 1):
+            scene = Scene(tmp_path / f'scene{number}-{position}',
+                          busctl=[answer(_with_flag(fields, value, position))])
+            status, output, calls = scene.run()
+            case = (fields, value, position, output)
+            assert status == 0 and len(dialog_calls(calls)) == (0 if value else 1), case
+            assert logged(calls) == [
+                NO_WINDOW if value
+                else "showing the dialog ('org.toshy.Plasma' has no window yet)."], case
+
+
+def test_has_window_in_another_shape_is_not_understood(tmp_path):
+    flag = '"has_window":{"type":"b","data":true}'
+    first = busctl_reply(_with_flag(KWIN_WINDOW, True, 0)).strip()
+    middle = busctl_reply(_with_flag(KWIN_WINDOW, True, 2)).strip()
+    last = busctl_reply(_with_flag(KWIN_WINDOW, True, 3)).strip()
+    assert all(reply.count(flag) == 1 for reply in (first, middle, last))
+    cases = [
+        ('wlroots', busctl_reply(_with_flag(WLR_WINDOW, True, 2))),
+        ('wlroots', busctl_reply(_with_flag(WLR_WINDOW, False, 0))),
+        ('kwin', middle.replace(flag, flag + ',' + flag)),
+        ('kwin', first.replace('}}]}', '},"has_window":{"type":"b","data":false}}]}')),
+        ('kwin', busctl_reply(_with_flag(KWIN_WINDOW, 'true', 1))),
+        ('kwin', last.replace(flag, '"has_window":{"type":"i","data":1}')),
+        ('kwin', middle.replace(flag, '"has_window":{"type":"b","data":"true"}')),
+        ('kwin', first.replace(flag, '"has_window":{"type":"b","data":1}')),
+        ('kwin', middle.replace(flag, '"has_windows":{"type":"b","data":true}')),
+        ('kwin', last.replace(flag, flag + ',')),
+        ('kwin', first.replace(flag + ',', flag)),
+        # It does not stand in for a field
+        ('kwin', busctl_reply(_with_flag(KWIN_WINDOW[:2], True, 1))),
+        ('kwin', busctl_reply([('has_window', True)])),
+    ]
+    for number, (service, stdout) in enumerate(cases):
+        scene = Scene(tmp_path / f'scene{number}', busctl=[answer(stdout=stdout)])
+        status, output, calls = scene.run((service,))
+        assert status == 0 and len(dialog_calls(calls)) == 1, (stdout, output)
+        assert 'not understood' in logged(calls)[0], (stdout, output)
 
 
 def test_only_a_splash_status_means_a_wait(tmp_path):
