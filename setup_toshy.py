@@ -12184,8 +12184,6 @@ def finish_install_with_reboot_check():
         print(cnfg.separator)
         print(cnfg.separator)
         print()
-        if env_ctx.SESSION_TYPE == 'wayland' and env_ctx.DESKTOP_ENV == 'kde':
-            print(f'Switch to a different window ONCE to get KWin script to start working!')
 
     def print_gnome_extensions_alert():
         print(f'You MUST install GNOME EXTENSIONS if using Wayland+GNOME! See Toshy README.')
@@ -12536,9 +12534,6 @@ def run_user_files_sequence(cnfg: InstallerSettings):
     print(cnfg.separator)
     print(cnfg.separator)
     print()
-
-    if env_ctx.SESSION_TYPE == 'wayland' and env_ctx.DESKTOP_ENV == 'kde':
-        print(f'Switch to a different window ONCE to get KWin script to start working!')
 
     if gnome_extensions_reminder_due():
         print(f'You MUST install GNOME EXTENSIONS if using Wayland+GNOME! See Toshy README.')

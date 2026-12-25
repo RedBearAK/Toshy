@@ -45,7 +45,7 @@ FULL_LOAD       = ['unloadScript', 'unloadScript', 'loadScript', 'start', 'isScr
 
 REACH_LIMIT_S   = 15.0
 EXIT_LIMIT_S    = 2.5
-SHORT_TICKS     = {'TICK_S': 0.1, 'LIMITED_WAIT_EVERY_S': 0.5}
+SHORT_TICKS     = {'TICK_S': 0.1}
 REPORT_LIMIT    = dict(SHORT_TICKS, REPORT_LIMIT_S=1.2)     # for a script that never reports
 REFUSED_LIMIT   = dict(SHORT_TICKS, REFUSED_LIMIT_S=2.0)    # for one that is never loaded
 
@@ -431,9 +431,10 @@ def test_lost_answer_after_the_report(bench, method, dropped):
 
 def test_no_report_leads_to_one_setup(bench):
     kwin = bench.kwin(window=False)
-    service = bench.start_service(REPORT_LIMIT)
+    # Long enough for the line at 1 s
+    service = bench.start_service(dict(SHORT_TICKS, REPORT_LIMIT_S=2.5))
     text = service.wait_for('SETUP ends')
-    assert 'no report of an active window came within 1.2 s' in text, text
+    assert 'no report of an active window came within 2.5 s' in text, text
     assert text.index('Still waiting for the KWin script') < text.index('SETUP started'), text
     service.read(1.5)
     assert service.text().count('SETUP started') == 1, service.text()
@@ -521,26 +522,27 @@ def test_file_that_goes_away_during_the_load_leads_to_the_setup(bench):
     script.unlink()
     kwin.do('answer')
     text = service.wait_for('SETUP started')
-    assert f"KWin unloaded '{FIRST_NAME}' at 'start'" in text, text
+    assert f"KWin does not keep '{FIRST_NAME}' loaded" in text, text
     assert ('KWin did not load the script in' in text
             or 'the script is loaded, but no report' in text), text
     assert '"reported"' not in kwin.read(), text
 
 
-def test_kwin_restart_during_the_setup_loads_after_it_and_never_starts_it_twice(bench):
+def test_kwin_restart_during_the_setup_loads_at_once_and_never_starts_it_twice(bench):
     bench.hold_setup()
     first = bench.kwin(window=False)
     service = bench.start_service(REPORT_LIMIT)
     service.wait_for('SETUP started')
     first.close()
-    second = bench.kwin(window=False)
-    service.wait_for('loaded once the KWin script setup has ended')
-    assert second.calls() == [] and 'SETUP ends' not in service.text()
+    second = bench.kwin()
+    service.wait_for(reported_as(FIRST_NAME))
+    assert bench.window() == shipped(FIRST_NAME)
+    second.close()
+    bench.kwin(window=False)
+    text = service.wait_for('not starting it again')
+    assert text.count('SETUP started') == 1 and 'SETUP ends' not in text, text
     bench.end_setup()
     service.wait_for('SETUP ends')
-    service.wait_for('waiting for its first report', 2)
-    text = service.wait_for('not starting it again')
-    assert text.count('SETUP started') == 1, text
 
 
 # ------------------------------------------------------------------------ KWin restarting

@@ -26,7 +26,7 @@ D-Bus tool, no answer from the service, the lock kept by another reload and no w
 Every failure is one log line naming the call and its reply. refresh_active_window() does
 not raise: an unexpected error is logged and leads to the kickstart.
 """
-__version__ = '20261224'
+__version__ = '20261225'
 
 import os
 import time
@@ -34,6 +34,8 @@ import fcntl
 import subprocess
 
 import toshy_kwin_script_reload_rgx as rgx
+
+from toshy_kwin_wait_lines import WaitLines
 
 TOSHY_SVC_NAME          = 'org.toshy.Plasma'
 TOSHY_SVC_PATH          = '/org/toshy/Plasma'
@@ -60,7 +62,6 @@ UNLOAD_WAIT_S           = 2.0       # how long to wait for KWin to drop the unlo
 WINDOW_WAIT_S           = 2.0       # how long to wait for a real window after the reload
 LOCK_WAIT_S             = 15.0      # how long to wait for another reload to finish
 POLL_S                  = 0.25
-STATUS_EVERY_S          = 5.0
 
 
 class CallResult:
@@ -167,25 +168,20 @@ class KWinScriptReloader:
     def wait_for_service(self, limit_s: 'float' = None) -> 'tuple':
         """Wait until the service answers GetActiveWindow. (answered, holds a real window)."""
         limit_s = SERVICE_WAIT_S if limit_s is None else limit_s
-        start = self.clock()
-        next_status = start + STATUS_EVERY_S
-        first = True
+        lines = WaitLines(self.clock)
         while True:
             answered, resource_class = self.active_window_class()
             if answered:
                 return True, (resource_class is not None
                                 and resource_class not in PLACEHOLDER_CLASSES)
-            now = self.clock()
-            if now - start >= limit_s:
+            if lines.elapsed() >= limit_s:
                 self.log(f"Service '{TOSHY_SVC_NAME}' did not answer 'GetActiveWindow()' "
                             f"within {limit_s:g} s; not reloading the KWin script")
                 return False, False
-            if first or now >= next_status:
+            if lines.due():
                 self.log(f"Waiting for service '{TOSHY_SVC_NAME}' to answer "
                             f"'GetActiveWindow()'; the wait ends when it answers or after "
-                            f"{limit_s:g} s ({now - start:.0f} s so far)")
-                next_status = now + STATUS_EVERY_S
-                first = False
+                            f"{limit_s:g} s ({lines.elapsed():.0f} s so far)")
             self.sleep(POLL_S)
 
     def wait_for_real_window(self, limit_s: 'float' = None) -> 'bool':
@@ -233,25 +229,22 @@ class KWinScriptReloader:
             self.log(f"Could not open the reload lock '{lock_path}': {open_err}; "
                         "reloading without it")
             return True
-        start = self.clock()
-        next_status = start
+        lines = WaitLines(self.clock)
         while True:
             try:
                 fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 return lock_fd
             except OSError:
                 pass
-            now = self.clock()
-            if now - start >= limit_s:
+            if lines.elapsed() >= limit_s:
                 self.log(f"Another reload of the KWin script kept the lock '{lock_path}' "
                             f"for {limit_s:g} s; not reloading")
                 os.close(lock_fd)
                 return None
-            if now >= next_status:
+            if lines.due():
                 self.log(f"Waiting for another reload of the KWin script to finish; the wait "
                             f"ends when the lock '{lock_path}' is free or after {limit_s:g} s "
-                            f"({now - start:.0f} s so far)")
-                next_status = now + STATUS_EVERY_S
+                            f"({lines.elapsed():.0f} s so far)")
             self.sleep(POLL_S)
 
     @staticmethod

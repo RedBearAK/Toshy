@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-__version__ = '20261224'
+__version__ = '20261225'
 
-# The Toshy KWin D-Bus service asks for its bus name here, with queueing allowed (no flags).
-# While an earlier instance still owns the name (stopped by the launcher and not gone yet, or
-# one that ignores its stop signal), this instance waits in the bus's queue and serves
-# nothing; the bus sends it 'NameAcquired' when the earlier owner's connection closes. Work
-# that needs the name (loading the KWin script, whose reports go to the name) starts only
-# then. Nothing is killed: the earlier owner serves the window context until it ends.
+# The Toshy KWin D-Bus service asks for its bus name here. While an earlier instance still owns
+# the name, this one waits in the bus's queue and serves nothing; the earlier one is not killed
+# and serves the window context until it ends. The KWin script is loaded only once the name is
+# ours, because its reports go to the name.
 
 from toshy_kwin_wait_lines import WaitLines
 
@@ -24,9 +22,7 @@ BUS_DAEMON_IFACE    = 'org.freedesktop.DBus'
 class BusNameOwner:
     """
     Ask for 'name' on 'bus' (a dbus-python bus) and call 'on_owned' once, when this
-    connection owns the name: at once when RequestName answers that, else on the bus's
-    'NameAcquired' for the name. 'log(level, text)' takes the lines, 'clock' is a monotonic
-    clock in seconds.
+    connection owns it. 'log(level, text)' takes the lines, 'clock' is a monotonic clock.
     """
 
     def __init__(self, bus, name: 'str', on_owned, log, clock):
@@ -40,9 +36,8 @@ class BusNameOwner:
 
     def request(self) -> 'bool':
         """Ask for the name. True when this connection owns it or waits in the queue for it;
-        False (after a line) for any other answer. The 'NameAcquired' receiver is added
-        first, so an acquisition right after the request is not missed; the bus also sends
-        the signal after an immediate ownership, which became_owner() ignores."""
+        False (after a line) for any other answer. The receiver is added first, so that an
+        acquisition right after the request is not missed."""
         self.bus.add_signal_receiver(self.on_name_acquired, signal_name='NameAcquired',
                                         dbus_interface=BUS_DAEMON_IFACE,
                                         bus_name=BUS_DAEMON_NAME, path=BUS_DAEMON_PATH)
@@ -58,12 +53,12 @@ class BusNameOwner:
         return False
 
     def on_name_acquired(self, acquired_name) -> None:
-        """The bus's 'NameAcquired' signal (also sent for this connection's unique name)"""
+        """'NameAcquired', which the bus also sends for this connection's unique name"""
         if str(acquired_name) == self.name:
             self.became_owner()
 
     def became_owner(self) -> None:
-        if self.owned:
+        if self.owned:      # the signal also follows an immediate ownership
             return
         self.owned = True
         if self.queue_lines is not None:
@@ -72,7 +67,7 @@ class BusNameOwner:
         self.on_owned()
 
     def queue_tick(self) -> 'bool':
-        """The timer while queued: a line at each due point. True keeps the timer."""
+        """The timer while queued. True keeps it."""
         if self.owned or self.queue_lines is None:
             return False
         if self.queue_lines.due():

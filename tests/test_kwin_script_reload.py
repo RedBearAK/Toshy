@@ -65,9 +65,9 @@ NO_SERVICE = ('Error org.freedesktop.DBus.Error.ServiceUnknown: The name org.tos
 # The waits run on the bench's counted clock (time asked to sleep, see Bench.clock), so the
 # start of each stand-in, a whole Python interpreter, does not eat them on a busy machine.
 # The call limit is wall time (subprocess.run's timeout) and stays well above that start cost.
-SHORT_WAITS = {'CALL_TIMEOUT_S': 1.5, 'SERVICE_WAIT_S': 0.7, 'UNLOAD_WAIT_S': 0.5,
-               'WINDOW_WAIT_S': 0.8, 'LOCK_WAIT_S': 0.6, 'POLL_S': 0.2,
-               'STATUS_EVERY_S': 0.3}
+# The two that log a line at 1 s last a little longer than that.
+SHORT_WAITS = {'CALL_TIMEOUT_S': 1.5, 'SERVICE_WAIT_S': 1.5, 'UNLOAD_WAIT_S': 0.5,
+               'WINDOW_WAIT_S': 0.8, 'LOCK_WAIT_S': 1.3, 'POLL_S': 0.2}
 # How long a call that never answers may take in wall time beyond its limit (the kill and
 # the reap of the stand-in), and how long a whole reload may take on a busy machine
 CALL_KILL_SLACK_S = 2.0
@@ -242,14 +242,14 @@ def test_already_holding_a_window_needs_no_reload():
 
 
 def test_service_late_then_reload():
-    """The service answers only on the third try (it starts after the setup)"""
-    bench = Bench({'answers': {'GetActiveWindow': [['error', NO_SERVICE], ['error', NO_SERVICE],
-                                                   ['ok', 'NO_DATA']]},
+    """The service answers only after more than 1 s, so the wait gets its first line"""
+    bench = Bench({'answers': {'GetActiveWindow': [['error', NO_SERVICE]] * 7
+                                                  + [['ok', 'NO_DATA']]},
                    'window_after_start': 'firefox', 'unload_lag': 1})
     try:
         assert bench.reloader().refresh_active_window() is True, bench.lines
         _assert_reload_order(bench, 'dbus-send')
-        assert len(_lines_naming(bench.lines, 'Waiting for service')) >= 1, bench.lines
+        assert len(_lines_naming(bench.lines, 'Waiting for service')) == 1, bench.lines
     finally:
         bench.close()
     return True
@@ -553,6 +553,7 @@ def test_reload_in_flight_elsewhere():
         assert bench.reloader().refresh_active_window() is False, bench.lines
         assert _scripting_methods(bench.methods()) == [], bench.methods()
         assert len(_lines_naming(bench.lines, 'kept the lock')) == 1, bench.lines
+        assert len(_lines_naming(bench.lines, 'Waiting for another reload')) == 1, bench.lines
     finally:
         holder.kill()
         holder.wait(timeout=10)

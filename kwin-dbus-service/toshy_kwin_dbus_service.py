@@ -173,14 +173,12 @@ def main():
     if companion_stop.stop_requested() is not None:
         return companion_stop.stop_requested()
 
-    # Once this instance owns the bus name (at once, or when an earlier instance that still
-    # holds it has ended), it has KWin load the shipped script by path, and again after each
-    # restart of KWin (whose old window is forgotten then). When that brings no window report,
-    # the script setup runs once, as this instance's child. All of it happens in callbacks of
-    # the loop, none of which waits.
+    # Once this instance owns the bus name, KWin loads the shipped script by path, and again
+    # after each restart of KWin. When that brings no window report, the script setup runs once,
+    # as this instance's child. All of it happens in callbacks of the loop; none may block.
     def run_script_setup(reason):
-        if companion_stop.stop_requested() is None and setup_child.start():
-            script_loader.hold()
+        if companion_stop.stop_requested() is None:
+            setup_child.start()
 
     script_loader = KWinScriptLoader(session_bus, GLib, shipped_script_path(parent_folder_path),
                                         log=service_log, on_give_up=run_script_setup,
@@ -188,8 +186,7 @@ def main():
                                         on_kwin_changed=service_object.forget_window)
     setup_child = SetupChild(KWIN_SCRIPT_SETUP_PATH, log=service_log,
                                 child_watch=lambda pid, callback: GLib.child_watch_add(
-                                    GLib.PRIORITY_DEFAULT, pid, callback),
-                                on_ended=script_loader.release)
+                                    GLib.PRIORITY_DEFAULT, pid, callback))
     name_owner = BusNameOwner(session_bus, TOSHY_KWIN_DBUS_SVC_IFACE,
                                 on_owned=script_loader.begin, log=service_log,
                                 clock=time.monotonic)
