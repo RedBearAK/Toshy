@@ -4,6 +4,9 @@
 # in 'toshy_common/service_manager.py', which the tray indicator app
 # (toshy_tray.py) and the preferences app call.
 # 
+# How the units work together at a login and at a restart: 'docs/login-and-restart-flow.md'
+# at the top of the repository. Update its tables with a new unit, marker file or exit status.
+# 
 # A new D-Bus service is also listed, next to the existing D-Bus services, in:
 #   scripts/bin/toshy-systemd-setup.sh, toshy-systemd-setup-debug.sh, toshy-systemd-remove.sh
 #   scripts/bin/toshy-services-{start,stop,restart,status,enable,disable}.sh

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 
-# Start the config service, then the session monitor service
+# Start the window context D-Bus services, then the config service, then the session monitor
 
 # Check if the script is being run as root
 if [[ $EUID -eq 0 ]]; then
@@ -51,11 +51,12 @@ fi
 # script prints one line on what the gate waits for or settles on, and the units start without
 # waiting for them ('--no-block'), so this command never sits behind the gate. An install from
 # before the gate has no such script: the units start as they always did.
-# Status 75: the units' own session check says this is a gamescope session ("Game Mode"), where
+# Status 80: the units' own session check says this is a gamescope session ("Game Mode"), where
 # their start condition skips the gate and the units; the script prints nothing then, the
 # units are started all the same (their condition decides and leaves the refusal marker), and
 # the lines at the end say that they do not start in this session.
 SESSION_ENV_SCRIPT="$HOME/.config/toshy/scripts/tshysvc-session-env"
+GAMESCOPE_STATUS=80             # GAMESCOPE_EXIT_STATUS in 'toshy_common/exit_statuses.py'
 START_ARGS=()
 GAMESCOPE_SESSION='no'
 if [[ -x "$SESSION_ENV_SCRIPT" ]]; then
@@ -82,9 +83,9 @@ if [[ -x "$SESSION_ENV_SCRIPT" ]]; then
     if [[ $gate_status -ne 0 ]]; then
         START_ARGS=(--no-block)
     fi
-    [[ $gate_status -eq 75 ]] && GAMESCOPE_SESSION='yes'
+    [[ $gate_status -eq $GAMESCOPE_STATUS ]] && GAMESCOPE_SESSION='yes'
     if [[ $gate_status -ne 0 && $gate_status -ne 1 && $gate_status -ne 3 \
-            && $gate_status -ne 75 ]]; then
+            && $gate_status -ne $GAMESCOPE_STATUS ]]; then
         gate_note="Could not ask whether the desktop session is ready (status ${gate_status});"
         printf '%s\n' "${gate_note} starting the Toshy services without waiting for them."
     fi

@@ -6943,6 +6943,7 @@ def install_toshy_files():
             '.gitignore',
             '__pycache__',
             'CONTRIBUTING.md',
+            'docs',
             'DO_NOT_USE_requirements.txt',
             'flake.lock',
             'flake.nix',

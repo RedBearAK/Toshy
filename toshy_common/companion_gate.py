@@ -28,12 +28,10 @@ import stat
 import contextlib
 
 from toshy_common.env_context import NONE_DETECTED, OwnProcessSnapshot, window_mgr_identified
-
-
-# The exit status of a companion that found the session not ready yet: EX_TEMPFAIL from
-# 'sysexits.h' ("temporary failure, the user is invited to retry"). The units restart on any
+# The status of a companion that found the session not ready yet. The units restart on any
 # failure except 79, so systemd starts the companion again after 'RestartSec'.
-TOO_EARLY_EXIT_STATUS       = 75
+from toshy_common.exit_statuses import TOO_EARLY_EXIT_STATUS
+
 
 VERDICT_START               = 'start'
 VERDICT_NOT_MINE            = 'not_mine'

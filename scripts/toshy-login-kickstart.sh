@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # -*- mode: sh -*-
 # vim: set ft=sh:
-SCRIPT_VERSION="20261224"
+SCRIPT_VERSION="20261225"
 
 
 # Run at login to a desktop session by the autostart entry 'Toshy_Systemd_Service_Kickstart'
@@ -46,7 +46,8 @@ SCRIPT_VERSION="20261224"
 #
 # Every 'systemctl' call has a time limit, and the whole script runs in the background of the
 # login, so it never holds the login up.
-# Why Toshy stops in Game Mode: 'systemd-user-service-units/README_gamescope_sessions.md'.
+# Why Toshy stops in Game Mode: 'docs/gamescope-sessions.md' in the Toshy repository.
+# The whole login: 'docs/login-and-restart-flow.md' in the Toshy repository.
 
 echo "Toshy login kickstart ($SCRIPT_VERSION)"
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261224'
+__version__ = '20261225'
 
 # Whether the user's graphical login session is a gamescope session ("Game Mode" on SteamOS,
 # Bazzite, ChimeraOS, Nobara, Jovian-NixOS), where Toshy does not run the keymapper.
@@ -44,13 +44,13 @@ __version__ = '20261224'
 # Command line (exit 2 or anything else not listed: the check itself could not be made):
 #
 #     check-start         for the units' start condition ('scripts/tshysvc-session-check'):
-#                         exit 0 when Toshy may start, 75 when it may not (a gamescope or
+#                         exit 0 when Toshy may start, 80 when it may not (a gamescope or
 #                         unidentified session, or a desktop session while the environment
 #                         the unit was started with still names gamescope)
 #     session-desktop ID  for the session monitor, at a change of the display session: exit
 #                         0 when logind session ID is a gamescope session, 1 when it is not
 #     session-kind        for the start commands' look before they start the units
-#                         ('tshysvc-session-check --session-kind'): exit 75 when the verdict
+#                         ('tshysvc-session-check --session-kind'): exit 80 when the verdict
 #                         is 'gamescope', 0 when it is 'desktop', 1 when it is 'undetermined'
 #                         (the check cannot tell); it decides nothing about a start
 
@@ -61,15 +61,15 @@ import select
 import signal
 import subprocess
 
+# The exit status of 'check-start' when Toshy may not start, and of 'session-kind' for a
+# gamescope session. Only 'tshysvc-session-check' sees it; as the units' start condition that
+# script turns it into its own exit status 1 (systemd: skip the unit).
+from toshy_common.exit_statuses import GAMESCOPE_EXIT_STATUS
+
 
 VERDICT_GAMESCOPE       = 'gamescope'
 VERDICT_DESKTOP         = 'desktop'
 VERDICT_UNDETERMINED    = 'undetermined'
-
-# The exit status of 'check-start' when Toshy may not start. Only 'tshysvc-session-check'
-# sees it; that script turns it into its own exit status 1 (systemd: skip the unit). 75 is
-# EX_TEMPFAIL ("try again later").
-GAMESCOPE_EXIT_STATUS   = 75
 
 GAMESCOPE_WORD          = 'gamescope'
 UNIT_PREFIX             = 'gamescope-session'

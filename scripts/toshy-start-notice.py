@@ -144,7 +144,8 @@ CURABLE_REFUSALS = ('no-session', 'no-display')
 FAILED_SHOW_SECS = 10
 PREF_KEY = 'start_splash'
 # The config service's exit status when there is no usable Toshy runtime ('tshysvc-config'
-# exits with it, and its unit does not restart on it).
+# exits with it, and its unit does not restart on it): RUNTIME_UNUSABLE_EXIT_STATUS of
+# 'toshy_common/exit_statuses.py', kept here as this file also loads without that folder.
 RUNTIME_STATUS = 79
 PREF_BUSY_SECS = 2
 VIRT_KEYBOARD_NAME = 'XWayKeyz (virtual) Keyboard'

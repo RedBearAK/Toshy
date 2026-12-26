@@ -10,6 +10,9 @@ SteamOS 3.9.10, **read from code** (Toshy's own, in this repository), or **needs
 The section "How this was measured" at the end says what the virtual machine could and could not
 show.
 
+[login-and-restart-flow.md](login-and-restart-flow.md) describes an ordinary login and all the parts
+that are named here.
+
 ## The short version
 
 - Switching between Game Mode and Desktop Mode is a logout and a new login, done for you by the

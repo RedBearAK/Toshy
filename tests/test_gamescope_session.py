@@ -24,7 +24,7 @@ a session:
     known", never an exception. A command that writes without end is stopped at the output
     limit, long before its time limit.
   - The data folders: the standard ones always, then the first entries of XDG_DATA_DIRS.
-  - start_allowed() and the command line's exit status (0, 75, 1, 2) and line.
+  - start_allowed() and the command line's exit status (0, 80, 1, 2) and line.
   - env_context: XDG_CURRENT_DESKTOP 'gamescope' gives DESKTOP_ENV and WINDOW_MGR 'gamescope'
     (no process needed); a 'gamescope' process in a KDE session never becomes the window
     manager; is_gamescope_env().
@@ -406,7 +406,7 @@ def test_command_line():
     plain = _ordinary_world('3', 'KDE', 'wayland', {'XDG_CURRENT_DESKTOP': 'KDE'})
     with _Scratch(game, standins.STEAMOS_SESSION_FILES) as scratch:
         status, line = _run_cli(scratch, ['check-start'], {'XDG_CURRENT_DESKTOP': 'gamescope'})
-        assert status == 75 and "session '84' is a gamescope session" in line, (status, line)
+        assert status == 80 and "session '84' is a gamescope session" in line, (status, line)
         assert 'Toshy starts at the next login to a desktop session' in line, line
         status, line = _run_cli(scratch, ['session-desktop', '84'])
         assert status == 0 and "(desktop 'gamescope')" in line, (status, line)
@@ -416,7 +416,7 @@ def test_command_line():
         assert status == 2 and "session '77'" in line, (status, line)
     with _Scratch(stale, standins.STEAMOS_SESSION_FILES) as scratch:
         status, line = _run_cli(scratch, ['check-start'], {'XDG_CURRENT_DESKTOP': 'gamescope'})
-        assert status == 75 and "still names desktop 'gamescope'" in line, (status, line)
+        assert status == 80 and "still names desktop 'gamescope'" in line, (status, line)
         status, line = _run_cli(scratch, ['check-start'], {'XDG_CURRENT_DESKTOP': 'KDE'})
         assert status == 0 and "session '118' is a desktop session" in line, (status, line)
         status, line = _run_cli(scratch, ['session-desktop', '118'])

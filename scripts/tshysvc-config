@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # -*- mode: sh -*-
 # vim: set ft=sh:
-SCRIPT_VERSION="20261224"
+SCRIPT_VERSION="20261225"
 echo "Toshy Config Service Version: $SCRIPT_VERSION"
 
 
 # Start the actual run of the keymapper with Toshy config, making 
 # sure to stop existing processes.
+# The whole login: 'docs/login-and-restart-flow.md' in the Toshy repository.
 
 # Make sure keymapper binary can be found in user-home-local "bin" location
 export PATH=$HOME/.local/bin:$PATH
