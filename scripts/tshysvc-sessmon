@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # -*- mode: sh -*-
 # vim: set ft=sh:
-SCRIPT_VERSION="20261224"
+SCRIPT_VERSION="20261225"
 echo "Toshy Session Monitor Service Version: $SCRIPT_VERSION"
 
 
@@ -11,6 +11,7 @@ echo "Toshy Session Monitor Service Version: $SCRIPT_VERSION"
 # to let another user log in to their own desktop and use the screen. 
 # We don't want the keymapper to interfere with the other user's input or 
 # with their separate usage of this or any other keymapper. 
+# The whole login: 'docs/login-and-restart-flow.md' in the Toshy repository.
 
 if ! command -v loginctl >/dev/null 2>&1; then
     echo "The \"loginctl\" command is not available. Toshy session monitor will not work here."

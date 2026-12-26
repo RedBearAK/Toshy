@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 
-# Start the config service, then the session monitor service
+# Start the window context D-Bus services, then the config service, then the session monitor
 
 # Check if the script is being run as root
 if [[ $EUID -eq 0 ]]; then

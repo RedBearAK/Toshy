@@ -8,6 +8,7 @@ SCRIPT_VERSION="20261225"
 # while the systemd user manager's environment shows no display yet, or while its values are
 # still changing, so that at a login they start once, with the session's values, instead of
 # failing and restarting while the login hands the user manager its environment in steps.
+# The whole login: 'docs/login-and-restart-flow.md' in the Toshy repository.
 # It is not a second set of start conditions: a session that has a session type and some
 # display gets through, at worst after a quiet period, and from there the services' own
 # checks decide, as they did before the gate existed.
