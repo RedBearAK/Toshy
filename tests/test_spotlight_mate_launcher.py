@@ -29,6 +29,7 @@ sys.modules['toshy_common.proc_launcher'] = _fake_proc_launcher
 _fake_logger = types.ModuleType('toshy_common.logger')
 _fake_logger.debug = lambda *args, **kwargs: None
 _fake_logger.error = lambda *args, **kwargs: None
+_fake_logger.warn = lambda *args, **kwargs: None
 _fake_logger.VERBOSE = False
 sys.modules['toshy_common.logger'] = _fake_logger
 
