@@ -105,7 +105,9 @@ _ESC_FIRST_DELAY_SEC = 0.2
 #   invocation does not replace the first (no single-instance behavior).
 # From the source, not live-tested:
 # - Deepin: the area overlay closes on Esc.
-_ESC_FIRST_DESKTOP_ENVS = frozenset({'kde', 'plasma', 'cinnamon', 'dde', 'deepin'})
+# - niri: its screenshot binds are ignored while the screenshot UI is open.
+_ESC_FIRST_DESKTOP_ENVS = frozenset(
+    {'kde', 'plasma', 'cinnamon', 'dde', 'deepin', 'niri'})
 
 
 def _require_callable(name_str: str, obj):

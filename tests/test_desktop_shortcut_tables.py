@@ -32,6 +32,8 @@ from toshy_common.env_context import EnvironmentContext
 from toshy_common.screenshots import resolve_outputs as resolve_screenshots
 from toshy_common.screenshots import setup_screenshot_keymaps
 from toshy_common.screenshots.sshot_defaults import SLOT_NAMES
+from toshy_common.spotlight_input import SLOT_LAUNCHER_UI
+from toshy_common.spotlight_input import resolve_outputs as resolve_launcher
 
 
 def _check(label_str: str, ok: bool) -> bool:
@@ -44,6 +46,11 @@ def _screenshot_combos(desktop_env: str) -> 'list[str | None]':
     (file then clipboard for each), then the interactive UI."""
     results_dct = resolve_screenshots(EnvironmentContext(DESKTOP_ENV=desktop_env))
     return [results_dct[slot_name].combo for slot_name in SLOT_NAMES]
+
+
+def _launcher_combo(desktop_env: str) -> 'str | None':
+    results_dct = resolve_launcher(EnvironmentContext(DESKTOP_ENV=desktop_env))
+    return results_dct[SLOT_LAUNCHER_UI].combo
 
 
 def _screenshot_mappings(desktop_env: str) -> dict:
@@ -73,9 +80,23 @@ def test_deepin_screenshots() -> bool:
     return all_ok
 
 
+def test_niri_launcher_and_screenshots() -> bool:
+    print('\n--- niri launcher and screenshots ---')
+    all_ok = _check('launcher is Super-d', _launcher_combo('niri') == 'Super-d')
+    all_ok &= _check('clipboard slots mirror the file slots',
+        _screenshot_combos('niri') == [
+            'C-Print', 'C-Print', 'Print', 'Print', 'Alt-Print', 'Alt-Print', 'Print'])
+    area_dct = _screenshot_mappings('niri')['Shift-RC-4']
+    all_ok &= _check('Space closes the screenshot UI, then takes a window',
+        area_dct['immediately'] == 'Print'
+        and area_dct['Space'][0] == 'Esc' and area_dct['Space'][-1] == 'Alt-Print')
+    return all_ok
+
+
 def main():
     results_lst = [
         test_deepin_screenshots(),
+        test_niri_launcher_and_screenshots(),
     ]
     passed_cnt = sum(1 for result in results_lst if result)
     print(f'\nScore: {passed_cnt}/{len(results_lst)} test groups passed')

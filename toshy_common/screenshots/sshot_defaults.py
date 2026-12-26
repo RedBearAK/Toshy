@@ -186,6 +186,24 @@ DEEPIN_DEFAULTS_DCT = {
     SLOT_AREA_TO_CLIPBOARD:         'C-Alt-A',
 }
 
+# niri
+# Source-verified against niri main and its latest tag (2026-12),
+# resources/default-config.kdl; every installed config starts as a copy:
+#   Print       { screenshot; }           (interactive UI, area selection)
+#   Ctrl+Print  { screenshot-screen; }
+#   Alt+Print   { screenshot-window; }
+# Every capture goes to a file and the clipboard, so clipboard slots
+# mirror the file slots.
+NIRI_DEFAULTS_DCT = {
+    SLOT_INTERACTIVE_UI:            'Print',
+    SLOT_FULLSCREEN_TO_FILE:        'C-Print',
+    SLOT_WINDOW_TO_FILE:            'Alt-Print',
+    SLOT_AREA_TO_FILE:              'Print',
+    SLOT_FULLSCREEN_TO_CLIPBOARD:   'C-Print',
+    SLOT_WINDOW_TO_CLIPBOARD:       'Alt-Print',
+    SLOT_AREA_TO_CLIPBOARD:         'Print',
+}
+
 # Command fallbacks: per-DE, per-slot candidate command lines used by the
 # keymap builder ONLY for slots that resolve as unresolved (no native
 # binding exists to emit). Candidates are tried in order at keystroke

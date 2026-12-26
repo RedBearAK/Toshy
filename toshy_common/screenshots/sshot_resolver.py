@@ -59,6 +59,7 @@ from toshy_common.screenshots.sshot_defaults import (
     GNOME_LEGACY_DEFAULTS_DCT,
     KDE_DEFAULTS_DCT,
     MATE_DEFAULTS_DCT,
+    NIRI_DEFAULTS_DCT,
     SLOT_NAMES,
     XFCE_DEFAULTS_DCT,
 )
@@ -86,6 +87,7 @@ _FAMILY_TABLES_DCT = {
     'dde':          DEEPIN_DEFAULTS_DCT,
     'deepin':       DEEPIN_DEFAULTS_DCT,
     'mate':         MATE_DEFAULTS_DCT,
+    'niri':         NIRI_DEFAULTS_DCT,
     'xfce':         XFCE_DEFAULTS_DCT,
 }
 

@@ -10,7 +10,7 @@ Defaults are seeded from Toshy's long-standing static per-DE remaps in
 the default config (battle-tested provenance), pending per-DE source
 verification passes.
 """
-__version__ = '20261129'
+__version__ = '20261225'
 
 
 SLOT_LAUNCHER_UI            = 'launcher_ui'
@@ -45,6 +45,7 @@ LAUNCHER_DEFAULTS_DCT = {
     'sway':         'Super-d',
     'hyprland':     'Super-d',
     'miracle-wm':   'Super-d',
+    'niri':         'Super-d',          # fuzzel (default-config.kdl, 2026-12)
     'pantheon':     'Alt-F2',
     'enlightenment': 'C-Alt-Space',
 }
