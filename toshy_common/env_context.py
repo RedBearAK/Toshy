@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261223'
+__version__ = '20261225'
 
 import os
 import re
@@ -731,9 +731,11 @@ class EnvironmentInfo:
             'Cinnamon':                 'cinnamon',
             'COSMIC':                   'cosmic',
             'Cutefish':                 'cutefish',
+            'cwc':                      'cwc',
             'DDE':                      'dde',
             'Deepin':                   'deepin',
             'default':                  'trinity',      # strange thing encountered on Q4OS
+            'driftwm':                  'driftwm',
             'Enlightenment':            'enlightenment',
             'gamescope':                'gamescope',    # Game Mode session (SteamOS and others)
             'GNOME':                    'gnome',
@@ -744,12 +746,15 @@ class EnvironmentInfo:
             'KDE':                      'kde',
             'LXDE':                     'lxde',
             'LXQt':                     'lxqt',
+            'mango':                    'mango',
             'MATE':                     'mate',
             'Miracle-WM':               'miracle-wm',
             'Miriway':                  'miriway',
             'NebiDE':                   'nebide',   # NebiOS Wayfire-based DE
             'Niri':                     'niri',
             'Pantheon':                 'pantheon',
+            'Phosh':                    'phosh',    # mobile shell on the 'phoc' compositor
+            'Pinnacle':                 'pinnacle',
             'Plasma':                   'kde',
             'plasmawayland':            'kde',      # DESKTOP_SESSION for Plasma 5 Wayland
             'plasmax11':                'kde',      # DESKTOP_SESSION for Plasma 6 X11
@@ -758,6 +763,8 @@ class EnvironmentInfo:
             'qtilewaylan':              'qtile',    # actual value in real life (typo in Qtile code?)
             'qtilewayland':             'qtile',    # might appear if they fix the typo
             'qtilex11':                 'qtile',
+            'scroll':                   'scroll',
+            'somewm':                   'somewm',
             'Sway':                     'sway',
             'SwayWM':                   'sway',
             'Trinity':                  'trinity',
@@ -1037,11 +1044,21 @@ class EnvironmentInfo:
             'river':            ['river'],
             'sway':             ['sway'],
             'trinity':          ['twin'],
-            'ukui':             ['ukwm'],
+            'ukui':             ['ukwm', 'kylin-wlcom'],
             'unity':            ['compiz'],
             'wayfire':          ['wayfire'],
             'wmaker':           ['wmaker'],
             'xfce':             ['xfwm4', 'labwc', 'wayfire', 'xfwl4'],
+
+            # At the end, so that in the search over the whole map below every name above wins:
+            # some of these are common words that another program could have as its name.
+            'cwc':              ['cwc'],
+            'driftwm':          ['driftwm'],
+            'mango':            ['mango'],
+            'phosh':            ['phoc'],
+            'pinnacle':         ['pinnacle'],
+            'scroll':           ['scroll'],
+            'somewm':           ['somewm'],
 
         }
 

@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""
+tests/test_wlroots_compositor_names.py
+
+Detection of the compositors that were added from their source (cwc, driftwm, kylin-wlcom,
+mango, phoc, pinnacle, scroll, somewm), in a made-up session ('SessionWorld'):
+
+  - each is found under its desktop name, and without any desktop name;
+  - a process with one of these names does not displace a compositor that was known before,
+    whether or not the desktop is known.
+"""
+__version__ = '20261225'
+
+import io
+import os
+import sys
+import contextlib
+
+sys.dont_write_bytecode = True
+
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(TESTS_DIR))
+
+from tests.companion_gate_standins import SessionWorld
+from toshy_common.env_context import detect_environment
+
+
+def _detected(desktop_vars, processes):
+    """(DESKTOP_ENV, WINDOW_MGR) in a Wayland session with these variables and processes."""
+    env = dict(desktop_vars, XDG_SESSION_TYPE='wayland', WAYLAND_DISPLAY='wayland-0')
+    with SessionWorld(env=env, processes=processes, wayland_sockets=('wayland-0',)), \
+            contextlib.redirect_stdout(io.StringIO()):
+        env_ctx = detect_environment()
+    return env_ctx.DESKTOP_ENV, env_ctx.WINDOW_MGR
+
+
+def test_found_under_the_desktop_name_and_without_one():
+    cases = [
+        ('cwc', 'cwc', 'cwc'),
+        ('driftwm', 'driftwm', 'driftwm'),
+        ('UKUI', 'ukui', 'kylin-wlcom'),
+        ('mango:wlroots', 'mango', 'mango'),
+        ('Phosh:GNOME', 'phosh', 'phoc'),
+        ('GNOME:Phosh', 'gnome', 'phoc'),
+        ('pinnacle', 'pinnacle', 'pinnacle'),
+        ('scroll:wlroots', 'scroll', 'scroll'),
+        ('somewm', 'somewm', 'somewm'),
+    ]
+    for desktop_var, desktop_env, compositor in cases:
+        processes = ('dbus-daemon', compositor, 'foot')
+        found = _detected({'XDG_CURRENT_DESKTOP': desktop_var}, processes)
+        assert found == (desktop_env, compositor), (desktop_var, found)
+        found = _detected({}, processes)
+        assert found == ('none_detected', compositor), (compositor, found)
+
+
+def test_known_compositors_win_over_the_new_names():
+    cases = [
+        ({'XDG_CURRENT_DESKTOP': 'KDE', 'KDE_SESSION_VERSION': '6'},
+            ('scroll', 'kwin_wayland', 'mango'), ('kde', 'kwin_wayland')),
+        ({'XDG_CURRENT_DESKTOP': 'Obscure'}, ('mango', 'pinnacle', 'xfwl4'), ('obscure', 'xfwl4')),
+        ({}, ('cwc', 'scroll', 'xfwl4'), ('none_detected', 'xfwl4')),
+    ]
+    for desktop_vars, processes, expected in cases:
+        found = _detected(desktop_vars, processes)
+        assert found == expected, (desktop_vars, processes, found)
+
+# End of file #

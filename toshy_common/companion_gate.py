@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261223'
+__version__ = '20261225'
 
 # The start gate of the window context D-Bus services ("companions": COSMIC, KWin, Polo,
 # wlroots). Each companion asks here whether to start, to exit because the session is another
@@ -192,6 +192,7 @@ def companion_verdict(companion, env_ctx, display_up=False) -> "CompanionVerdict
 KNOWN_COMPOSITOR_NAMES = (
     'cosmic-comp', 'kwin_wayland', 'kwin_x11', 'gnome-shell', 'mutter', 'sway', 'Hyprland',
     'labwc', 'wayfire', 'river', 'niri', 'polo', 'miriway-shell', 'miracle-wm', 'treeland',
+    'cwc', 'driftwm', 'kylin-wlcom', 'mango', 'phoc', 'pinnacle', 'scroll', 'somewm',
     'gamescope', 'Xwayland', 'Xorg',
 )
 
