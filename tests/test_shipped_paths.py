@@ -38,8 +38,12 @@ ALLOWED = {
     ('test_bootstrap_guidance_stop.py', "'scripts' joined to REPO_DIR"):
         "'scripts/bootstrap.sh' is not a shipped file: the install command downloads it",
     ('test_quick_reinstall.py', "'scripts' joined to REPO_DIR"): 'the same',
+    ('test_app_folder_install.py', "'scripts' joined to REPO_DIR"): 'the same',
+    ('test_app_folder_install.py', "'scripts' joined to toshy_dir"): 'the link there is what it tests',
     ('test_config_folder_link.py', "'default-toshy-config' joined to toshy_dir"):
         'what an older install left in the config folder',
+    ('test_login_entries_after_copy.py', "'scripts' joined to toshy_dir"): 'the same',
+    ('test_login_entries_after_copy.py', "'toshy_tray.py' joined to toshy_dir"): 'the same',
     ('test_gamescope_start_look.py', "'scripts' joined to config_dir"): 'the address that stays valid',
     ('test_launcher_start_folder.py', "'.config/toshy/toshy_tray.py' in a string"):
         'a sample line for a pattern, not a path that is used',

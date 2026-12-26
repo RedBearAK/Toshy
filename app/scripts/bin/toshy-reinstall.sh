@@ -23,7 +23,7 @@
 # first install). '--quick' and '--custom' choose without it.
 
 # shellcheck disable=SC2034
-SCRIPT_VERSION='20261225'
+SCRIPT_VERSION='20261226'
 
 # Prints "new" when 'nix --version' (given as the argument) is the reference
 # Nix, in the plain form 'nix (Nix) X.Y.Z', at 2.19 or later, where
@@ -114,7 +114,7 @@ else:
 # for Toshy's Python, and a reinstall has to work without one ('tests/test_toshy_folders.py'
 # compares the two)
 TOSHY_CONFIG_FOLDER="$HOME/.config/toshy"
-TOSHY_PROGRAM_FOLDER="$TOSHY_CONFIG_FOLDER"
+TOSHY_PROGRAM_FOLDER="$TOSHY_CONFIG_FOLDER/app"
 
 show_usage() {
     echo "Usage: toshy-reinstall [--quick | --custom]"
@@ -179,7 +179,7 @@ refuse_unless_repeatable() {
     local config_dir="$TOSHY_CONFIG_FOLDER"
     if [[ -L "$config_dir" ]]; then
         refuse "'${config_dir}' is a symbolic link." \
-            "The installer replaces this folder and cannot do that through a link. Put a" \
+            "The installer does not put Toshy into a folder through a link. Put a" \
             "real folder in its place (a copy of the folder it leads to keeps your" \
             "settings), then run 'toshy-reinstall' again."
     elif [[ ! -f "$config_dir/toshy_config.py" && ! -L "$config_dir/toshy_config.py" ]]; then

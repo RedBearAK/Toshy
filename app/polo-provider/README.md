@@ -8,7 +8,8 @@ loaded, and whose name is on the GSettings list `org.mate.polo.session` `trusted
 is user-owned, so this small provider is installed root-owned and publishes the focused window in
 `$XDG_RUNTIME_DIR/toshy-window-info/state.json`, which the Toshy Polo D-Bus service
 (`polo-dbus-service/toshy_polo_dbus_service.py`) reads. It needs only the standard library and pywayland
-(with cffi), which the installer copies into a root-owned site folder.
+(with cffi), which the installer copies into a root-owned site folder. File names here are relative to
+the folder `app` in the repository, unless they start with a slash or with `tests/`.
 
 Installed layout (the installer does this):
 

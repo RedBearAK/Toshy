@@ -95,11 +95,11 @@ For new updates on the performance advancements, check the dedicated [Wiki page]
 # Toshy README
 
 • • • • • • • 
-![Toshy app icon inverse grayscale](./assets/toshy_app_icon_rainbow_inverse_grayscale.svg "Toshy app icon inverse grayscale")
+![Toshy app icon inverse grayscale](./app/assets/toshy_app_icon_rainbow_inverse_grayscale.svg "Toshy app icon inverse grayscale")
 • • • • • • • 
-![Toshy app icon inverted](./assets/toshy_app_icon_rainbow_inverse.svg "Toshy app icon inverse")
+![Toshy app icon inverted](./app/assets/toshy_app_icon_rainbow_inverse.svg "Toshy app icon inverse")
 • • • • • • • 
-![Toshy app icon](./assets/toshy_app_icon_rainbow.svg "Toshy app icon")
+![Toshy app icon](./app/assets/toshy_app_icon_rainbow.svg "Toshy app icon")
 
 
 ## Make your Linux keyboard act like a 'Tosh! <br> (or, What the heck is this?!?)
@@ -733,6 +733,8 @@ toshy-machine-id            (show ID that can be used to limit a keymap/modmap)
 ```
 
 To download Toshy again and run the full installer over an existing install, use `toshy-reinstall`. It asks you to type `quick` or `custom`, and anything else quits. `quick` installs the `main` branch with no install options, also if another branch is installed now. With `custom` you can choose another branch (such as `dev_beta`), use install options, or reinstall as a user without admin rights. The password prompt and any questions from the installer itself still appear.  
+
+The installer replaces Toshy's own files in `~/.config/toshy` and carries your marked customizations over to the new config file. Your preferences and any other files you keep in that folder stay as they are. A backup of the folder is made first, in `~/.config/toshy_config_backups`.  
 
 ```
 toshy-reinstall             (reinstall from GitHub, choose quick or custom)

@@ -36,7 +36,7 @@ cases put printing error() and warn() in place while they run.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261225'
+__version__ = '20261226'
 
 import ast
 import io
@@ -47,7 +47,7 @@ import shutil
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from tests.shipped_paths import TESTS_DIR, shipped_dir_in     # noqa: E402
+from tests.shipped_paths import TESTS_DIR, make_shipped_dir     # noqa: E402
 sys.path.insert(0, TESTS_DIR)
 import test_runtime_link_state as link_cases
 from tests.installer_names import whole_installer     # noqa: E402
@@ -403,7 +403,7 @@ def _linked_config_text(variant_word, extra_slice_line):
 def _make_source_dir(scratch):
     """A stand-in for the installer's own folder: what install_toshy_files() copies."""
     source_dir = os.path.join(scratch.path, 'toshy-source')
-    shipped_dir = shipped_dir_in(source_dir)
+    shipped_dir = make_shipped_dir(source_dir)
     os.makedirs(os.path.join(shipped_dir, 'default-toshy-config'))
     for cfg_name in ('toshy_config.py', 'toshy_config_barebones.py'):
         with open(os.path.join(shipped_dir, 'default-toshy-config', cfg_name), 'w') as cfg_file:
@@ -432,7 +432,6 @@ def _run_backup_and_install(scratch):
         installer._installer_tmp_dir = tmp_dir
         installer.cnfg = installer.InstallerSettings()
         installer.cnfg.toshy_dir_path = scratch.toshy_dir
-        installer.cnfg.db_file_path = os.path.join(scratch.toshy_dir, installer.cnfg.db_file_name)
         installer.error = lambda *args, **kwargs: print('(EE)', *args)
         installer.warn = lambda *args, **kwargs: print('(WW)', *args)
         sys.stdout = out_stream

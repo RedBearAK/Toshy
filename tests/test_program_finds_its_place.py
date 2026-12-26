@@ -7,8 +7,8 @@ hand, in a scratch home:
 
 - 'toshy-versions' reads the versions of the copy it belongs to, and the config file's from
   the config folder, also when its folder is somewhere else and reached through a link.
-- The start splash and the two start notice programs find 'toshy_common' when they are started
-  through a link to their folder.
+- The start splash and the two start notice programs find 'toshy_common', and the notice programs
+  the folder beside theirs with the icon, when they are started through a link to their folder.
 - The three launchers of the keymapper give it Toshy's program folder on PYTHONPATH, so that a
   config file finds 'toshy_common' without putting a folder on the path itself.
 - The icon files that both default config files name exist, under the three names that a
@@ -61,7 +61,7 @@ def linked_install(tmp_path):
 def test_versions_come_from_the_scripts_own_copy(linked_install):
     home, toshy_dir, program_dir = linked_install
     _write(toshy_dir / 'toshy_config.py', "__version__ = '20310415'\n")
-    _write(toshy_dir / 'toshy_common' / 'logger.py', "raise SystemExit('the wrong toshy_common')\n")
+    _write(toshy_dir / 'toshy_common' / 'stdio_fence.py', "raise SystemExit('the wrong toshy_common')\n")
     _write(program_dir / 'toshy_common' / 'xkb_check.py', "__version__ = '20320617beta'\n")
     _write(program_dir / 'toshy_tray.py', "__version__ = '20330708'\n")
     for scripts_dir in (toshy_dir / 'scripts', program_dir / 'scripts'):
@@ -80,6 +80,20 @@ def test_notice_scripts_find_toshy_common_through_a_link(linked_install, script_
             "runpy.run_path(sys.argv[1], run_name='loaded_by_a_test')\n"
             "import toshy_common.stdio_fence as found\nprint(found.__file__)\n")
     expected = os.path.join(os.path.realpath(str(program_dir)), 'toshy_common', 'stdio_fence.py')
+    for scripts_dir in (toshy_dir / 'scripts', program_dir / 'scripts'):
+        status, printed, problems = _run([sys.executable, '-I', '-c', load, str(scripts_dir / script_name)], home)
+        assert (status, printed) == (0, expected + '\n'), problems
+
+
+@pytest.mark.parametrize('script_name, show_folder', [
+    ('toshy-start-notice.py', "print(names['Service'](environ={}).scripts_dir)"),
+    ('toshy-config-start-notice.py', "names['main'].__globals__['load_notice'] = print\nnames['main'](['--pid=4321'])"),
+])
+def test_notice_scripts_know_their_real_folder(linked_install, script_name, show_folder):
+    home, toshy_dir, program_dir = linked_install
+    load = ("import sys, runpy\n"
+            f"names = runpy.run_path(sys.argv[1], run_name='loaded_by_a_test')\n{show_folder}\n")
+    expected = os.path.realpath(str(program_dir / 'scripts'))
     for scripts_dir in (toshy_dir / 'scripts', program_dir / 'scripts'):
         status, printed, problems = _run([sys.executable, '-I', '-c', load, str(scripts_dir / script_name)], home)
         assert (status, printed) == (0, expected + '\n'), problems
