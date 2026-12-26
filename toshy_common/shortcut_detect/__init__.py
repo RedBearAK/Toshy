@@ -27,11 +27,12 @@ Internal module layout:
     sc_det_kde_rc.py       kglobalshortcutsrc component reader mechanics
     sc_det_gsettings.py    gsettings schema family reader mechanics
     sc_det_xfconf.py       xfconf shortcut XML reader mechanics
+    sc_det_lxqt.py         LXQt globalkeyshortcuts.conf reader mechanics
     sc_det_result.py       SlotResult, status/source constants, tiering
     sc_det_fallback.py     command fallback output callable factory
     sc_det_diag.py         recording API + literal keymap renderer (CLI)
 """
-__version__ = '20260831'
+__version__ = '20261225'
 
 from toshy_common.shortcut_detect.sc_det_accel import (
     normalize_gtk_accel,

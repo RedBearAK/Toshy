@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261224'
+__version__ = '20261225'
 
 
 # Script to get and print out the versions of various Toshy components. 
@@ -357,6 +357,7 @@ components = [
     ("  ScDet: Spices reader",      _sc_det_module('sc_det_spices.py'),       True),
     ("  ScDet: COSMIC reader",      _sc_det_module('sc_det_cosmic.py'),       True),
     ("  ScDet: COSMIC regexes",     _sc_det_module('sc_det_cosmic_rgx.py'),   True),
+    ("  ScDet: LXQt reader",        _sc_det_module('sc_det_lxqt.py'),         True),
     ("  ScDet: xfconf reader",      _sc_det_module('sc_det_xfconf.py'),       True),
     (None, None),                   # Spacing
     ("Spotlight/Input (pkg)",       spotlight_input_pkg_path),

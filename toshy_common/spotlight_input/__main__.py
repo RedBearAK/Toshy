@@ -7,7 +7,7 @@ CLI diagnostic for Spotlight/input-switching shortcut discovery:
 (the same report is part of 'toshy-detector-check').
 Shows slot resolution and the literal keymaps for BOTH arrangements.
 """
-__version__ = '20261213'
+__version__ = '20261225'
 
 import os
 import sys
@@ -52,7 +52,8 @@ def run_report(env_ctx) -> int:
     print()
     print('Toshy Spotlight/input shortcut discovery')
     print(f"  Environment: DESKTOP_ENV={env_ctx.DESKTOP_ENV!r}  DE_MAJ_VER={env_ctx.DE_MAJ_VER!r}  "
-            f"WINDOW_MGR={env_ctx.WINDOW_MGR!r}  DISTRO_ID={env_ctx.DISTRO_ID!r}")
+            f"WINDOW_MGR={env_ctx.WINDOW_MGR!r}  DISTRO_ID={env_ctx.DISTRO_ID!r}  "
+            f"SESSION_TYPE={env_ctx.SESSION_TYPE!r}")
     print()
 
     results_dct = resolve_outputs(env_ctx)

@@ -43,6 +43,7 @@ LAUNCHER_DEFAULTS_DCT = {
     'nebide':       'Super',
     'icewm':        'Super',
     'sway':         'Super-d',
+    'lxqt':         'Alt-F1',           # panel menu default (lxqt-panel, 2026-12)
     'hyprland':     'Super-d',
     'miracle-wm':   'Super-d',
     'niri':         'Super-d',          # fuzzel (default-config.kdl, 2026-12)
@@ -52,6 +53,14 @@ LAUNCHER_DEFAULTS_DCT = {
 
 # GNOME pre-45 launcher differs.
 LAUNCHER_GNOME_PRE45 = 'Super-s'
+
+# LXQt on Wayland: the compositor owns the shortcuts, and lxqt-wayland-session
+# ships a config for each. These differ from Alt+F1, by WINDOW_MGR (2026-12).
+LAUNCHER_LXQT_WAYLAND_DCT = {
+    'river':        'Alt-Space',        # lxqt-runner (the menu has no key)
+    'sway':         'Alt-Space',        # lxqt-runner (the menu has no key)
+    'wayfire':      'Super',            # panel menu
+}
 
 # Input switching defaults per DE: slot -> combo. KDE matches macOS
 # (primary = last-used); GNOME-family offers forward/backward cycling.

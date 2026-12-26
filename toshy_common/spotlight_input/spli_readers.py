@@ -5,7 +5,7 @@ toshy_common/spotlight_input/spli_readers.py
 Per-DE readers for launcher and input-source-switching shortcuts. Thin
 domain wrappers over toshy_common.shortcut_detect mechanics.
 """
-__version__ = '20261130'
+__version__ = '20261225'
 
 from toshy_common.logger import error
 from toshy_common.shortcut_detect import (
@@ -20,6 +20,7 @@ from toshy_common.shortcut_detect.sc_det_gsettings import (
     parse_gvariant_accel_value,
 )
 from toshy_common.shortcut_detect.sc_det_cosmic import read_cosmic_shortcuts
+from toshy_common.shortcut_detect.sc_det_lxqt import read_lxqt_panel_action
 from toshy_common.shortcut_detect.sc_det_spices import read_spices_setting
 from toshy_common.spotlight_input.spli_defaults import (
     SLOT_INPUT_SWITCH_LAST,
@@ -202,6 +203,22 @@ def read_mate_distro_menu(distro_id_str: str) -> dict:
     if launcher_result is None or launcher_result[0] != STATUS_RESOLVED:
         return {}
     return results_dct
+
+
+# LXQt on X11: the panel's menu plugin registers its key with the
+# lxqt-globalkeysd daemon. Fancy Menu is the default since LXQt 2; an
+# entry of the older Main Menu can stay behind in the user's file.
+_LXQT_MENU_ACTION_PATHS = (
+    '/panel/fancymenu/show_hide',
+    '/panel/mainmenu/show_hide',
+)
+
+
+def read_lxqt() -> dict:
+    launcher_result = read_lxqt_panel_action(_LXQT_MENU_ACTION_PATHS)
+    if launcher_result is None:
+        return {}
+    return {SLOT_LAUNCHER_UI: launcher_result}
 
 
 READERS_DCT = {

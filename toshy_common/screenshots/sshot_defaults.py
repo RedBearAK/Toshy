@@ -259,7 +259,21 @@ COSMIC_DEFAULTS_DCT = {
     SLOT_INTERACTIVE_UI:            'Print',
 }
 
+# LXQt: lxqt-globalkeys ships one screenshot shortcut, Print, which runs
+# ScreenGrab; the configs of lxqt-wayland-session bind Print too. An area
+# has no key of its own, so it runs 'screengrab -r' (--region, ScreenGrab
+# src/core/core.cpp, 2026-12). The user picks file or clipboard in
+# ScreenGrab's window, so clipboard slots mirror the file slots.
+LXQT_DEFAULTS_DCT = {
+    SLOT_FULLSCREEN_TO_FILE:        'Print',
+    SLOT_FULLSCREEN_TO_CLIPBOARD:   'Print',
+}
+
 CMD_FALLBACKS_DCT = {
+    'lxqt': {
+        SLOT_AREA_TO_FILE:              [['screengrab', '-r']],
+        SLOT_AREA_TO_CLIPBOARD:         [['screengrab', '-r']],
+    },
     'cosmic': {
         SLOT_FULLSCREEN_TO_FILE:        [['cosmic-screenshot']],
         SLOT_FULLSCREEN_TO_CLIPBOARD:   [['cosmic-screenshot']],

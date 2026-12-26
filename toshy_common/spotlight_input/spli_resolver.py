@@ -5,7 +5,7 @@ toshy_common/spotlight_input/spli_resolver.py
 Resolution for the Spotlight/input-switching slots: live readers over
 static defaults via the shared tiering, with standard DT-context logging.
 """
-__version__ = '20261201'
+__version__ = '20261225'
 
 from toshy_common.shortcut_detect import (
     SOURCE_DEFAULTS_TABLE,
@@ -17,10 +17,15 @@ from toshy_common.spotlight_input.spli_defaults import (
     INPUT_DEFAULTS_DCT,
     LAUNCHER_DEFAULTS_DCT,
     LAUNCHER_GNOME_PRE45,
+    LAUNCHER_LXQT_WAYLAND_DCT,
     SLOT_LAUNCHER_UI,
     SLOT_NAMES,
 )
-from toshy_common.spotlight_input.spli_readers import READERS_DCT, read_mate_distro_menu
+from toshy_common.spotlight_input.spli_readers import (
+    READERS_DCT,
+    read_lxqt,
+    read_mate_distro_menu,
+)
 
 # MATE's Wayland compositors: mintMenu and Brisk Menu grab their hotkey
 # through X11, so the distro menu hotkey does not apply under these.
@@ -36,6 +41,8 @@ def _defaults_for(env_ctx) -> dict:
                 launcher_combo = LAUNCHER_GNOME_PRE45
         except (TypeError, ValueError):
             pass
+    if env_ctx.DESKTOP_ENV == 'lxqt' and env_ctx.SESSION_TYPE == 'wayland':
+        launcher_combo = LAUNCHER_LXQT_WAYLAND_DCT.get(env_ctx.WINDOW_MGR, launcher_combo)
     if launcher_combo:
         table_dct[SLOT_LAUNCHER_UI] = launcher_combo
     return table_dct
@@ -43,8 +50,8 @@ def _defaults_for(env_ctx) -> dict:
 
 def resolve_outputs(env_ctx, combo_fn=None) -> dict:
     """env_ctx: the EnvironmentContext in effect (DESKTOP_ENV, DE_MAJ_VER,
-    WINDOW_MGR and DISTRO_ID are read; WINDOW_MGR and DISTRO_ID may be
-    None when not known). On MATE off Polo and Wayfire (Marco, or a window
+    WINDOW_MGR, DISTRO_ID and SESSION_TYPE are read; the last three may be
+    None when not known). LXQt's shortcut file counts only off Wayland. On MATE off Polo and Wayfire (Marco, or a window
     manager not known), Mint and Ubuntu prefer the live menu hotkey over
     the Run dialog key.
     combo_fn: the keymapper's combo parser (C), when the caller has it;
@@ -54,12 +61,15 @@ def resolve_outputs(env_ctx, combo_fn=None) -> dict:
     env_ctx = env_ctx.replace(
         DESKTOP_ENV=(env_ctx.DESKTOP_ENV or '').strip().lower(),
         WINDOW_MGR=(env_ctx.WINDOW_MGR or '').strip().lower(),
-        DISTRO_ID=(env_ctx.DISTRO_ID or '').strip().lower())
+        DISTRO_ID=(env_ctx.DISTRO_ID or '').strip().lower(),
+        SESSION_TYPE=(env_ctx.SESSION_TYPE or '').strip().lower())
 
     reader_fn = READERS_DCT.get(env_ctx.DESKTOP_ENV)
     live_dct = reader_fn(env_ctx.DE_MAJ_VER) if reader_fn else {}
     if env_ctx.DESKTOP_ENV == 'mate' and env_ctx.WINDOW_MGR not in MATE_WAYLAND_WINDOW_MGRS:
         live_dct.update(read_mate_distro_menu(env_ctx.DISTRO_ID))
+    if env_ctx.DESKTOP_ENV == 'lxqt' and env_ctx.SESSION_TYPE != 'wayland':
+        live_dct = read_lxqt()
     table_dct = _defaults_for(env_ctx)
 
     results_dct = resolve_slot_tiers(SLOT_NAMES, live_dct, table_dct, SOURCE_DEFAULTS_TABLE)

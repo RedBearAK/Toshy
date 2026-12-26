@@ -14,11 +14,11 @@ Spotlight remapped to Ctrl+Space.
 Internal module layout:
     __main__.py          CLI diagnostic (python3 -m toshy_common.spotlight_input)
     spli_defaults.py     slot model, per-DE static default tables
-    spli_readers.py      per-DE reader wrappers (KDE rc, gsettings, Spices)
+    spli_readers.py      per-DE reader wrappers (KDE rc, gsettings, Spices, LXQt)
     spli_resolver.py     tiering + resolution logging
     spli_keymaps.py      dual-arrangement keymap builder
 """
-__version__ = '20261201'
+__version__ = '20261225'
 
 from toshy_common.spotlight_input.spli_defaults import (
     SLOT_INPUT_SWITCH_LAST,

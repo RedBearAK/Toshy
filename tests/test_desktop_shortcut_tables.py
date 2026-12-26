@@ -93,10 +93,22 @@ def test_niri_launcher_and_screenshots() -> bool:
     return all_ok
 
 
+def test_lxqt_screenshots() -> bool:
+    print('\n--- LXQt screenshots ---')
+    all_ok = _check('only the fullscreen slots have a key',
+        _screenshot_combos('lxqt') == ['Print', 'Print', None, None, None, None, None])
+    mappings_dct = _screenshot_mappings('lxqt')
+    all_ok &= _check('area inputs run ScreenGrab in region mode',
+        all(getattr(mappings_dct[input_combo], 'cmd_candidates_lst', None) == [['screengrab', '-r']]
+            for input_combo in ('Shift-RC-4', 'Shift-Super-RC-4', 'Shift-LC-RC-4')))
+    return all_ok
+
+
 def main():
     results_lst = [
         test_deepin_screenshots(),
         test_niri_launcher_and_screenshots(),
+        test_lxqt_screenshots(),
     ]
     passed_cnt = sum(1 for result in results_lst if result)
     print(f'\nScore: {passed_cnt}/{len(results_lst)} test groups passed')
