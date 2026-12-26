@@ -22,13 +22,13 @@ is started, stopped or written.
     well under a second.
   - The script stops an earlier start's runner before it stops the keymapper, and so do the
     other places that stop a running keymapper ('toshy-config-stop', the verbose start, the
-    config service's script, the key check tool), all with one pattern; that pattern matches
-    the runner as the script starts it (also with an interpreter not named 'python') and not
-    a program that has the file open or a test's copy of the runner.
+    config service's script, the key check tool), all through 'toshy-stop-earlier.sh'; its
+    pattern matches the runner as the script starts it, and not a program that has the file
+    open, a test's copy of the runner or one in another home.
   - Ctrl+C in the terminal (SIGINT to the process group) during the start ends the keymapper
     and closes the splash with 'stopped', not 'did not start'.
 """
-__version__ = '20261223'
+__version__ = '20261226'
 
 import os
 import re
@@ -53,7 +53,9 @@ RUNNER_STOP_SITES = (SCRIPT_PATH, STOP_SCRIPT_PATH,
                      os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-config-start-verbose.sh'),
                      os.path.join(SHIPPED_DIR, 'scripts', 'tshysvc-config'))
 KEYCHECK_PATH = os.path.join(SHIPPED_DIR, 'toshy_common', 'keycheck.py')
-RUNNER_STOP_LINE = re.compile("^pkill -u \"\\$UID\" -f '([^']+)'$", re.MULTILINE)
+STOP_HELPER_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'toshy-stop-earlier.sh')
+RUNNER_STOP_LINE = re.compile(r'^source "\$\{script_path%/\*\}/(?:\.\./)?toshy-stop-earlier\.sh" && '
+                              r'toshy_stop_config_start_splash$', re.MULTILINE)
 RUNNER_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'toshy-config-start-notice.py')
 NOTICE_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'toshy-start-notice.py')
 PIPE_BUFFER = 65536
@@ -451,43 +453,39 @@ def test_the_script_stops_an_earlier_runner_first(tmp_path):
         home.start()
         home.wait_for(home.started, 'keymapper start')
         calls = read_text(os.path.join(home.root, 'calls.log')).splitlines()
-        runner_stop = f'pkill -u {os.getuid()} -f {runner_pattern()}'
+        runner_stop = f'pkill -u {os.getuid()} -f {runner_pattern(home)}'
         assert runner_stop in calls, calls
         assert calls.index(runner_stop) < calls.index('pkill -f bin/xwaykeyz'), calls
     finally:
         home.close()
 
 
-def runner_pattern():
-    """The runner's stop pattern as 'toshy-config-start' has it."""
-    found = RUNNER_STOP_LINE.findall(read_text(SCRIPT_PATH))
-    assert len(found) == 1, found
-    return found[0]
+def runner_pattern(home):
+    """The runner's stop pattern in 'home', from the helper, with 'pkill' as a shell function."""
+    result = subprocess.run(
+        ['/bin/bash', '-c', 'source "$1"; pkill() { printf %s "${@: -1}"; }; '
+                            'toshy_stop_config_start_splash', 'bash', STOP_HELPER_PATH],
+        env=home.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0 and 'toshy-config-start-notice' in result.stdout, result
+    return result.stdout
 
 
-def test_every_stop_site_uses_the_one_runner_pattern():
-    """Each script that stops a running keymapper stops the runner first, with the pattern of
-    'toshy-config-start'; the key check tool has the same pattern as a constant and uses it
-    first in its stop of the keymapper."""
-    pattern = runner_pattern()
+def test_every_stop_site_uses_the_one_runner_stop():
+    """Each script that stops a running keymapper stops the runner first, through the helper; the
+    key check tool runs the same helper first in its stop of the keymapper."""
     for path in RUNNER_STOP_SITES:
         text = read_text(path)
-        runner_lines = [found for found in RUNNER_STOP_LINE.findall(text)
-                        if 'toshy-config-start-notice' in found]
-        assert runner_lines == [pattern], path
+        runner_lines = RUNNER_STOP_LINE.findall(text)
+        assert len(runner_lines) == 1, path
         keymapper_at = min(text.index(form) for form in ('pkill -f "bin/xwaykeyz"',
                                                          'pkill -f "/bin/xwaykeyz"')
                            if form in text)
         assert RUNNER_STOP_LINE.search(text).start() < keymapper_at, path
     tree = ast.parse(read_text(KEYCHECK_PATH))
-    values = [ast.literal_eval(node.value) for node in tree.body
-              if isinstance(node, ast.Assign)
-              and [getattr(target, 'id', None) for target in node.targets]
-              == ['_CONFIG_START_NOTICE_PATTERN']]
-    assert values == [pattern], values
     stop = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
                 and node.name == 'kill_stale_keymapper_processes')
-    assert '_CONFIG_START_NOTICE_PATTERN' in ast.unparse(stop.body[0])
+    first = ast.unparse(stop.body[0])
+    assert '_STOP_EARLIER_HELPER' in first and 'toshy_stop_config_start_splash' in first, first
 
 
 def test_toshy_config_stop_stops_the_runner_before_the_keymapper(tmp_path):
@@ -496,7 +494,7 @@ def test_toshy_config_stop_stops_the_runner_before_the_keymapper(tmp_path):
                             stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
     assert result.returncode == 0, result
     calls = read_text(os.path.join(home.root, 'calls.log')).splitlines()
-    assert calls[0] == f'pkill -u {os.getuid()} -f {runner_pattern()}', calls
+    assert calls[0] == f'pkill -u {os.getuid()} -f {runner_pattern(home)}', calls
     assert 'pkill -f /bin/xwaykeyz' in calls[1:], calls
 
 
@@ -505,14 +503,13 @@ SLEEPER = 'import time\ntime.sleep(30)\n'
 
 def test_the_runner_pattern_finds_the_runner_and_no_decoy(tmp_path):
     """The real 'pgrep' (it only reads) with the pattern: it finds the runner the script
-    started, and one started by an interpreter named otherwise (an external runtime's
-    wrapper); it finds none of the decoys: a program with the runner's file open, a test's
-    wrapper that runs a copy of it, a copy outside a 'scripts' folder, a path with a suffix,
-    a runner with an argument after '--pid'."""
+    started, and none of the decoys: a program with the runner's file open, a test's
+    wrapper that runs a copy of it, a runner in another home or outside a 'scripts' folder, a
+    path with a suffix, a runner with an argument after '--pid'."""
     pgrep = shutil.which('pgrep')
     assert pgrep, 'pgrep is needed for this test'
-    pattern = runner_pattern()
     home = Home(tmp_path / 'start')
+    pattern = runner_pattern(home)
     other = os.path.join(str(tmp_path), 'other-home', '.config', 'toshy', 'scripts')
     elsewhere = os.path.join(str(tmp_path), 'elsewhere', 'toshy-scripts')
     for folder in (other, elsewhere):
@@ -521,9 +518,6 @@ def test_the_runner_pattern_finds_the_runner_and_no_decoy(tmp_path):
     write_program(other_runner + '.orig', SLEEPER, False)
     wrapper = os.path.join(str(tmp_path), 'wrapper.py')
     write_program(wrapper, SLEEPER, False)
-    renamed = os.path.join(str(tmp_path), 'runtime', 'bin', 'toshy-runtime-entry')
-    os.makedirs(os.path.dirname(renamed))
-    os.symlink(sys.executable, renamed)
     started = []
 
     def launch(args):
@@ -536,8 +530,8 @@ def test_the_runner_pattern_finds_the_runner_and_no_decoy(tmp_path):
         home.start()
         home.wait_for(home.runner_pids, 'the runner', limit=10)
         wanted = set(home.runner_pids())
-        wanted.add(launch([renamed, '-I', '-u', other_runner, '--pid=4127']))
         decoys = {
+            launch([sys.executable, '-I', '-u', other_runner, '--pid=4127']),
             launch([sys.executable, '-I', '-c', SLEEPER, home.runner_path]),
             launch([sys.executable, '-I', wrapper, other_runner, str(tmp_path / 'proc'), '',
                     '--pid=4127']),

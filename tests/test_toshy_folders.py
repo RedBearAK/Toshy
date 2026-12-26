@@ -8,7 +8,7 @@ Checks that the two agree, that the setup scripts which cannot load the shell on
 that the shell one is there when Toshy's Python is not, and that no other file spells the
 folders by hand.
 """
-__version__ = '20261225'
+__version__ = '20261226'
 
 import os
 import re
@@ -33,6 +33,7 @@ NAMED_BY_HAND = {
     'scripts/bootstrap.sh',                 # runs by itself, before Toshy is there
     'scripts/toshy-env-dump.sh',            # looks for the path in other programs' command lines
     'setup_toshy.py',                       # the same, to stop the services
+    'scripts/toshy-stop-earlier.sh',        # the same
     'scripts/toshy-start-notice.py',        # these two also work without 'toshy_common'
     'scripts/toshy-start-splash.py',
 }

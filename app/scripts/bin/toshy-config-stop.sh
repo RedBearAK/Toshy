@@ -18,9 +18,10 @@ fi
 echo "Stopping Toshy manual config script..."
 
 # The start splash of a config-only start, if one still shows, stopped first: stopped after
-# the keymapper, it could show 'did not start' for this stop (the pattern is the one in
-# 'toshy-config-start').
-pkill -u "$UID" -f '/scripts/toshy-config-start-notice\.py --pid=[0-9]+$'
+# the keymapper, it could show 'did not start' for this stop.
+script_path="$(readlink -f -- "${BASH_SOURCE[0]}")"
+# shellcheck disable=SC1091
+source "${script_path%/*}/../toshy-stop-earlier.sh" && toshy_stop_config_start_splash
 
 # A 'toshy-config-start' shell that has not yet become the keymapper ('exec'),
 # stopped before the keymapper so that it cannot start a new one after this stop. Matched by

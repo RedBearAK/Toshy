@@ -291,9 +291,10 @@ fi
 
 
 # The start splash of a config-only start, if one still shows, stopped before the keymapper:
-# it would show 'did not start' beside this start's own splash (the pattern is the one in
-# 'toshy-config-start').
-pkill -u "$UID" -f '/scripts/toshy-config-start-notice\.py --pid=[0-9]+$'
+# it would show 'did not start' beside this start's own splash.
+script_path="$(readlink -f -- "${BASH_SOURCE[0]}")"
+# shellcheck disable=SC1091
+source "${script_path%/*}/toshy-stop-earlier.sh" && toshy_stop_config_start_splash
 
 # shut down any existing xwaykeyz, keyszer or xkeysnail process
 pkill -f "bin/xwaykeyz"

@@ -13,7 +13,7 @@ restores the environment the import changes.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261225'
+__version__ = '20261226'
 
 import os
 import re
@@ -93,7 +93,7 @@ def test_stop_nonsystemd_dbus_services():
 
     def patterns(prefix, name):
         config_dir = prefix + '/.config/toshy'
-        return ['^.*/bin/python -u ' + installer.regex_literal(
+        return ['^(.*/bin/)?python3?( -u)? ' + installer.regex_literal(
                     f'{folder}/{name}-dbus-service/toshy_{name}_dbus_service.py') + '$'
                 for folder in (program_dir(config_dir), config_dir)]
 
@@ -115,7 +115,7 @@ def test_stop_nonsystemd_dbus_services():
     launched = f'{home}/.local/state/toshy/runtime/bin/python -u {script}'
     assert re.search(slash_commands[4][4], launched), slash_commands[4]
     # Other programs with the script on their command line are not matched
-    for decoy in [f'vim {script}', f'less -u {script}', f'{home}/.local/state/toshy/runtime/bin/python {script}',
+    for decoy in [f'vim {script}', f'less -u {script}', f'{home}/.local/state/toshy/runtime/bin/python -m pdb {script}',
                   f'{home}/.local/state/toshy/runtime/bin/python -u {script}.orig',
                   f'{home}/.local/state/toshy/runtime/bin/python -u {script} --other']:
         assert not re.search(slash_commands[4][4], decoy), decoy
