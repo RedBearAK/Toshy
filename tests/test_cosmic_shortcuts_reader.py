@@ -12,7 +12,8 @@ import os
 import sys
 import tempfile
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests import shipped_paths     # noqa: E402, F401 (puts Toshy's folders on sys.path)
 
 from tests import proc_launcher_loader       # noqa: F401  (loads it without the keymapper too)
 from toshy_common.shortcut_detect.sc_det_cosmic import (

@@ -33,8 +33,10 @@ import termios
 import tempfile
 import subprocess
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-REINSTALL_PATH = os.path.join(REPO_DIR, 'scripts', 'bin', 'toshy-reinstall.sh')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import REPO_DIR, SHIPPED_DIR, make_program_dir     # noqa: E402
+
+REINSTALL_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-reinstall.sh')
 BOOTSTRAP_PATH = os.path.join(REPO_DIR, 'scripts', 'bootstrap.sh')
 
 QUICK_TEXT = 'Reinstalling Toshy: the main branch, no install options.'
@@ -61,7 +63,7 @@ class Scene:
         self.home = os.path.join(self.path, 'home')
         self.config_dir = os.path.join(self.home, '.config', 'toshy')
         self.config_file = os.path.join(self.config_dir, 'toshy_config.py')
-        self.bootstrap = os.path.join(self.config_dir, 'scripts', 'bootstrap.sh')
+        self.bootstrap = os.path.join(make_program_dir(self.config_dir), 'scripts', 'bootstrap.sh')
         self.reinstall = os.path.join(self.path, 'toshy-reinstall-copy.sh')
         self.loose_bootstrap = os.path.join(self.path, 'bootstrap-copy.sh')
         self.call_log = os.path.join(self.path, 'calls.log')

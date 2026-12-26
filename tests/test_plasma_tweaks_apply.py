@@ -21,15 +21,15 @@ import subprocess
 
 from unittest import mock
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, TESTS_DIR     # noqa: E402
 sys.path.insert(0, TESTS_DIR)
 sys.dont_write_bytecode = True
 
 import plasma_dbus_standins as standins             # noqa: E402
 from test_kde_meta_key_tweak import installer       # noqa: E402
 
-KRUNNER_SCRIPT = os.path.join(REPO_DIR, 'scripts', 'plasma-krunner-fixer.sh')
+KRUNNER_SCRIPT = os.path.join(SHIPPED_DIR, 'scripts', 'plasma-krunner-fixer.sh')
 TYPING_KEY = 'ActivateWhenTypingOnDesktop'
 
 

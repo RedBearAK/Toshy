@@ -19,8 +19,10 @@ import zipfile
 import tempfile
 import subprocess
 
-REPO_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-SCRIPT_PATH = os.path.join(REPO_DIR, 'scripts', 'toshy-env-dump.sh')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, program_dir     # noqa: E402
+
+SCRIPT_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'toshy-env-dump.sh')
 # Another bash to run the script with, such as an old version
 BASH = os.environ.get('TOSHY_TEST_BASH') or shutil.which('bash')
 
@@ -135,6 +137,7 @@ class _Dump:
 def test_private_data_stays_out_and_facts_are_in() -> bool:
     with _Dump() as dump:
         toshy_dir = f'{dump.home}/.config/toshy'
+        tray_path = os.path.join(program_dir(toshy_dir), 'toshy_tray.py')
         dump.add_process(1, 'systemd', '/sbin/init', 'leakinit', parent=0, uid=0)
         dump.add_process(2, 'kthreadd', parent=0, uid=0)
         dump.add_process(31, 'kworker/leak', parent=2, uid=0)
@@ -143,8 +146,8 @@ def test_private_data_stays_out_and_facts_are_in() -> bool:
         dump.add_process(202, 'kwin_wayland', '/usr/bin/kwin_wayland', '--xwayland',
                          '--wayland-fd', '7')
         dump.add_process(203, 'python3', f'{toshy_dir}/.venv/bin/python3', '-P',
-                         f'{toshy_dir}/toshy_tray.py')
-        dump.add_process(204, 'bash', 'bash', '-c', f'LEAK=1 {toshy_dir}/toshy_tray.py')
+                         tray_path)
+        dump.add_process(204, 'bash', 'bash', '-c', f'LEAK=1 {tray_path}')
         dump.add_process(205, 'labwc', 'labwc', '-s', 'foot leakcommand')
         dump.add_process(206, 'sway', 'sway', '--config', '/etc/sway/config', '--', 'leakword')
         dump.add_process(207, 'gamescope', 'gamescope', '-W', '1280', 'leakgame')
@@ -179,7 +182,7 @@ def test_private_data_stays_out_and_facts_are_in() -> bool:
             '201 1 this-user editor',
             '202 1 this-user kwin_wayland : /usr/bin/kwin_wayland --xwayland --wayland-fd 7',
             '203 1 this-user python3 : <home>/.config/toshy/.venv/bin/python3 -P '
-            '<home>/.config/toshy/toshy_tray.py',
+            f'<home>/{os.path.relpath(tray_path, dump.home)}',
             '204 1 this-user bash',
             '205 1 this-user labwc : labwc -s <more not shown>',
             '206 1 this-user sway : sway --config /etc/sway/config <more not shown>',

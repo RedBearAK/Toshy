@@ -34,15 +34,14 @@ import shutil
 import tempfile
 import subprocess
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-if REPO_DIR not in sys.path:
-    sys.path.insert(0, REPO_DIR)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, make_program_dir     # noqa: E402
 
 # Importing the sibling module imports the installer with sys.path, sys.prefix, the
 # environment and print() saved and restored around it (see that module's docstring).
 from tests import test_runtime_link_state as link_cases
 
-REINSTALL_PATH = os.path.join(REPO_DIR, 'scripts', 'bin', 'toshy-reinstall.sh')
+REINSTALL_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-reinstall.sh')
 OS_RELEASE_PATH = '/etc/os-release'
 SYSTEM_FLAKE_PATH = '/etc/nixos/flake.nix'
 STAND_IN_TOOLS = ('curl', 'wget', 'git', 'sudo', 'nix', 'nixos-rebuild', 'home-manager')
@@ -110,7 +109,8 @@ def _make_stand_ins(home_path, scratch_path):
     appends its name and arguments to a call log and exits; 'nix --version' prints nothing,
     as from an unknown Nix. Returns (stand-in bin folder, call log)."""
     call_log = os.path.join(scratch_path, 'stand-in-calls.log')
-    bootstrap_path = os.path.join(home_path, '.config', 'toshy', 'scripts', 'bootstrap.sh')
+    program = make_program_dir(os.path.join(home_path, '.config', 'toshy'))
+    bootstrap_path = os.path.join(program, 'scripts', 'bootstrap.sh')
     _write_file(bootstrap_path, f'#!/bin/sh\necho bootstrap >> \'{call_log}\'\nexit 0\n', 0o755)
     stand_in_bin = os.path.join(scratch_path, 'stand-in-bin')
     for tool_name in STAND_IN_TOOLS:

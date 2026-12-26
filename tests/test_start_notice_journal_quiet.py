@@ -19,8 +19,10 @@ import os
 import sys
 import importlib.util
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-NOTICE_PATH = os.path.join(os.path.dirname(TESTS_DIR), 'scripts', 'toshy-start-notice.py')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
+
+NOTICE_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'toshy-start-notice.py')
 
 # Entries by pid: one with several lines, one with a single line, two with none.
 JOURNAL = {

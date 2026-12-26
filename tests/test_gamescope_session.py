@@ -47,11 +47,11 @@ import shutil
 import tempfile
 import subprocess
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.abspath(os.path.join(TESTS_DIR, '..'))
-for path_entry in (REPO_DIR, TESTS_DIR):
-    if path_entry not in sys.path:
-        sys.path.insert(0, path_entry)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import REPO_DIR, SHIPPED_DIR, TESTS_DIR     # noqa: E402
+
+if TESTS_DIR not in sys.path:
+    sys.path.insert(0, TESTS_DIR)
 
 import gamescope_standins as standins                    # noqa: E402
 import test_unsupported_environment as unsupported_cases  # noqa: E402
@@ -391,7 +391,7 @@ def test_start_allowed():
 
 def _run_cli(scratch, args, extra_env=None):
     child_env = {'PATH': scratch.bin_dir, 'XDG_DATA_DIRS': scratch.share_dir,
-                 'PYTHONPATH': REPO_DIR, 'PYTHONDONTWRITEBYTECODE': '1', 'HOME': scratch.root}
+                 'PYTHONPATH': SHIPPED_DIR, 'PYTHONDONTWRITEBYTECODE': '1', 'HOME': scratch.root}
     child_env.update(extra_env or {})
     proc = subprocess.run([sys.executable, '-m', 'toshy_common.gamescope_session'] + args,
                           cwd='/', env=child_env, capture_output=True, text=True, timeout=60)
@@ -560,7 +560,7 @@ os._exit(98)
 def _guard_text(config_name, status_text=None):
     """The gamescope guard block of a default config, with its status replaced by
     'status_text' when given."""
-    with open(os.path.join(REPO_DIR, 'default-toshy-config', config_name),
+    with open(os.path.join(SHIPPED_DIR, 'default-toshy-config', config_name),
               encoding='utf-8') as config_file:
         config_text = config_file.read()
     start = config_text.index('# A gamescope session ("Game Mode"')
@@ -584,7 +584,7 @@ def _run_through_keymapper(scratch_dir, guard_block, desktop_env, window_mgr):
     empty_dir = os.path.join(scratch_dir, 'no-devices')
     os.makedirs(empty_dir, exist_ok=True)
     child_env = {'PATH': '/usr/bin:/bin', 'HOME': scratch_dir, 'PYTHONDONTWRITEBYTECODE': '1',
-                 'PYTHONPATH': f'{KEYMAPPER_SRC}:{REPO_DIR}'}
+                 'PYTHONPATH': f'{KEYMAPPER_SRC}:{SHIPPED_DIR}'}
     proc = subprocess.run([sys.executable, runner_path, device_log, empty_dir, config_path],
                           cwd=scratch_dir, env=child_env, capture_output=True, text=True,
                           timeout=30)

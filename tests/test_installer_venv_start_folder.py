@@ -39,9 +39,9 @@ import builtins
 import tempfile
 import subprocess
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
 
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print
@@ -275,7 +275,7 @@ def test_plasma_shortcut_keys_python_lines_ignore_the_start_folder():
         import plasma_dbus_standins as standins
     finally:
         sys.path.remove(tests_dir)
-    script_path = os.path.join(REPO_DIR, 'scripts', 'plasma-shortcut-keys.sh')
+    script_path = os.path.join(SHIPPED_DIR, 'scripts', 'plasma-shortcut-keys.sh')
     scratch_dir = tempfile.mkdtemp(prefix='toshy-plasma-keys-start-folder-')
     try:
         decoy_dir = _make_decoy_dir(scratch_dir)

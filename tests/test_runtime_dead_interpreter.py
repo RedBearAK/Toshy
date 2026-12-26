@@ -34,10 +34,12 @@ import shutil
 import tempfile
 import subprocess
 
-REPO_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-SEAM_PATH = os.path.join(REPO_DIR, 'scripts', 'toshy-runtime-env.sh')
-CONFIG_SERVICE_SCRIPT = os.path.join(REPO_DIR, 'scripts', 'tshysvc-config')
-CONFIG_UNIT_PATH = os.path.join(REPO_DIR, 'systemd-user-service-units', 'toshy-config.service')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, make_program_dir     # noqa: E402
+
+SEAM_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'toshy-runtime-env.sh')
+CONFIG_SERVICE_SCRIPT = os.path.join(SHIPPED_DIR, 'scripts', 'tshysvc-config')
+CONFIG_UNIT_PATH = os.path.join(SHIPPED_DIR, 'systemd-user-service-units', 'toshy-config.service')
 TIME_LIMIT_SECONDS = 30
 
 
@@ -365,8 +367,7 @@ def test_time_limit_setting_is_strict():
 
 def _run_config_service(home):
     """Run the config service script with the repo's seam installed in the stand-in home."""
-    scripts_dir = os.path.join(home.home, '.config', 'toshy', 'scripts')
-    os.makedirs(scripts_dir, exist_ok=True)
+    scripts_dir = os.path.join(make_program_dir(os.path.join(home.home, '.config', 'toshy')), 'scripts')
     shutil.copy(SEAM_PATH, os.path.join(scripts_dir, 'toshy-runtime-env.sh'))
     # The script's start notice block runs 'systemctl' before the runtime check: a stand-in
     # in '~/.local/bin', which the script puts first on PATH.

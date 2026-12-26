@@ -40,9 +40,8 @@ import builtins
 import tempfile
 import contextlib
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.join(TESTS_DIR, '..')
-sys.path.insert(0, REPO_DIR)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, TESTS_DIR, shipped_dir_in     # noqa: E402
 sys.path.insert(0, TESTS_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
 
@@ -108,9 +107,9 @@ def _fake_kde(keys=None, defaults=None, tools=standins.STANDIN_TOOLS, plasma_maj
     and every run of the shortcut helper, and collect printed text, error lines and program
     calls."""
     work_dir = tempfile.mkdtemp(prefix='toshy-kde-meta-test-')
-    scripts_dir = os.path.join(work_dir, 'scripts')
-    os.mkdir(scripts_dir)
-    shutil.copy2(os.path.join(REPO_DIR, 'scripts', 'plasma-shortcut-keys.sh'), scripts_dir)
+    scripts_dir = os.path.join(shipped_dir_in(work_dir), 'scripts')
+    os.makedirs(scripts_dir)
+    shutil.copy2(os.path.join(SHIPPED_DIR, 'scripts', 'plasma-shortcut-keys.sh'), scripts_dir)
     bin_dir = standins.make_standin_bin(os.path.join(work_dir, 'bin'), tools)
     state_path = os.path.join(work_dir, 'state.json')
     log_path = os.path.join(work_dir, 'calls.log')

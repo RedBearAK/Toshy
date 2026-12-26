@@ -27,9 +27,9 @@ import builtins
 import tempfile
 import contextlib
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import shipped_dir_in     # noqa: E402
 
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print
@@ -65,9 +65,9 @@ def _fake_kde_session(kde_ver, fancy_pants, app_switcher, fixer_rc=0):
     KWin script install and the KWin reconfigure, and collect the call log and error lines."""
     work_dir = tempfile.mkdtemp(prefix='toshy-kde-fixer-test-')
     bin_dir = os.path.join(work_dir, 'bin')
-    scripts_dir = os.path.join(work_dir, 'scripts')
+    scripts_dir = os.path.join(shipped_dir_in(work_dir), 'scripts')
     os.mkdir(bin_dir)
-    os.mkdir(scripts_dir)
+    os.makedirs(scripts_dir)
     fakes = [(os.path.join(scripts_dir, 'plasma-task-switcher-fixer.sh'), FAKE_FIXER)]
     fakes += [(os.path.join(bin_dir, f'kwriteconfig{ver}'), FAKE_KWRITECONFIG) for ver in '56']
     for fake_path, fake_text in fakes:
@@ -126,7 +126,7 @@ def _fake_kde_session(kde_ver, fancy_pants, app_switcher, fixer_rc=0):
 def _apply_tweaks_in_fake_session():
     """Run the tweak step only when the installer points at the fake folder, so the real
     fixer script can never run against the session running the tests."""
-    fixer_dir = os.path.join(installer.this_file_dir, 'scripts')
+    fixer_dir = os.path.join(shipped_dir_in(installer.this_file_dir), 'scripts')
     assert fixer_dir.startswith(tempfile.gettempdir()), fixer_dir
     installer.apply_tweaks_KDE()
 

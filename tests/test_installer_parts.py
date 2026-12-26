@@ -36,11 +36,12 @@ import contextlib
 import subprocess
 import importlib.util
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import REPO_DIR, SHIPPED_DIR, SHIPPED_NAMES, file_named     # noqa: E402
+
 from tests.test_setup_polo_provider import installer, _StandIn     # noqa: E402
 from toshy_installer import polo_helper                            # noqa: E402
 
-REPO_DIR = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 SETUP_PATH = os.path.join(REPO_DIR, 'setup_toshy.py')
 MODULE_PATH = os.path.join(REPO_DIR, 'toshy_installer', 'polo_helper.py')
 
@@ -188,7 +189,7 @@ def test_found_from_any_start_folder():
     try:
         checkout = os.path.join(work_dir, 'checkout')
         for folder in ('toshy_common', 'toshy_installer'):
-            shutil.copytree(os.path.join(REPO_DIR, folder), os.path.join(checkout, folder),
+            shutil.copytree(file_named(folder), os.path.join(checkout, os.path.relpath(file_named(folder), REPO_DIR)),
                             ignore=shutil.ignore_patterns('__pycache__'))
         script_path = os.path.join(checkout, 'setup_toshy.py')
         with open(script_path, 'w', encoding='utf-8') as script_file:
@@ -223,16 +224,6 @@ class _CopyReached(Exception):
     """Ends install_toshy_files() at its copy of the source folder."""
 
 
-# What the installer copies to '~/.config/toshy', by top-level name. A new name at the top of the
-# repository fails the test below until it is added here, or to 'patterns_to_ignore' in the installer.
-INSTALLED_TOP_LEVEL = {
-    'assets', 'cinnamon-extension', 'cosmic-dbus-service', 'default-toshy-config', 'desktop-files',
-    'kwin-dbus-service', 'kwin-script', 'polo-dbus-service', 'polo-provider', 'scripts',
-    'systemd-user-service-units', 'toshy_common', 'toshy_gui', 'toshy_tray.py',
-    'wlroots-dbus-service',
-}
-
-
 def test_only_the_listed_names_are_copied_to_the_user():
     copies = []
 
@@ -250,28 +241,32 @@ def test_only_the_listed_names_are_copied_to_the_user():
             installer.install_toshy_files()
         except _CopyReached:
             pass
-    assert [os.path.realpath(source) for source, _ignore in copies] == [REPO_DIR], copies
+    assert [os.path.realpath(source) for source, _ignore in copies] == [os.path.realpath(SHIPPED_DIR)], copies
     ignore_fn = copies[0][1]
 
+    # Those that lie in the folder that is copied have to be left out by name
     kept_out = {'dev', 'docs', 'toshy_installer'}
-    assert set(ignore_fn(REPO_DIR, sorted(kept_out))) == kept_out
+    beside_shipped = {name for name in kept_out if os.path.isdir(os.path.join(SHIPPED_DIR, name))}
+    assert set(ignore_fn(SHIPPED_DIR, sorted(beside_shipped))) == beside_shipped
 
     # The tracked files, so that a stray file in the working folder does not count
     if not os.path.exists(os.path.join(REPO_DIR, '.git')) or shutil.which('git') is None:
         print('SKIP: no git checkout, so no list of the repository\'s files')
         return True
-    listing = subprocess.run(['git', '-C', REPO_DIR, 'ls-files', '-z'], stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
-    assert listing.returncode == 0, listing.stderr
-    tracked = [path.split('/') for path in listing.stdout.split('\0') if path]
-    top_level = {parts[0] for parts in tracked}
+    def tracked_in(folder):
+        listing = subprocess.run(['git', '-C', folder, 'ls-files', '-z'], stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
+        assert listing.returncode == 0, listing.stderr
+        return [path.split('/') for path in listing.stdout.split('\0') if path]
+
+    top_level = {parts[0] for parts in tracked_in(REPO_DIR)}
     assert kept_out <= top_level, sorted(top_level)
 
     # copytree() asks about the names of each folder it enters: a file is copied when no part of
     # its path is left out
-    installed = [parts for parts in tracked if not ignore_fn(REPO_DIR, parts)]
+    installed = [parts for parts in tracked_in(SHIPPED_DIR) if not ignore_fn(SHIPPED_DIR, parts)]
     installed_top_level = {parts[0] for parts in installed}
-    assert installed_top_level == INSTALLED_TOP_LEVEL, sorted(installed_top_level ^ INSTALLED_TOP_LEVEL)
+    assert installed_top_level == SHIPPED_NAMES, sorted(installed_top_level ^ SHIPPED_NAMES)
     return True
 
 

@@ -37,9 +37,10 @@ import sqlite3
 import subprocess
 import importlib.util
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-SCRIPTS_DIR = os.path.join(REPO_DIR, 'scripts')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
+
+SCRIPTS_DIR = os.path.join(SHIPPED_DIR, 'scripts')
 RUNNER_PATH = os.path.join(SCRIPTS_DIR, 'toshy-config-start-notice.py')
 NOTICE_PATH = os.path.join(SCRIPTS_DIR, 'toshy-start-notice.py')
 
@@ -201,7 +202,7 @@ class Scene:
         common = os.path.join(self.root, 'toshy_common')
         os.makedirs(common)
         for name in ('__init__.py', 'builtin_input_devices.py'):
-            shutil.copy(os.path.join(REPO_DIR, 'toshy_common', name), common)
+            shutil.copy(os.path.join(SHIPPED_DIR, 'toshy_common', name), common)
         self.dmi = os.path.join(self.root, 'dmi')
         os.makedirs(self.dmi)
         for file_name, value in (('sys_vendor', sys_vendor), ('product_name', product_name)):

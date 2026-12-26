@@ -27,9 +27,10 @@ import subprocess
 
 sys.dont_write_bytecode = True
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-SESSMON_SCRIPT = os.path.join(REPO_DIR, 'scripts', 'tshysvc-sessmon')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
+
+SESSMON_SCRIPT = os.path.join(SHIPPED_DIR, 'scripts', 'tshysvc-sessmon')
 TEST_ONLY_WORD = 'yes-in-a-test'
 CLOCK_START = 37
 

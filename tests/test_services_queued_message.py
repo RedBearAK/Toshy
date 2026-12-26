@@ -42,9 +42,10 @@ import subprocess
 
 import pytest
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-SCRIPTS_BIN = os.path.join(REPO_DIR, 'scripts', 'bin')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, make_program_dir     # noqa: E402
+
+SCRIPTS_BIN = os.path.join(SHIPPED_DIR, 'scripts', 'bin')
 
 CONFIG_UNIT = 'toshy-config.service'
 LIST_JOBS = ['--user', 'list-jobs', '--full', '--no-legend', '--no-pager']
@@ -132,8 +133,9 @@ class Scratch:
             json.dump([out, status], answer_file)
 
     def look(self, status):
-        write_program(os.path.join(self.home, '.config', 'toshy', 'scripts',
-                                   'tshysvc-session-env'), LOOK_STANDIN.format(status=status))
+        program = make_program_dir(os.path.join(self.home, '.config', 'toshy'))
+        write_program(os.path.join(program, 'scripts', 'tshysvc-session-env'),
+                      LOOK_STANDIN.format(status=status))
 
     def honour_patterns(self):
         with open(os.path.join(self.root, 'honour-patterns'), 'w', encoding='utf-8'):
@@ -391,7 +393,7 @@ def test_job_type_parser_copies_stay_in_step():
                                'config_job_types')
     restart_copy = function_text(os.path.join(SCRIPTS_BIN, 'toshy-services-restart.sh'),
                                  'config_job_types')
-    kickstart_copy = function_text(os.path.join(REPO_DIR, 'scripts', 'toshy-login-kickstart.sh'),
+    kickstart_copy = function_text(os.path.join(SHIPPED_DIR, 'scripts', 'toshy-login-kickstart.sh'),
                                    'config_job_types')
     assert start_copy == restart_copy
     regexes = re.findall(r'=~ (\S+)', start_copy)

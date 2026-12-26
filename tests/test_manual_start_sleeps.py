@@ -55,11 +55,11 @@ import subprocess
 
 import pytest
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, make_program_dir     # noqa: E402
 from tests.runtime_env_standins import folder_lines
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-SCRIPTS_BIN = os.path.join(REPO_DIR, 'scripts', 'bin')
+SCRIPTS_BIN = os.path.join(SHIPPED_DIR, 'scripts', 'bin')
 
 # Appends one JSON line: the stand-in's name, then its arguments.
 RECORDER = '''#!{python}
@@ -105,6 +105,7 @@ class Scratch:
         self.log = os.path.join(self.root, 'calls.log')
         self.local_bin = os.path.join(self.home, '.local', 'bin')
         self.toshy = os.path.join(self.home, '.config', 'toshy')
+        self.program = make_program_dir(self.toshy)
         recorder = RECORDER.format(python=sys.executable, log=self.log)
         for name in ('systemctl', 'pkill', 'xhost', 'sleep'):
             write_program(os.path.join(self.bin, name), recorder)
@@ -115,7 +116,7 @@ class Scratch:
         for name in COMPANION_COMMANDS + ('toshy-services-stop', 'toshy-config-stop',
                                           'toshy-config-start', 'toshy-systemd-remove'):
             write_program(os.path.join(self.local_bin, name), recorder)
-        write_program(os.path.join(self.toshy, 'scripts', 'toshy-runtime-env.sh'),
+        write_program(os.path.join(self.program, 'scripts', 'toshy-runtime-env.sh'),
                       folder_lines() + RUNTIME_ENV.format(python_standin=python_standin,
                                                           keymapper_bin=self.keymapper_bin),
                       executable=False)
@@ -200,7 +201,7 @@ def put_look(scratch, status):
     """A stand-in for the session environment gate's look that exits with 'status' (the
     scripts start with '--no-block' unless it is 0); none at all for None."""
     if status is not None:
-        write_program(os.path.join(scratch.toshy, 'scripts', 'tshysvc-session-env'),
+        write_program(os.path.join(scratch.program, 'scripts', 'tshysvc-session-env'),
                       f'#!/bin/sh\nexit {status}\n')
 
 
@@ -265,7 +266,7 @@ def test_companion_launcher_starts_the_service_right_after_the_stop(tmp_path, de
     result = scratch.run(f'toshy-{desktop}-dbus-service.sh')
     assert result.returncode == 0, (result.stdout, result.stderr)
     service_file = f'toshy_{desktop}_dbus_service'
-    service_path = os.path.join(scratch.toshy, f'{desktop}-dbus-service', f'{service_file}.py')
+    service_path = os.path.join(scratch.program, f'{desktop}-dbus-service', f'{service_file}.py')
     assert scratch.calls() == [['pkill', '-f', service_file],
                                ['python-standin', '-u', service_path]], scratch.calls()
 
@@ -347,9 +348,9 @@ def test_systemd_setup_starts_without_pauses_and_keeps_the_status_pauses(tmp_pat
     units = COMPANION_UNITS + (CONFIG_UNIT, SESSMON_UNIT, 'toshy-start-notice.service',
                                GATE_UNIT)
     for unit in units:
-        write_program(os.path.join(scratch.toshy, 'systemd-user-service-units', unit),
+        write_program(os.path.join(scratch.program, 'systemd-user-service-units', unit),
                       '[Unit]\n', executable=False)
-    write_program(os.path.join(scratch.toshy, 'desktop-files', 'Toshy_Import_Vars.desktop'),
+    write_program(os.path.join(scratch.program, 'desktop-files', 'Toshy_Import_Vars.desktop'),
                   '[Desktop Entry]\n', executable=False)
     result = scratch.run('toshy-systemd-setup.sh')
     assert result.returncode == 0, (result.stdout, result.stderr)

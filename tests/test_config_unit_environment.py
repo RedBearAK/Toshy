@@ -14,9 +14,10 @@ __version__ = '20261222'
 import os
 import sys
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.abspath(os.path.join(TESTS_DIR, '..'))
-CONFIG_UNIT = os.path.join(REPO_DIR, 'systemd-user-service-units', 'toshy-config.service')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
+
+CONFIG_UNIT = os.path.join(SHIPPED_DIR, 'systemd-user-service-units', 'toshy-config.service')
 
 
 def _service_lines(unit_path):

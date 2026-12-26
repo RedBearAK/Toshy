@@ -23,7 +23,10 @@ import atexit
 import tempfile
 import subprocess
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'polo-dbus-service'))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
+
+sys.path.insert(0, os.path.join(SHIPPED_DIR, 'polo-dbus-service'))
 
 import toshy_polo_state as polo_state
 

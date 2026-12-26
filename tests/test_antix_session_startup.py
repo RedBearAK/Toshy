@@ -27,9 +27,9 @@ import types
 import shutil
 import subprocess
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import program_dir     # noqa: E402
 
 import pytest
 
@@ -341,7 +341,8 @@ def test_autostart_switch_adds_and_removes_the_block(tmp_path, monkeypatch):
     home, startup, main_conf = _home(tmp_path, ANTIX_STARTUP)
     monkeypatch.setattr(dss, 'MAIN_CONF_PATH', main_conf)
     toshy_dir = os.path.join(home, '.config', 'toshy')
-    runtime = types.SimpleNamespace(home_dir=home, config_dir=toshy_dir, program_dir=toshy_dir)
+    runtime = types.SimpleNamespace(home_dir=home, config_dir=toshy_dir,
+                                    program_dir=program_dir(toshy_dir))
     autostart_link = os.path.join(home, '.config', 'autostart', 'Toshy_Config_Autostart.desktop')
 
     autostart_manager.set_config_autostart(True, runtime)

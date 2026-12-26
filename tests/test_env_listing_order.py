@@ -10,8 +10,10 @@ __version__ = '20261225'
 
 import os
 import re
+import sys
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import file_named     # noqa: E402
 
 LISTING_ORDER = ['DISTRO_ID', 'DISTRO_VER', 'VARIANT_ID', 'SESSION_TYPE',
                     'WINDOW_MGR', 'DESKTOP_ENV', 'DE_MAJ_VER']
@@ -27,7 +29,7 @@ LISTING_FILES = {
 
 def test_environment_listings_share_one_order():
     for file_name, listing_count in LISTING_FILES.items():
-        with open(os.path.join(REPO_DIR, file_name), encoding='utf-8') as source_file:
+        with open(file_named(file_name), encoding='utf-8') as source_file:
             listings = source_file.read().split('sees this environment:')[1:]
         assert len(listings) == listing_count, (file_name, len(listings))
         for listing in listings:

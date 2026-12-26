@@ -25,9 +25,9 @@ import builtins
 import tempfile
 import shutil
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import REPO_DIR     # noqa: E402
 
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print

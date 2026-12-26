@@ -34,6 +34,7 @@ import subprocess
 
 from tests import conftest as fence_conftest
 from tests import home_fence
+from tests.shipped_paths import SHIPPED_DIR
 
 STATE = fence_conftest.FENCE_STATE
 CHECKOUT_DIR = fence_conftest.CHECKOUT_DIR
@@ -391,7 +392,7 @@ def test_module_global_holding_protected_path_is_named(tmp_path):
     fake_home.mkdir()
     module_name = 'toshy_common.fence_probe_module'
     probe = types.ModuleType(module_name)
-    probe.__file__ = os.path.join(CHECKOUT_DIR, 'toshy_common', 'fence_probe_module.py')
+    probe.__file__ = os.path.join(SHIPPED_DIR, 'toshy_common', 'fence_probe_module.py')
     probe.home_dir = str(fake_home)
     probe.autostart_dir_path = str(fake_home / '.config' / 'autostart')
     probe.app_dirs = {'config_dir': str(fake_home / '.config' / 'toshy'), 'other': 7}

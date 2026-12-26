@@ -45,17 +45,18 @@ import tempfile
 import selectors
 import subprocess
 
-REPO_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
 
 SERVICES = {
-    'cosmic':   dict(path=os.path.join(REPO_DIR, 'cosmic-dbus-service', 'toshy_cosmic_dbus_service.py'),
+    'cosmic':   dict(path=os.path.join(SHIPPED_DIR, 'cosmic-dbus-service', 'toshy_cosmic_dbus_service.py'),
                      bus_name='org.toshy.Cosmic', object_path='/org/toshy/Cosmic',
                      wayland_globals='ext_foreign_toplevel_list_v1'),
-    'kwin':     dict(path=os.path.join(REPO_DIR, 'kwin-dbus-service', 'toshy_kwin_dbus_service.py'),
+    'kwin':     dict(path=os.path.join(SHIPPED_DIR, 'kwin-dbus-service', 'toshy_kwin_dbus_service.py'),
                      bus_name='org.toshy.Plasma', object_path='/org/toshy/Plasma', wayland_globals=None),
-    'polo':     dict(path=os.path.join(REPO_DIR, 'polo-dbus-service', 'toshy_polo_dbus_service.py'),
+    'polo':     dict(path=os.path.join(SHIPPED_DIR, 'polo-dbus-service', 'toshy_polo_dbus_service.py'),
                      bus_name='org.toshy.Polo', object_path='/org/toshy/Polo', wayland_globals=None),
-    'wlroots':  dict(path=os.path.join(REPO_DIR, 'wlroots-dbus-service', 'toshy_wlroots_dbus_service.py'),
+    'wlroots':  dict(path=os.path.join(SHIPPED_DIR, 'wlroots-dbus-service', 'toshy_wlroots_dbus_service.py'),
                      bus_name='org.toshy.Wlroots', object_path='/org/toshy/Wlroots',
                      wayland_globals='zwlr_foreign_toplevel_manager_v1'),
 }
@@ -86,8 +87,8 @@ BUS_CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Config
 RUNNER_CODE = r'''
 import os, sys, time, types, builtins, runpy
 
-repo_dir, service_path, moment = sys.argv[1], sys.argv[2], sys.argv[3]
-sys.path.insert(0, repo_dir)
+toshy_dir, service_path, moment = sys.argv[1], sys.argv[2], sys.argv[3]
+sys.path.insert(0, toshy_dir)
 
 import cffi
 import dbus.connection
@@ -417,7 +418,7 @@ class ServiceRun:
                         STUB_GLOBALS=wayland_globals)
         self.env.pop('PYTHONPATH', None)
         # '-u' as the launchers start the services
-        self.process = subprocess.Popen([python, '-I', '-B', '-u', str(runner_path), REPO_DIR,
+        self.process = subprocess.Popen([python, '-I', '-B', '-u', str(runner_path), SHIPPED_DIR,
                                          self.settings['path'], moment],
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=self.env,
                                         cwd=str(tmp_path))

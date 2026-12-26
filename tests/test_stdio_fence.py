@@ -33,13 +33,13 @@ import ast
 import sys
 import subprocess
 
-REPO_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import REPO_DIR, SHIPPED_DIR, file_named, short_name     # noqa: E402
 
 from toshy_common import stdio_fence
 
-PROVIDER_PATH = os.path.join(REPO_DIR, 'polo-provider', 'toshy-window-info')
+PROVIDER_PATH = os.path.join(SHIPPED_DIR, 'polo-provider', 'toshy-window-info')
 
 # Four kinds of text in one message: a byte 0xFF from a path (os.fsdecode gives U+DCFF), a lone high
 # surrogate that even 'surrogateescape' cannot encode, ordinary non-ASCII text, and plain ASCII.
@@ -49,7 +49,7 @@ EXPECTED_ESCAPES = (b"/tmp/st\\udcff", b"\\ud83d", b"done")
 CHILD_TEMPLATE = '''
 import os, sys
 sys.dont_write_bytecode = True
-sys.path.insert(0, {repo!r})
+sys.path.insert(0, {toshy_dir!r})
 {setup}
 {fence}
 print({message})
@@ -100,7 +100,7 @@ def _child_env(variant: str) -> 'dict[str, str]':
 
 def _run_child(variant: str, setup: str, with_fence: bool, calls: int = 2) -> 'subprocess.CompletedProcess':
     fence = '\n'.join(['harden_stdio()'] * calls) if with_fence else 'pass'
-    script = CHILD_TEMPLATE.format(repo=REPO_DIR, setup=setup, fence=fence, message=MESSAGE_CODE)
+    script = CHILD_TEMPLATE.format(toshy_dir=SHIPPED_DIR, setup=setup, fence=fence, message=MESSAGE_CODE)
     return subprocess.run([sys.executable, '-c', script], env=_child_env(variant),
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
 
@@ -204,20 +204,19 @@ OUTPUT_NAMES = {'print', 'debug', 'info', 'warn', 'warning', 'error', 'log', 'cr
 def _entry_points() -> 'list[str]':
     found = set(EXTRA_ENTRY_POINTS)
     for folder, dirs, files in os.walk(REPO_DIR):
-        rel_folder = os.path.relpath(folder, REPO_DIR)
         dirs[:] = [d for d in dirs if d != '__pycache__' and not d.startswith('.')
-                   and os.path.normpath(os.path.join(rel_folder, d)) not in EXCLUDED_DIRS]
+                   and short_name(os.path.join(folder, d)) not in EXCLUDED_DIRS]
         for name in files:
             if not name.endswith('.py'):
                 continue
-            rel = os.path.normpath(os.path.join(rel_folder, name))
+            rel = short_name(os.path.join(folder, name))
             if name == '__main__.py' or _main_guard(_parse(rel)) is not None:
                 found.add(rel)
     return sorted(found - set(NOT_FENCED))
 
 
 def _parse(rel: str) -> 'ast.Module':
-    with open(os.path.join(REPO_DIR, rel), encoding='utf-8') as source_file:
+    with open(file_named(rel), encoding='utf-8') as source_file:
         return ast.parse(source_file.read(), rel)
 
 

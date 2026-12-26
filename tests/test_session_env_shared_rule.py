@@ -37,17 +37,16 @@ import subprocess
 
 sys.dont_write_bytecode = True
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-sys.path.insert(0, REPO_DIR)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
 
 from tests.session_env_standins import GateWorld, step, stat_owner_standin, WAITER_PATH
 from tests.companion_gate_standins import SessionWorld, QUIET_LISTING, COSMIC_LISTING
 from toshy_common import companion_gate
 from toshy_common.env_context import EnvironmentInfo, detect_own_session, OWN_SESSION_LOCAL_DISPLAY
 
-CONFIG_SCRIPT = os.path.join(REPO_DIR, 'scripts', 'tshysvc-config')
-COMPANION_UNIT = os.path.join(REPO_DIR, 'systemd-user-service-units', 'toshy-wlroots-dbus.service')
+CONFIG_SCRIPT = os.path.join(SHIPPED_DIR, 'scripts', 'tshysvc-config')
+COMPANION_UNIT = os.path.join(SHIPPED_DIR, 'systemd-user-service-units', 'toshy-wlroots-dbus.service')
 ROOT_SOCKET_PATH = '/run/dbus/system_bus_socket'
 
 # A stand-in 'xset': 'xset -q' answers when DISPLAY is remote, or local with its X socket in

@@ -32,13 +32,14 @@ import shutil
 import tempfile
 import subprocess
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, TESTS_DIR, make_program_dir     # noqa: E402
+sys.path.insert(0, TESTS_DIR)
 import test_unsupported_environment as status78_cases
 
 installer = status78_cases.installer
 
-REPO_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-UNITS_DIR = os.path.join(REPO_DIR, 'systemd-user-service-units')
+UNITS_DIR = os.path.join(SHIPPED_DIR, 'systemd-user-service-units')
 SEAM_NAME = 'toshy-runtime-env.sh'
 RUNTIME_STATUS = 79
 TIME_LIMIT_SECONDS = 30
@@ -51,7 +52,7 @@ def _launcher_path(exec_value):
     prefix = '%h/.config/toshy/'
     if not exec_value.startswith(prefix):
         return None
-    return os.path.join(REPO_DIR, exec_value[len(prefix):].split()[0])
+    return os.path.join(SHIPPED_DIR, exec_value[len(prefix):].split()[0])
 
 
 # The rule that selects a launcher which cannot work without the runtime: it sources the
@@ -169,9 +170,8 @@ def _run_dbus_launcher(launcher_name, python_body):
     scratch = tempfile.mkdtemp(prefix='toshy-runtime-79-')
     try:
         home = os.path.join(scratch, 'home')
-        scripts_dir = os.path.join(home, '.config', 'toshy', 'scripts')
-        os.makedirs(scripts_dir)
-        shutil.copy(os.path.join(REPO_DIR, 'scripts', SEAM_NAME), scripts_dir)
+        scripts_dir = os.path.join(make_program_dir(os.path.join(home, '.config', 'toshy')), 'scripts')
+        shutil.copy(os.path.join(SHIPPED_DIR, 'scripts', SEAM_NAME), scripts_dir)
         venv_bin = os.path.join(home, '.config', 'toshy', '.venv', 'bin')
         os.makedirs(venv_bin)
         with open(os.path.join(home, '.config', 'toshy', '.venv', 'pyvenv.cfg'), 'w') as cfg:
@@ -186,7 +186,7 @@ def _run_dbus_launcher(launcher_name, python_body):
         run_env = {'HOME': home, 'USER': 'deckhand', 'LANG': 'C.UTF-8',
                     'PATH': f'{standin_dir}:/usr/bin:/bin',
                     'XDG_RUNTIME_DIR': os.path.join(scratch, 'runtime')}
-        proc = subprocess.run(['bash', os.path.join(REPO_DIR, 'scripts', 'bin', launcher_name)],
+        proc = subprocess.run(['bash', os.path.join(SHIPPED_DIR, 'scripts', 'bin', launcher_name)],
                                 env=run_env, cwd=scratch, capture_output=True, text=True,
                                 timeout=TIME_LIMIT_SECONDS, check=False)
         return proc.returncode, proc.stdout + proc.stderr

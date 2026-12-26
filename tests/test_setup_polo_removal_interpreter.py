@@ -24,7 +24,9 @@ import shutil
 import tempfile
 import contextlib
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests import shipped_paths     # noqa: E402, F401 (puts Toshy's folders on sys.path)
+
 from tests.test_setup_polo_provider import (installer, _StandIn, _RootOwnedOs,     # noqa: E402
                                             _make_layout, FAKE_INTERP, OTHER_ROOT_INTERP)
 

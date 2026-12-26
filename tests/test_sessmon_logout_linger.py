@@ -36,9 +36,10 @@ import subprocess
 
 sys.dont_write_bytecode = True
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-SESSMON_SCRIPT = os.path.join(REPO_DIR, 'scripts', 'tshysvc-sessmon')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, make_program_dir     # noqa: E402
+
+SESSMON_SCRIPT = os.path.join(SHIPPED_DIR, 'scripts', 'tshysvc-sessmon')
 TEST_ONLY_WORD = 'yes-in-a-test'
 USER_NAME = 'toshytester'
 PLAIN_TOOLS = ('cat', 'head', 'cut', 'grep')
@@ -202,8 +203,9 @@ class _LogoutWorld:
     def __init__(self, timeline, end_at, clock_start=100, config_state='active',
                  config_events=(), fake_sleep=True, stop_result='inactive'):
         self.root = tempfile.mkdtemp(prefix='toshy_test_sessmon_logout_')
-        for name in ('bin', 'runtime', os.path.join('home', '.config', 'toshy', 'scripts')):
+        for name in ('bin', 'runtime'):
             os.makedirs(os.path.join(self.root, name))
+        make_program_dir(self.path('home', '.config', 'toshy'))
         os.chmod(self.path('runtime'), 0o700)
         open(self.path('runtime', 'toshy-service-sessmon.start'), 'w').close()
         tools = [('loginctl', LOGINCTL_STANDIN), ('systemctl', SYSTEMCTL_STANDIN),

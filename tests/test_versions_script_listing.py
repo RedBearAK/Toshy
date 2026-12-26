@@ -22,14 +22,16 @@ import shutil
 import tempfile
 import subprocess
 
-REPO_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-VERSIONS_SCRIPT = os.path.join(REPO_DIR, 'scripts', 'toshy_versions.py')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, program_dir     # noqa: E402
+
+VERSIONS_SCRIPT = os.path.join(SHIPPED_DIR, 'scripts', 'toshy_versions.py')
 COPIED_MODULES = ['__init__.py', 'stdio_fence.py', 'cosmic_xkb_config.py']
 
 
 def _module_version(module_name):
     """The raw '__version__' value of a module in the checkout's 'toshy_common'."""
-    with open(os.path.join(REPO_DIR, 'toshy_common', module_name), encoding='utf-8') as source:
+    with open(os.path.join(SHIPPED_DIR, 'toshy_common', module_name), encoding='utf-8') as source:
         for line in source:
             found = re.match(r"""__version__\s*=\s*['"]([^'"]+)['"]""", line)
             if found:
@@ -42,10 +44,10 @@ def _run_versions_script(args):
     scratch_dir = tempfile.mkdtemp(prefix='toshy-versions-listing-')
     try:
         home_dir = os.path.join(scratch_dir, 'home')
-        common_dir = os.path.join(home_dir, '.config', 'toshy', 'toshy_common')
+        common_dir = os.path.join(program_dir(os.path.join(home_dir, '.config', 'toshy')), 'toshy_common')
         os.makedirs(common_dir)
         for module_name in COPIED_MODULES:
-            shutil.copy(os.path.join(REPO_DIR, 'toshy_common', module_name), common_dir)
+            shutil.copy(os.path.join(SHIPPED_DIR, 'toshy_common', module_name), common_dir)
         child_env = dict(os.environ)
         child_env['HOME'] = home_dir
         child_env.pop('TOSHY_RUNTIME_DIR', None)

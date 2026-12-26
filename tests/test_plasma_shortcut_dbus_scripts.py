@@ -30,9 +30,10 @@ import tempfile
 import subprocess
 import contextlib
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.join(TESTS_DIR, '..')
-SCRIPTS_DIR = os.path.join(REPO_DIR, 'scripts')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import REPO_DIR, SHIPPED_DIR, TESTS_DIR     # noqa: E402
+
+SCRIPTS_DIR = os.path.join(SHIPPED_DIR, 'scripts')
 sys.path.insert(0, TESTS_DIR)
 sys.dont_write_bytecode = True
 

@@ -32,9 +32,9 @@ import threading
 import contextlib
 import subprocess
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
 
 if 'setup_toshy' not in sys.modules:
     # As in test_setup_polo_provider.py: put back what importing the script changes
@@ -1074,7 +1074,7 @@ def test_layout_names_cover_the_staged_tree():
     work_dir = tempfile.mkdtemp(prefix='toshy-polo-step-test-')
     try:
         stage = os.path.join(work_dir, 'stage')
-        installer.polo_stage_files(stage, os.path.join(REPO_DIR, installer.polo_src_dir_name), [],
+        installer.polo_stage_files(stage, os.path.join(SHIPPED_DIR, installer.polo_src_dir_name), [],
                                    STEP_INTERP)
         paths = installer.polo_install_paths(stage)
         for key in ('libexec_dir', 'lib_dir'):

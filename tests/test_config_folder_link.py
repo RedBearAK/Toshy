@@ -46,7 +46,9 @@ import stat
 import shutil
 import tempfile
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import TESTS_DIR, shipped_dir_in     # noqa: E402
+sys.path.insert(0, TESTS_DIR)
 import test_runtime_link_state as link_cases
 from tests.installer_names import whole_installer     # noqa: E402
 
@@ -401,11 +403,12 @@ def _linked_config_text(variant_word, extra_slice_line):
 def _make_source_dir(scratch):
     """A stand-in for the installer's own folder: what install_toshy_files() copies."""
     source_dir = os.path.join(scratch.path, 'toshy-source')
-    os.makedirs(os.path.join(source_dir, 'default-toshy-config'))
+    shipped_dir = shipped_dir_in(source_dir)
+    os.makedirs(os.path.join(shipped_dir, 'default-toshy-config'))
     for cfg_name in ('toshy_config.py', 'toshy_config_barebones.py'):
-        with open(os.path.join(source_dir, 'default-toshy-config', cfg_name), 'w') as cfg_file:
+        with open(os.path.join(shipped_dir, 'default-toshy-config', cfg_name), 'w') as cfg_file:
             cfg_file.write(DEFAULT_CONFIG_TEXT)
-    with open(os.path.join(source_dir, 'toshy_tray.py'), 'w') as tray_file:
+    with open(os.path.join(shipped_dir, 'toshy_tray.py'), 'w') as tray_file:
         tray_file.write('# tray\n')
     return source_dir
 

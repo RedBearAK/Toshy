@@ -26,13 +26,16 @@ import threading
 
 import pytest
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
+
 for module_name in ('dbus', 'pywayland', 'xwaykeyz'):
     pytest.importorskip(module_name)
 
 from tests.test_companion_stop_signal import child_python, private_bus     # noqa: F401 (fixtures)
 from tests.test_kwin_load_by_path import Child, bench                       # noqa: F401 (fixture)
 from tests.test_kwin_has_window import ask as report
-from tests.test_window_check import COMMAND, REPO_DIR
+from tests.test_window_check import COMMAND
 from toshy_common import window_check_sources as sources
 
 NOTES       = ('notes.txt \u2014 Kate', 'org.kde.kate', 'kate')
@@ -143,7 +146,7 @@ def command(private_bus):                                         # noqa: F811
     children = []
 
     def start(session_type, window_mgr, *options):
-        children.append(Command([sys.executable, '-c', quick, REPO_DIR, session_type, window_mgr, *options],
+        children.append(Command([sys.executable, '-c', quick, SHIPPED_DIR, session_type, window_mgr, *options],
                                 run_env, runtime_dir))
         return children[-1]
 

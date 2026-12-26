@@ -33,9 +33,9 @@ import shutil
 import builtins
 import tempfile
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
 
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print
@@ -362,7 +362,7 @@ def test_keep_list_names_the_files_nix_install_writes():
         '/etc/libinput/local-overrides.quirks',
     ]
     # The same paths the steps use (udev rules, uinput module file, libinput quirk)
-    with open(os.path.join(REPO_DIR, 'scripts', 'bin', 'toshy-libinput.sh')) as script_file:
+    with open(os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-libinput.sh')) as script_file:
         script_text = script_file.read()
     assert 'QUIRKS_DIR="/etc/libinput"' in script_text
     assert 'QUIRKS_FILE="${QUIRKS_DIR}/local-overrides.quirks"' in script_text

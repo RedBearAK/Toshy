@@ -25,9 +25,9 @@ import shutil
 import builtins
 import tempfile
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import program_dir     # noqa: E402
 
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print
@@ -82,7 +82,7 @@ class _PrefsHome:
     def __enter__(self):
         self.home = tempfile.mkdtemp(prefix='toshy-prefs-test-')
         toshy_dir = os.path.join(self.home, '.config', 'toshy')
-        os.makedirs(os.path.join(toshy_dir, 'desktop-files'))
+        os.makedirs(os.path.join(program_dir(toshy_dir), 'desktop-files'))
         self.db_path = os.path.join(toshy_dir, 'toshy_user_preferences.sqlite')
         if self.prefs is None:
             open(self.db_path, 'w').close()

@@ -28,15 +28,15 @@ import subprocess
 
 import pytest
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, make_program_dir     # noqa: E402
 from tests.runtime_env_standins import folder_lines
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
 START_SCRIPTS = {
-    'toshy-config-start': os.path.join(REPO_DIR, 'scripts', 'bin', 'toshy-config-start.sh'),
-    'toshy-config-start-verbose': os.path.join(REPO_DIR, 'scripts', 'bin',
+    'toshy-config-start': os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-config-start.sh'),
+    'toshy-config-start-verbose': os.path.join(SHIPPED_DIR, 'scripts', 'bin',
                                                'toshy-config-start-verbose.sh'),
-    'tshysvc-config': os.path.join(REPO_DIR, 'scripts', 'tshysvc-config'),
+    'tshysvc-config': os.path.join(SHIPPED_DIR, 'scripts', 'tshysvc-config'),
 }
 
 # Each call of 'xhost' is one line: its arguments in brackets ('[]' for a bare run).
@@ -100,7 +100,7 @@ def run_start_script(root, script_name, session_type, xhost_kind):
     write_program(os.path.join(keymapper_bin, 'xwaykeyz'), KEYMAPPER.format(root=root))
     write_program(os.path.join(home, '.local', 'bin', 'toshy-services-stop'), DOES_NOTHING)
     toshy = os.path.join(home, '.config', 'toshy')
-    write_program(os.path.join(toshy, 'scripts', 'toshy-runtime-env.sh'),
+    write_program(os.path.join(make_program_dir(toshy), 'scripts', 'toshy-runtime-env.sh'),
                   folder_lines() + RUNTIME_ENV.format(keymapper_bin=keymapper_bin), executable=False)
     write_program(os.path.join(toshy, 'toshy_config.py'), '# stand-in\n', executable=False)
     env = {'PATH': tools, 'HOME': home, 'USER': 'toshytester', 'LANG': 'C.UTF-8',

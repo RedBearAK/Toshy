@@ -33,13 +33,15 @@ __version__ = '20261225'
 import os
 import re
 import ast
+import sys
 import json
 import shutil
 import subprocess
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-KICKSTART = os.path.join(REPO_DIR, 'scripts', 'toshy-kwin-script-kickstart.sh')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
+
+KICKSTART = os.path.join(SHIPPED_DIR, 'scripts', 'toshy-kwin-script-kickstart.sh')
 REAL_TOOLS = ('bash', 'sh', 'head', 'cat', 'timeout')
 NO_WINDOW = 'the context service already holds a window; no dialog.'
 
@@ -83,7 +85,7 @@ WLR_WINDOW = [('app_id', 'foot'), ('title', 'foot: ~/Documents')]
 
 def _splash_app_id():
     """APP_ID of 'scripts/toshy-start-splash.py': the class the splash window reports."""
-    path = os.path.join(REPO_DIR, 'scripts', 'toshy-start-splash.py')
+    path = os.path.join(SHIPPED_DIR, 'scripts', 'toshy-start-splash.py')
     with open(path, encoding='utf-8') as source_file:
         found = re.findall(r"^APP_ID = '([^']+)'$", source_file.read(), re.M)
     assert len(found) == 1, found
@@ -420,7 +422,7 @@ def test_names_match_the_code_that_defines_them():
     with open(KICKSTART, encoding='utf-8') as script_file:
         script = script_file.read()
     # The start notice service: its unit, its status text and its limit.
-    notice_path = os.path.join(REPO_DIR, 'scripts', 'toshy-start-notice.py')
+    notice_path = os.path.join(SHIPPED_DIR, 'scripts', 'toshy-start-notice.py')
     notice = _assignments(notice_path)
     assert _shell_value(KICKSTART, 'START_NOTICE_UNIT') == notice['NOTICE_UNIT']
     with open(notice_path, encoding='utf-8') as notice_file:
@@ -430,7 +432,7 @@ def test_names_match_the_code_that_defines_them():
     wait_max = re.findall(r'^SPLASH_WAIT_MAX_SECS=(\d+) ', script, re.M)
     assert len(wait_max) == 1
     assert notice['LIMIT_SECS'] + notice['FAILED_SHOW_SECS'] + 15 <= int(wait_max[0]) <= 90
-    with open(os.path.join(REPO_DIR, 'scripts', 'toshy-start-splash.py'),
+    with open(os.path.join(SHIPPED_DIR, 'scripts', 'toshy-start-splash.py'),
               encoding='utf-8') as splash_file:
         close_after = re.findall(r"^CLOSE_AFTER_MS = \{'ready': (\d+), 'failed': (\d+)\}$",
                                  splash_file.read(), re.M)
@@ -438,7 +440,7 @@ def test_names_match_the_code_that_defines_them():
     assert int(close_after[0][0]) <= int(close_after[0][1])
     assert f"(class '{SPLASH_APP_ID}')" in script
     # KWin: bus name and path, keys and placeholder.
-    kwin_path = os.path.join(REPO_DIR, 'kwin-dbus-service', 'toshy_kwin_dbus_service.py')
+    kwin_path = os.path.join(SHIPPED_DIR, 'kwin-dbus-service', 'toshy_kwin_dbus_service.py')
     kwin = _assignments(kwin_path)
     assert kwin['TOSHY_KWIN_DBUS_SVC_IFACE'] == 'org.toshy.Plasma'
     assert kwin['TOSHY_KWIN_DBUS_SVC_PATH'] == '/org/toshy/Plasma'
@@ -451,7 +453,7 @@ def test_names_match_the_code_that_defines_them():
     assert "keys=(caption resource_class resource_name)" in script
     assert "placeholders=(NO_DATA NO_DATA NO_DATA)" in script
     # wlroots.
-    wlr_path = os.path.join(REPO_DIR, 'wlroots-dbus-service', 'toshy_wlroots_dbus_service.py')
+    wlr_path = os.path.join(SHIPPED_DIR, 'wlroots-dbus-service', 'toshy_wlroots_dbus_service.py')
     wlr = _assignments(wlr_path)
     assert wlr['TOSHY_WLR_DBUS_SVC_IFACE'] == 'org.toshy.Wlroots'
     assert wlr['TOSHY_WLR_DBUS_SVC_PATH'] == '/org/toshy/Wlroots'
@@ -465,7 +467,7 @@ def test_names_match_the_code_that_defines_them():
     # The callers name their service.
     assert "subprocess.Popen([kickstart_cmd, 'wlroots'], stderr=DEVNULL, stdout=DEVNULL)" \
         in wlr_source
-    with open(os.path.join(REPO_DIR, 'kwin-dbus-service', 'toshy_kwin_script_setup.py'),
+    with open(os.path.join(SHIPPED_DIR, 'kwin-dbus-service', 'toshy_kwin_script_setup.py'),
               encoding='utf-8') as source_file:
         assert "subprocess.Popen([kickstart_cmd, 'kwin'], stderr=DEVNULL, stdout=DEVNULL)" \
             in source_file.read()

@@ -4,10 +4,15 @@ Read the config as an AST: importing it requires a running Toshy environment.
 """
 
 import ast
+import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-CONFIG_PATH = Path(__file__).resolve().parents[1] / "default-toshy-config" / "toshy_config.py"
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
+
+CONFIG_PATH = Path(SHIPPED_DIR) / "default-toshy-config" / "toshy_config.py"
 
 
 def _tree():

@@ -50,16 +50,16 @@ import shutil
 import tempfile
 import subprocess
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.abspath(os.path.join(TESTS_DIR, '..'))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, TESTS_DIR, make_program_dir     # noqa: E402
 if TESTS_DIR not in sys.path:
     sys.path.insert(0, TESTS_DIR)
 
 import gamescope_standins as standins      # noqa: E402
 
-SCRIPTS_DIR = os.path.join(REPO_DIR, 'scripts')
+SCRIPTS_DIR = os.path.join(SHIPPED_DIR, 'scripts')
 BIN_DIR = os.path.join(SCRIPTS_DIR, 'bin')
-UNITS_DIR = os.path.join(REPO_DIR, 'systemd-user-service-units')
+UNITS_DIR = os.path.join(SHIPPED_DIR, 'systemd-user-service-units')
 SESSION_CHECK = os.path.join(SCRIPTS_DIR, 'tshysvc-session-check')
 KICKSTART = os.path.join(SCRIPTS_DIR, 'toshy-login-kickstart.sh')
 SESSMON_SCRIPT = os.path.join(SCRIPTS_DIR, 'tshysvc-sessmon')
@@ -121,27 +121,26 @@ class _ScriptHome:
         self.tools = os.path.join(self.root, 'tools')
         self.share = os.path.join(self.root, 'share')
         self.log_dir = os.path.join(self.root, 'log')
-        for folder in (os.path.join(self.config_dir, 'scripts'),
-                       os.path.join(self.config_dir, '.venv', 'bin'), self.local_bin,
+        program = make_program_dir(self.config_dir)
+        for folder in (os.path.join(self.config_dir, '.venv', 'bin'), self.local_bin,
                        self.runtime_dir, self.tools, self.share, self.log_dir):
             os.makedirs(folder, exist_ok=True)
         os.chmod(self.runtime_dir, 0o700)
-        helper_path = os.path.join(self.config_dir, 'scripts', 'toshy-runtime-env.sh')
+        helper_path = os.path.join(program, 'scripts', 'toshy-runtime-env.sh')
         if runtime_text is not None:
             with open(helper_path, 'w', encoding='utf-8') as helper_file:
                 helper_file.write(runtime_text)
         elif with_runtime:
             shutil.copy(os.path.join(SCRIPTS_DIR, 'toshy-runtime-env.sh'), helper_path)
-        shutil.copy(SESSION_CHECK, os.path.join(self.config_dir, 'scripts',
-                                                'tshysvc-session-check'))
+        shutil.copy(SESSION_CHECK, os.path.join(program, 'scripts', 'tshysvc-session-check'))
         if python_text is None:
             python_text = (f'#!/bin/sh\necho "python $*" >> "{self.log_dir}/python.log"\n'
                            f'exec \'{sys.executable}\' "$@"\n')
         if with_python:
             _write_program(os.path.join(self.config_dir, '.venv', 'bin', 'python'),
                            python_text)
-        os.symlink(os.path.join(REPO_DIR, 'toshy_common'),
-                   os.path.join(self.config_dir, 'toshy_common'))
+        os.symlink(os.path.join(SHIPPED_DIR, 'toshy_common'),
+                   os.path.join(program, 'toshy_common'))
         for marker in ('toshy-service-config.start', 'toshy-service-sessmon.start'):
             open(os.path.join(self.runtime_dir, marker), 'w').close()
         standins.write_standins(self.tools, world, config)
@@ -452,7 +451,7 @@ def test_units_carry_the_start_condition():
             assert not any(line.startswith('SuccessExitStatus=') for line in lines), lines
     assert os.access(SESSION_CHECK, os.X_OK), SESSION_CHECK
     assert os.access(KICKSTART, os.X_OK), KICKSTART
-    entry_path = os.path.join(REPO_DIR, 'desktop-files', 'Toshy_Systemd_Service_Kickstart.desktop')
+    entry_path = os.path.join(SHIPPED_DIR, 'desktop-files', 'Toshy_Systemd_Service_Kickstart.desktop')
     with open(entry_path, encoding='utf-8') as entry_file:
         exec_lines = [line.strip() for line in entry_file if line.startswith('Exec=')]
     assert exec_lines == ['Exec=/bin/sh -c "~/.config/toshy/scripts/toshy-login-kickstart.sh"'], \

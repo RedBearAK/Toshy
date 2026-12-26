@@ -20,7 +20,9 @@ import types
 import contextlib
 import subprocess
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import program_dir     # noqa: E402
+
 from tests.test_setup_polo_provider import installer, _StandIn, _Messages     # noqa: E402
 
 
@@ -87,8 +89,8 @@ def test_stop_nonsystemd_dbus_services():
     uid_str = str(os.getuid())
 
     def pattern(prefix, name):
-        return ('^.*/bin/python -u ' +
-                installer.regex_literal(f'{prefix}/.config/toshy/{name}-dbus-service/toshy_{name}_dbus_service.py') + '$')
+        script_path = f'{program_dir(prefix + "/.config/toshy")}/{name}-dbus-service/toshy_{name}_dbus_service.py'
+        return '^.*/bin/python -u ' + installer.regex_literal(script_path) + '$'
 
     names = ['cosmic', 'polo', 'wlroots']
     plain_commands, plain_messages, plain_skipped = results['plain']
@@ -96,14 +98,14 @@ def test_stop_nonsystemd_dbus_services():
     assert [cmd[:4] for cmd in plain_commands] == [['pkill', '-u', uid_str, '-f']] * 3, plain_commands
     assert [cmd[4] for cmd in plain_commands] == [pattern(home, name) for name in names], plain_commands
     status_text = plain_messages.text()
-    assert f"Stopped the D-Bus service '{home}/.config/toshy/cosmic-dbus-service" in status_text
+    assert f"Stopped the D-Bus service '{program_dir(home + '/.config/toshy')}/cosmic-dbus-service" in status_text
     assert 'polo-dbus-service' not in status_text, status_text
     assert "(exit status 3): 'pkill: some trouble'" in status_text, status_text
 
     slash_commands, slash_messages, _skipped = results['slash']
     assert [cmd[4] for cmd in slash_commands] == [
         form for name in names for form in (pattern(home + '/', name), pattern(home, name))], slash_commands
-    script = f'{home}//.config/toshy/polo-dbus-service/toshy_polo_dbus_service.py'
+    script = program_dir(home + '//.config/toshy') + '/polo-dbus-service/toshy_polo_dbus_service.py'
     launched = f'{home}/.local/state/toshy/runtime/bin/python -u {script}'
     assert re.search(slash_commands[2][4], launched), slash_commands[2]
     # Other programs with the script on their command line are not matched

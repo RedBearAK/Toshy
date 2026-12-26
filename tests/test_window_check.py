@@ -26,8 +26,8 @@ import importlib.util
 
 sys.dont_write_bytecode = True
 
-REPO_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-sys.path.insert(0, REPO_DIR)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
 
 from tests import test_wayland_dbus_service_values as services
 from toshy_common import window_check
@@ -208,7 +208,7 @@ def _run_command(runtime_dir, session_type='wayland', window_mgr='obscurewm', **
     run_env = {'PATH': '/usr/bin:/bin', 'HOME': runtime_dir, 'XDG_RUNTIME_DIR': runtime_dir,
                 'PYTHONDONTWRITEBYTECODE': '1', **variables}
     options = ['--session'] if session_type == 'x11' else []        # the X server is not asked here
-    result = subprocess.run([sys.executable, '-c', COMMAND, REPO_DIR, session_type, window_mgr, *options],
+    result = subprocess.run([sys.executable, '-c', COMMAND, SHIPPED_DIR, session_type, window_mgr, *options],
                             cwd=runtime_dir, env=run_env, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=30)
     assert 'Traceback' not in result.stderr, result.stderr

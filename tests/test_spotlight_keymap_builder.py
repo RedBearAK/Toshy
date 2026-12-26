@@ -11,7 +11,8 @@ __version__ = '20261225'
 import os
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests import shipped_paths     # noqa: E402, F401 (puts Toshy's folders on sys.path)
 
 from tests import proc_launcher_loader       # noqa: F401  (loads it without the keymapper too)
 from toshy_common.spotlight_input.spli_keymaps import setup_spotlight_input_keymaps

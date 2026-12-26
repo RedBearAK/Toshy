@@ -31,9 +31,9 @@ import builtins
 import tempfile
 import contextlib
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, make_program_dir     # noqa: E402
 
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print
@@ -105,10 +105,12 @@ class ScratchSystem:
 
     def install(self):
         """The parts of an install that the uninstall looks at."""
-        shutil.copytree(os.path.join(REPO_DIR, 'scripts'), os.path.join(self.toshy, 'scripts'))
+        self.program = make_program_dir(self.toshy)
+        shutil.copytree(os.path.join(SHIPPED_DIR, 'scripts'), os.path.join(self.program, 'scripts'),
+                        dirs_exist_ok=True)
         os.makedirs(self.local_bin, exist_ok=True)
         for name, target in _LINKED_COMMANDS.items():
-            os.symlink(os.path.join(self.toshy, target), os.path.join(self.local_bin, name))
+            os.symlink(os.path.join(self.program, target), os.path.join(self.local_bin, name))
         os.makedirs(self.autostart, exist_ok=True)
         for name in _AUTOSTART_FILES:
             with open(os.path.join(self.autostart, name), 'w') as entry_file:
@@ -267,7 +269,8 @@ def test_a_second_uninstall_finds_nothing_and_says_so():
         assert 'Found no Toshy commands' not in first[0], first[0]
         after_first = system.listing()
         assert not [path for path in after_first if path.startswith('.local/bin/toshy-')]
-        assert '.config/toshy/scripts/bin/toshy-config-stop.sh' in after_first
+        kept_script = os.path.join(system.program, 'scripts', 'bin', 'toshy-config-stop.sh')
+        assert os.path.relpath(kept_script, system.home) in after_first
         os.remove(system.log)
         output, errors, exit_code, crash = run_uninstall(system)
         _clean_run_lines(output, errors, exit_code, crash)
@@ -332,7 +335,7 @@ def test_one_command_left_as_a_dangling_link():
     system = ScratchSystem()
     try:
         system.install()
-        os.remove(os.path.join(system.toshy, 'scripts', 'bin', 'toshy-config-stop.sh'))
+        os.remove(os.path.join(system.program, 'scripts', 'bin', 'toshy-config-stop.sh'))
         output, errors, exit_code, crash = run_uninstall(system)
         _clean_run_lines(output, errors, exit_code, crash)
         assert 'Toshy uninstall complete. Reboot if indicated' in output, output

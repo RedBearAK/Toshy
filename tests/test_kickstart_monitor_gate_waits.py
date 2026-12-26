@@ -17,9 +17,8 @@ import sys
 
 sys.dont_write_bytecode = True
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-sys.path.insert(0, REPO_DIR)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests import shipped_paths     # noqa: E402, F401 (puts Toshy's folders on sys.path)
 
 from tests.session_env_standins import GateWorld, step                       # noqa: E402
 from tests.test_session_env_consumers import (_kickstart_world, _run_kickstart,  # noqa: E402

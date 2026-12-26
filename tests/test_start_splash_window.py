@@ -57,13 +57,15 @@ import sqlite3
 import subprocess
 import importlib.util
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import REPO_DIR, SHIPPED_DIR     # noqa: E402
+
 # Texts as the service passes them (their wording is pinned in 'test_start_notice_rules.py').
 TEXT_STARTING = 'Starting.\nHands off for a moment.\nRemapping soon.'
 TEXT_READY = 'Ready, with "quotes" and (parentheses).'
 TEXT_FAILED = "Did not start. Run 'toshy-services-log'."
 TEXTS = {'starting': TEXT_STARTING, 'ready': TEXT_READY, 'failed': TEXT_FAILED}
-SPLASH_PATH = os.path.join(os.path.dirname(TESTS_DIR), 'scripts', 'toshy-start-splash.py')
+SPLASH_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'toshy-start-splash.py')
 
 
 def _load():
@@ -629,16 +631,15 @@ def test_application_id_has_its_desktop_entry():
     """APP_ID names a desktop entry in 'desktop-files/' that the desktop apps scripts install and
     remove like their siblings, hidden from menus, with Toshy's icon."""
     module = _load()
-    repo = os.path.dirname(TESTS_DIR)
     entry_name = f'{module.APP_ID}.desktop'
-    with open(os.path.join(repo, 'desktop-files', entry_name), encoding='utf-8') as entry_file:
+    with open(os.path.join(SHIPPED_DIR, 'desktop-files', entry_name), encoding='utf-8') as entry_file:
         entry = dict(line.split('=', 1) for line in entry_file.read().splitlines()
                      if '=' in line and not line.startswith('#'))
     assert entry['StartupWMClass'] == module.APP_ID
     assert entry['Icon'] == module.ICON_NAME and entry['NoDisplay'] == 'true'
     assert entry['Name'] == module.TITLE
     for script in ('toshy-desktopapps-setup.sh', 'toshy-desktopapps-remove.sh'):
-        with open(os.path.join(repo, 'scripts', script), encoding='utf-8') as script_file:
+        with open(os.path.join(SHIPPED_DIR, 'scripts', script), encoding='utf-8') as script_file:
             assert f'"{entry_name}"' in script_file.read(), script
 
 
@@ -1359,11 +1360,10 @@ def test_compositor_list_matches_the_keymapper(tmp_path):
     every class is defined (a later class takes a name over), gives to the wlroots provider;
     with KWin on Wayland, whose provider runs the kickstart."""
     module = _load()
-    repo = os.path.dirname(TESTS_DIR)
     environ = {'PATH': '/usr/bin:/bin', 'HOME': str(tmp_path), 'PYTHONDONTWRITEBYTECODE': '1'}
     for vendor in ('xwaykeyz-main', 'xwaykeyz-dev_beta'):
         probe = subprocess.run([sys.executable, '-I', '-B', '-c', REGISTRY_PROBE,
-                                os.path.join(repo, 'vendors', vendor, 'src')],
+                                os.path.join(REPO_DIR, 'vendors', vendor, 'src')],
                                capture_output=True, text=True, timeout=60, cwd=tmp_path,
                                env=environ, stdin=subprocess.DEVNULL)
         assert probe.returncode == 0, (vendor, probe.stderr)

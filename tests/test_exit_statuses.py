@@ -20,9 +20,8 @@ import sys
 
 sys.dont_write_bytecode = True
 
-REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if REPO_DIR not in sys.path:
-    sys.path.insert(0, REPO_DIR)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import file_named     # noqa: E402
 
 from toshy_common import env_context, exit_statuses as home     # noqa: E402
 
@@ -60,7 +59,7 @@ NUMBERS_IN_SCRIPTS = [
 
 
 def _read(rel_path):
-    with open(os.path.join(REPO_DIR, rel_path), encoding='utf-8') as text_file:
+    with open(file_named(rel_path), encoding='utf-8') as text_file:
         return text_file.read()
 
 
@@ -91,7 +90,7 @@ def test_units_use_the_same_numbers():
     no_restart = {'toshy-config.service': {home.UNSUPPORTED_SESSION_EXIT_STATUS,
                                            home.RUNTIME_UNUSABLE_EXIT_STATUS},
                   'toshy-session-env.service': set(), 'toshy-session-monitor.service': set()}
-    unit_names = [name for name in os.listdir(os.path.join(REPO_DIR, UNITS_DIR))
+    unit_names = [name for name in os.listdir(file_named(UNITS_DIR))
                   if name.endswith('.service')]
     assert len(unit_names) >= 8, unit_names
     for unit_name in unit_names:
@@ -110,7 +109,7 @@ def test_units_use_the_same_numbers():
 
 def test_keymapper_status():
     rel_path = 'vendors/xwaykeyz-main/src/xwaykeyz/lib/exit_status.py'
-    if not os.path.isfile(os.path.join(REPO_DIR, rel_path)):
+    if not os.path.isfile(file_named(rel_path)):
         print('NOTE: no vendored keymapper in this checkout; not checked')
         return True
     numbers = re.findall(r'^EXIT_UNSUPPORTED_ENVIRONMENT\s*=\s*(\d+)', _read(rel_path),

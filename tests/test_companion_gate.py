@@ -29,8 +29,8 @@ import contextlib
 
 sys.dont_write_bytecode = True
 
-REPO_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-sys.path.insert(0, REPO_DIR)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
 
 from tests.companion_gate_standins import (SessionWorld, QUIET_LISTING, COSMIC_LISTING,
                                            report, finish)
@@ -348,7 +348,7 @@ def test_gate_companion_output_and_status() -> bool:
     return finish('test_gate_companion_output_and_status', results_lst)
 
 
-UNIT_DIR = os.path.join(REPO_DIR, 'systemd-user-service-units')
+UNIT_DIR = os.path.join(SHIPPED_DIR, 'systemd-user-service-units')
 COMPANION_UNITS = ('toshy-cosmic-dbus.service', 'toshy-kwin-dbus.service',
                    'toshy-polo-dbus.service', 'toshy-wlroots-dbus.service')
 EMPTY_TYPE_PRE_STEP = ("ExecStartPre=/usr/bin/env bash -c 'if [ -z \"$XDG_SESSION_TYPE\" ]; "

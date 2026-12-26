@@ -29,9 +29,9 @@ import shutil
 import builtins
 import tempfile
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import make_program_dir     # noqa: E402
 
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print
@@ -63,8 +63,7 @@ class _Run:
 
     def __enter__(self):
         self.scratch = tempfile.mkdtemp(prefix='toshy-path-reason-')
-        scripts_dir = os.path.join(self.scratch, 'toshy', 'scripts')
-        os.makedirs(scripts_dir)
+        scripts_dir = os.path.join(make_program_dir(os.path.join(self.scratch, 'toshy')), 'scripts')
         self.state_file = os.path.join(self.scratch, 'path-state')
         standin_path = os.path.join(scripts_dir, 'toshy-bincommands-setup.sh')
         with open(standin_path, 'w', encoding='utf-8') as standin_file:

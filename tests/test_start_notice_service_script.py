@@ -27,11 +27,11 @@ import json
 import time
 import subprocess
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, make_program_dir     # noqa: E402
 from tests.runtime_env_standins import folder_lines
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-SERVICE_SCRIPT = os.path.join(REPO_DIR, 'scripts', 'tshysvc-config')
+SERVICE_SCRIPT = os.path.join(SHIPPED_DIR, 'scripts', 'tshysvc-config')
 BLOCK_START = "# The start notice ('toshy-start-notice.service')"
 BLOCK_END = '( start_notice_poke </dev/null & )\n\n'
 UNIT_NAME = 'toshy-start-notice.service'
@@ -77,11 +77,11 @@ def _run_script(root, script_path, mode, runtime_status=0, session_type='wayland
                 keymapper=True):
     home = os.path.join(root, 'home')
     local_bin = os.path.join(home, '.local', 'bin')
-    scripts_dir = os.path.join(home, '.config', 'toshy', 'scripts')
+    scripts_dir = os.path.join(make_program_dir(os.path.join(home, '.config', 'toshy')), 'scripts')
     tools = os.path.join(root, 'tools')
     runtime = os.path.join(root, 'runtime')
     log_dir = os.path.join(root, 'log')
-    for folder in (local_bin, scripts_dir, tools, runtime, log_dir):
+    for folder in (local_bin, tools, runtime, log_dir):
         os.makedirs(folder, exist_ok=True)
     if keymapper:
         _write(os.path.join(local_bin, 'xwaykeyz'),

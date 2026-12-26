@@ -20,13 +20,14 @@ import shutil
 import tempfile
 import subprocess
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, TESTS_DIR     # noqa: E402
 sys.path.insert(0, TESTS_DIR)
 sys.dont_write_bytecode = True
 
 import test_toshy_tools_command as tools_test     # noqa: E402
 
-SCRIPTS_DIR = os.path.join(tools_test.REPO_DIR, 'scripts')
+SCRIPTS_DIR = os.path.join(SHIPPED_DIR, 'scripts')
 SCRIPT_PATH = os.path.join(SCRIPTS_DIR, 'bin', 'toshy-tweaks.sh')
 FIXER_MAIN = 'plasma-fixer-main.sh'
 FIXERS = ['plasma-dolphin-fixer.sh', 'plasma-konsole-fixer.sh', 'plasma-krunner-fixer.sh',

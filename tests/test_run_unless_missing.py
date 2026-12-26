@@ -31,9 +31,9 @@ import tempfile
 import subprocess
 import contextlib
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, shipped_dir_in     # noqa: E402
 
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print
@@ -345,11 +345,11 @@ def test_uninstall_scripts_fall_back_to_shipped_copies():
         installed = os.path.join(scratch, 'toshy-config-stop')
         os.symlink(os.path.join(scratch, 'gone', 'toshy-config-stop.sh'), installed)
         shipped = installer.installed_or_shipped_script(installed, *SHIPPED_SCRIPTS[0])
-        assert shipped == os.path.join(installer.this_file_dir, *SHIPPED_SCRIPTS[0]), shipped
+        assert shipped == os.path.join(shipped_dir_in(installer.this_file_dir), *SHIPPED_SCRIPTS[0]), shipped
         real = _write_script(scratch, 'toshy-services-stop', '#!/bin/sh\nexit 0\n')
         assert installer.installed_or_shipped_script(real, *SHIPPED_SCRIPTS[1]) == real
         for parts in SHIPPED_SCRIPTS:
-            path = os.path.join(REPO_DIR, *parts)
+            path = os.path.join(SHIPPED_DIR, *parts)
             assert os.access(path, os.X_OK), f'{path} is not an executable file'
             with open(path) as script_file:
                 text = ''.join(line for line in script_file if not line.lstrip().startswith('#'))

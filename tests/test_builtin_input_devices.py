@@ -39,13 +39,12 @@ import shutil
 import tempfile
 import functools
 
-REPO_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-if REPO_DIR not in sys.path:
-    sys.path.insert(0, REPO_DIR)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
 
 from toshy_common import builtin_input_devices as builtin_devices
 
-CONFIG_DIR = os.path.join(REPO_DIR, 'default-toshy-config')
+CONFIG_DIR = os.path.join(SHIPPED_DIR, 'default-toshy-config')
 CONFIG_FILES = ('toshy_config.py', 'toshy_config_barebones.py')
 SECTION_START = '# BUILT-IN HANDHELD DEVICES'
 SECTION_END = '# END OF BUILT-IN HANDHELD DEVICES'

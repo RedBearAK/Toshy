@@ -23,7 +23,8 @@ __version__ = '20261222'
 import os
 import sys
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import REPO_DIR, TESTS_DIR     # noqa: E402
 if TESTS_DIR not in sys.path:
     sys.path.insert(0, TESTS_DIR)
 
@@ -582,7 +583,7 @@ def test_texts_and_names():
     assert notice.KEYMAPPER_READY_LINE == '(--) Ready to process input.'
     assert notice.VIRT_KEYBOARD_NAME == 'XWayKeyz (virtual) Keyboard'
     vendored = []
-    for folder, _, files in os.walk(os.path.join(scenes.REPO_DIR, 'vendors')):
+    for folder, _, files in os.walk(os.path.join(REPO_DIR, 'vendors')):
         if folder.endswith(os.path.join('src', 'xwaykeyz')) and 'input.py' in files:
             vendored.append(folder)
     assert len(vendored) == 2, vendored

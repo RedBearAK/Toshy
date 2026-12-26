@@ -26,8 +26,10 @@ import signal
 import tempfile
 import importlib.util
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-SCRIPT_PATH = os.path.join(REPO_DIR, 'kwin-dbus-service', 'toshy_kwin_script_setup.py')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
+
+SCRIPT_PATH = os.path.join(SHIPPED_DIR, 'kwin-dbus-service', 'toshy_kwin_script_setup.py')
 sys.dont_write_bytecode = True
 
 

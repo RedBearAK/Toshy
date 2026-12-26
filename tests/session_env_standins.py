@@ -27,9 +27,10 @@ import subprocess
 
 sys.dont_write_bytecode = True
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-WAITER_PATH = os.path.join(REPO_DIR, 'scripts', 'tshysvc-session-env')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
+
+WAITER_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'tshysvc-session-env')
 # The word in 'TOSHY_SESSION_ENV_TEST_ONLY' without which the waiter ignores its test clock and
 # its X socket folder variable.
 TEST_ONLY_WORD = 'yes-in-a-test'

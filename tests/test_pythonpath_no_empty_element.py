@@ -31,13 +31,12 @@ import shutil
 import tempfile
 import subprocess
 
-REPO_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-if REPO_DIR not in sys.path:
-    sys.path.insert(0, REPO_DIR)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import REPO_DIR, SHIPPED_DIR, file_named, short_name     # noqa: E402
 
 from toshy_common.pythonpath import pythonpath_with_first, prepend_to_pythonpath
 
-RUNTIME_ENV_PATH = os.path.join(REPO_DIR, 'scripts', 'toshy-runtime-env.sh')
+RUNTIME_ENV_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'toshy-runtime-env.sh')
 FUNCTION_START = 'toshy_prepend_pythonpath() {'
 
 # (folders to put first, old value or None for unset, expected value)
@@ -236,7 +235,7 @@ def test_fence_no_hand_built_pythonpath():
     scanned_cnt = 0
     for file_path in _scanned_files():
         scanned_cnt += 1
-        rel_path = os.path.relpath(file_path, REPO_DIR)
+        rel_path = short_name(file_path)
         with open(file_path, 'r', encoding='utf-8', errors='replace') as source_file:
             for line_no, line_text in enumerate(source_file, start=1):
                 stripped = line_text.strip()
@@ -257,14 +256,14 @@ def test_fence_allowed_sites_still_exist():
     """An allowed site that is gone or reworded must be taken off the list, not left to
     excuse a different line later."""
     for rel_path, site_text in ALLOWED_SITES:
-        with open(os.path.join(REPO_DIR, rel_path), 'r', encoding='utf-8') as source_file:
+        with open(file_named(rel_path), 'r', encoding='utf-8') as source_file:
             stripped_lines = [line.strip() for line in source_file]
         assert site_text in stripped_lines, (rel_path, site_text)
     return True
 
 
 def test_fence_launchers_source_runtime_env_first():
-    bin_dir = os.path.join(REPO_DIR, 'scripts', 'bin')
+    bin_dir = os.path.join(SHIPPED_DIR, 'scripts', 'bin')
     callers = []
     for file_name in sorted(os.listdir(bin_dir)):
         with open(os.path.join(bin_dir, file_name), 'r', encoding='utf-8') as script_file:

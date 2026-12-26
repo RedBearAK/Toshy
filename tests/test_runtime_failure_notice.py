@@ -26,11 +26,11 @@ import time
 import shutil
 import subprocess
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, make_program_dir     # noqa: E402
 from tests.runtime_env_standins import folder_lines
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-SERVICE_SCRIPT = os.path.join(REPO_DIR, 'scripts', 'tshysvc-config')
+SERVICE_SCRIPT = os.path.join(SHIPPED_DIR, 'scripts', 'tshysvc-config')
 MARKER_NAME = 'toshy-runtime-failed.notified'
 # The tools the script runs before the runtime check (and, with a working runtime, up to the
 # keymapper check, which the missing stand-in keymapper ends with status 1).
@@ -69,8 +69,8 @@ class _Session:
         self.home = os.path.join(self.root, 'home')
         self.tools = os.path.join(self.root, 'tools')
         self.runtime = os.path.join(self.root, 'runtime')
-        self.scripts = os.path.join(self.home, '.config', 'toshy', 'scripts')
-        for folder in (self.home, self.tools, self.runtime, self.scripts):
+        self.scripts = os.path.join(make_program_dir(os.path.join(self.home, '.config', 'toshy')), 'scripts')
+        for folder in (self.tools, self.runtime):
             os.makedirs(folder, exist_ok=True)
         for tool_name in LINKED_TOOLS:
             os.symlink(shutil.which(tool_name), os.path.join(self.tools, tool_name))
