@@ -55,6 +55,8 @@ import subprocess
 
 import pytest
 
+from tests.runtime_env_standins import folder_lines
+
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_DIR = os.path.dirname(TESTS_DIR)
 SCRIPTS_BIN = os.path.join(REPO_DIR, 'scripts', 'bin')
@@ -114,8 +116,8 @@ class Scratch:
                                           'toshy-config-start', 'toshy-systemd-remove'):
             write_program(os.path.join(self.local_bin, name), recorder)
         write_program(os.path.join(self.toshy, 'scripts', 'toshy-runtime-env.sh'),
-                      RUNTIME_ENV.format(python_standin=python_standin,
-                                         keymapper_bin=self.keymapper_bin),
+                      folder_lines() + RUNTIME_ENV.format(python_standin=python_standin,
+                                                          keymapper_bin=self.keymapper_bin),
                       executable=False)
         self.env = {'PATH': f'{self.bin}:/usr/bin:/bin', 'HOME': self.home,
                     'USER': 'toshytester', 'LANG': 'C.UTF-8',

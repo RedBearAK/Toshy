@@ -27,6 +27,8 @@ import time
 import signal
 import subprocess
 
+from tests.runtime_env_standins import folder_lines
+
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_DIR = os.path.dirname(TESTS_DIR)
 UNIT_PATH = os.path.join(REPO_DIR, 'systemd-user-service-units', 'toshy-start-notice.service')
@@ -91,13 +93,13 @@ def test_the_launcher_ignores_pokes_until_the_service_runs(tmp_path):
     commands = [line for line in lines if line.strip() and not line.startswith('#')]
     assert commands[0] == "trap '' USR1", commands[:2]
     assert commands[-1] == ('exec "${TOSHY_PYTHON}" -I -u '
-                            '"$HOME/.config/toshy/scripts/toshy-start-notice.py"')
+                            '"${TOSHY_PROGRAM_FOLDER}/scripts/toshy-start-notice.py"')
     home = tmp_path / 'home'
     scripts = home / '.config' / 'toshy' / 'scripts'
     scripts.mkdir(parents=True)
     marker = tmp_path / 'helper-running'
     (scripts / 'toshy-runtime-env.sh').write_text(
-        SLOW_RUNTIME_ENV.format(marker=marker, python=sys.executable))
+        folder_lines() + SLOW_RUNTIME_ENV.format(marker=marker, python=sys.executable))
     (scripts / 'toshy-start-notice.py').write_text(PROBE)
     decoys = tmp_path / 'decoys'
     decoys.mkdir()

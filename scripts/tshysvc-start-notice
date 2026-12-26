@@ -5,7 +5,7 @@
 # the first command on: an ignored signal stays ignored across 'exec', and the service puts its
 # handler in place before it tells systemd it is ready (see below).
 trap '' USR1
-SCRIPT_VERSION="20261222"
+SCRIPT_VERSION="20261225"
 echo "Toshy Start Notice Service Version: $SCRIPT_VERSION"
 
 
@@ -30,4 +30,4 @@ source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 79
 # this was started from, and no PYTHON* variable applies; '/' is left as the working folder
 # for the window program it starts.
 cd / || exit 79
-exec "${TOSHY_PYTHON}" -I -u "$HOME/.config/toshy/scripts/toshy-start-notice.py"
+exec "${TOSHY_PYTHON}" -I -u "${TOSHY_PROGRAM_FOLDER}/scripts/toshy-start-notice.py"

@@ -311,7 +311,7 @@ fi
 # 'exec' makes the keymapper the service's main process, so the service's exit status
 # or signal is the keymapper's own.
 if command -v xwaykeyz >/dev/null 2>&1; then
-    exec xwaykeyz -w -c "$HOME/.config/toshy/toshy_config.py"
+    exec xwaykeyz -w -c "${TOSHY_CONFIG_FOLDER}/toshy_config.py"
 else
     echo -e "The \"xwaykeyz\" command was not found in: \n$PATH."
     echo "Toshy config cannot be loaded until \"xwaykeyz\" is available."

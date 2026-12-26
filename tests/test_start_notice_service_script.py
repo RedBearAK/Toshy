@@ -27,6 +27,8 @@ import json
 import time
 import subprocess
 
+from tests.runtime_env_standins import folder_lines
+
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_DIR = os.path.dirname(TESTS_DIR)
 SERVICE_SCRIPT = os.path.join(REPO_DIR, 'scripts', 'tshysvc-config')
@@ -89,7 +91,7 @@ def _run_script(root, script_path, mode, runtime_status=0, session_type='wayland
     _write(os.path.join(tools, 'systemctl'), SYSTEMCTL_STANDIN.format(python=sys.executable),
            executable=True)
     _write(os.path.join(tools, 'mode'), mode)
-    runtime_helper = f'export TOSHY_PYTHON="{sys.executable}"\n'
+    runtime_helper = folder_lines() + f'export TOSHY_PYTHON="{sys.executable}"\n'
     if runtime_status:
         runtime_helper = f'echo "Toshy runtime error: stand-in"\nreturn {runtime_status}\n'
     _write(os.path.join(scripts_dir, 'toshy-runtime-env.sh'), runtime_helper)

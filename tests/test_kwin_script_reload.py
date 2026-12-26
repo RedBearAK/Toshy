@@ -615,7 +615,7 @@ def _run_setup_main(scenario: 'dict') -> 'tuple':
                                                       SETUP_PATH)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        module.home_dir = home
+        module.program_folder = lambda: os.path.join(home, '.config', 'toshy')
         real_reloader = module.KWinScriptReloader
         module.KWinScriptReloader = lambda **kwargs: real_reloader(sleep=bench.bounded_sleep,
                                                                    clock=bench.clock,

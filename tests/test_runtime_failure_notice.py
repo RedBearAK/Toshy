@@ -26,6 +26,8 @@ import time
 import shutil
 import subprocess
 
+from tests.runtime_env_standins import folder_lines
+
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_DIR = os.path.dirname(TESTS_DIR)
 SERVICE_SCRIPT = os.path.join(REPO_DIR, 'scripts', 'tshysvc-config')
@@ -49,7 +51,7 @@ sys.exit(1 if mode == 'fail' else 0)
 '''
 
 FAILING_HELPER = 'echo "Toshy runtime error: stand-in" >&2\nreturn 1\n'
-WORKING_HELPER = ': working stand-in runtime\n'
+WORKING_HELPER = folder_lines() + ': working stand-in runtime\n'
 
 
 def _write(path, text, executable=False):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261224'
+__version__ = '20261225'
 
 import os
 import sys
@@ -20,7 +20,6 @@ from xwaykeyz.lib.logger import debug, error
 # not lead to a window report
 
 # Add paths to avoid errors like ModuleNotFoundError or ImportError
-home_dir            = os.path.expanduser("~")
 parent_folder_path  = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 current_folder_path = os.path.abspath(os.path.dirname(__file__))
 
@@ -35,6 +34,7 @@ prepend_to_pythonpath(parent_folder_path, current_folder_path)
 
 # local imports now that path is prepped
 from toshy_common.env_context import detect_environment
+from toshy_common.toshy_folders import program_folder
 from toshy_kwin_script_reload import KWinScriptReloader
 
 if os.name == 'posix' and os.geteuid() == 0:
@@ -354,7 +354,7 @@ def main():
         return
 
     kickstart_script    = 'toshy-kwin-script-kickstart.sh'
-    kickstart_cmd       = os.path.join(home_dir, '.config', 'toshy', 'scripts', kickstart_script)
+    kickstart_cmd       = os.path.join(program_folder(), 'scripts', kickstart_script)
     print(f"{LOG_PFX}: Running the kickstart script '{kickstart_cmd}'", flush=True)
     try:
         # 'kwin': the context service the kickstart asks whether it already holds a window

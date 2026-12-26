@@ -48,6 +48,7 @@ import subprocess
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_runtime_link_state as link_cases
 import test_reboot_decision as decision_cases
+from runtime_env_standins import folder_lines
 
 installer = link_cases.installer
 
@@ -158,7 +159,7 @@ def _run_service_script(scratch_dir, exit_status):
     open(os.path.join(runtime_path, 'toshy-service-config.start'), 'w').close()
     env_path = os.path.join(scripts_path, 'toshy-runtime-env.sh')
     with open(env_path, 'w', encoding='utf-8') as env_file:
-        env_file.write('# stand-in for the runtime helper: nothing to activate\n')
+        env_file.write(folder_lines() + '# stand-in for the runtime helper: nothing to activate\n')
     _write_program(os.path.join(bin_path, 'xwaykeyz'),
                    '#!/bin/sh\n'
                    'echo "$$" > "$STANDIN_LOG/keymapper.pid"\n'
