@@ -60,7 +60,7 @@ I don't really know many other places where it might be considered appropriate t
 
 **2025-03-02 UPDATE**: The solution for working with Synergy as a server/host network KVM switch system was expanded to support Deskflow, Input Leap and Barrier. (**_Requires working log file_** for the KVM switch app in all cases.) Client systems are ignored because input cannot be detected by the keymapper, so no remaps would ever be performed on incoming input from the server system, but the keymapper will still operate on a local input device on the client.
 
-**2025-01-18 UPDATE**: Fixed some issues in the `wlroots` window context method, and verified the bulk of the available LXQt Wayland session options seem to work. That includes `labwc`, `sway`, `Hyprland`, `niri`, `wayfire`, and `river` (tested on Tumbleweed). The `kwin_wayland` session option is still untested (unavailable on Tumbleweed for now).
+**2025-01-18 UPDATE**: Fixed some issues in the `wlroots` window context method, and verified the bulk of the available LXQt Wayland session options seem to work. That includes `labwc`, `sway`, `Hyprland`, `niri`, `wayfire`, and `river` (tested on Tumbleweed). The `kwin_wayland` session option works too, through the same KWin script and D-Bus service as in Plasma (tested in December 2026 on Fedora 45).
 
 **2024-11-28 UPDATE**: Added support for Pantheon's Wayland session in elementary OS 8.
 
@@ -514,6 +514,7 @@ You will find these distro groupings in the Wiki article:
     - **COSMIC desktop environment** - _[uses D-Bus service]_
     - **GNOME 3.38, and 40 or later** - _[needs shell extension, see [**Requirements**](#requirements)]_
     - **Hyprland** - _[via its IPC command socket]_
+    - **LXQt** - _[via `wlroots` method, or the KWin script and D-Bus service when the compositor is `kwin_wayland`]_
     - **MATE on Polo** - _[uses a small root-owned helper trusted by Polo, set up by the installer]_
     - **MiracleWM** - _[via `wlroots` method]_
     - **Niri** - _[via `wlroots` method]_
