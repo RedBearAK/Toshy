@@ -133,8 +133,9 @@ PORTAL_ARGS = ('org.freedesktop.portal.Desktop', '/org/freedesktop/portal/deskto
 # (sway, Hyprland), and read the window from the compositor themselves. Compositors a user
 # adds in the config ('wlroots_compositors') are not known here. With 'kwin_wayland', the
 # process names of the desktops whose provider runs 'toshy-kwin-script-kickstart.sh'.
-WLROOTS_COMPOSITORS = ('labwc', 'miracle-wm', 'miriway', 'miriway-shell', 'niri', 'qtile',
-                       'river', 'treeland', 'wayfire', 'xfwl4')
+WLROOTS_COMPOSITORS = ('cwc', 'driftwm', 'kylin-wlcom', 'labwc', 'mango', 'miracle-wm', 'miriway',
+                       'miriway-shell', 'niri', 'phoc', 'pinnacle', 'qtile', 'river', 'scroll',
+                       'somewm', 'treeland', 'wayfire', 'xfwl4')
 ACTIVATION_COMPOSITORS = ('kwin_wayland',) + WLROOTS_COMPOSITORS
 PROC_SCAN_LIMIT = 4096
 # KWin's 'FocusStealingPreventionLevel' (kwinrc, group 'Windows'): 0 to 4, default 1

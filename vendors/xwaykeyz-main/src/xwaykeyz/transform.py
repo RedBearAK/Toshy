@@ -58,6 +58,9 @@ def boot_config():
 _active_keymaps = None
 _output = Output()
 _key_states: Dict[Key, Keystate] = {}
+# Held keys that are not modifiers (those are in _key_states): inkey -> the
+# key its press was resolved to. Its repeats and its release go to that key.
+_plain_keys: Dict[Key, Key] = {}
 _sticky = {}
 # The physical keys (inkeys) that hold the bind in `_sticky`: another key
 # with the same identity, pressed during the bind, is an ordinary modifier
@@ -352,6 +355,7 @@ def reset_transform():
     _active_keymaps                     = None
     _output                             = Output()
     _key_states                         = {}
+    _plain_keys.clear()
     _sticky                             = {}
     _sticky_holders                     = set()
     _repeat_cache                       = None
@@ -923,6 +927,11 @@ def on_event(event: InputEvent, device):
 
     debug(f"in {key} ({action})", ctx="II")
 
+    # A held key keeps the identity its press got: the window, a setting or a
+    # LED that a modmap asks about may have changed since
+    held_as = _plain_keys.pop(key, None) if action.is_released else _plain_keys.get(key)
+    keystate.key = keystate.key or held_as
+
     # if there is a window context error (we don't have any window context)
     # then we turn off all mappings until it's resolved and act
     # more or less as a pass thru for all input => output
@@ -942,6 +951,9 @@ def on_event(event: InputEvent, device):
             # A repeat or release with no press seen (held since before
             # the device was grabbed): the tap identity, as it comes
             keystate.resolve_as_momentary()
+
+    if action.just_pressed and not Modifier.is_key_modifier(keystate.key):
+        _plain_keys[key] = keystate.key
 
     on_key(keystate, ctx)
 
