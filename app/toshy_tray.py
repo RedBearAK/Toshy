@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-__version__ = '20261222'
+__version__ = '20261226'
 
 # Indicator tray icon menu app for Toshy, using pygobject/gi
 TOSHY_PART      = 'tray'   # CUSTOMIZE TO SPECIFIC TOSHY COMPONENT! (gui, tray, config)
@@ -203,6 +203,10 @@ tray_indicator = AppIndicator3.Indicator.new(
     "Toshy Tray Icon Undefined",
     icon_name=icon_file_grayscale,
     category=AppIndicator3.IndicatorCategory.APPLICATION_STATUS)
+# A panel that started before the icon folder was made (first install) may not find the icons by
+# name until the next login (LXQt). Same folder as in 'toshy-desktopapps-setup.sh'.
+tray_indicator.set_icon_theme_path(
+    os.path.join(os.path.expanduser('~'), '.local/share/icons/hicolor/scalable/apps'))
 tray_indicator.set_status(AppIndicator3.IndicatorStatus.ACTIVE)
 tray_indicator.set_menu(main_menu)
 tray_indicator.set_title("Toshy Status Indicator") # try to set what might show in tooltip
