@@ -57,7 +57,7 @@ LAUNCHER_DEFAULTS_DCT = {
 LAUNCHER_GNOME_PRE45 = 'Super-s'
 
 # LXQt on Wayland: the compositor owns the shortcuts, and lxqt-wayland-session
-# ships a config for each. The ones that open the menu or the runner with a key
+# ships a config for most. The ones that open the menu or the runner with a key
 # other than Alt+F1, by WINDOW_MGR (2026-12).
 LAUNCHER_LXQT_WAYLAND_DCT = {
     'hyprland':     'Super',            # panel menu
