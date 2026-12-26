@@ -85,7 +85,7 @@ let
   pyPkgs = pythonPinned.pkgs;
 
   # Newest pywayland tested with the generated Wayland protocol modules that
-  # Toshy ships (wlroots-dbus-service/protocols, cosmic-dbus-service/protocols,
+  # Toshy ships in 'app' (wlroots-dbus-service/protocols, cosmic-dbus-service/protocols,
   # polo-provider/protocols_scanner_*); those modules are tied to the library
   # version. Kept in step with the pip cap in setup_toshy.py, the
   # "pywayland<=0.4.19" line. The guard before runCommand below enforces it.

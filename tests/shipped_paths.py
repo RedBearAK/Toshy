@@ -23,6 +23,7 @@ and 'toshy_gui'). A child script held in a string gets IMPORT_DIRS from its test
                                                 'scripts/bootstrap.sh', 'nix', 'vendors', 'dev'
     short_name(path), file_named(name)          how messages and tables here call a file
     shipped_dir_in(checkout)                    SHIPPED_DIR in a test's own stand-in checkout
+    make_shipped_dir(checkout)                  the same, created, with what the copy step names
 
   In a stand-in install, where 'config_dir' is a test's own '.config/toshy':
     program_dir(config_dir)                     where Toshy's own files go
@@ -39,14 +40,14 @@ import sys
 
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_DIR = os.path.dirname(TESTS_DIR)
-SHIPPED_DIR = REPO_DIR
+SHIPPED_DIR = os.path.join(REPO_DIR, 'app')
 # What the installer copies to the user's machine, by its name in SHIPPED_DIR. A new name there
-# fails 'tests/test_installer_parts.py' until it is added here, or left out by the installer.
+# fails 'tests/test_installer_parts.py' until it is added here.
 SHIPPED_NAMES = {
-    'assets', 'cinnamon-extension', 'cosmic-dbus-service', 'default-toshy-config', 'desktop-files',
-    'kwin-dbus-service', 'kwin-script', 'polo-dbus-service', 'polo-provider', 'scripts',
-    'systemd-user-service-units', 'toshy_common', 'toshy_gui', 'toshy_tray.py',
-    'wlroots-dbus-service',
+    'assets', 'cinnamon-extension', 'config-folder-README', 'cosmic-dbus-service',
+    'default-toshy-config', 'desktop-files', 'kwin-dbus-service', 'kwin-script',
+    'polo-dbus-service', 'polo-provider', 'scripts', 'systemd-user-service-units', 'toshy_common',
+    'toshy_gui', 'toshy_tray.py', 'wlroots-dbus-service',
 }
 
 IMPORT_DIRS = list(dict.fromkeys([SHIPPED_DIR, REPO_DIR]))
@@ -75,6 +76,18 @@ def file_named(name: 'str') -> 'str':
 def shipped_dir_in(checkout: 'str | os.PathLike') -> 'str':
     """Where a stand-in for the repository in the folder 'checkout' keeps the shipped files."""
     return os.path.normpath(os.path.join(checkout, os.path.relpath(SHIPPED_DIR, REPO_DIR)))
+
+
+def make_shipped_dir(checkout: 'str | os.PathLike') -> 'str':
+    """Create shipped_dir_in(checkout) and the files that the installer's copy step asks for by name,
+    but no default config, and return it."""
+    folder = shipped_dir_in(checkout)
+    for file_path in (os.path.join(folder, 'config-folder-README'), os.path.join(folder, 'scripts', 'tshysvc-config'),
+                      os.path.join(checkout, 'scripts', 'bootstrap.sh')):
+        os.makedirs(os.path.dirname(file_path), exist_ok=True)
+        with open(file_path, 'w', encoding='utf-8') as stand_in_file:
+            stand_in_file.write(f"stand-in for '{os.path.basename(file_path)}'\n")
+    return folder
 
 
 def program_dir(config_dir: 'str | os.PathLike') -> 'str':

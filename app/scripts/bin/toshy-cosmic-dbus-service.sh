@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+
+
+# Start Toshy COSMIC D-Bus service, after terminating existing
+# processes and activating Python virtual environment
+
+# Check if the script is being run as root
+if [[ $EUID -eq 0 ]]; then
+    echo "This script must not be run as root"
+    exit 1
+fi
+
+# Check if $USER and $HOME environment variables are not empty
+if [[ -z $USER ]] || [[ -z $HOME ]]; then
+    echo "\$USER and/or \$HOME environment variables are not set. We need them."
+    exit 1
+fi
+
+FILE_NAME="toshy_cosmic_dbus_service"
+
+# Resolve and activate the Toshy Python runtime (venv or external). With no usable runtime the
+# helper says why; exit 79, which the unit lists in RestartPreventExitStatus (no restart loop).
+# shellcheck disable=SC1091
+source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 79
+
+# Stop an earlier instance, by its whole command line (also one that an older version started),
+# only now: the check of the runtime above can take a while, and a second start in that time
+# would find nothing to stop yet. Without the helper the service still starts.
+script_path="$(readlink -f -- "${BASH_SOURCE[0]}")"
+# shellcheck disable=SC1091
+source "${script_path%/*}/../toshy-stop-earlier.sh" &&
+    toshy_stop_earlier_service "cosmic-dbus-service/${FILE_NAME}.py"
+
+# No pause for the stopped instance to end: the service asks for its bus name without
+# replacing the owner, so while an old instance still holds the name this one waits in the
+# bus's queue and takes the name when the old one's connection closes.
+
+# start the script that will create the D-Bus object/interface
+# use "-u" option on Python to enable unbuffered output mode
+exec "${TOSHY_PYTHON}" -u "${TOSHY_PROGRAM_FOLDER}/cosmic-dbus-service/${FILE_NAME}.py"
