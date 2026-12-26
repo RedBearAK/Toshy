@@ -579,6 +579,9 @@ def test_config_guard_retries_unidentified_wm():
                 in error_lines[0], (error_lines, label)
             assert f"SESSION_TYPE = '{session_type}', WINDOW_MGR = '{window_mgr}'" \
                 in error_lines[0], (error_lines, label)
+            # The way out is named only when it is the window manager that is missing.
+            assert ("OVERRIDE_WINDOW_MGR = 'wlroots'" in error_lines[0]) \
+                == (wm_part in parts_text), (error_lines, label)
     return True
 
 
@@ -598,6 +601,8 @@ def test_config_guard_passes_identified_and_x11():
         (('x11', 'kde', 'none_detected', ['kde']), ('x11', 'wlroots')),
         (('Wayland', 'xfce', 'xfwl4', None), ('Wayland', 'xfwl4')),
         (('wayland', 'xfce', 'none_detected', ['Obscure', 'XFCE']), ('wayland', 'wlroots')),
+        # What OVERRIDE_WINDOW_MGR = 'wlroots' gives, the other way out the error names.
+        (('wayland', 'obscure', 'wlroots', None), ('wayland', 'wlroots')),
     ]
     for config_name in CONFIG_FILES:
         for (session_type, desktop_env, window_mgr, user_list), expected in cases:

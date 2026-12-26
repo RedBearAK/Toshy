@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '20261222'
+__version__ = '20261225'
 ###############################################################################
 ############################   Welcome to Toshy!   ############################
 ###
@@ -364,10 +364,15 @@ if is_gamescope_env(DESKTOP_ENV, WINDOW_MGR):
 _unidentified_parts = unidentified_env_parts(SESSION_TYPE, WINDOW_MGR,
                                              check_window_mgr=_wm_passed_through)
 if _unidentified_parts:
+    _wlroots_hint = (" If this keeps coming back and the compositor has the wlroots "
+                        "foreign-toplevel protocol, set OVERRIDE_WINDOW_MGR = 'wlroots' in the "
+                        "'env_overrides' slice of the config, or add the DESKTOP_ENV name to "
+                        "'wlroots_compositors' there."
+                        if 'window manager' in _unidentified_parts else "")
     error(f"The {' and '.join(_unidentified_parts)} of this session could not be identified "
             f"(yet). Detected: SESSION_TYPE = '{SESSION_TYPE}', WINDOW_MGR = '{WINDOW_MGR}', "
             f"DESKTOP_ENV = '{DESKTOP_ENV}'. Exiting with status 1, so that the config service "
-            f"tries again.", ctx="CG")
+            f"tries again.{_wlroots_hint}", ctx="CG")
     sys.exit(1)
 
 try:
