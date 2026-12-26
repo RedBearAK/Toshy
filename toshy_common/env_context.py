@@ -284,6 +284,8 @@ class EnvironmentInfo:
             self._get_session_type()
             self._get_desktop_environment()
             self._get_desktop_env_version()
+            # Last, because its search starts from the desktop environment, although the output
+            # shows the window manager beside the session type.
             self._get_window_manager()
             # self.get_window_manager_version()             # Just in case we need it later
         finally:
@@ -1279,10 +1281,10 @@ if __name__ == "__main__":
             f'\n\t\t DISTRO_VER      = \'{env_ctx.DISTRO_VER}\''
             f'\n\t\t VARIANT_ID      = \'{env_ctx.VARIANT_ID}\''
             f'\n\t\t SESSION_TYPE    = \'{env_ctx.SESSION_TYPE}\''
-            f'\n\t\t DESKTOP_ENV     = \'{env_ctx.DESKTOP_ENV}\''
-            f'\n\t\t DE_MAJ_VER      = \'{env_ctx.DE_MAJ_VER}\''
             f'\n\t\t WINDOW_MGR      = \'{env_ctx.WINDOW_MGR}\''
             # f'\n\t\t WDW_MGR_VER     = \'{env_ctx.WDW_MGR_VER}\''
+            f'\n\t\t DESKTOP_ENV     = \'{env_ctx.DESKTOP_ENV}\''
+            f'\n\t\t DE_MAJ_VER      = \'{env_ctx.DE_MAJ_VER}\''
             f'\n', ctx="EV")
 
 # End of file #

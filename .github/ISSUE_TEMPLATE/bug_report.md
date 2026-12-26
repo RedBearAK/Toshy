@@ -29,9 +29,9 @@ Linux distro name:
 Distro variant: None
 Distro version: 
 X11/Xorg or Wayland: 
+Window manager: 
 Desktop environment: 
 DE major version: 
-Window manager: 
 
 Keyboard type (Apple, Chromebook, IBM, Windows): 
 Keyboard device name (try 'toshy-devices'): 

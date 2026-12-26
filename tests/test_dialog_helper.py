@@ -967,9 +967,9 @@ def _main_context_message(config_name, nwln_str, values):
         f"<b> • DISTRO_VER ___________</b> '{values['DISTRO_VER']}' {nwln_str}"
         f"<b> • VARIANT_ID ___________</b> '{values['VARIANT_ID']}' {nwln_str}"
         f"<b> • SESSION_TYPE _________</b> '{values['SESSION_TYPE']}' {nwln_str}"
+        f"<b> • WINDOW_MGR ___________</b> '{values['WINDOW_MGR']}' {nwln_str}"
         f"<b> • DESKTOP_ENV __________</b> '{values['DESKTOP_ENV']}' {nwln_str}"
         f"<b> • DE_MAJ_VER ___________</b> '{values['DE_MAJ_VER']}' {nwln_str}"
-        f"<b> • WINDOW_MGR ___________</b> '{values['WINDOW_MGR']}' {nwln_str}"
         f"{nwln_str}"
     )
     groups = ''
