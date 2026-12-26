@@ -178,7 +178,7 @@ def test_odd_streams_left_alone():
 
 # ---- every program calls the fence before its first output ----
 
-EXCLUDED_DIRS = ('tests', 'vendors', 'dev', 'wlroots-dev', os.path.join('toshy_common', '_archived'), '.git')
+EXCLUDED_DIRS = ('tests', 'vendors', 'dev', os.path.join('toshy_common', '_archived'), '.git')
 EXTRA_ENTRY_POINTS = (
     'polo-provider/toshy-window-info',          # no '.py' suffix
     'scripts/toshy_versions.py',                # a script without a main guard
