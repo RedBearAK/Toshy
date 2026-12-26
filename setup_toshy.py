@@ -9158,7 +9158,7 @@ def nonsystemd_dbus_service_pattern(script_path):
 
 def nonsystemd_dbus_service_paths(script_rel_path):
     """The forms in which a service script's path appears on the service's command line: as the
-    launcher ('scripts/bin/toshy-*-dbus-service.sh') has it, "${HOME}/.config/toshy/...", and
+    launcher ('scripts/bin/toshy-*-dbus-service.sh') has it, "${TOSHY_PROGRAM_FOLDER}/...", and
     as the Toshy folder's normalized path, when that differs (a HOME ending in a slash)."""
     forms = []
     home_env = os.environ.get('HOME', '')
