@@ -45,7 +45,7 @@ NOT_SEARCHED = {'dev', 'docs', 'nix', 'tests', 'vendors', '_archived', '__pycach
 SHELL_RGX = re.compile(r"\.config/toshy(?![\w-])(?!/scripts/)")
 # In Python only what builds a path: not a message that shows '~/.config/toshy' to the user.
 PYTHON_RGX = re.compile(r"""['"]\.config['"]\s*[,/]\s*['"]toshy['"]|['"]/?\.config/toshy(?![\w-])|"""
-                        r"""expanduser\([^)]*\.config/toshy(?![\w-])""")
+                        r"""expanduser\([^)]*\.config/toshy(?![\w-])|\}/\.config/toshy(?![\w-])""")
 
 
 def _bash(script_text, home):

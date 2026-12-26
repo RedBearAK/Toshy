@@ -9,8 +9,9 @@ __version__ = '20261225'
 #   program folder: Toshy's own files, which every install replaces: 'toshy_common', 'scripts',
 #                   'assets', 'desktop-files' and the rest of what the installer copies
 #
-# They are one folder now. Code asks for the one it means, so that only this file and the shell one
-# change when they become two.
+# They are one folder now. Code asks for the one it means, so that little else than this file and
+# the shell one changes when they become two. 'tests/test_toshy_folders.py' lists the files that
+# still name the folder themselves; the systemd units and the commands use its 'scripts' folder.
 #
 # A module that only needs its neighbours finds them from its own path ('__file__') instead.
 #

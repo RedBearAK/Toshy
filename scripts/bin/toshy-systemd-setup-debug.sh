@@ -524,8 +524,8 @@ exit $EXIT_CODE
 
 # LOCAL_BIN_PATH="$HOME/.local/bin"
 # USER_SYSD_PATH="$HOME/.config/systemd/user"
-# TOSHY_CFG_PATH="$HOME/.config/toshy"
-# SYSD_UNIT_PATH="$TOSHY_CFG_PATH/systemd-user-service-units"
+# TOSHY_PROGRAM_FOLDER="$HOME/.config/toshy"
+# SYSD_UNIT_PATH="$TOSHY_PROGRAM_FOLDER/systemd-user-service-units"
 
 # DELAY=0.5
 
@@ -546,7 +546,7 @@ exit $EXIT_CODE
 # cp -f "$SYSD_UNIT_PATH/toshy-config.service"                "$USER_SYSD_PATH/"
 # cp -f "$SYSD_UNIT_PATH/toshy-session-monitor.service"       "$USER_SYSD_PATH/"
 
-# cp -f "$TOSHY_CFG_PATH/desktop-files/Toshy_Import_Vars.desktop"   "$HOME/.config/autostart/"
+# cp -f "$TOSHY_PROGRAM_FOLDER/desktop-files/Toshy_Import_Vars.desktop"   "$HOME/.config/autostart/"
 
 
 # sleep $DELAY

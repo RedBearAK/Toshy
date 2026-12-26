@@ -203,7 +203,7 @@ def test_fence_pattern_sees_launch_forms():
               '"/tmp/venv/bin/python" -I -B -m pywayland.scanner -o out',
               'exec "${TOSHY_PYTHON}" -P -m toshy_gui']
     not_matched = ['exec "${TOSHY_PYTHON}" "${HOME}/.config/toshy/toshy_tray.py"',
-                   'exec "${TOSHY_PYTHON}" -u "${TOSHY_POLO}/${FILE_NAME}.py"']
+                   'exec "${TOSHY_PYTHON}" -u "${TOSHY_PROGRAM_FOLDER}/polo-dbus-service/${FILE_NAME}.py"']
     for line_text in caught:
         match_obj = PYTHON_RUN_RGX.search(line_text)
         assert match_obj, line_text
