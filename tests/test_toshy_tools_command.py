@@ -25,6 +25,7 @@ import subprocess
 REPO_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 BIN_DIR = os.path.join(REPO_DIR, 'scripts', 'bin')
 SCRIPT_PATH = os.path.join(BIN_DIR, 'toshy-tools.sh')
+MENU_PATH = os.path.join(REPO_DIR, 'scripts', 'toshy-command-menu.sh')
 
 ENV_TOOL = '#!/bin/sh\necho "env tool: $# [$1] [$2]"\nexit 7\n'
 DUMP_TOOL = '#!/bin/sh\necho "dump tool"\n'
@@ -51,6 +52,7 @@ class _Scratch:
         os.makedirs(bin_dir)
         os.makedirs(self.start_dir)
         shutil.copy2(SCRIPT_PATH, bin_dir)
+        shutil.copy2(MENU_PATH, os.path.join(bin_dir, '..'))
         self._write(os.path.join(bin_dir, 'toshy-env.sh'), ENV_TOOL)
         self._write(os.path.join(bin_dir, 'toshy-services-log.sh'), WAITING_TOOL)
         self._write(os.path.join(bin_dir, '..', 'toshy-env-dump.sh'), DUMP_TOOL)

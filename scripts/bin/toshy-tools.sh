@@ -35,124 +35,21 @@ TOOLS=(
     "perf-test       | ../toshy-perf-test.sh     | Keymapper CPU use while you type (needs 'perf')"
 )
 
-# The tools are found beside this script, wherever it was started from or linked to.
+# The menu is found beside this script, wherever it was started from or linked to.
 if ! script_path="$(readlink -f -- "${BASH_SOURCE[0]}")" || [[ "${script_path}" != /* ]]; then
     echo "ERROR: Cannot find the folder of '${BASH_SOURCE[0]}'." >&2
     exit 1
 fi
 script_dir="${script_path%/*}"
+# shellcheck source=scripts/toshy-command-menu.sh
+source "${script_dir}/../toshy-command-menu.sh" || exit 1
 
-names=()
-files=()
-listing=""
-for row in "${TOOLS[@]}"; do
-    if [[ "${row}" == "="* ]]; then
-        listing+=$'\n'"  ${row#= }"$'\n'
-        continue
-    fi
-    IFS='|' read -r name file description <<< "${row}"
-    # The words of a row are padded with spaces to line up; names and files hold none.
-    names+=("${name// /}")
-    files+=("${file// /}")
-    printf -v line '  %3d  %-15s %s\n' "${#names[@]}" "${names[-1]}" "${description# }"
-    listing+="${line}"
-done
+command_name="toshy-tools"
+entry_word="tool"
+list_title="Toshy checks and reports"
+run_help="run one tool; the exit status is the tool's"
 
-print_list() {
-    printf '\nToshy checks and reports\n%s\n' "${listing}"
-}
-
-print_help() {
-    echo "Usage:"
-    echo "  toshy-tools                      show the menu (only the list, if not in a terminal)"
-    echo "  toshy-tools <name> [arguments]   run one tool; the exit status is the tool's"
-    echo "  toshy-tools --list               list the tools"
-    echo "  toshy-tools --help               show this help"
-    print_list
-}
-
-# Sets 'tool_path' from a number of the list or a name, with or without 'toshy-' in front.
-# Returns the exit status for a tool that cannot be run, after saying why.
-find_tool() {
-    local wanted="$1" idx
-    tool_path=""
-    for idx in "${!names[@]}"; do
-        if [[ "${wanted}" == "$((idx + 1))" || "${wanted#toshy-}" == "${names[idx]}" ]]; then
-            tool_path="${script_dir}/${files[idx]}"
-            break
-        fi
-    done
-    if [[ -z "${tool_path}" ]]; then
-        echo "There is no tool '${wanted}'. 'toshy-tools --list' shows them all." >&2
-        return 2
-    elif [[ ! -f "${tool_path}" ]]; then
-        echo "ERROR: The file of this tool is missing: '${tool_path}'" >&2
-        return 127
-    elif [[ ! -x "${tool_path}" ]]; then
-        echo "ERROR: The file of this tool is not executable: '${tool_path}'" >&2
-        return 126
-    fi
-}
-
-leave_menu() {
-    # bash 4.2 does not undo 'read -s' when a trap ends the script
-    [[ -n "${tty_state:-}" ]] && stty "${tty_state}" 2>/dev/null
-    echo
-    exit "${1:-0}"
-}
-
-run_menu() {
-    local choice status tty_state
-    while true; do
-        trap 'leave_menu 130' INT
-        print_list
-        # Asked again without the list after a wrong or empty answer
-        while true; do
-            read -r -p "Number or name of a tool, or 'q' to quit: " choice || leave_menu
-            [[ "${choice}" == [qQ] ]] && exit 0
-            [[ -n "${choice}" ]] && find_tool "${choice}" && break
-        done
-
-        tty_state="$(stty -g 2>/dev/null)"
-        # Ctrl+C reaches the tool and this script. A trap that does nothing keeps the menu
-        # alive; unlike an ignored signal, it is not passed on to the tool.
-        trap ':' INT
-        echo
-        "${tool_path}"
-        status=$?
-        trap 'leave_menu 130' INT
-        # A tool that was stopped halfway may leave the terminal without echo.
-        [[ -n "${tty_state}" ]] && stty "${tty_state}" 2>/dev/null
-
-        printf '\n'
-        (( status == 0 )) || echo "(The tool ended with exit status ${status}.)"
-        read -r -s -n 1 -p "Press any key to return to the menu: " || leave_menu
-        # The rest of a key that sends several characters, such as an arrow key
-        while read -r -s -n 1 -t 0.05; do :; done
-        echo
-    done
-}
-
-case "${1:-}" in
-    -h|--help)  print_help ;;
-    -l|--list)  print_list ;;
-    -*)
-        echo "Unknown option: '$1'" >&2
-        print_help >&2
-        exit 2
-        ;;
-    "")
-        if [[ -t 0 && -t 1 ]]; then
-            run_menu
-        else
-            print_list
-        fi
-        ;;
-    *)
-        find_tool "$1" || exit
-        shift
-        exec "${tool_path}" "$@"
-        ;;
-esac
+load_rows "${TOOLS[@]}"
+command_menu_main "$@"
 
 # End of file #
