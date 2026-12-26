@@ -71,6 +71,9 @@ sys.prefix = _saved_sys_prefix
 if _saved_logger is not None:
     sys.modules['toshy_common.logger'] = _saved_logger
 
+from tests.installer_names import whole_installer     # noqa: E402
+installer = whole_installer(installer)
+
 
 _MISSING = object()
 

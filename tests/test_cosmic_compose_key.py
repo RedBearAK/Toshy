@@ -79,6 +79,8 @@ if _saved_logger is not None:
 
 from toshy_common import cosmic_xkb_config as xkbcfg      # noqa: E402
 from toshy_common import xkb_check                        # noqa: E402
+from tests.installer_names import whole_installer     # noqa: E402
+installer = whole_installer(installer)
 
 
 _MISSING = object()
@@ -268,14 +270,14 @@ class _StandIn:
 
     def __enter__(self):
         for name, value in self.replacements.items():
-            self.saved[name] = self.module.__dict__.get(name, _MISSING)
+            self.saved[name] = getattr(self.module, name, _MISSING)
             setattr(self.module, name, value)
         return self
 
     def __exit__(self, *exc_info):
         for name, value in self.saved.items():
             if value is _MISSING:
-                self.module.__dict__.pop(name, None)
+                delattr(self.module, name)
             else:
                 setattr(self.module, name, value)
         return False

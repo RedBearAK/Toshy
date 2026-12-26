@@ -2,8 +2,8 @@
 """
 tests/test_setup_polo_elevated_step.py
 
-Tests for the Polo helper's elevated step in 'setup_toshy.py' (polo_elevated_program), run as
-this user with the owner override that only tests pass ('--test-owner-uid', honoured only when
+Tests for the Polo helper's elevated step in 'toshy_installer/polo_helper.py'
+(polo_elevated_program), run as this user with the owner override that only tests pass ('--test-owner-uid', honoured only when
 the program is not running as root), against scratch prefixes. Another account is played by a
 thread that changes names while the step runs: a top folder swapped for a link to a victim
 folder after the check, another folder renamed into its place, a prefix spelled with '..'
@@ -61,6 +61,9 @@ if 'setup_toshy' not in sys.modules:
     shutil.rmtree(_import_runtime_dir, ignore_errors=True)
 else:
     installer = sys.modules['setup_toshy']
+
+from tests.installer_names import whole_installer     # noqa: E402
+installer = whole_installer(installer)
 
 NAME = 'toshy-provider'
 HELPER = 'toshy-window-info'

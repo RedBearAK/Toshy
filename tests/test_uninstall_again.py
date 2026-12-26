@@ -56,6 +56,9 @@ os.environ.update(_saved_environ)
 builtins.print = _saved_print
 sys.path[:] = _saved_sys_path
 sys.prefix = _saved_sys_prefix
+
+from tests.installer_names import whole_installer     # noqa: E402
+installer = whole_installer(installer)
 shutil.rmtree(_import_runtime_dir, ignore_errors=True)
 
 _ABSENT = object()
@@ -187,6 +190,10 @@ def run_uninstall(system, desktop_env='kde', window_mgr='kwin_wayland'):
     def fake_shutdown(code):
         raise SystemExit(code)
 
+    polo_paths = {'libexec_dir': os.path.join(system.root, 'polo', 'libexec'),
+                  'lib_dir': os.path.join(system.root, 'polo', 'lib'),
+                  'site_dir': os.path.join(system.root, 'polo', 'lib', 'site'),
+                  'provider_path': os.path.join(system.root, 'polo', 'libexec', 'x')}
     stubs = dict(
         home_dir=system.home,
         home_local_bin=system.local_bin,
@@ -200,11 +207,7 @@ def run_uninstall(system, desktop_env='kde', window_mgr='kwin_wayland'):
                                       DISTRO_ID='opensuse-tumbleweed'),
         get_environment_info=lambda: None,
         remove_desktop_tweaks=lambda: tweaks_calls.append('called'),
-        polo_install_paths=lambda prefix=None: installer.__dict__['_test_polo_paths'],
-        _test_polo_paths={'libexec_dir': os.path.join(system.root, 'polo', 'libexec'),
-                          'lib_dir': os.path.join(system.root, 'polo', 'lib'),
-                          'site_dir': os.path.join(system.root, 'polo', 'lib', 'site'),
-                          'provider_path': os.path.join(system.root, 'polo', 'libexec', 'x')},
+        polo_install_paths=lambda prefix=None: polo_paths,
         error=lambda *args, **kwargs: errors.append(' '.join(str(arg) for arg in args)),
         safe_shutdown=fake_shutdown,
     )

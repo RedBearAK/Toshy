@@ -2,8 +2,8 @@
 """
 tests/test_setup_polo_interrupted_steps.py
 
-What an elevated step of 'setup_toshy.py' leaves when it stops partway, and what the installer
-then makes of it. The fence: the step's test-only fault seam ('--test-fault <kind> <n>', honoured
+What an elevated step of 'toshy_installer/polo_helper.py' leaves when it stops partway, and what
+the installer then makes of it. The fence: the step's test-only fault seam ('--test-fault <kind> <n>', honoured
 only when the step does not run as root) stops it at its n-th change to the file system, as a
 full disk, a Ctrl+C or a refusal would, for every n until the step completes, in install mode
 and in remove mode. After each stop the real user-side route runs on what the step left: the
