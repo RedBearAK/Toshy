@@ -9,8 +9,8 @@ A source has an 'intro', which says where its values come from, and ask(), which
   - None when no window has the focus, or
   - a text that says why the window is not known at the moment.
 
-ask() can be repeated for as long as wanted: a service or server that went away is found again.
-Asking never starts a service.
+ask() can be repeated for as long as wanted: a Toshy service, a shell or an X server that went away
+is found again.
 """
 __version__ = '20261225'
 
@@ -18,7 +18,7 @@ import io
 import os
 import contextlib
 
-SERVICE_LIMIT_SECS = 2          # the longest wait for one answer on the session bus
+SERVICE_LIMIT_SECS = 2          # the longest wait for one answer of a service (not for the bus itself)
 
 BUS_ADDRESS = ('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus')
 NO_OWNER_ERROR = 'org.freedesktop.DBus.Error.NameHasNoOwner'
@@ -29,12 +29,12 @@ KWIN_NOT_RUNNING = (f"Toshy's KWin D-Bus service ('{KWIN_SERVICE_NAME}') is not 
                     f"'toshy-services-status' shows the state of the services.")
 KWIN_NO_REPORT = ("The service is running, but Toshy's KWin script has not reported a window to it yet.\n"
                     "Focus another window. If nothing changes here, the KWin script is not running:\n"
-                    "try 'toshy-services-restart', and see whether 'Toshy D-Bus NotifyActiveWindow' is\n"
-                    "enabled under 'KWin Scripts' in the system settings.")
+                    "try 'toshy-services-restart', which loads it again. 'toshy-services-log' shows\n"
+                    "whether that worked.")
 
 
 class KWinServiceSource:
-    """Toshy's KWin D-Bus service, which has the window from the KWin script.
+    """Toshy's KWin D-Bus service, which has the window from the KWin script. Asking never starts it.
 
     Not asked through the keymapper's own class: that one waits without a limit for the service to
     start, and gives the same answer for a missing service and a missing report."""
@@ -93,7 +93,8 @@ class KWinServiceSource:
 
 class KeymapperSource:
     """The keymapper's own class for the session, where it only asks: it gets the window from another
-    program than a Toshy service, and has no unlimited wait. What it logs is not shown."""
+    program than a Toshy service. What it logs is not shown. Its waits are its own: a GNOME Shell or
+    an X server that hangs holds up the view."""
 
     def __init__(self, provider_class, asked, no_answer):
         self.intro = f"The focused window as the keymapper gets it, from {asked}."
