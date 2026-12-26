@@ -5,8 +5,8 @@ tests/test_reinstall_link_parity.py
 Checks that 'scripts/bin/toshy-reinstall.sh' decides about the Home Manager runtime link the
 same way runtime_link_state() in 'setup_toshy.py' does (and so the same way the launcher seam
 does, which 'tests/test_runtime_link_state.py' compares with runtime_link_state()). Outside
-NixOS the script must refuse, before its question and before the bootstrap, whenever
-runtime_link_state() is not 'absent', and must go on to the question when it is 'absent'. On
+NixOS the script must refuse, before any question and before the bootstrap, whenever
+runtime_link_state() is not 'absent', and must start the bootstrap when it is 'absent'. On
 NixOS the refusal must not fire.
 
 Each case builds a scratch home folder with the builders of 'test_runtime_link_state.py',
@@ -20,7 +20,8 @@ two places in the same order: '$XDG_STATE_HOME/toshy/runtime', then
   - a stand-in '~/.config/toshy/scripts/bootstrap.sh' in the scratch home and stand-ins for
     curl, wget, git, sudo, nix, nixos-rebuild and home-manager first on PATH, which only
     record that they were called;
-  - "n" and then "y" on stdin, so a run that reaches the bootstrap reaches the stand-in.
+  - "n" and then "y" on stdin, and '--custom' outside NixOS, which goes straight to the
+    bootstrap. The link is decided about before the script looks at that option.
 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
@@ -49,8 +50,6 @@ STAND_IN_TOOLS = ('curl', 'wget', 'git', 'sudo', 'nix', 'nixos-rebuild', 'home-m
 # The refusal names what it found: 'link' for a symbolic link, else 'folder' or 'file'. It
 # starts with 'ERROR: ' except for a link with a usable python, the normal state of the route.
 REFUSAL_TEXT = 'Found a Toshy runtime '
-NORMAL_PATH_TEXT = 'This usually works but could potentially break'
-CANCEL_TEXT = 'Toshy reinstall canceled.'
 NO_FLAKE_TEXT = 'ERROR: No system flake with a \'toshy\' input was found'
 
 # Non-NixOS os-release contents, varied per case; one has no ID line at all.
@@ -131,7 +130,7 @@ def _read_calls(call_log):
 
 
 def _run_script(bash_path, script_copy, home_path, state_home, stand_in_bin, answer,
-                work_dir):
+                work_dir, *script_args):
     script_env = {
         'HOME': home_path,
         'PATH': f'{stand_in_bin}:/usr/bin:/bin',
@@ -139,7 +138,7 @@ def _run_script(bash_path, script_copy, home_path, state_home, stand_in_bin, ans
     }
     if state_home is not None:
         script_env['XDG_STATE_HOME'] = state_home
-    return subprocess.run([bash_path, script_copy], env=script_env, input=f'{answer}\n',
+    return subprocess.run([bash_path, script_copy, *script_args], env=script_env, input=f'{answer}\n',
                             cwd=work_dir, capture_output=True, text=True, check=False,
                             timeout=30)
 
@@ -189,7 +188,7 @@ def _check_case(case_name, build_fn, expected_state, state_home_kind='unset',
             if os.path.exists(call_log):
                 os.remove(call_log)
             proc = _run_script(bash_path, script_copy, home_path, state_home,
-                                stand_in_bin, answer, scratch_path)
+                                stand_in_bin, answer, scratch_path, '--custom')
             run_label = f'{case_name}, not NixOS, answer {answer!r}'
             calls_lst = _read_calls(call_log)
             if expect_refusal:
@@ -199,22 +198,14 @@ def _check_case(case_name, build_fn, expected_state, state_home_kind='unset',
                 assert f'{REFUSAL_TEXT}{link_kind} at \'{link_path}\'' in proc.stdout, (
                     f'{run_label}: no refusal naming the {link_kind} {link_path!r}; '
                     f'out {proc.stdout!r}')
-                assert NORMAL_PATH_TEXT not in proc.stdout, (
-                    f'{run_label}: reached the question despite the link ({installer_state})')
                 assert calls_lst == [], f'{run_label}: stand-ins were called: {calls_lst}'
             else:
                 assert REFUSAL_TEXT not in proc.stdout, (
                     f'{run_label}: refused without a link; out {proc.stdout!r}')
-                assert NORMAL_PATH_TEXT in proc.stdout, (
-                    f'{run_label}: did not reach the question; out {proc.stdout!r}')
                 assert proc.returncode == 0, (
                     f'{run_label}: exit {proc.returncode}, expected 0; err {proc.stderr!r}')
-                if answer == 'n':
-                    assert CANCEL_TEXT in proc.stdout, f'{run_label}: no cancel message'
-                    assert calls_lst == [], f'{run_label}: stand-ins were called: {calls_lst}'
-                else:
-                    assert calls_lst == ['bootstrap'], (
-                        f'{run_label}: expected the bootstrap stand-in alone, got {calls_lst}')
+                assert calls_lst == ['bootstrap'], (
+                    f'{run_label}: expected the bootstrap stand-in alone, got {calls_lst}')
 
         # On NixOS the refusal must not fire; the run stops at the missing system flake.
         _write_file(os_release_copy, NIXOS_OS_RELEASES[nixos_release_idx])
@@ -226,8 +217,6 @@ def _check_case(case_name, build_fn, expected_state, state_home_kind='unset',
             run_label = f'{case_name}, NixOS, answer {answer!r}'
             assert REFUSAL_TEXT not in proc.stdout, (
                 f'{run_label}: refused on NixOS; out {proc.stdout!r}')
-            assert NORMAL_PATH_TEXT not in proc.stdout, (
-                f'{run_label}: took the non-NixOS path; out {proc.stdout!r}')
             assert proc.returncode == 1 and NO_FLAKE_TEXT in proc.stdout, (
                 f'{run_label}: exit {proc.returncode}; out {proc.stdout!r}')
             calls_lst = _read_calls(call_log)

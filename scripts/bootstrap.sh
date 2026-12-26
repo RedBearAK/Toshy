@@ -5,7 +5,7 @@
 # https://github.com/RedBearAK/toshy
 
 # shellcheck disable=SC2034
-VERSION='20261223'
+VERSION='20261225'
 
 # NOTE: This is deliberately the ONLY script in the repo written for POSIX
 # 'sh' instead of the usual '#!/usr/bin/env bash'. It is the one script that
@@ -242,6 +242,41 @@ download_file() {
     return $?
 }
 
+show_usage() {
+    echo_unbuffered
+    echo_unbuffered "Usage: bootstrap.sh [--usual-answers]"
+    echo_unbuffered
+    echo_unbuffered "Downloads Toshy from GitHub and runs its installer, after a few questions."
+    echo_unbuffered
+    echo_unbuffered "  --usual-answers   Skip the questions of this script: admin user, no install"
+    echo_unbuffered "                    options, branch '$DEFAULT_BRANCH'. Used by 'toshy-reinstall'."
+    echo_unbuffered "  -h, --help        Show this help"
+    echo_unbuffered
+}
+
+# Set by '--usual-answers'. 'toshy-reinstall' passes it after its own checks.
+# The setup script still asks what it needs to know about the machine, and on a
+# system without Toshy also whether the system is updated.
+USUAL_ANSWERS=0
+
+for script_arg in "$@"; do
+    case "$script_arg" in
+        --usual-answers)
+            USUAL_ANSWERS=1
+            ;;
+        -h|--help)
+            show_usage
+            exit 0
+            ;;
+        *)
+            echo_unbuffered
+            echo_unbuffered "ERROR: Unknown argument: '$script_arg'"
+            show_usage
+            exit 2
+            ;;
+    esac
+done
+
 # Confirm this is real Linux before anything else happens. Toshy depends on the
 # kernel's evdev/uinput interfaces, which exist nowhere else. Doing this first
 # means a wrong OS fails in the first second, instead of after several prompts
@@ -346,7 +381,9 @@ if [ -r /etc/os-release ] && [ "$(. /etc/os-release && echo "${ID:-}")" = "nixos
     echo_unbuffered "normal installer will not run; Nix-specific steps follow at the end."
 fi
 
-if [ "$IS_NIXOS" != "1" ]; then
+if [ "$USUAL_ANSWERS" = "1" ]; then
+    INSTALL_ARGS="install --admin-capable yes"
+elif [ "$IS_NIXOS" != "1" ]; then
     check_admin_capability
 
     check_system_updated
@@ -359,8 +396,12 @@ if [ "$IS_NIXOS" != "1" ]; then
 fi
 
 # STEP 2: Get ref selection
-echo_unbuffered
-BRANCH=$(get_branch)
+if [ "$USUAL_ANSWERS" = "1" ]; then
+    BRANCH="$DEFAULT_BRANCH"
+else
+    echo_unbuffered
+    BRANCH=$(get_branch)
+fi
 
 # Set up paths. The archive is unpacked into a fixed, known directory, and the
 # archive's own top-level folder is stripped on extraction. That folder's name
