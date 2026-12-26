@@ -104,7 +104,8 @@ prepare_entry() {
 # an entry shows goes to the normal screen and is still there after the menu has ended.
 on_menu_screen=""
 menu_screen() {
-    [[ "${TERM:-dumb}" == dumb ]] && return
+    # A text console and GNU screen may have no second one, and would only clear the first
+    [[ "${TERM:-dumb}" == @(dumb|linux) || -n "${STY:-}" ]] && return
     on_menu_screen=yes
     printf '\e[?1049h\e[H\e[2J'
 }

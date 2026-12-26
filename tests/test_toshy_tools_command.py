@@ -80,12 +80,14 @@ class _Scratch:
 class _Menu:
     """The menu in a pseudo-terminal of its own."""
 
-    def __init__(self, scratch: '_Scratch'):
+    def __init__(self, scratch: '_Scratch', **more_env):
         self.pid, self.terminal = pty.fork()
         if self.pid == 0:
             try:
                 os.chdir(scratch.start_dir)
                 os.environ['TERM'] = 'xterm'
+                os.environ.pop('STY', None)
+                os.environ.update(more_env)
                 os.execv(scratch.command, [scratch.command])
             finally:
                 os._exit(99)
@@ -231,6 +233,20 @@ def test_menu_has_a_screen_of_its_own():
     return True
 
 
+def test_menu_clears_nothing_without_a_second_screen():
+    with _Scratch() as scratch:
+        for more_env in ({'TERM': 'dumb'}, {'TERM': 'linux'}, {'STY': '1234.pts-0.host'}):
+            menu = _Menu(scratch, **more_env)
+            try:
+                shown = menu.expect(PROMPT)
+                menu.send('q\n')
+                assert menu.exit_status() == 0
+                assert '\x1b[2J' not in shown and '\x1b[?1049h' not in shown, more_env
+            finally:
+                menu.close()
+    return True
+
+
 def test_menu_leaves_on_ctrl_c_and_end_of_input():
     with _Scratch() as scratch:
         for key, status in (('\x03', 130), ('\x04', 0)):
@@ -252,6 +268,7 @@ def main() -> int:
         test_tools_that_cannot_run,
         test_menu_runs_tools_and_returns,
         test_menu_has_a_screen_of_its_own,
+        test_menu_clears_nothing_without_a_second_screen,
         test_menu_leaves_on_ctrl_c_and_end_of_input,
     ]
     passed_cnt = 0
