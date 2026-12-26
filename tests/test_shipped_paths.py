@@ -37,7 +37,7 @@ STRING_RGX = re.compile(r'\.config/toshy/(?:' + '|'.join(
 ALLOWED = {
     ('test_bootstrap_guidance_stop.py', "'scripts' joined to REPO_DIR"):
         "'scripts/bootstrap.sh' is not a shipped file: the install command downloads it",
-    ('test_quick_reinstall.py', "'scripts' joined to REPO_DIR"): 'the same',
+    ('test_standard_reinstall.py', "'scripts' joined to REPO_DIR"): 'the same',
     ('test_app_folder_install.py', "'scripts' joined to REPO_DIR"): 'the same',
     ('test_app_folder_install.py', "'scripts' joined to toshy_dir"): 'the link there is what it tests',
     ('test_config_folder_link.py', "'default-toshy-config' joined to toshy_dir"):

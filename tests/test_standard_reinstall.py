@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-tests/test_quick_reinstall.py
+tests/test_standard_reinstall.py
 
-Checks 'scripts/bin/toshy-reinstall.sh': the question that offers a quick and a custom way,
-and '--quick' and '--custom', which choose without it. The quick way gives the setup script the
+Checks 'scripts/bin/toshy-reinstall.sh': the question that offers a standard and a custom way,
+and '--standard' and '--custom', which choose without it. The standard way gives the setup script the
 same arguments and branch as the usual answers to the questions of 'scripts/bootstrap.sh', which
 the custom way asks, and leaves the setup script's own questions to the terminal. Also where the
-quick way refuses and what each refusal advises, Ctrl+C at the question, during the download and
+standard way refuses and what each refusal advises, Ctrl+C at the question, during the download and
 at the password prompt on NixOS, and '--help' and unknown arguments of both scripts.
 
 The scripts run as copies in a scratch folder, in which '/etc/os-release' and the system flake
@@ -39,8 +39,8 @@ from tests.shipped_paths import REPO_DIR, SHIPPED_DIR, make_program_dir     # no
 REINSTALL_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-reinstall.sh')
 BOOTSTRAP_PATH = os.path.join(REPO_DIR, 'scripts', 'bootstrap.sh')
 
-QUICK_TEXT = 'Reinstalling Toshy: the main branch, no install options.'
-QUESTION = "Type 'quick' or 'custom' to reinstall"
+STANDARD_TEXT = 'Reinstalling Toshy: the main branch, no install options.'
+QUESTION = "Type 'standard' or 'custom' to reinstall"
 BOOTSTRAP_QUESTIONS = ('run admin commands', 'Options (or Enter', 'Continue? [Y/e/q]',
                         'Branch [1-3')
 CANCEL_TEXT = 'Toshy reinstall canceled.'
@@ -59,7 +59,7 @@ class Scene:
     """A scratch home with a Toshy install, the script copies and the stand-ins."""
 
     def __init__(self, os_id='fedora', version_id='43'):
-        self.path = tempfile.mkdtemp(prefix='toshy-quick-reinstall-')
+        self.path = tempfile.mkdtemp(prefix='toshy-standard-reinstall-')
         self.home = os.path.join(self.path, 'home')
         self.config_dir = os.path.join(self.home, '.config', 'toshy')
         self.config_file = os.path.join(self.config_dir, 'toshy_config.py')
@@ -109,9 +109,20 @@ class Scene:
     def __exit__(self, *_exc_info):
         shutil.rmtree(self.path, ignore_errors=True)
 
-    def run(self, script, *args, answers='', terminal=True, interrupt_at=None):
+    def run(self, script, *args, answers='', terminal=True, interrupt_at=None,
+            in_deleted_folder=False):
         """Run a script copy. Returns (exit status, output). With 'interrupt_at', Ctrl+C is
-        typed once that text is in the output."""
+        typed once that text is in the output. 'in_deleted_folder': as from a terminal whose folder
+        was replaced."""
+        start_folder = os.path.join(self.path, 'start-folder')
+        os.makedirs(start_folder, exist_ok=True)
+
+        def prepare_child():
+            if terminal:
+                fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+            if in_deleted_folder:
+                os.rmdir(start_folder)
+
         shell = 'bash' if script == self.reinstall else '/bin/sh'
         env = {'PATH': f'{self.stand_in_bin}:/usr/bin:/bin', 'HOME': self.home,
                 'USER': 'deckhand', 'LC_ALL': 'C', 'TERM': 'dumb'}
@@ -122,8 +133,8 @@ class Scene:
             os.write(master_fd, answers.encode())
             process = subprocess.Popen(
                 [shell, script, *args], stdin=slave_fd if terminal else subprocess.DEVNULL,
-                stdout=write_fd, stderr=write_fd, env=env, cwd=self.path, start_new_session=True,
-                preexec_fn=(lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0)) if terminal else None)
+                stdout=write_fd, stderr=write_fd, env=env, cwd=start_folder, start_new_session=True,
+                preexec_fn=prepare_child)
             os.close(write_fd)
             write_fd = None
             try:
@@ -168,20 +179,20 @@ def _write_venv_python(scene, exit_status):
 
 
 def test_all_ways_lead_to_the_same_install():
-    """Quick and custom, chosen by the question or by the option: same download and setup
+    """Standard and custom, chosen by the question or by the option: same download and setup
     arguments, and the last answer typed reaches the setup script each time."""
-    for args, choice, is_quick in (((), 'quick\n', True), ((), 'Quick\n', True), (('--quick',), '', True),
+    for args, choice, is_standard in (((), 'standard\n', True), ((), 'Standard\n', True), (('--standard',), '', True),
                                     ((), ' custom \n', False), (('--custom',), '', False)):
         with Scene() as scene:
-            answers = choice + ('' if is_quick else USUAL_ANSWERS) + 'reply\n'
+            answers = choice + ('' if is_standard else USUAL_ANSWERS) + 'reply\n'
             status, output = scene.run(scene.reinstall, *args, answers=answers)
             assert status == 0, (args, choice, output)
             assert scene.calls() == [f'curl {MAIN_URL}', 'setup install --admin-capable yes',
                                         'answer reply'], (args, choice, output)
             assert (QUESTION in output) == (not args), output
-            assert (QUICK_TEXT in output) == is_quick, output
+            assert (STANDARD_TEXT in output) == is_standard, output
             for question in BOOTSTRAP_QUESTIONS:
-                assert (question in output) == (not is_quick), (question, output)
+                assert (question in output) == (not is_standard), (question, output)
     return True
 
 
@@ -192,6 +203,23 @@ def test_other_branch_with_custom():
         assert scene.calls() == [f"curl {MAIN_URL.replace('/main', '/dev_beta')}",
                                     'setup install --skip-native --admin-capable yes',
                                     'answer reply'], output
+    return True
+
+
+def test_terminal_in_a_deleted_folder():
+    """As after an install, for a terminal that was in Toshy's folder: one line of bash's own, then
+    an explanation, and no further complaint from what the script starts."""
+    for args, answers in (((), 'standard\nreply\n'), (('--custom',), USUAL_ANSWERS + 'reply\n'),
+                            (('--standard',), 'reply\n')):
+        with Scene() as scene:
+            status, output = scene.run(scene.reinstall, *args, answers=answers, in_deleted_folder=True)
+            assert status == 0, (args, output)
+            assert scene.calls()[-1] == 'answer reply', (args, output)
+            assert output.count('has been deleted or replaced') == 1, (args, output)
+            assert 'getcwd' not in output.split('has been deleted or replaced')[1], (args, output)
+    with Scene() as scene:
+        status, output = scene.run(scene.reinstall, answers='standard\nreply\n')
+        assert 'deleted or replaced' not in output and 'getcwd' not in output, output
     return True
 
 
@@ -211,7 +239,7 @@ def test_words_that_are_no_option_are_asked_again():
 def test_other_answers_cancel():
     with Scene() as scene:
         # The last one is Ctrl+D, the end of the input
-        for answers in ('\n', 'n\n', 'y\n', 'q\n', 'c\n', 'quick custom\n', '\x04'):
+        for answers in ('\n', 'n\n', 'y\n', 'q\n', 'c\n', 'standard custom\n', '\x04'):
             status, output = scene.run(scene.reinstall, answers=answers)
             assert status == 0, (answers, status, output)
             assert f'{CANCEL_TEXT} Nothing was changed.' in output, (answers, output)
@@ -220,7 +248,7 @@ def test_other_answers_cancel():
 
 
 def test_refusals_advise():
-    """Each reason stops the quick way before anything happens, with advice of its own. A missing
+    """Each reason stops the standard way before anything happens, with advice of its own. A missing
     install is found before the question."""
     def no_folder(scene):
         shutil.rmtree(scene.config_dir)
@@ -249,13 +277,13 @@ def test_refusals_advise():
             (without_dbus, "installed with '--no-dbus-python'", custom_advice)):
         with Scene() as scene:
             change(scene)
-            for args in ((), ('--quick',)):
-                status, output = scene.run(scene.reinstall, *args, answers='quick\n')
+            for args in ((), ('--standard',)):
+                status, output = scene.run(scene.reinstall, *args, answers='standard\n')
                 assert status == 1, (reason, status, output)
                 assert reason in output and advice in output, (reason, output)
                 assert (custom_advice in output) == (advice == custom_advice), output
                 assert 'Nothing was changed.' in output, output
-                assert QUICK_TEXT not in output, (reason, output)
+                assert STANDARD_TEXT not in output, (reason, output)
                 assert (QUESTION in output) == (not args and advice != wiki_advice), output
                 assert scene.calls() == [], reason
             assert not os.path.exists(os.path.join(scene.home, 'Downloads')), reason
@@ -264,7 +292,7 @@ def test_refusals_advise():
 
 def test_input_that_is_no_terminal():
     with Scene() as scene:
-        for args in ((), ('--quick',)):
+        for args in ((), ('--standard',)):
             status, output = scene.run(scene.reinstall, *args, terminal=False)
             assert status == 1 and 'The input is not a terminal' in output, (status, output)
             assert "'toshy-reinstall' directly in a terminal" in output, output
@@ -279,12 +307,12 @@ def test_dbus_check_stops_only_that_install():
     for exit_status in (0, 1, 127):
         with Scene() as scene:
             _write_venv_python(scene, exit_status)
-            status, output = scene.run(scene.reinstall, '--quick', answers='reply\n')
+            status, output = scene.run(scene.reinstall, '--standard', answers='reply\n')
             assert status == 0 and len(scene.calls()) == 3, (exit_status, output)
     for version_id, expected_status in (('7', 0), ('7.9', 0), ('8', 1), ('70', 1)):
         with Scene(os_id='centos', version_id=version_id) as scene:
             _write_venv_python(scene, 3)
-            status, output = scene.run(scene.reinstall, '--quick', answers='reply\n')
+            status, output = scene.run(scene.reinstall, '--standard', answers='reply\n')
             assert status == expected_status, (version_id, output)
     return True
 
@@ -310,7 +338,7 @@ def test_dbus_check_with_a_real_python():
                 _write_file(os.path.join(packages_dir, module_name, '__init__.py'), '')
             # Not looked at: a module in the folder the command is run from
             _write_file(os.path.join(scene.path, 'dbus.py'), '')
-            status, output = scene.run(scene.reinstall, '--quick', answers='reply\n')
+            status, output = scene.run(scene.reinstall, '--standard', answers='reply\n')
             assert status == expected_status, (modules, status, output)
     return True
 
@@ -321,13 +349,13 @@ def test_python_that_hangs():
         _write_file(os.path.join(scene.config_dir, '.venv', 'bin', 'python'),
                     '#!/bin/sh\nexec sleep 30\n', 0o755)
         waiting_text = 'Waiting up to 4 seconds for'
-        status, output = scene.run(scene.reinstall, '--quick', answers='reply\n')
+        status, output = scene.run(scene.reinstall, '--standard', answers='reply\n')
         assert status == 0 and output.count(waiting_text) == 1, (status, output)
         assert len(scene.calls()) == 3, output
 
-        status, output = scene.run(scene.reinstall, answers='quick\n', interrupt_at=waiting_text)
+        status, output = scene.run(scene.reinstall, answers='standard\n', interrupt_at=waiting_text)
         assert status == 130 and CANCEL_TEXT in output, (status, output)
-        assert QUICK_TEXT not in output and scene.calls() == [], output
+        assert STANDARD_TEXT not in output and scene.calls() == [], output
     return True
 
 
@@ -337,7 +365,7 @@ def test_linked_config_file_is_an_install():
     with Scene() as scene:
         os.remove(scene.config_file)
         os.symlink(os.path.join(scene.home, 'gone', 'toshy_config.py'), scene.config_file)
-        status, output = scene.run(scene.reinstall, '--quick', answers='reply\n')
+        status, output = scene.run(scene.reinstall, '--standard', answers='reply\n')
         assert status == 0 and 'setup install --admin-capable yes' in scene.calls(), output
     return True
 
@@ -352,8 +380,8 @@ def test_ctrl_c():
         _write_file(os.path.join(scene.stand_in_bin, 'curl'),
                     f'#!/bin/sh\necho "curl" >> \'{scene.call_log}\'\n'
                     'echo "download runs"\nexec sleep 20\n', 0o755)
-        status, output = scene.run(scene.reinstall, '--quick', interrupt_at='download runs')
-        assert status != 0 and QUICK_TEXT in output, (status, output)
+        status, output = scene.run(scene.reinstall, '--standard', interrupt_at='download runs')
+        assert status != 0 and STANDARD_TEXT in output, (status, output)
         assert scene.calls() == ['curl'], output
     return True
 
@@ -364,12 +392,12 @@ def _write_nix_runtime(scene):
 
 
 def test_nixos():
-    """One question, none with '--quick', a refusal of '--custom'. The stand-in sudo fails,
+    """One question, none with '--standard', a refusal of '--custom'. The stand-in sudo fails,
     which ends the run at its first use."""
     question = 'Refresh the flake-managed Toshy install?'
     with Scene(os_id='nixos') as scene:
         _write_nix_runtime(scene)
-        status, output = scene.run(scene.reinstall, '--quick')
+        status, output = scene.run(scene.reinstall, '--standard')
         assert status == 1 and question not in output, (status, output)
         assert 'This will update the pinned Toshy flake input' in output, output
         assert any(call.startswith('sudo nix') for call in scene.calls()), output
@@ -377,7 +405,7 @@ def test_nixos():
         status, output = scene.run(scene.reinstall, answers='n\n')
         assert status == 0 and question in output and scene.calls() == [], (status, output)
 
-        status, output = scene.run(scene.reinstall, '--quick', terminal=False)
+        status, output = scene.run(scene.reinstall, '--standard', terminal=False)
         assert status == 1 and 'The input is not a terminal' in output, (status, output)
         assert scene.calls() == [], output
 
@@ -395,7 +423,7 @@ def test_nixos_ctrl_c_at_the_password():
         _write_file(os.path.join(scene.stand_in_bin, 'sudo'),
                     f'#!/bin/sh\necho "sudo $*" >> \'{scene.call_log}\'\n'
                     'trap "exit 1" INT\necho "password for deckhand:"\nread -r password\n', 0o755)
-        status, output = scene.run(scene.reinstall, '--quick',
+        status, output = scene.run(scene.reinstall, '--standard',
                                     interrupt_at='password for deckhand:')
         assert status == 130 and CANCEL_TEXT in output, (status, output)
         assert 'Retrying' not in output and len(scene.calls()) == 1, output
@@ -410,7 +438,7 @@ def test_nix_route_prints_its_steps():
         plain_run = scene.run(scene.reinstall, answers='y\n')
         plain_calls = scene.calls()
         assert plain_run[0] == 1 and 'Found a Toshy runtime link' in plain_run[1], plain_run
-        for option in ('--quick', '--custom'):
+        for option in ('--standard', '--custom'):
             assert scene.run(scene.reinstall, option, answers='y\n') == plain_run, option
             assert scene.calls() == plain_calls, option
     return True
@@ -418,17 +446,17 @@ def test_nix_route_prints_its_steps():
 
 def test_help_and_wrong_arguments():
     with Scene() as scene:
-        for script, options in ((scene.reinstall, ('--quick', '--custom')),
+        for script, options in ((scene.reinstall, ('--standard', '--custom')),
                                 (scene.loose_bootstrap, ('--usual-answers',))):
             for help_args in (('--help',), ('-h',), (options[0], '--help')):
                 status, output = scene.run(script, *help_args)
                 assert status == 0 and 'Usage:' in output, output
                 assert all(f'  {option} ' in output for option in options), output
-            for wrong_args in (('--force',), (options[0], 'dev_beta'), ('--quick=yes',), ('',)):
+            for wrong_args in (('--force',), (options[0], 'dev_beta'), ('--standard=yes',), ('',)):
                 status, output = scene.run(script, *wrong_args, answers='y\n')
                 assert status == 2 and 'Usage:' in output, (wrong_args, status, output)
                 assert f"Unknown argument: '{wrong_args[-1]}'" in output, (wrong_args, output)
-        for both_args in (('--quick', '--custom'), ('--custom', '--quick', '--quick')):
+        for both_args in (('--standard', '--custom'), ('--custom', '--standard', '--standard')):
             status, output = scene.run(scene.reinstall, *both_args, answers='y\n')
             assert status == 2 and 'cannot be used together' in output, (status, output)
         assert scene.calls() == []
@@ -439,6 +467,7 @@ def main():
     tests = [
         test_all_ways_lead_to_the_same_install,
         test_other_branch_with_custom,
+        test_terminal_in_a_deleted_folder,
         test_words_that_are_no_option_are_asked_again,
         test_other_answers_cancel,
         test_refusals_advise,
