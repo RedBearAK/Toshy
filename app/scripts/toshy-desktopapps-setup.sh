@@ -110,6 +110,12 @@ for file in "${icon_files[@]}"; do
 
 done
 
+# Programs look at the time of the theme's top folder to learn of new icons (and whether an
+# 'icon-theme.cache' there is out of date). Copying files further down does not change it.
+touch "${LOCAL_SHARE}/icons/hicolor" || \
+    echo "Warning: Could not update the icon folder's time. The icons may show up only later."
+
+
 
 echo -e "\nFinished installing Toshy Preferences and Tray Icon app launchers:"
 echo ""
