@@ -60,6 +60,8 @@ STOCK_KEYS = {
 # The base script's calls on Plasma 5 under these stand-ins (scripts/plasma-task-switcher-fixer.sh
 # at 8ead0cd, recorded once). The test also runs that script from git when the commit is there.
 BASE_COMMIT = '8ead0cd'
+# Left out: the one call the fixer no longer makes.
+DROPPED_CALL = ['kwriteconfig5', '--file', 'kwinrc', '--group', 'Plugins', '--key', 'highlightwindowEnabled', 'false']
 PLASMA5_BASE_CALLS = [
     ['kwriteconfig5', '--file', 'kwinrc', '--group', 'TabBox', '--key', 'ApplicationsMode', '1'],
     ['kwriteconfig5', '--file', 'kwinrc', '--group', 'TabBox', '--key', 'HighlightWindows', 'false'],
@@ -70,7 +72,6 @@ PLASMA5_BASE_CALLS = [
     ['kwriteconfig5', '--file', 'kwinrc', '--group', 'TabBoxAlternative', '--key', 'LayoutName', 'thumbnail_grid'],
     ['kwriteconfig5', '--file', 'kwinrc', '--group', 'TabBoxAlternative', '--key', 'DelayTime', '0'],
     ['kwriteconfig5', '--file', 'kwinrc', '--group', 'TabBoxAlternative', '--key', 'OrderMinimizedMode', '1'],
-    ['kwriteconfig5', '--file', 'kwinrc', '--group', 'Plugins', '--key', 'highlightwindowEnabled', 'false'],
     ['kwriteconfig5', '--file', 'kglobalshortcutsrc', '--group', 'kwin', '--key', WTWOCA,
         f'none,Alt+`,{WTWOCA}'],
     ['kwriteconfig5', '--file', 'kglobalshortcutsrc', '--group', 'kwin', '--key', f'{WTWOCA} (Reverse)',
@@ -382,6 +383,8 @@ def test_fixer_plasma5_path_makes_the_same_calls_as_before():
                 base_file.write(base_text)
             base_status, base_output, base_calls = box['run'](['bash', base_path],
                                                                 KDE_SESSION_VERSION=5)
+            assert base_calls.count(DROPPED_CALL) == 1, base_calls
+            base_calls.remove(DROPPED_CALL)
             assert base_calls == calls, (base_calls, calls)
             assert base_status == status, (base_status, status)
     return True

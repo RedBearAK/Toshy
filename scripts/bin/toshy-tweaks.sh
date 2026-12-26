@@ -68,6 +68,7 @@ Dolphin (dolphinrc):
   - preview size 32 in the Compact view and 22 in the Details view
   - icon size 22 in the Places panel, and in that of its file dialogs
   - locks the toolbars in place
+  Windows that are open now keep the old settings until they are closed.
   No undo: the old values are not kept. Dolphin's own settings can change them.
 TEXT
             ;;
@@ -76,17 +77,21 @@ TEXT
 Konsole (konsolerc):
   - puts the tab bar at the bottom of the window
   - makes the tabs fill the width of the tab bar
+  A Konsole that is running now keeps the old settings, also in windows opened from it,
+  until all its windows are closed.
   No undo: the old values are not kept. Konsole's own settings can change them.
 TEXT
             ;;
         krunner)
             cat <<'TEXT'
 KRunner (krunnerrc):
-  - does not open when you type on the empty desktop
+  - does not open when you type on the empty desktop (Plasma 6.7 and later always do)
   - keeps no history of searches
   - no longer searches browser history, browser tabs, bookmarks, recent documents,
     web shortcuts and activities
   - favorites: sessions, applications and System Settings, in place of your own list
+    (Plasma 6 only)
+  This applies at once.
   No undo: the old values are not kept. KRunner's own settings can change them.
 TEXT
             ;;
@@ -98,11 +103,12 @@ Task switcher (kwinrc, and the shortcuts of KWin):
     (Alt+Grave and Alt+Shift+Grave move to the "Alternative" shortcuts, and other keys
     set for these four shortcuts are removed)
   - minimized windows come last in both
-  - windows are not highlighted while switching ("Highlight Window" effect off)
+  - windows are not highlighted while switching
+  This applies at once.
   On Plasma 5 the shortcut service is restarted. This goes with the KWin script
   "Application Switcher", which the Toshy installer offers.
   No undo: the old values are not kept. System Settings can change them, under Task
-  Switcher, Shortcuts and Desktop Effects.
+  Switcher and Shortcuts.
 TEXT
             ;;
         app-windows)

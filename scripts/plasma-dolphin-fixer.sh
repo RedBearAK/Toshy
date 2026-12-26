@@ -73,6 +73,11 @@ if [ "$KDE_ver" = "5" ] || [ "$KDE_ver" = "6" ]; then
 
     "$kwriteconfig_cmd" --file dolphinrc --group "PlacesPanel" --key "IconSize" '22'
 
+    # Dolphin reads these settings only when it starts, and has no call to read them again.
+    # Each new window is a new process; an open one does not write its old values back.
+    echo "Dolphin windows opened from now on use these settings. Windows that are open now"
+    echo "keep the old ones until they are closed."
+
     if [ -n "$write_failed" ]; then
         echo "Finished, but some settings could not be written."
         exit 1

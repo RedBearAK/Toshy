@@ -223,7 +223,10 @@ def test_every_desktop_change_present():
         assert ('        kwriteconfig6 --file kwinrc --group Plugins --key '
                 'applicationswitcherEnabled --delete') in printed, printed
         assert (f"The task switcher settings in '{kwinrc}' (groups 'TabBox' and "
-                "'TabBoxAlternative', and the Highlight Window effect turned off)") in text, text
+                "'TabBoxAlternative')") in text, text
+        assert f"The desktop effect 'Highlight Window', turned off in '{kwinrc}'." in text, text
+        assert ('        kwriteconfig6 --file kwinrc --group Plugins --key highlightwindowEnabled --delete'
+                in printed), printed
         assert 'Window Management > Task Switcher and Keyboard > Shortcuts > KWin.' in text, text
         assert "'SingleClick=false' in group 'KDE' of '" in text, text
         assert ('        kwriteconfig6 --file kdeglobals --group KDE --key SingleClick --delete'

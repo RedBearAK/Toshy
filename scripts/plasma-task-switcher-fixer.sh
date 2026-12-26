@@ -136,7 +136,12 @@ fi
 
 
 # Disable the Highlight Window Desktop Effect
-"$kwriteconfig_cmd" --file kwinrc --group Plugins --key highlightwindowEnabled 'false'
+# NOT USED since 2026-12-25, kept here in case it turns out to be needed. The 'HighlightWindows'
+# settings above already stop the flashing. This turns off the whole effect, which the Task
+# Manager's "Hide other windows when hovering over previews" option also needs, and the
+# effect is hard to turn on again: it is internal, so System Settings on Plasma 6 does not list
+# it, and Plasma 5 lists it only with a filter changed.
+# "$kwriteconfig_cmd" --file kwinrc --group Plugins --key highlightwindowEnabled 'false'
 
 
 # Shorten some commands by putting repetetive strings in variables
@@ -200,11 +205,6 @@ apply_plasma6_live() {
             break
         fi
     done
-
-    # The "Highlight Window" effect is NOT unloaded live: its '[Plugins]' key above takes
-    # effect at the next login, as before. Unloading it at once was tried in a guest: it
-    # also switches off the Task Manager's "Highlight windows when hovering over task
-    # tooltips" option (off by default), so it stays an open question whether to touch it.
 
     # 2. The four in-app switching shortcuts, through 'plasma-shortcut-keys.sh', which
     # calls 'setForeignShortcutKeys' (never 'setShortcutKeys': see the header), sends four

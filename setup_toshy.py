@@ -6143,17 +6143,24 @@ def print_desktop_leftovers(config_home, show_text, show_command, list_input_gro
                                     'Walk Through Windows of Current Application Alternative')
     if alt_layout == 'thumbnail_grid' or (alt_shortcut or '').startswith('Alt+`'):
         show_text(f"The task switcher settings in {message_path(kwinrc_path)} (groups 'TabBox' "
-                    f"and 'TabBoxAlternative', and the Highlight Window effect turned off) and "
+                    f"and 'TabBoxAlternative') and "
                     f"the 'Walk Through Windows of Current Application' shortcuts in "
                     f"{message_path(shortcuts_path)}. Change them back in System Settings, "
                     f"under Window Management > Task Switcher and Keyboard > Shortcuts > KWin.",
                     first='  - ')
 
+    # Earlier versions of that script also turned off this effect, which Plasma 6's System Settings does not list
+    effect_key = 'highlightwindowEnabled'
+    if (kde_config_value(kwinrc_path, 'Plugins', effect_key) or '').strip() == 'false':
+        show_text(f"The desktop effect 'Highlight Window', turned off in {message_path(kwinrc_path)}. "
+                    "To have it on again from the next login:", first='  - ')
+        show_command(f'{kwriteconfig_cmd} --file kwinrc --group Plugins --key {effect_key} --delete')
+
     # Plasma's single click setting (apply_tweaks_KDE())
     if (kde_config_value(kdeglobals_path, 'KDE', 'SingleClick') or '').strip() == 'false':
         show_text(f"'SingleClick=false' in group 'KDE' of {message_path(kdeglobals_path)} "
                     "(files and folders open with a double click). To go back to Plasma's "
-                    "default:", first='  - ')
+                    "default, for programs started afterwards:", first='  - ')
         show_command(f'{kwriteconfig_cmd} --file kdeglobals --group KDE --key SingleClick --delete')
 
     # The PATH block of the terminal commands step
@@ -8586,6 +8593,25 @@ def plasma_launcher_meta_route():
     return LAUNCHER_ROUTE_SHORTCUT, current_keys_lst
 
 
+def notify_KDE_mouse_settings():
+    """Tell running KDE programs to read the mouse settings in 'kdeglobals' again, such as
+    'SingleClick': the signal System Settings sends on Apply (type 3, SettingsChanged; category
+    0, SETTINGS_MOUSE). 'kwriteconfig6 --notify' sends a different signal. Returns False when no
+    tool could send it."""
+    signal_path     = '/KGlobalSettings'
+    signal_name     = 'org.kde.KGlobalSettings.notifyChange'
+    for cmd_lst in (['gdbus', 'emit', '--session', '--object-path', signal_path,
+                        '--signal', signal_name, '3', '0'],
+                    ['dbus-send', '--session', '--type=signal', signal_path, signal_name,
+                        'int32:3', 'int32:0']):
+        try:
+            subprocess.run(cmd_lst, check=True, stdout=DEVNULL, stderr=DEVNULL, timeout=10)
+            return True
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return False
+
+
 def apply_tweaks_KDE():
     """Utility function to add desktop tweaks to KDE"""
 
@@ -8680,6 +8706,8 @@ def apply_tweaks_KDE():
         if run_unless_missing(subprocess.run, SingleClick_cmd, 'the KDE single-click tweak',
                                 check=True):
             print('Disabled single-click to open/launch files/folders')
+            if not notify_KDE_mouse_settings():
+                print('(Programs that are running now follow when they are started again.)')
 
 
 def remove_tweaks_KDE():

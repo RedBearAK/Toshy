@@ -260,6 +260,7 @@ def test_fixer_reports_a_failed_write():
                     tool_file.write(f"#!/bin/sh\necho x >> '{writes_path}'\n"
                                     f"case \"$*\" in *'{marker}'*) exit 1 ;; esac\n")
                 os.chmod(tool_path, 0o755)
+                scratch.stand_in(os.path.join(tool_dir, 'gdbus'))     # no signal leaves the test
                 script_path = os.path.join(SCRIPTS_DIR, name)
                 result = subprocess.run(['bash', script_path], cwd=scratch.start_dir, timeout=20,
                                         env={'PATH': f"{tool_dir}{os.pathsep}{os.environ['PATH']}",
