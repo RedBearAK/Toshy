@@ -2,8 +2,8 @@
 """
 tests/test_setup_polo_provider.py
 
-Tests for the Polo window information helper steps in 'setup_toshy.py' that can run without
-root, gsettings or a compositor: editing the GVariant text of Polo's trusted components list,
+Tests for the Polo window information helper steps in 'toshy_installer/polo_helper.py' that
+can run without root, gsettings or a compositor: editing the GVariant text of Polo's trusted components list,
 the manifest comparison that decides whether the installed helper must be replaced, the path
 guard that refuses to install over or remove anything unexpected, the content of the
 helper's autostart entry, the decision to show the login notice when the helper starts

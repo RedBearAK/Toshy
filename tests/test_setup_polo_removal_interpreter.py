@@ -3,8 +3,8 @@
 tests/test_setup_polo_removal_interpreter.py
 
 Tests for uninstall's choice of the interpreter that runs the elevated removal step as root in
-'setup_toshy.py' (polo_removal_interpreter()): the interpreter the installed helper names on its
-first line is used only when only root can have written that line, and when it passes the
+'toshy_installer/polo_helper.py' (polo_removal_interpreter()): the interpreter the installed
+helper names on its first line is used only when only root can have written that line, and when it passes the
 install's own check of an interpreter; otherwise the Python running the installer, if it passes
 that check; otherwise none, and uninstall leaves the folders with advice for an administrator.
 Owners are stood in as root (the tests run as an unprivileged user); modes, types and the
