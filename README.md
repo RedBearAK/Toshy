@@ -709,12 +709,12 @@ toshy-devices               (show the keymapper's list of evdev devices)
 toshy-versions              (show versions of some major Toshy components)
 ```
 
-In a Wayland session, `toshy-window-check` tells whether the compositor lets Toshy see which window has the focus, and which settings to change if Toshy doesn't know the compositor yet. If the compositor has one of the necessary protocols, it then shows the class and title of the focused window (the values that the config file matches) until you press `Ctrl+C`.  
+In a Wayland session, `toshy-window-check` tells whether the compositor lets Toshy see which window has the focus, and which settings to change if Toshy doesn't know the compositor yet. It then shows the class and title of the focused window (the values that the config file matches) until you press `Ctrl+C`. Where the compositor offers no window protocol for this, it asks where Toshy itself gets the window: the KWin script's D-Bus service on KDE Plasma, the shell extension on GNOME. In an X11 session it asks the X server.  
 
 ```
 toshy-window-check             (check the session, then follow the focused window)
 toshy-window-check --session   (only check the session)
-toshy-window-check --list      (list all windows with their state)
+toshy-window-check --list      (list all windows with their state; not on KDE Plasma, GNOME or X11)
 ```
 
 These and the other checks can also be picked from a menu, with a short description of each. The menu itself does not need the Toshy Python environment, so it still opens when that is broken. It also has two reports without a command of their own: `env-dump` (saves system details in a zip file to attach to an issue) and `perf-test` (measures the CPU use of the keymapper while you type).  

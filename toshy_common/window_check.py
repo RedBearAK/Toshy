@@ -4,8 +4,9 @@ toshy_common/window_check.py
 
 The 'toshy-window-check' command. It says which session this is and which window protocols the
 compositor offers, whether Toshy can see the focused window with them, and then shows the app ID
-and title of the focused window as they change. It only reads: no service is asked or started,
-and no window is changed.
+and title of the focused window as they change. Where the compositor offers no such protocol, the
+window comes from where the keymapper gets it, if 'window_check_sources.py' has a way to ask there.
+It only reads: no service is started, and no window is changed.
 
 The protocol modules are the ones of Toshy's COSMIC service, whose folder has those of all three
 protocols. The D-Bus services themselves cannot be imported (they connect and start on import),
@@ -24,6 +25,7 @@ import argparse
 
 from toshy_common.env_context import (OWN_SESSION_NO_DISPLAY, detect_environment, detect_own_session,
                                         is_gamescope_env, window_mgr_identified)
+from toshy_common.window_check_sources import window_source
 from toshy_common.wayland_string_decoding import check_and_fix_string_decoding, text_or_placeholder
 
 TOSHY_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -43,6 +45,7 @@ ANSWER_LIMIT_SECS = 10          # the longest wait for one answer of the composi
 ANSWER_NOTICE_SECS = 1          # a longer wait says what it waits for
 SETTLE_SECS = 0.2               # COSMIC sends a window's state a moment after the window, and takes the
                                 # focus from one window a moment before it gives it to the next
+ASK_PAUSE_SECS = 0.5            # between two questions to a source that does not tell of changes
 
 # The keymapper's window context classes, and how each one gets the focused window
 WLROOTS_METHOD = 'Wl_Wlroots_WindowContext'
@@ -61,6 +64,8 @@ METHOD_DESCRIPTIONS = {
 NO_DISPLAY_TEXT = ("'WAYLAND_DISPLAY' is not set here, so there is no Wayland compositor to ask.\n"
                     "Run this command in a terminal window of the desktop session, not over ssh\n"
                     "or on a text console.")
+NO_LIST_TEXT = ("'--list' cannot list the windows in this session: only the focused window is known here,\n"
+                "and 'toshy-window-check' without '--list' shows that one.")
 DIALOG_HINT = ("While Toshy is running, Shift+Option+Cmd+I,I (double-tap the 'I') shows the class and\n"
                 "title of the focused window.")
 
@@ -88,11 +93,18 @@ def visible(text) -> 'str':
 
 # ---- the report on the session ----
 
+def keymapper_class(session_type, window_mgr) -> 'type | None':
+    """The keymapper's window context class for this session, None if it has none. On X11 there is
+    one for all window managers."""
+    from xwaykeyz.lib.window_context import WindowContextProviderInterface
+    environment = (session_type, None if session_type == 'x11' else window_mgr)
+    return WindowContextProviderInterface._environment_registry.get(environment)
+
+
 def keymapper_method(window_mgr) -> 'str | None':
     """Name of the keymapper's class for this window manager on Wayland, None if it has none."""
-    from xwaykeyz.lib.window_context import WindowContextProviderInterface
-    provider = WindowContextProviderInterface._environment_registry.get(('wayland', window_mgr))
-    return provider.__name__ if provider else None
+    provider_class = keymapper_class('wayland', window_mgr)
+    return provider_class.__name__ if provider_class else None
 
 
 def usable_protocol(offers, method=None) -> 'str | None':
@@ -379,6 +391,20 @@ def print_windows(tracker):
                 f"\n  state:           {window.state_text()}")
 
 
+def print_focused(current):
+    """One entry of the live view: (app ID, title), None when no window has the focus, or a text
+    that says why the window is not known."""
+    now = time.strftime('%H:%M:%S')
+    if current is None:
+        current = 'no window has the focus'
+    if isinstance(current, str):
+        print(f"\n{now}  " + current.replace('\n', '\n' + ' ' * 10), flush=True)
+        return
+    app_id, title = current
+    print(f"\n{now}  app ID (class):  {visible(app_id)}"
+            f"\n          title (name):    {visible(title)}", flush=True)
+
+
 def show_focused_window(compositor, tracker):
     """Print the focused window now and after each change. Ends with StopAsked or CannotCheck."""
     print("The focused window, followed until Ctrl+C (quotes are not part of the text):", flush=True)
@@ -390,15 +416,43 @@ def show_focused_window(compositor, tracker):
         current = (window.app_id, window.title) if window else None
         if current != shown:
             shown = current
-            now = time.strftime('%H:%M:%S')
-            if window:
-                print(f"\n{now}  app ID (class):  {visible(window.app_id)}"
-                        f"\n          title (name):    {visible(window.title)}", flush=True)
-            else:
-                print(f"\n{now}  no window has the focus", flush=True)
+            print_focused(current)
         if tracker.finished:
             raise CannotCheck('The compositor stopped sending window information.')
         compositor.handle_events()
+
+
+def show_source(source, wait):
+    """The same for a source of 'window_check_sources', which is asked again and again. 'wait'
+    waits for some seconds, and ends the view with an exception."""
+    print(f"{source.intro}\n\nFollowed until Ctrl+C (quotes are not part of the text):", flush=True)
+    shown = ()
+    while True:
+        current = source.ask()
+        if current is None and shown:
+            wait(SETTLE_SECS)       # the focus may be on its way from one window to the next
+            current = source.ask()
+        if current != shown:
+            shown = current
+            print_focused(current)
+        wait(ASK_PAUSE_SECS)
+
+
+def check_x11(only_session, list_windows) -> 'int':
+    print("In an X11 session Toshy asks the X server for the focused window, with any window\n"
+            "manager. The Wayland window protocols do not matter here.")
+    if only_session:
+        print(DIALOG_HINT)
+    elif list_windows:
+        print(f"\n{NO_LIST_TEXT}")
+    else:
+        source = window_source('x11', keymapper_class('x11', None))
+        print()
+        try:
+            show_source(source, time.sleep)
+        except KeyboardInterrupt:
+            print()
+    return 0
 
 
 def run_check(only_session=False, list_windows=False) -> 'int':
@@ -409,9 +463,7 @@ def run_check(only_session=False, list_windows=False) -> 'int':
             f"\nDesktop:         {env_ctx.DESKTOP_ENV}"
             f"\nWindow manager:  {env_ctx.WINDOW_MGR}\n", flush=True)
     if env_ctx.SESSION_TYPE == 'x11':
-        print(f"In an X11 session Toshy asks the X server for the focused window, with any window\n"
-                f"manager. The Wayland window protocols do not matter here.\n{DIALOG_HINT}")
-        return 0
+        return check_x11(only_session, list_windows)
     if is_gamescope_env(env_ctx.DESKTOP_ENV, env_ctx.WINDOW_MGR):
         print("This is a gamescope session ('Game Mode'), where Toshy does not remap keys.")
         return NO_METHOD_STATUS
@@ -434,8 +486,15 @@ def run_check(only_session=False, list_windows=False) -> 'int':
             return status
         protocol = usable_protocol(offers, method)
         if protocol is None:
-            print("This command cannot show the windows here, without such a protocol."
-                    + (f"\n{DIALOG_HINT}" if status == 0 else ''))
+            source = window_source('wayland', keymapper_class('wayland', env_ctx.WINDOW_MGR))
+            if source is None:
+                print("This command cannot show the windows here, without such a protocol."
+                        + (f"\n{DIALOG_HINT}" if status == 0 else ''))
+            elif list_windows:
+                print(NO_LIST_TEXT)
+            else:
+                live = True
+                show_source(source, compositor.handle_events)
             return status
         tracker = compositor.track_windows(protocol)
         if list_windows:
@@ -454,14 +513,14 @@ def main(argv=None) -> 'int':
     parser = argparse.ArgumentParser(
         prog='toshy-window-check',
         description="Show which window protocols the Wayland compositor offers, whether Toshy can use "
-                    "them, and the app ID and title of the focused window until Ctrl+C.",
+                    "them, and the class (app ID) and title of the focused window until Ctrl+C.",
         epilog="Exit status: 0 normally, 1 if Toshy cannot see the focused window in this session, "
                 "2 if the compositor could not be asked.")
     choice = parser.add_mutually_exclusive_group()
     choice.add_argument('-s', '--session', action='store_true',
                         help='only the report on the session, without the windows')
     choice.add_argument('-l', '--list', action='store_true',
-                        help='list all windows with their state, then end')
+                        help='list all windows with their state, then end (needs one of the protocols)')
     args = parser.parse_args(argv)
     try:
         return run_check(only_session=args.session, list_windows=args.list)
