@@ -18,6 +18,7 @@ TOOLS=(
     "= What Toshy sees"
     "env             | toshy-env.sh              | Distro, desktop and window manager Toshy detects"
     "versions        | toshy-versions.sh         | Versions of the parts of Toshy"
+    "window-check    | toshy-window-check.sh     | Class and title of the focused window (Wayland)"
     "machine-id      | toshy-machine-id.sh       | ID for limiting a keymap to this computer"
     "devices         | toshy-devices.sh          | Input devices the keymapper can see"
     "= Keyboard and touchpad"
