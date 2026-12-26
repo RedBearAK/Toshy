@@ -70,7 +70,7 @@ The service publishes where it is as its unit's status text (sd_notify 'STATUS='
 
 Logs: 'journalctl --user -b -u toshy-start-notice'.
 """
-__version__ = '20261223'
+__version__ = '20261226'
 
 import os
 import sys
@@ -84,8 +84,9 @@ import socket
 import subprocess
 
 # The Toshy folder (this file is in its 'scripts' folder), for 'toshy_common.stdio_fence':
-# last on the module path, so nothing in it can stand in for a standard module.
-TOSHY_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# last on the module path, so nothing in it can stand in for a standard module. The real path,
+# as the folder can be reached through a link.
+TOSHY_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 if TOSHY_DIR not in sys.path:
     sys.path.append(TOSHY_DIR)
 

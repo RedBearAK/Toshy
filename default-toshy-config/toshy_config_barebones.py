@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '20261225'
+__version__ = '20261226'
 ###############################################################################
 ############################   Welcome to Toshy!   ############################
 ###
@@ -155,12 +155,13 @@ from toshy_common.proc_launcher         import launch_detached
 from toshy_common.runtime_utils         import sanitize_text
 from toshy_common.settings_class        import Settings
 from toshy_common.terminal_utils        import render_pango_text
+from toshy_common.toshy_folders         import program_folder
 
 # Start up the mechanism that optionally auto-corrects keycodes that
 # differ from the standard US-default key definitions in kernel/keymapper.
 start_kblayout_correction()
 
-assets_path         = os.path.join(current_folder_path, 'assets')
+assets_path         = os.path.join(program_folder(current_folder_path), 'assets')
 icon_file_active    = os.path.join(assets_path, "toshy_app_icon_rainbow.svg")
 icon_file_grayscale = os.path.join(assets_path, "toshy_app_icon_rainbow_inverse_grayscale.svg")
 icon_file_inverse   = os.path.join(assets_path, "toshy_app_icon_rainbow_inverse.svg")

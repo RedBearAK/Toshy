@@ -50,6 +50,10 @@ nohup "${HOME}/.local/bin/toshy-wlroots-dbus-service" >/dev/null 2>&1 &
 # shellcheck disable=SC1091
 source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 1
 
+# The keymapper finds "toshy_common" for the config file with this. The default config file puts
+# its folder on the path itself, but a config file from another Toshy version may look elsewhere.
+toshy_prepend_pythonpath "${TOSHY_PROGRAM_FOLDER}"
+
 # overcome a possible strange and rare problem connecting to X display
 if command -v xhost &> /dev/null; then
     if [[ "$XDG_SESSION_TYPE" == "x11" ]]; then

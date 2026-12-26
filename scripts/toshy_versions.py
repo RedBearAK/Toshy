@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261225'
+__version__ = '20261226'
 
 
 # Script to get and print out the versions of various Toshy components. 
@@ -14,26 +14,21 @@ import glob
 from xwaykeyz.version import __version__ as xwaykeyz_ver
 
 home_dir                = os.path.expanduser('~')
-toshy_dir_path          = os.path.join(home_dir, '.config', 'toshy')
-toshy_common_dir_path   = os.path.join(toshy_dir_path, 'toshy_common')
-
-if not os.path.exists(toshy_dir_path):
-    print(f"Looks like you haven't installed Toshy yet. This won't work.")
-    sys.exit(0)
 
 this_file_path          = os.path.realpath(__file__)
 this_file_dir           = os.path.dirname(this_file_path)
 this_file_name          = os.path.basename(__file__)
-parent_folder_path      = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+# The folder with Toshy's own files: this file is in its 'scripts' folder
+toshy_dir_path          = os.path.dirname(this_file_dir)
 
 home_local_bin          = os.path.join(home_dir, '.local', 'bin')
 
 sys.path.insert(0, toshy_dir_path)
-sys.path.insert(0, toshy_common_dir_path)
 
 from toshy_common.stdio_fence import harden_stdio
 harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
 # print(sys.path)
+from toshy_common.toshy_folders import config_folder
 
 
 # Hand-rolled arg handling — intentionally NOT argparse. argparse defaults to
@@ -65,88 +60,8 @@ if unknown_args_lst:
 show_all_modules    = '--all' in user_args or '-a' in user_args
 
 
-# Files to parse for version info:
-
-# ~/.config/toshy/toshy_config.py
-# ~/.config/toshy/toshy_gui/main_gtk4.py
-# ~/.config/toshy/toshy_gui/main_tkinter.py
-
-    # ~/.config/toshy/toshy_common/terminal_menu/__init__.py
-    # ~/.config/toshy/toshy_common/terminal_menu/tmenu_input.py
-    # ~/.config/toshy/toshy_common/terminal_menu/tmenu_main.py
-    # ~/.config/toshy/toshy_common/terminal_menu/tmenu_model.py
-    # ~/.config/toshy/toshy_common/terminal_menu/tmenu_render.py
-    # ~/.config/toshy/toshy_common/terminal_menu/tmenu_rgx.py
-    # ~/.config/toshy/toshy_common/terminal_menu/tmenu_term.py
-
-# ~/.config/toshy/toshy_tray.py
-
-# ~/.config/toshy/toshy_common/autostart_manager.py
-# ~/.config/toshy/toshy_common/cosmic_xkb_config.py
-# ~/.config/toshy/toshy_common/env_context.py
-# ~/.config/toshy/toshy_common/machine_context.py
-# ~/.config/toshy/toshy_common/modifier_modes.py
-# ~/.config/toshy/toshy_common/monitoring.py            # Monitors settings and services
-# ~/.config/toshy/toshy_common/notification_manager.py
-# ~/.config/toshy/toshy_common/overlay_context.py
-# ~/.config/toshy/toshy_common/preference_items.py
-# ~/.config/toshy/toshy_common/proc_launcher.py
-# ~/.config/toshy/toshy_common/process_manager.py
-# ~/.config/toshy/toshy_common/runtime_utils.py
-# ~/.config/toshy/toshy_common/service_manager.py
-# ~/.config/toshy/toshy_common/settings_class.py
-# ~/.config/toshy/toshy_common/shared_device_context.py
-# ~/.config/toshy/toshy_common/terminal_utils.py
-# ~/.config/toshy/toshy_common/wayland_string_decoding.py
-# ~/.config/toshy/toshy_common/xkb_check.py
-
-# ~/.config/toshy/toshy_common/kblayout_analyze.py
-# ~/.config/toshy/toshy_common/kblayout_common.py
-# ~/.config/toshy/toshy_common/kblayout_context.py
-
-    # ~/.config/toshy/toshy_common/kblayout_detect/__init__.py
-    # ~/.config/toshy/toshy_common/kblayout_detect/__main__.py
-    # ~/.config/toshy/toshy_common/kblayout_detect/kbld_backend_base.py
-    # ~/.config/toshy/toshy_common/kblayout_detect/kbld_registry.py
-    # ~/.config/toshy/toshy_common/kblayout_detect/kbld_backend_cinnamon.py
-    # ~/.config/toshy/toshy_common/kblayout_detect/kbld_backend_cosmic.py
-    # ~/.config/toshy/toshy_common/kblayout_detect/kbld_backend_gnome.py
-    # ~/.config/toshy/toshy_common/kblayout_detect/kbld_backend_kde.py
-    # ~/.config/toshy/toshy_common/kblayout_detect/kbld_backend_wl_generic.py
-    # ~/.config/toshy/toshy_common/kblayout_detect/kbld_backend_x11.py
-
-# ~/.config/toshy/toshy_common/kblayout_setup.py
-# ~/.config/toshy/toshy_common/kblayout_symtable.py
-
-# These are shell scripts, not Python scripts
-# ~/.config/toshy/scripts/tshysvc-config
-# ~/.config/toshy/scripts/tshysvc-sessmon
-# ~/.config/toshy/scripts/tshysvc-session-check
-# ~/.config/toshy/scripts/tshysvc-session-env
-# ~/.config/toshy/scripts/toshy-login-kickstart.sh
-# ~/.config/toshy/scripts/tshysvc-start-notice
-# ~/.config/toshy/scripts/toshy-start-notice.py
-# ~/.config/toshy/scripts/toshy-config-start-notice.py
-# ~/.config/toshy/scripts/toshy-runtime-env.sh
-
-# ~/.config/toshy/cosmic-dbus-service/toshy_cosmic_dbus_service.py
-# ~/.config/toshy/polo-dbus-service/toshy_polo_dbus_service.py
-# ~/.config/toshy/kwin-dbus-service/toshy_kwin_dbus_service.py
-# ~/.config/toshy/wlroots-dbus-service/toshy_wlroots_dbus_service.py
-
-# ~/.config/toshy/kwin-dbus-service/toshy_kwin_bus_name.py
-# ~/.config/toshy/kwin-dbus-service/toshy_kwin_wait_lines.py
-# ~/.config/toshy/kwin-dbus-service/toshy_kwin_script_loader.py
-# ~/.config/toshy/kwin-dbus-service/toshy_kwin_setup_child.py
-# ~/.config/toshy/kwin-dbus-service/toshy_kwin_script_setup.py
-# ~/.config/toshy/kwin-dbus-service/toshy_kwin_script_reload.py
-# ~/.config/toshy/scripts/toshy-start-splash.py
-# ~/.config/toshy/scripts/toshy_versions.py
-
-
-
 # Define all file paths as variables
-config_file_path        = os.path.join(toshy_dir_path,
+config_file_path        = os.path.join(config_folder(),
                             'toshy_config.py')
 preferences_app_gtk4    = os.path.join(toshy_dir_path,
                             'toshy_gui', 'main_gtk4.py')
