@@ -6946,15 +6946,11 @@ def install_toshy_files():
                 error(f'Problem removing existing Toshy config folder after backup:\n\t{file_err}')
         patterns_to_ignore = [
             '.git',
-            '.git_hooks',
-            '.git_hooks_install.sh',
             '.github',
             '.gitignore',
             '__pycache__',
-            'CONTRIBUTING.md',
             'dev',
             'docs',
-            'DO_NOT_USE_requirements.txt',
             'flake.lock',
             'flake.nix',
             'nix',
@@ -6966,7 +6962,6 @@ def install_toshy_files():
             'pyrightconfig.json',
             'README.md',
             'release-prep-files',
-            'requirements.txt',
             'ruff.toml',
             this_file_name,
             'tests',
