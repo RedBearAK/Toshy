@@ -12,6 +12,9 @@
 # to be more compatible with "managed" Python environments where 'pip' usage
 # is restricted. 
 
+# The next line stops 'pip install -r' before it installs anything.
+./THIS-FILE-IS-ONLY-INFORMATION--run-setup_toshy.py-instead
+
 # The Toshy installer upgrades these first, to avoid showing error messages in the log.
 pip
 wheel

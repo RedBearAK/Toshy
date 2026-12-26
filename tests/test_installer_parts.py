@@ -228,8 +228,8 @@ class _CopyReached(Exception):
 INSTALLED_TOP_LEVEL = {
     'assets', 'cinnamon-extension', 'cosmic-dbus-service', 'default-toshy-config', 'desktop-files',
     'kwin-dbus-service', 'kwin-script', 'polo-dbus-service', 'polo-provider', 'scripts',
-    'systemd-user-service-units', 'toshy_common', 'toshy_gui', 'toshy_layout_selector.py',
-    'toshy_tray.py', 'wlroots-dbus-service',
+    'systemd-user-service-units', 'toshy_common', 'toshy_gui', 'toshy_tray.py',
+    'wlroots-dbus-service',
 }
 
 

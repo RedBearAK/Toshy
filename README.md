@@ -284,13 +284,13 @@ There is a weird bug at times with searching for extensions by name, where you a
 
 > [!WARNING]
 > **_DO NOT_** attempt to manually install Python dependencies 
-> with `pip` using the `requirements.txt` file. That file only 
+> with `pip` using the `docs/requirements.txt` file. That file only 
 > exists to let GitHub show some dependency info. (This may 
 > change at some point in the future, but ignore it for now.)
 
 > [!NOTE]  
 > Installer commands and options are now very different from early Toshy releases.  
-> **_CentOS 7 and CentOS Stream 8 users_**: run `./prep_centos_before_setup.sh` first.  
+> **_CentOS 7 and CentOS Stream 8 users_**: run `./scripts/prep_centos_before_setup.sh` first.  
 > If the prep script doesn't completely work, run it a second time!
 
 1. Verify that your specific distro or basic distro type is [supported](https://github.com/RedBearAK/toshy/wiki/Supported-Linux-distros) (most are now).  
