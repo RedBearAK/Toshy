@@ -22,7 +22,7 @@ REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # They set TOSHY_PROGRAM_FOLDER themselves, as they do not need Toshy's Python.
 SETUP_SCRIPTS = ('scripts/bin/toshy-systemd-setup.sh', 'scripts/bin/toshy-systemd-setup-debug.sh',
-                 'scripts/toshy-desktopapps-setup.sh')
+                 'scripts/toshy-desktopapps-setup.sh', 'scripts/bin/toshy-reinstall.sh')
 
 # The files that name a folder by hand on one line each, and why.
 NAMED_BY_HAND = {
@@ -66,9 +66,11 @@ def test_shell_and_python_name_the_same_folders(tmp_path):
     assert _bash(f"source '{RUNTIME_ENV_PATH}' 2>/dev/null && exit 9\n" + SHOW_FOLDERS, home) == (0, expected)
     for script in SETUP_SCRIPTS:
         with open(os.path.join(REPO_DIR, script), encoding='utf-8') as script_file:
-            own_lines = re.findall(r'^TOSHY_PROGRAM_FOLDER=.*\n', script_file.read(), re.M)
-        assert len(own_lines) == 1, (script, own_lines)
-        assert _bash(own_lines[0] + 'echo "$TOSHY_PROGRAM_FOLDER"\n', home) == (0, expected[1:]), script
+            own_lines = re.findall(r'^TOSHY_(?:CONFIG|PROGRAM)_FOLDER=.*\n', script_file.read(), re.M)
+        names = [line.partition('=')[0] for line in own_lines]
+        assert names in (['TOSHY_PROGRAM_FOLDER'], ['TOSHY_CONFIG_FOLDER', 'TOSHY_PROGRAM_FOLDER']), (script, names)
+        printed = ''.join(f'echo "${name}"\n' for name in names)
+        assert _bash(''.join(own_lines) + printed, home) == (0, expected[-len(names):]), script
 
 
 def _searched_files():
