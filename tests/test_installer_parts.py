@@ -252,6 +252,9 @@ def test_only_the_listed_names_are_copied_to_the_user():
     assert [os.path.realpath(source) for source, _ignore in copies] == [REPO_DIR], copies
     ignore_fn = copies[0][1]
 
+    kept_out = {'dev', 'docs', 'toshy_installer'}
+    assert set(ignore_fn(REPO_DIR, sorted(kept_out))) == kept_out
+
     # The tracked files, so that a stray file in the working folder does not count
     if not os.path.exists(os.path.join(REPO_DIR, '.git')) or shutil.which('git') is None:
         print('SKIP: no git checkout, so no list of the repository\'s files')
@@ -261,7 +264,7 @@ def test_only_the_listed_names_are_copied_to_the_user():
     assert listing.returncode == 0, listing.stderr
     tracked = [path.split('/') for path in listing.stdout.split('\0') if path]
     top_level = {parts[0] for parts in tracked}
-    assert {'dev', 'docs', 'toshy_installer'} <= top_level, sorted(top_level)
+    assert kept_out <= top_level, sorted(top_level)
 
     # copytree() asks about the names of each folder it enters: a file is copied when no part of
     # its path is left out

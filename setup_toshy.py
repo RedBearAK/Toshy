@@ -6956,6 +6956,7 @@ def install_toshy_files():
             'prep_centos_before_setup.sh',
             'pyrightconfig.json',
             'README.md',
+            'release-prep-files',
             'requirements.txt',
             'ruff.toml',
             this_file_name,
