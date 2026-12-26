@@ -84,7 +84,9 @@ starts and returns; they go on by themselves once the gate opens.
 - **When it runs:** as the start condition (`ExecCondition=`) of the gate, the companions, the
   config service and the start notice.
 - **What it decides:** whether this is a gamescope session. On a system with no trace of
-  gamescope it answers at once, without starting Python.
+  gamescope it answers at once, without starting Python. On a system with gamescope sessions it
+  also says no when it cannot identify the session or the check fails (but not for an unusable
+  Python runtime, which the service then reports itself).
 - **What it leaves:** exit status 0 (start) or 1 (skip). A skipped unit is `inactive`, not
   `failed`. After a refusal the marker `toshy-gamescope-refusal` is there.
 - **Asked by a command:** with `--session-kind` it only says what the session is, and answers 80
@@ -105,7 +107,7 @@ starts and returns; they go on by themselves once the gate opens.
 | Session type, the display variable for it (on Wayland its socket too), and a desktop name ("ready") | Opens at once | 0 |
 | Some of that is missing, but a display is up ("soft-ready") | Opens after 3 seconds without a change | 3 |
 | A session type and weaker signs of a display ("weak-ready") | Opens after 30 seconds without a change | 3 |
-| No sign of a display | Waits, with no time limit | |
+| No sign of a display, or only weaker signs and no session type | Waits, with no time limit | |
 | It is stopped while waiting | Ends cleanly | 4 |
 
 - **After it opened:** it stays active while any of the units behind it runs and then stops by
@@ -133,8 +135,10 @@ starts and returns; they go on by themselves once the gate opens.
   it asks a shell extension; on Cinnamon, Pantheon, sway and Hyprland it has its own way to ask.
 - **On KWin** the companion loads a small script into KWin, which reports the focused window.
   Until the first report has come, the companion says that it has no window yet. If the script
-  cannot be loaded directly, a helper installs it with KDE's package tool, and as a last step
-  may show a short dialog to make KWin report a window. That step logs under
+  cannot be loaded directly, or reports no window within 15 seconds, a helper checks it, installs
+  it with KDE's package tool if needed, and loads it again. If there is still no window, a short
+  dialog may appear, to make KWin report one. The wlroots companion runs the same dialog script
+  at its start; the dialog appears only if no window is known. The script logs under
   `journalctl --user -t toshy-kwin-kickstart`.
 
 ### The config service and the keymapper
@@ -174,17 +178,18 @@ flowchart TD
 - **Started by:** `tshysvc-config`, at each start of the keymapper. It then stays for the
   session. The config service never waits for it.
 - **What it shows:** "Toshy is starting", then "ready", or "did not start" when the keymapper is
-  not up after 45 seconds or the config service has failed. It uses a notification when it cannot
-  show a window. The preference "Start Splash" turns it off.
+  not up after 45 seconds or the config service has failed. After status 79 it only closes the
+  splash, because `tshysvc-config` reports that failure itself. It uses a notification when it
+  cannot show a window. The preference "Start Splash" turns it off.
 - **Restarts:** after a failure, 2 seconds later, at most 5 starts in 60 seconds. Not after
-  status 79; `tshysvc-config` then tries to send one notification itself.
+  status 79.
 - **In the log:** lines beginning with `Toshy start notice:`.
 
 ### The session monitor
 
 - **Files:** `toshy-session-monitor.service`, `scripts/tshysvc-sessmon`.
 - **Not behind the gate.** It waits by itself, with no time limit, until the user has a login
-  session, and then looks every 2 seconds.
+  session (a look every 2 seconds, every 5 after two minutes), and then looks every 2 seconds.
 - **It stops** the config service, the companions, the start notice and the gate when
   - no login session of the user is left,
   - the session is not the active one (another user has the screen), or
@@ -212,8 +217,9 @@ flowchart TD
      now, restarts the config service, once per login, and stops here.
   6. If a gamescope session kept Toshy from running, starts it.
 - **In the log:** lines beginning with `Toshy login kickstart:`. They go where the desktop puts
-  the output of autostart programs. They are not under one of the units that
-  `toshy-services-log` shows.
+  the output of autostart programs, not under a unit that `toshy-services-log` shows. Where that
+  is the journal, `journalctl --user -b | grep 'login kickstart'` finds them; elsewhere look in
+  the desktop's own session log.
 
 ### Other autostart entries
 
@@ -232,7 +238,7 @@ flowchart TD
 | `toshy-services-status` | Shows every unit, and first what the gate waits for, if it does |
 | `toshy-services-log` | Follows the log of the Toshy units |
 | `toshy-config-start` | Stops the services and runs the keymapper without systemd |
-| `toshy-debug` | Runs the keymapper in the terminal with all its messages |
+| `toshy-debug` | Stops the services and runs the keymapper in the terminal with all its messages. Run `toshy-services-start` afterwards. |
 
 The look before a start or restart takes at most about 10 seconds. Ctrl+C during it leaves the
 services as they were.
@@ -267,7 +273,7 @@ has ended, or keeps until shutdown with linger.
 |---|---|---|---|
 | `toshy-service-config.start` | `tshysvc-config` | `tshysvc-config`, `toshy-service-config-execstartpre.sh` | The config service has started once: no first-start pause or start check any more. Stays. |
 | `toshy-service-sessmon.start` | `tshysvc-sessmon` | `tshysvc-sessmon` | The monitor has started once: no 3 s pause any more. Stays. |
-| `toshy-gamescope-refusal` | `tshysvc-session-check` (also when the monitor asks it to) | Login kickstart, start commands | A gamescope session kept Toshy from running. Removed by the login kickstart in a later desktop session. |
+| `toshy-gamescope-refusal` | `tshysvc-session-check` (also when the monitor asks it to) | Login kickstart, start commands | A gamescope session (or one that could not be checked on a system with gamescope sessions) kept Toshy from running. Removed by the login kickstart in a later desktop session. |
 | `toshy-kickstart-env-restart.<session id>` | Login kickstart | Login kickstart | This login had its one restart for an incomplete environment. Stays. |
 | `toshy-runtime-failed.notified` | `tshysvc-config` | `tshysvc-config` | The user was told that the Python runtime does not start. Removed when it works again. |
 
@@ -279,15 +285,16 @@ These are the statuses that one part gives and another part reads. Their one hom
 
 | Status | Meaning | Given by | What the reader does |
 |---|---|---|---|
-| 3 | The gate opened without a full ready | Gate | systemd counts it as a success; the config service keeps its first-start pause |
+| 3 | The gate opened without a full ready | Gate | systemd counts it as a success; the config service keeps its first-start pause; the start commands, which ask the gate script, queue the starts; the login kickstart may restart the config service |
 | 4 | The gate was stopped while it waited | Gate | systemd counts it as a clean end |
 | 75 | Too early to tell, start me again | Companions | systemd starts the companion again |
 | 78 | This session is not supported | Keymapper, config | systemd leaves the config service `failed`; the installer and the login kickstart recognize it |
-| 79 | The Python runtime does not start | Start scripts of the companions, the config service and the start notice | systemd leaves the unit `failed` |
-| 80 | This is a gamescope session | Session check and gate script, when a command asks them | The command says that Toshy does not start here |
+| 79 | The Python runtime does not start | Start scripts of the companions, the config service and the start notice | systemd leaves the unit `failed`; the start notice closes the splash; the installer says how to repair it |
+| 80 | This is a gamescope session | Session check and gate script, when a command asks them; inside the session check also for a session it cannot identify | The command says that Toshy does not start here; as a start condition the session check turns it into 1 |
 
-75 and 78 have their usual meaning from `sysexits.h` (`EX_TEMPFAIL`, `EX_CONFIG`). Toshy's own
-statuses begin after that range, at 79. Status 0 is success and 1 is any other failure.
+75 and 78 have their usual meaning from `sysexits.h` (`EX_TEMPFAIL`, `EX_CONFIG`). The others are
+Toshy's own: 3 and 4 of the gate, and from 79 on, after the range of `sysexits.h`. 0 is success, 1
+a failure or "no" without more to say, 2 a wrong call or a check that could not be made.
 
 ## Logins that are not ordinary
 
@@ -300,11 +307,13 @@ do; a compositor started by hand needs a line like this in its start-up file:
 systemctl --user import-environment XDG_SESSION_TYPE WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP
 ```
 
-With the line, the gate opens as soon as the values are complete. Without it, no display may be
-in evidence, and then the gate keeps waiting: the user sees no splash and no remapping,
-`toshy-services-status` says `WAITING` and what is missing, and the log names the command above. If
-only some values arrive, the gate opens after its quiet time and the checks behind it decide. Such
-compositors may not run autostart entries, so do not count on the login kickstart there.
+With the line, the gate opens as soon as the values are complete. Without it, the user manager may
+have neither a session type nor a display variable, and then the gate keeps waiting: the user sees
+no splash and no remapping, `toshy-services-status` says `WAITING` and what is missing, and the
+log names the command above. The status line may also name the compositor's Wayland socket, "with
+no display variable set"; without a session type that is not enough to open the gate. If only some
+values arrive, it may open after its quiet time, and the checks behind it decide. Such compositors
+may not run autostart entries, so do not count on the login kickstart there.
 
 ### Linger, and an ssh login before the graphical one
 
@@ -367,17 +376,17 @@ Begin with `toshy-services-status`, then `toshy-services-log`.
 
 | What you see | Look at | What it means |
 |---|---|---|
-| Status begins with `WAITING` | The rest of that line | The gate is waiting. The line names the values the desktop has not handed over. See [a compositor started from a text console](#a-compositor-started-from-a-text-console). |
+| `WAITING` below the heading of the status | The rest of that line | The gate is waiting. The line names the values the desktop has not handed over. See [a compositor started from a text console](#a-compositor-started-from-a-text-console). |
 | Config service active, keys not remapped | `toshy-services-log`: `CTX_WAIT: Waiting for` | The companion does not answer. Look at that companion's own lines and status. |
 | A companion is `inactive` | Its log | Normal, if it is for another desktop. |
 | A companion is `failed` | Its log: `Too early to start` | 25 starts were not enough. `toshy-services-restart` clears the limit. |
 | Config service `failed`, status 78 | Its log, just before the end | The keymapper has no way to ask this compositor for the focused window, or this is Game Mode. |
 | Config service or a companion `failed`, status 79 | Its log | The Python runtime does not start, often after a system update. The log says what to do, mostly `toshy-reinstall`. |
-| The config service starts every few seconds | Its log, or `toshy-debug` | An error in the config file, or a session that could not be identified. |
+| The config service starts every few seconds | Its log, or `toshy-debug` (it stops the services) | An error in the config file, or a session that could not be identified. |
 | `Waiting for 'xset -q'` in the log | The `DISPLAY` value in that line | The X server does not answer there. |
 | Everything but the monitor is `inactive` | `toshy-services-log`: `SESSMON_SVC: Stopping` | The monitor stopped Toshy; the line says why. |
 | The same, in or after Game Mode | What `toshy-services-start` says | Toshy does not run in Game Mode and starts at the next desktop login. |
-| It works only after a second start | `toshy-services-log`: `Toshy start canary` | One of the older workarounds below had to act. |
+| It works only after a second start | `toshy-services-log`: `Toshy start canary`; for the login kickstart's own line see [there](#the-login-kickstart) | One of the older workarounds below had to act. |
 
 To see what the gate sees, without waiting:
 
