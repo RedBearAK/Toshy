@@ -26,12 +26,21 @@ if [ "$KDE_ver" = "5" ] || [ "$KDE_ver" = "6" ]; then
 
     echo "Setting up Konsole the way I like it..."
 
+    # Any command below that fails is noted, and the others still run
+    write_failed=''
+    trap 'write_failed=yes' ERR
+
     # [TabBar]
     # ExpandTabWidth=true
     # TabBarPosition=Bottom
 
     "$kwriteconfig_cmd" --file konsolerc --group "TabBar" --key "ExpandTabWidth" 'true'
     "$kwriteconfig_cmd" --file konsolerc --group "TabBar" --key "TabBarPosition" 'Bottom'
+
+    if [ -n "$write_failed" ]; then
+        echo "Finished, but some settings could not be written."
+        exit 1
+    fi
 
     echo "Finished."
 
