@@ -158,7 +158,7 @@ for service_file in "${SERVICE_FILES[@]}"; do
 done
 
 # Check for desktop entry file
-DESKTOP_ENTRY_FILE="$TOSHY_CFG_PATH/desktop/Toshy_Import_Vars.desktop"
+DESKTOP_ENTRY_FILE="$TOSHY_CFG_PATH/desktop-files/Toshy_Import_Vars.desktop"
 if [[ -f "$DESKTOP_ENTRY_FILE" ]]; then
     print_success "Desktop entry file exists: $DESKTOP_ENTRY_FILE"
 else
@@ -544,7 +544,7 @@ exit $EXIT_CODE
 # cp -f "$SYSD_UNIT_PATH/toshy-config.service"                "$USER_SYSD_PATH/"
 # cp -f "$SYSD_UNIT_PATH/toshy-session-monitor.service"       "$USER_SYSD_PATH/"
 
-# cp -f "$TOSHY_CFG_PATH/desktop/Toshy_Import_Vars.desktop"   "$HOME/.config/autostart/"
+# cp -f "$TOSHY_CFG_PATH/desktop-files/Toshy_Import_Vars.desktop"   "$HOME/.config/autostart/"
 
 
 # sleep $DELAY

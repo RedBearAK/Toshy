@@ -452,7 +452,7 @@ def test_units_carry_the_start_condition():
             assert not any(line.startswith('SuccessExitStatus=') for line in lines), lines
     assert os.access(SESSION_CHECK, os.X_OK), SESSION_CHECK
     assert os.access(KICKSTART, os.X_OK), KICKSTART
-    entry_path = os.path.join(REPO_DIR, 'desktop', 'Toshy_Systemd_Service_Kickstart.desktop')
+    entry_path = os.path.join(REPO_DIR, 'desktop-files', 'Toshy_Systemd_Service_Kickstart.desktop')
     with open(entry_path, encoding='utf-8') as entry_file:
         exec_lines = [line.strip() for line in entry_file if line.startswith('Exec=')]
     assert exec_lines == ['Exec=/bin/sh -c "~/.config/toshy/scripts/toshy-login-kickstart.sh"'], \

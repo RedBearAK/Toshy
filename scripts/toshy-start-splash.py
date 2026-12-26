@@ -100,7 +100,7 @@ if TOSHY_DIR not in sys.path:
 
 TITLE = 'Toshy'
 # The window's application id and class: the name of Toshy's desktop entry for the splash
-# ('desktop/app.toshy.startsplash.desktop'). A context service may report it as the active
+# ('desktop-files/app.toshy.startsplash.desktop'). A context service may report it as the active
 # window.
 APP_ID = 'app.toshy.startsplash'
 ICON_NAME = 'toshy_app_icon_rainbow'

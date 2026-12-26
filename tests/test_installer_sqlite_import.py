@@ -91,7 +91,7 @@ class _PrefsHome:
     def __enter__(self):
         self.home = tempfile.mkdtemp(prefix='toshy-prefs-test-')
         toshy_dir = os.path.join(self.home, '.config', 'toshy')
-        os.makedirs(os.path.join(toshy_dir, 'desktop'))
+        os.makedirs(os.path.join(toshy_dir, 'desktop-files'))
         self.db_path = os.path.join(toshy_dir, 'toshy_user_preferences.sqlite')
         if self.prefs is None:
             open(self.db_path, 'w').close()

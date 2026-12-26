@@ -23,7 +23,7 @@ modules that record every call (no display is used):
     and starts the hard limit again; 'stopped' (pipe open or not) and EOF close at once; a
     click writes 'closed'. Nothing else goes into the status file.
   - The application id and class (APP_ID, the desktop entry's name): GLib's program name
-    before the GTK4 window is made, Tk's class name, and the entry in 'desktop/'.
+    before the GTK4 window is made, Tk's class name, and the entry in 'desktop-files/'.
   - Focus (Tk FocusIn/FocusOut, GTK4 'is-active') serves the click line only. On a desktop
     whose provider needs an activation (a stand-in answer), a
     window never focused for 2 s adds the click line and logs KWin's focus stealing level;
@@ -626,12 +626,12 @@ def test_gtk4_window(tmp_path, monkeypatch, capsys):
 
 
 def test_application_id_has_its_desktop_entry():
-    """APP_ID names a desktop entry in 'desktop/' that the desktop apps scripts install and
+    """APP_ID names a desktop entry in 'desktop-files/' that the desktop apps scripts install and
     remove like their siblings, hidden from menus, with Toshy's icon."""
     module = _load()
     repo = os.path.dirname(TESTS_DIR)
     entry_name = f'{module.APP_ID}.desktop'
-    with open(os.path.join(repo, 'desktop', entry_name), encoding='utf-8') as entry_file:
+    with open(os.path.join(repo, 'desktop-files', entry_name), encoding='utf-8') as entry_file:
         entry = dict(line.split('=', 1) for line in entry_file.read().splitlines()
                      if '=' in line and not line.startswith('#'))
     assert entry['StartupWMClass'] == module.APP_ID

@@ -225,7 +225,7 @@ class _CopyReached(Exception):
 # What the installer copies to '~/.config/toshy', by top-level name. A new name at the top of the
 # repository fails the test below until it is added here, or to 'patterns_to_ignore' in the installer.
 INSTALLED_TOP_LEVEL = {
-    'assets', 'cinnamon-extension', 'cosmic-dbus-service', 'default-toshy-config', 'desktop',
+    'assets', 'cinnamon-extension', 'cosmic-dbus-service', 'default-toshy-config', 'desktop-files',
     'kwin-dbus-service', 'kwin-script', 'polo-dbus-service', 'polo-provider', 'scripts',
     'systemd-user-service-units', 'toshy_common', 'toshy_gui', 'toshy_layout_selector.py',
     'toshy_tray.py', 'wlroots-dbus-service',

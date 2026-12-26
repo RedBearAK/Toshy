@@ -281,7 +281,7 @@ def test_path_guard_refuses_unexpected_paths():
 
 
 def test_autostart_entry_content():
-    entry_path = os.path.join(REPO_DIR, 'desktop', installer.polo_autostart_file_name)
+    entry_path = os.path.join(REPO_DIR, 'desktop-files', installer.polo_autostart_file_name)
     parser = configparser.ConfigParser(interpolation=None, strict=True)
     parser.optionxform = str
     with open(entry_path, 'r', encoding='utf-8') as file:
@@ -1108,7 +1108,7 @@ def _change_protocol(paths):
 
 
 def _autostart_entry_bytes():
-    with open(os.path.join(REPO_DIR, 'desktop', installer.polo_autostart_file_name), 'rb') as file:
+    with open(os.path.join(REPO_DIR, 'desktop-files', installer.polo_autostart_file_name), 'rb') as file:
         return file.read()
 
 
@@ -1116,7 +1116,7 @@ def _nohelper_toshy_dir(work_dir):
     """A Toshy folder with its desktop entries but no 'polo-provider' folder."""
     toshy_dir = os.path.join(work_dir, 'toshy-without-helper')
     if not os.path.isdir(toshy_dir):
-        shutil.copytree(os.path.join(REPO_DIR, 'desktop'), os.path.join(toshy_dir, 'desktop'))
+        shutil.copytree(os.path.join(REPO_DIR, 'desktop-files'), os.path.join(toshy_dir, 'desktop-files'))
     return toshy_dir
 
 
