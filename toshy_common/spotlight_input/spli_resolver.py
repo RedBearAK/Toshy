@@ -51,9 +51,9 @@ def _defaults_for(env_ctx) -> dict:
 def resolve_outputs(env_ctx, combo_fn=None) -> dict:
     """env_ctx: the EnvironmentContext in effect (DESKTOP_ENV, DE_MAJ_VER,
     WINDOW_MGR, DISTRO_ID and SESSION_TYPE are read; the last three may be
-    None when not known). LXQt's shortcut file counts only off Wayland. On MATE off Polo and Wayfire (Marco, or a window
-    manager not known), Mint and Ubuntu prefer the live menu hotkey over
-    the Run dialog key.
+    None when not known). LXQt's shortcut file counts only off Wayland. On
+    MATE off Polo and Wayfire (Marco, or a window manager not known), Mint
+    and Ubuntu prefer the live menu hotkey over the Run dialog key.
     combo_fn: the keymapper's combo parser (C), when the caller has it;
     resolved combos it rejects are downgraded to unresolved (loudly)
     before the resolution log is written."""

@@ -165,7 +165,8 @@ def test_session_type() -> bool:
     all_ok = True
     for window_mgr, expected_combo in (
             ('labwc', 'Alt-F1'), ('niri', 'Alt-F1'), ('kwin_wayland', 'Alt-F1'), (None, 'Alt-F1'),
-            ('sway', 'Alt-Space'), ('river', 'Alt-Space'), ('wayfire', 'Super')):
+            ('sway', 'Alt-Space'), ('river', 'Alt-Space'), ('wayfire', 'Super'),
+            ('hyprland', 'Super')):
         all_ok &= _check(f'Wayland with {window_mgr!r}: {expected_combo}',
             _launcher(user_data, session_type='wayland', window_mgr=window_mgr)
             == (STATUS_RESOLVED, expected_combo, SOURCE_DEFAULTS_TABLE))
