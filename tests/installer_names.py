@@ -19,6 +19,9 @@ replacing one of them leaves the other as it was. Through the object made here
   - setting a name that no file reads is an error, so a stand-in cannot be left behind
     unnoticed when the code it stood in for moves.
 
+What the installer hands over to a split-off module when it runs (its set_up()) is in place
+here from the start, but for 'cnfg', which exists only when the installer runs: a test sets it.
+
 A test that replaces nothing a split-off module reads can use 'setup_toshy' directly.
 """
 __version__ = '20261225'
@@ -27,7 +30,7 @@ import builtins
 import importlib
 
 # The modules split off from 'setup_toshy.py'.
-INSTALLER_PARTS = []
+INSTALLER_PARTS = ['toshy_installer.polo_helper']
 
 # Names that 'setup_toshy.py' creates only when it runs as a script.
 SET_WHEN_RUN = ('cnfg', 'native_pkg_installer')
@@ -36,10 +39,19 @@ _MISSING = object()
 _whole_installer = None
 
 
+def _is_empty_place(value):
+    """Whether 'value' only holds the place of a name the installer has not handed over yet."""
+    return type(value).__name__ == 'NotHandedOver'
+
+
 class WholeInstaller:
     """'setup_toshy' and its split-off modules, read and written as one (see above)."""
 
     def __init__(self, setup_module, part_modules):
+        for part_module in part_modules:
+            for name, value in list(vars(part_module).items()):
+                if _is_empty_place(value) and name in vars(setup_module):
+                    setattr(part_module, name, getattr(setup_module, name))
         # Past this class's own __setattr__(), which writes to the installer
         self.__dict__['_modules'] = [setup_module] + part_modules
         self.__dict__['_at_start'] = [dict(vars(module)) for module in self._modules]
@@ -58,7 +70,7 @@ class WholeInstaller:
     def __getattr__(self, name):
         for module in self._modules:
             value = vars(module).get(name, _MISSING)
-            if value is not _MISSING:
+            if value is not _MISSING and not _is_empty_place(value):
                 return value
         raise AttributeError(f'no file of the installer has the name {name!r}')
 
