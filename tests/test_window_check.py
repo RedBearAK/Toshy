@@ -207,7 +207,8 @@ sys.exit(window_check.main(sys.argv[4:]))
 def _run_command(runtime_dir, session_type='wayland', window_mgr='obscurewm', **variables):
     run_env = {'PATH': '/usr/bin:/bin', 'HOME': runtime_dir, 'XDG_RUNTIME_DIR': runtime_dir,
                 'PYTHONDONTWRITEBYTECODE': '1', **variables}
-    result = subprocess.run([sys.executable, '-c', COMMAND, REPO_DIR, session_type, window_mgr],
+    options = ['--session'] if session_type == 'x11' else []        # the X server is not asked here
+    result = subprocess.run([sys.executable, '-c', COMMAND, REPO_DIR, session_type, window_mgr, *options],
                             cwd=runtime_dir, env=run_env, stdin=subprocess.DEVNULL,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=30)
     assert 'Traceback' not in result.stderr, result.stderr
