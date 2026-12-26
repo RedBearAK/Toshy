@@ -13,6 +13,9 @@ toshy_user_preferences.sqlite
     Your settings from the Toshy Preferences app, the tray menu and
     'toshy-terminal-menu'. An update keeps them.
 
+Other files that you put here, such as Python modules that your config file
+imports, stay as they are.
+
 
 Toshy's own, replaced by every install or update:
 
@@ -27,12 +30,13 @@ scripts
     The Python environment that Toshy runs in (not there on every system).
 
 
-Before an update replaces this folder, everything in it except '.venv' is
-copied to a new folder in:
+Before an update changes anything here, everything in this folder except '.venv'
+is copied to a new folder in:
 
 ~/.config/toshy_config_backups
 
-Other files that you put here are only in that backup after an update.
+The installer of a Toshy from before the 'app' folder replaces this whole
+folder. After a return to such a version, your other files are in that backup.
 To go back to a whole backup, move this folder away first and copy the backup
 folder here in its place, then install Toshy again.
 

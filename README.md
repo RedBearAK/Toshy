@@ -734,6 +734,8 @@ toshy-machine-id            (show ID that can be used to limit a keymap/modmap)
 
 To download Toshy again and run the full installer over an existing install, use `toshy-reinstall`. It asks you to type `quick` or `custom`, and anything else quits. `quick` installs the `main` branch with no install options, also if another branch is installed now. With `custom` you can choose another branch (such as `dev_beta`), use install options, or reinstall as a user without admin rights. The password prompt and any questions from the installer itself still appear.  
 
+The installer replaces Toshy's own files in `~/.config/toshy` and carries your marked customizations over to the new config file. Your preferences and any other files you keep in that folder stay as they are. A backup of the folder is made first, in `~/.config/toshy_config_backups`.  
+
 ```
 toshy-reinstall             (reinstall from GitHub, choose quick or custom)
 toshy-reinstall --quick     (go straight to the download of the main branch)
