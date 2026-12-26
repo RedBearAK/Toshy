@@ -85,6 +85,7 @@ class _Menu:
         if self.pid == 0:
             try:
                 os.chdir(scratch.start_dir)
+                os.environ['TERM'] = 'xterm'
                 os.execv(scratch.command, [scratch.command])
             finally:
                 os._exit(99)
@@ -205,6 +206,31 @@ def test_menu_runs_tools_and_returns():
     return True
 
 
+def test_menu_has_a_screen_of_its_own():
+    """The list is on the second screen, a tool's output on the normal one, also at every end."""
+    enter, leave = '\x1b[?1049h', '\x1b[?1049l'
+    with _Scratch() as scratch:
+        for ending in ('q\n', '\x03', '\x04'):
+            menu = _Menu(scratch)
+            try:
+                assert enter in menu.expect('Toshy checks')
+                menu.expect(PROMPT)
+                menu.send('nothing\n')
+                assert leave not in menu.expect(PROMPT)
+                menu.send('1\n')
+                menu.expect(leave)
+                assert enter not in menu.expect(RETURN_PROMPT)
+                menu.send(' ')
+                menu.expect(enter)
+                menu.expect(PROMPT)
+                menu.send(ending)
+                menu.expect(leave)
+                menu.exit_status()
+            finally:
+                menu.close()
+    return True
+
+
 def test_menu_leaves_on_ctrl_c_and_end_of_input():
     with _Scratch() as scratch:
         for key, status in (('\x03', 130), ('\x04', 0)):
@@ -225,6 +251,7 @@ def main() -> int:
         test_direct_run,
         test_tools_that_cannot_run,
         test_menu_runs_tools_and_returns,
+        test_menu_has_a_screen_of_its_own,
         test_menu_leaves_on_ctrl_c_and_end_of_input,
     ]
     passed_cnt = 0
