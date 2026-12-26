@@ -767,6 +767,7 @@ class EnvironmentInfo:
             'somewm':                   'somewm',
             'Sway':                     'sway',
             'SwayWM':                   'sway',
+            'Treeland':                 'dde',      # DDE's own Wayland compositor
             'Trinity':                  'trinity',
             'UKUI':                     'ukui',     # Ubuntu Kylin desktop shell
             'Ubuntu':                   'gnome',    # "Ubuntu" in XDG_CURRENT_DESKTOP, but DE is GNOME
@@ -1068,6 +1069,16 @@ class EnvironmentInfo:
         if self.DESKTOP_ENV == GAMESCOPE_NAME:
             self.WINDOW_MGR = GAMESCOPE_NAME
             return
+
+        # Deepin's compositor 'treeland' normally runs once for all users, as the system user
+        # 'dde', so it is not among this user's processes. The session's name is the proof:
+        # 'XDG_SESSION_DESKTOP' stays 'Treeland' when DDE sets 'XDG_CURRENT_DESKTOP' to 'DDE'.
+        if self.DESKTOP_ENV in ('dde', 'deepin'):
+            session_names = [(os.environ.get(var_name) or '').strip().casefold()
+                                for var_name in ('XDG_SESSION_DESKTOP', 'XDG_CURRENT_DESKTOP')]
+            if 'treeland' in session_names:
+                self.WINDOW_MGR = 'treeland'
+                return
 
         # First try to limit search for window managers associated with desktop environment
         if self.DESKTOP_ENV and self.DESKTOP_ENV in de_wm_map:

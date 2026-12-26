@@ -7,7 +7,8 @@ mango, phoc, pinnacle, scroll, somewm), in a made-up session ('SessionWorld'):
 
   - each is found under its desktop name, and without any desktop name;
   - a process with one of these names does not displace a compositor that was known before,
-    whether or not the desktop is known.
+    whether or not the desktop is known;
+  - 'treeland', which runs as another user, is taken from the session's name, in DDE only.
 """
 __version__ = '20261225'
 
@@ -64,5 +65,19 @@ def test_known_compositors_win_over_the_new_names():
     for desktop_vars, processes, expected in cases:
         found = _detected(desktop_vars, processes)
         assert found == expected, (desktop_vars, processes, found)
+
+
+def test_treeland_from_the_session_name():
+    cases = [
+        ({'XDG_CURRENT_DESKTOP': 'DDE', 'XDG_SESSION_DESKTOP': 'Treeland'}, ('dde', 'treeland')),
+        ({'XDG_CURRENT_DESKTOP': 'Treeland'}, ('dde', 'treeland')),
+        ({'XDG_CURRENT_DESKTOP': 'DDE', 'XDG_SESSION_DESKTOP': 'deepin'}, ('dde', 'deepin-kwin_x11')),
+        ({'XDG_CURRENT_DESKTOP': 'KDE', 'XDG_SESSION_DESKTOP': 'Treeland',
+            'KDE_SESSION_VERSION': '6'}, ('kde', 'kwin_wayland')),
+    ]
+    for desktop_vars, expected in cases:
+        processes = ('dde-session', expected[1]) if expected[1] != 'treeland' else ('dde-session',)
+        found = _detected(desktop_vars, processes)
+        assert found == expected, (desktop_vars, found)
 
 # End of file #
