@@ -448,7 +448,7 @@ def test_units_carry_the_start_condition():
         if unit_name == 'toshy-config.service':
             prevent_words = ' '.join(line.partition('=')[2] for line in lines
                                      if line.startswith('RestartPreventExitStatus=')).split()
-            assert '78' in prevent_words and '75' not in prevent_words, lines
+            assert '78' in prevent_words and '80' not in prevent_words, lines
             assert not any(line.startswith('SuccessExitStatus=') for line in lines), lines
     assert os.access(SESSION_CHECK, os.X_OK), SESSION_CHECK
     assert os.access(KICKSTART, os.X_OK), KICKSTART

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # -*- mode: sh -*-
 # vim: set ft=sh:
-SCRIPT_VERSION="20261224"
+SCRIPT_VERSION="20261225"
 
 # The session environment gate ('toshy-session-env.service'): holds back the Toshy services
 # ordered after it (the window context D-Bus services, the config service, the start notice)
@@ -62,7 +62,7 @@ SCRIPT_VERSION="20261224"
 #                       ('tshysvc-session-check --session-kind', at most 6 s, with one line
 #                       naming it when it takes longer than about 1 s): in a gamescope
 #                       session ("Game Mode") the units' start condition skips the gate and the
-#                       units, so it prints nothing and exits 75, and the commands say that the
+#                       units, so it prints nothing and exits 80, and the commands say that the
 #                       services do not start in this session. When the check cannot tell, or
 #                       is not installed, the look goes on as above.
 #   --judge-self        judge this script's own environment (its caller's) by the same rule
@@ -81,8 +81,9 @@ SCRIPT_VERSION="20261224"
 LC_ALL=C
 export LC_ALL
 
+# The statuses other programs read; their meanings are in 'toshy_common/exit_statuses.py'.
 SOFT_READY_STATUS=3
-GAMESCOPE_STATUS=75             # '--before-start' in a gamescope session (the check's own status)
+GAMESCOPE_STATUS=80             # '--before-start' in a gamescope session (the check's own status)
 STOPPED_STATUS=4                # stopped (SIGTERM) while waiting; see stopped_while_waiting()
 WAIT_STATUS=1
 USAGE_STATUS=2

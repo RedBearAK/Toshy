@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # -*- mode: sh -*-
 # vim: set ft=sh:
-SCRIPT_VERSION="20261224"
+SCRIPT_VERSION="20261225"
 
 
 # The start condition ('ExecCondition=') of the Toshy config service and the window context
@@ -22,7 +22,7 @@ SCRIPT_VERSION="20261224"
 #
 # 'tshysvc-session-check --session-kind' asks the same check only what the session is, for the
 # start commands' look before they start the units ('tshysvc-session-env --before-start'):
-# exit 75 when it is a gamescope session, 0 when it is not (a desktop session, or a system with
+# exit 80 when it is a gamescope session, 0 when it is not (a desktop session, or a system with
 # no trace of a gamescope session, by the same fast path), 1 when the check cannot tell (logind
 # not answering, a session that has no desktop name or is closing, no Toshy Python runtime, the
 # check failing). It never leaves the marker: the units' own start condition still decides.
@@ -47,7 +47,9 @@ SESSION_KIND='no'
 if [[ "${1:-}" == "--session-kind" ]]; then
     SESSION_KIND='yes'
 fi
-KIND_GAMESCOPE_STATUS=75
+# 80 is GAMESCOPE_EXIT_STATUS of 'toshy_common/exit_statuses.py', where the statuses that go
+# from one program to another have their meanings.
+GAMESCOPE_STATUS=80
 KIND_UNKNOWN_STATUS=1
 
 # The data folders searched for session files: the standard ones first, then the first
@@ -122,7 +124,7 @@ if [[ "$SESSION_KIND" == 'yes' ]]; then
     # Only a verdict of the check counts; anything else (the helper failing, the time limit's
     # status, a crash) is "cannot tell". No marker either way.
     case $check_status in
-        0|"$KIND_GAMESCOPE_STATUS")
+        0|"$GAMESCOPE_STATUS")
             echo "Toshy session check ($SCRIPT_VERSION): ${check_output:0:600}"
             exit "$check_status"
             ;;
@@ -147,7 +149,7 @@ case $check_status in
         echo "Toshy session check ($SCRIPT_VERSION): ${check_output:0:600}"
         exit 0
         ;;
-    75)
+    "$GAMESCOPE_STATUS")
         echo "Toshy session check ($SCRIPT_VERSION): ${check_output:0:600}"
         leave_refusal_marker
         exit 1

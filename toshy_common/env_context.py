@@ -9,6 +9,7 @@ import subprocess
 
 from toshy_common import logger
 from toshy_common.logger import *
+from toshy_common.exit_statuses import UNSUPPORTED_SESSION_EXIT_STATUS
 
 
 
@@ -41,11 +42,11 @@ def window_mgr_identified(window_mgr) -> "bool":
 # The desktop and window manager names detection gives in a gamescope session ("Game Mode" on
 # SteamOS and other handheld systems), whose session launcher names the desktop 'gamescope'.
 GAMESCOPE_NAME              = 'gamescope'
-# The status a config exits with in a gamescope session: the keymapper's own status for an
-# environment it does not support ('EXIT_UNSUPPORTED_ENVIRONMENT' in xwaykeyz), the only
-# status a config's exit keeps (any other becomes 1 with a traceback). The config service
-# unit lists it in 'RestartPreventExitStatus', so systemd does not restart the service.
-GAMESCOPE_REFUSAL_STATUS    = 78
+# The status a config exits with in a gamescope session: not one of its own but the keymapper's
+# "unsupported session", the only status a config's exit keeps (any other becomes 1 with a
+# traceback). The config service unit lists it in 'RestartPreventExitStatus', so systemd does
+# not restart the service. The name stays because config files import it from here.
+GAMESCOPE_REFUSAL_STATUS    = UNSUPPORTED_SESSION_EXIT_STATUS
 
 
 def is_gamescope_env(desktop_env, window_mgr) -> "bool":

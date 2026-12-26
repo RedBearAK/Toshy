@@ -11,7 +11,7 @@ line that the services do not start in this session. When it says another sessio
 tell, the commands go on as they did without the question.
 
   - The matrix, against the stand-ins of 'tests/session_env_standins.py' (a stand-in session
-    check that answers 75, 0 or 1): gamescope yes / no / cannot tell against a gate that is
+    check that answers 80, 0 or 1): gamescope yes / no / cannot tell against a gate that is
     ready, settling or waiting, for 'toshy-services-start', 'toshy-services-restart',
     'toshy-systemd-setup' and 'toshy-systemd-setup-debug'.
   - The real session check, its runtime helper and 'toshy_common/gamescope_session.py' behind
@@ -55,7 +55,7 @@ GATED_UNITS = ('toshy-cosmic-dbus.service', 'toshy-polo-dbus.service', 'toshy-kw
                'toshy-wlroots-dbus.service', 'toshy-config.service')
 
 # The session check's answers to '--session-kind'.
-SESSION_KINDS = [('gamescope', 75), ('desktop', 0), ('cannot tell', 1)]
+SESSION_KINDS = [('gamescope', 80), ('desktop', 0), ('cannot tell', 1)]
 
 # The gate's look: label, timeline, '--before-start' status without the session check.
 GATE_SHAPES = [
@@ -149,7 +149,7 @@ def test_gamescope_look_matrix():
     return True
 
 
-def test_gamescope_look_needs_the_answer_75():
+def test_gamescope_look_needs_the_gamescope_answer():
     """Only the gamescope answer changes the look: a session check that is missing, or that
     answers with the status of its time limit or a crash, leaves the gate's line as it was."""
     for status in (124, 137, 2):
@@ -208,7 +208,7 @@ def test_gamescope_look_with_the_real_check():
 
 
 def main() -> int:
-    tests = [test_gamescope_look_matrix, test_gamescope_look_needs_the_answer_75,
+    tests = [test_gamescope_look_matrix, test_gamescope_look_needs_the_gamescope_answer,
              test_gamescope_look_with_the_real_check]
     failed = 0
     for test in tests:
