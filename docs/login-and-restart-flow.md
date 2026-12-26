@@ -12,8 +12,10 @@ Toshy did not start.
 - [How to find out why it did not start](#how-to-find-out-why-it-did-not-start)
 - [Older workarounds behind the gate](#older-workarounds-behind-the-gate)
 
-File names are relative to the repository. An installed Toshy has the same files in
-`~/.config/toshy`, except for this `docs` folder, which is not installed.
+File names are relative to the folder `app` in the repository. An installed Toshy has the same
+files in `~/.config/toshy/app`. The user's own files, such as `toshy_config.py`, are one folder up,
+in `~/.config/toshy`, and `~/.config/toshy/scripts` is a link to `app/scripts`: the units and the
+login entries start their programs at that address.
 
 ## The short version
 
@@ -261,7 +263,7 @@ All are systemd user units in `systemd-user-service-units`.
 at the first login of the user, or at boot with linger. `graphical-session.target` is not used
 because some desktops do not activate it.
 
-[README_when_adding_service_units.md](../systemd-user-service-units/README_when_adding_service_units.md)
+[README_when_adding_service_units.md](../app/systemd-user-service-units/README_when_adding_service_units.md)
 lists what else to change when a unit is added.
 
 ### Marker files

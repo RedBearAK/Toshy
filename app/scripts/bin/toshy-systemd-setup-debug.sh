@@ -105,7 +105,7 @@ LOCAL_BIN_PATH="$HOME/.local/bin"
 USER_SYSD_PATH="$HOME/.config/systemd/user"
 # The same folder as in 'toshy-runtime-env.sh', which this script does not load: that file looks
 # for Toshy's Python, which is not needed here ('tests/test_toshy_folders.py' compares the two)
-TOSHY_PROGRAM_FOLDER="$HOME/.config/toshy"
+TOSHY_PROGRAM_FOLDER="$HOME/.config/toshy/app"
 SYSD_UNIT_PATH="$TOSHY_PROGRAM_FOLDER/systemd-user-service-units"
 
 DELAY=0.5
@@ -524,8 +524,6 @@ exit $EXIT_CODE
 
 # LOCAL_BIN_PATH="$HOME/.local/bin"
 # USER_SYSD_PATH="$HOME/.config/systemd/user"
-# TOSHY_PROGRAM_FOLDER="$HOME/.config/toshy"
-# SYSD_UNIT_PATH="$TOSHY_PROGRAM_FOLDER/systemd-user-service-units"
 
 # DELAY=0.5
 
@@ -546,7 +544,6 @@ exit $EXIT_CODE
 # cp -f "$SYSD_UNIT_PATH/toshy-config.service"                "$USER_SYSD_PATH/"
 # cp -f "$SYSD_UNIT_PATH/toshy-session-monitor.service"       "$USER_SYSD_PATH/"
 
-# cp -f "$TOSHY_PROGRAM_FOLDER/desktop-files/Toshy_Import_Vars.desktop"   "$HOME/.config/autostart/"
 
 
 # sleep $DELAY
