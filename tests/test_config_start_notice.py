@@ -34,6 +34,7 @@ import time
 import shutil
 import signal
 import sqlite3
+import tempfile
 import subprocess
 import importlib.util
 
@@ -214,19 +215,22 @@ class Scene:
             devices_file.write(text)
 
     def process(self, cmdline, fds=(), state='S', start='4410923', pid=KEYMAPPER_PID):
-        """The process folder of 'pid' as given (written whole again each time)."""
-        folder = os.path.join(self.proc, str(pid))
-        shutil.rmtree(folder, ignore_errors=True)
-        os.makedirs(os.path.join(folder, 'fd'))
+        """The process folder of 'pid' as given. It is written whole beside the last one, and a link
+        is moved over to it: the notice looks all the time, and a missing folder means an ended process."""
+        folder = tempfile.mkdtemp(prefix='process-', dir=self.root)
+        os.mkdir(os.path.join(folder, 'fd'))
         with open(os.path.join(folder, 'stat'), 'w') as stat_file:
             stat_file.write(stat_line(pid, state, start))
         with open(os.path.join(folder, 'cmdline'), 'w') as cmdline_file:
             cmdline_file.write('\0'.join(cmdline) + '\0')
         for number, target in zip(FD_NUMBERS, fds):
             os.symlink(target, os.path.join(folder, 'fd', str(number)))
+        new_link = os.path.join(folder, 'link')
+        os.symlink(folder, new_link)
+        os.replace(new_link, os.path.join(self.proc, str(pid)))
 
     def gone(self, pid=KEYMAPPER_PID):
-        shutil.rmtree(os.path.join(self.proc, str(pid)))
+        os.unlink(os.path.join(self.proc, str(pid)))
 
     def preference(self, value):
         folder = os.path.join(self.home, '.config', 'toshy')

@@ -33,7 +33,8 @@ never answered, "held" for one that the command 'answer' answers), "unknown" (Tr
 is answered with UnknownObject and not counted as served).
 'KWIN_STANDIN_SLOW_S' in the environment makes each call block the process that long first, to
 see whether the tests hold on a slow machine.
-Each call served, each report sent and each command done is one JSON line on stdout.
+Each call served, each script run, each report sent and each command done is one JSON line on
+stdout.
 """
 __version__ = '20261225'
 
@@ -163,6 +164,7 @@ def run(name, script):
         if script.path == 'installed' or os.path.isfile(script.path):
             script.runs = True
             report(name, script)
+            say(ran=name)
         else:
             unload(name)
     return False
