@@ -16,13 +16,13 @@ character that is not printable. The script's own path is printed the same way, 
 a checkout path holding a byte that is not valid UTF-8, at a print site from before this
 change and at the one it adds.
 
-The installer is imported through 'test_runtime_link_state.py' (which stubs the logger); the
+The installer is imported through 'test_runtime_link_state.py'; the
 cases put a printing error() in place while they run.
 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261213'
+__version__ = '20261225'
 
 import io
 import os

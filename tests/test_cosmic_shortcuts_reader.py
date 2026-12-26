@@ -6,27 +6,15 @@ Focused tests for the COSMIC layered RON shortcut reader: entry parsing
 (keyed, modifier-only), combo conversion, layer priority (custom over
 defaults), and the spotlight action mapping.
 """
-__version__ = '20260805'
+__version__ = '20261225'
 
 import os
 import sys
-import types
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 
-# Stub sibling deps BEFORE package imports (the package __init__ pulls
-# sc_det_fallback -> proc_launcher -> xwaykeyz logger).
-_fake_proc_launcher = types.ModuleType('toshy_common.proc_launcher')
-_fake_proc_launcher.launch_detached = lambda args, **kwargs: False
-sys.modules['toshy_common.proc_launcher'] = _fake_proc_launcher
-_fake_logger = types.ModuleType('toshy_common.logger')
-_fake_logger.debug = lambda *args, **kwargs: None
-_fake_logger.error = lambda *args, **kwargs: None
-_fake_logger.warn = lambda *args, **kwargs: None
-_fake_logger.VERBOSE = False
-sys.modules['toshy_common.logger'] = _fake_logger
-
+from tests import proc_launcher_loader       # noqa: F401  (loads it without the keymapper too)
 from toshy_common.shortcut_detect.sc_det_cosmic import (
     _entry_to_combo,
     read_cosmic_shortcuts,

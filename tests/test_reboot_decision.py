@@ -31,12 +31,12 @@ watch's sleep records its steps and never sleeps. Source checks hold the notice 
 closing site of the commands that install the quirk, the watch length against the unit file
 and the service scripts, and the virtual keyboard's name against the vendored keymapper.
 
-The installer is imported through 'test_runtime_link_state.py', which stubs the logger.
+The installer is imported through 'test_runtime_link_state.py'.
 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261223'
+__version__ = '20261225'
 
 import io
 import ast

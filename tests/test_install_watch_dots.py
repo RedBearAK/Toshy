@@ -27,12 +27,12 @@ waited, on one line, ended by a newline before whatever is printed next.
 Stand-ins: the service's state and restart count come from Python functions set on the
 installer module; nothing runs 'systemctl', and the sleep never sleeps.
 
-The installer is imported through 'test_runtime_link_state.py', which stubs the logger.
+The installer is imported through 'test_runtime_link_state.py'.
 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261224'
+__version__ = '20261225'
 
 import io
 import os

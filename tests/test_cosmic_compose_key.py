@@ -36,7 +36,7 @@ Tests for the COSMIC Compose key step of 'setup_toshy.py' and the module it uses
 Runnable standalone (accumulates a score in main) and collectable by pytest (bool-returning test
 functions).
 """
-__version__ = '20261221'
+__version__ = '20261225'
 
 import io
 import os
@@ -54,16 +54,6 @@ REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
 
-_fake_logger = types.ModuleType('toshy_common.logger')
-_fake_logger.debug = lambda *args, **kwargs: None
-_fake_logger.error = lambda *args, **kwargs: None
-_fake_logger.warn = lambda *args, **kwargs: None
-_fake_logger.info = lambda *args, **kwargs: None
-_fake_logger.VERBOSE = False
-_fake_logger.FLUSH = False
-_saved_logger = sys.modules.get('toshy_common.logger')
-sys.modules['toshy_common.logger'] = _fake_logger
-
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print
 _saved_sys_path = list(sys.path)
@@ -74,8 +64,6 @@ os.environ.update(_saved_environ)
 builtins.print = _saved_print
 sys.path[:] = _saved_sys_path
 sys.prefix = _saved_sys_prefix
-if _saved_logger is not None:
-    sys.modules['toshy_common.logger'] = _saved_logger
 
 from toshy_common import cosmic_xkb_config as xkbcfg      # noqa: E402
 from toshy_common import xkb_check                        # noqa: E402

@@ -17,7 +17,7 @@ interpreter that runs the step and checks that it does not run.
 Runnable standalone (accumulates a score in main) and collectable by pytest (bool-returning
 test functions).
 """
-__version__ = '20261214'
+__version__ = '20261225'
 
 import io
 import os
@@ -37,14 +37,6 @@ sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
 
 if 'setup_toshy' not in sys.modules:
-    _fake_logger = types.ModuleType('toshy_common.logger')
-    _fake_logger.debug = lambda *args, **kwargs: None
-    _fake_logger.error = lambda *args, **kwargs: None
-    _fake_logger.warn = lambda *args, **kwargs: None
-    _fake_logger.info = lambda *args, **kwargs: None
-    _fake_logger.VERBOSE = False
-    _fake_logger.FLUSH = False
-    sys.modules.setdefault('toshy_common.logger', _fake_logger)
     # As in test_setup_polo_provider.py: put back what importing the script changes
     _saved_environ = dict(os.environ)
     _saved_print = builtins.print

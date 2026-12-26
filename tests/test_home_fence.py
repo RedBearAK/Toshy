@@ -16,7 +16,7 @@ in a scratch folder, or against a path that does not exist.
 
 Only collectable by pytest: the fence exists only under pytest.
 """
-__version__ = '20261223'
+__version__ = '20261225'
 
 import io
 import os
@@ -411,15 +411,6 @@ def test_module_global_holding_protected_path_is_named(tmp_path):
 
 def test_installer_globals_point_into_fence_home():
     if 'setup_toshy' not in sys.modules:
-        fake_logger = types.ModuleType('toshy_common.logger')
-        for name in ('debug', 'error', 'warn', 'info'):
-            setattr(fake_logger, name, lambda *args, **kwargs: None)
-        fake_logger.VERBOSE = False
-        fake_logger.FLUSH = False
-        # In place outright: another test file's stub logger may lack names the installer
-        # imports. The old entry goes back afterwards.
-        saved_logger = sys.modules.get('toshy_common.logger')
-        sys.modules['toshy_common.logger'] = fake_logger
         saved = (dict(os.environ), list(sys.path), sys.prefix)
         try:
             with contextlib.redirect_stdout(io.StringIO()):
@@ -429,10 +420,6 @@ def test_installer_globals_point_into_fence_home():
             os.environ.update(saved[0])
             sys.path[:] = saved[1]
             sys.prefix = saved[2]
-            if saved_logger is None:
-                sys.modules.pop('toshy_common.logger', None)
-            else:
-                sys.modules['toshy_common.logger'] = saved_logger
     installer = sys.modules['setup_toshy']
     assert installer.home_dir == STATE.home, installer.home_dir
     for name in ('autostart_dir_path', 'trash_dir', 'home_local_bin'):

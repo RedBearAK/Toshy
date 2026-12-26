@@ -16,17 +16,15 @@ non-zero when it takes a link without a usable 'bin/python'.
 'setup_toshy.py' is a script, but its install sequence runs only under "__main__", so it is
 imported here as a module. Importing it still sanitizes PATH, overrides print(), installs
 signal handlers and, inside a venv, drops the venv from sys.path and resets sys.prefix; the
-test restores the environment, print(), sys.path and sys.prefix right after the import. The
-logger is stubbed before the import, the same way the sibling test files do it.
+test restores the environment, print(), sys.path and sys.prefix right after the import.
 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261213'
+__version__ = '20261225'
 
 import os
 import sys
-import types
 import shutil
 import builtins
 import tempfile
@@ -35,15 +33,6 @@ import subprocess
 REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
-
-_fake_logger = types.ModuleType('toshy_common.logger')
-_fake_logger.debug = lambda *args, **kwargs: None
-_fake_logger.error = lambda *args, **kwargs: None
-_fake_logger.warn = lambda *args, **kwargs: None
-_fake_logger.info = lambda *args, **kwargs: None
-_fake_logger.VERBOSE = False
-_fake_logger.FLUSH = False
-sys.modules['toshy_common.logger'] = _fake_logger
 
 # At import the script may drop a marker file into XDG_RUNTIME_DIR; point that at a scratch
 # folder, and put the environment and print() back afterwards. Inside a venv the script also

@@ -9,7 +9,7 @@ its "Needs a look:" lines in one warning and keeps them for the end-of-install s
 every other status, and a script that cannot be started, stops the install.
 
 The script is a stand-in in a scratch folder. 'setup_toshy.py' is imported as a module the
-same way 'tests/test_installer_tmp_dir.py' does it: the logger is stubbed first, and the
+same way 'tests/test_installer_tmp_dir.py' does it: the
 environment, print(), sys.path and sys.prefix are put back right after the import.
 
 Not run as root: importing the installer as root makes it exit at once (it refuses root).
@@ -17,7 +17,7 @@ Not run as root: importing the installer as root makes it exit at once (it refus
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261213'
+__version__ = '20261225'
 
 import io
 import os
@@ -30,16 +30,6 @@ import tempfile
 REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
-
-if 'setup_toshy' not in sys.modules:
-    _fake_logger = types.ModuleType('toshy_common.logger')
-    _fake_logger.debug = lambda *args, **kwargs: None
-    _fake_logger.error = lambda *args, **kwargs: None
-    _fake_logger.warn = lambda *args, **kwargs: None
-    _fake_logger.info = lambda *args, **kwargs: None
-    _fake_logger.VERBOSE = False
-    _fake_logger.FLUSH = False
-    sys.modules['toshy_common.logger'] = _fake_logger
 
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print

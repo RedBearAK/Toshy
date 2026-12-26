@@ -51,7 +51,7 @@ themselves), and makes that folder the whole PATH while it runs. No real dialog 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261223'
+__version__ = '20261225'
 
 import os
 import sys
@@ -64,7 +64,6 @@ import tempfile
 import textwrap
 import contextlib
 import subprocess
-import importlib.util
 
 REPO_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 if REPO_DIR not in sys.path:
@@ -1405,24 +1404,7 @@ def test_xkb_warning_zenity_before_qarma():
 
 
 def _import_installer():
-    """'setup_toshy', imported with the real 'toshy_common.logger' when it is not loaded yet:
-    other test modules leave a stand-in logger without 'warn' in sys.modules."""
-    if 'setup_toshy' in sys.modules:
-        return sys.modules['setup_toshy']
-    logger_name = 'toshy_common.logger'
-    old_logger = sys.modules.get(logger_name)
-    spec = importlib.util.spec_from_file_location(
-        logger_name, os.path.join(REPO_DIR, 'toshy_common', 'logger.py'))
-    real_logger = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(real_logger)
-    sys.modules[logger_name] = real_logger
-    try:
-        import setup_toshy
-    finally:
-        if old_logger is None:
-            sys.modules.pop(logger_name, None)
-        else:
-            sys.modules[logger_name] = old_logger
+    import setup_toshy
     return setup_toshy
 
 

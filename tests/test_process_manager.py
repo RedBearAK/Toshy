@@ -12,12 +12,13 @@ there is no lockfile. A PID from the lockfile is signalled only when the lockfil
 regular file of this user holding a plain PID, and the process is this user's and runs the
 same component. The kill function is replaced by a recorder: no real process is signalled.
 
-'psutil' and the logger are stubbed before the import ('psutil' is not in the test venv).
+'psutil' is stubbed before the import (it is not in the test venv); the module's debug() and
+error() are replaced by a recorder.
 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261213'
+__version__ = '20261225'
 
 import os
 import sys
@@ -43,13 +44,6 @@ def _strict_log(*args, **kwargs):
     LOG_LINES.append(text)
 
 
-_fake_logger = types.ModuleType('toshy_common.logger')
-_fake_logger.debug = _strict_log
-_fake_logger.error = _strict_log
-_fake_logger.VERBOSE = False
-_fake_logger.FLUSH = False
-
-
 class _FakePsutilProcess:
     def __init__(self, pid):
         self.pid = pid
@@ -63,15 +57,15 @@ _fake_psutil.Process = _FakePsutilProcess
 _fake_psutil.NoSuchProcess = type('NoSuchProcess', (Exception,), {})
 _fake_psutil.STATUS_ZOMBIE = 'zombie'
 
-_saved_modules = {name: sys.modules.get(name) for name in ['toshy_common.logger', 'psutil']}
-sys.modules['toshy_common.logger'] = _fake_logger
+_saved_psutil = sys.modules.get('psutil')
 sys.modules['psutil'] = _fake_psutil
 import toshy_common.process_manager as process_manager
-for _name, _module in _saved_modules.items():
-    if _module is None:
-        sys.modules.pop(_name, None)
-    else:
-        sys.modules[_name] = _module
+if _saved_psutil is None:
+    del sys.modules['psutil']
+else:
+    sys.modules['psutil'] = _saved_psutil
+process_manager.debug = _strict_log
+process_manager.error = _strict_log
 
 EUID = os.geteuid()
 USER_DIR_NAME = f'toshy_uid{os.getuid()}'
