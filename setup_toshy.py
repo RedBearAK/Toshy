@@ -7955,7 +7955,7 @@ def autostart_systemd_kickstarter():
     ensure_XDG_autostart_dir_exists()
 
     svcs_kick_dt_file_name  = 'Toshy_Systemd_Service_Kickstart.desktop'
-    toshy_dt_files_path     = os.path.join(cnfg.toshy_dir_path, 'desktop')
+    toshy_dt_files_path     = os.path.join(cnfg.toshy_dir_path, 'desktop-files')
     svcs_kick_dt_file       = os.path.join(toshy_dt_files_path, svcs_kick_dt_file_name)
     # autostart_dir_path      = os.path.join(home_dir, '.config', 'autostart')
     dest_link_file          = os.path.join(autostart_dir_path, svcs_kick_dt_file_name)
@@ -8008,7 +8008,7 @@ def autostart_config_nonsystemd():
             print("Defaulting to enabling config autostart for non-systemd systems.")
 
     cfg_autostart_dt_file_name  = 'Toshy_Config_Autostart.desktop'
-    toshy_dt_files_path         = os.path.join(cnfg.toshy_dir_path, 'desktop')
+    toshy_dt_files_path         = os.path.join(cnfg.toshy_dir_path, 'desktop-files')
     cfg_autostart_dt_file       = os.path.join(toshy_dt_files_path, cfg_autostart_dt_file_name)
     dest_link_file              = os.path.join(autostart_dir_path, cfg_autostart_dt_file_name)
 

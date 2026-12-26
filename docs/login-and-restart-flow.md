@@ -203,7 +203,7 @@ flowchart TD
 
 ### The login kickstart
 
-- **Files:** `desktop/Toshy_Systemd_Service_Kickstart.desktop`, an autostart entry, so the
+- **Files:** `desktop-files/Toshy_Systemd_Service_Kickstart.desktop`, an autostart entry, so the
   desktop runs it; `scripts/toshy-login-kickstart.sh`.
 - **When:** once, 5 seconds after the desktop starts it. It does nothing if systemd is not in
   use or the session monitor is not enabled.

@@ -75,7 +75,7 @@ def set_config_autostart(enable: bool, runtime: ToshyRuntime):
     """Create or remove the config autostart entry for systems without systemd
     (~/.config/autostart/Toshy_Config_Autostart.desktop), and Toshy's block in the
     antiX desktop-session startup script (~/.desktop-session/startup) when there is one."""
-    target_path = os.path.join(runtime.config_dir, 'desktop', CONFIG_AUTOSTART_DT_FILE_NAME)
+    target_path = os.path.join(runtime.config_dir, 'desktop-files', CONFIG_AUTOSTART_DT_FILE_NAME)
     link_path   = os.path.join(runtime.home_dir, '.config', 'autostart',
                                 CONFIG_AUTOSTART_DT_FILE_NAME)
     _set_autostart_link(enable, target_path, link_path, 'Config')

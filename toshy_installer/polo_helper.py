@@ -978,7 +978,7 @@ def polo_autostart_entry_state():
     file (not a link) with the content Toshy installs, ('absent', '') for nothing, or ('other',
     what it is) for anything else (a folder, a link, a file that cannot be read or holds other
     content). Only 'ours' counts as an entry Polo will start the helper from."""
-    src_path    = os.path.join(cnfg.toshy_dir_path, 'desktop', polo_autostart_file_name)
+    src_path    = os.path.join(cnfg.toshy_dir_path, 'desktop-files', polo_autostart_file_name)
     dest_path   = os.path.join(autostart_dir_path, polo_autostart_file_name)
     if not os.path.lexists(dest_path):
         return 'absent', ''
@@ -1002,7 +1002,7 @@ def polo_write_autostart_entry():
     already there (polo_autostart_entry_state() 'ours'). Polo judges a user's entry by the
     program on its 'Exec=' line, so the file is copied, not linked. Prints nothing. Returns
     ('written' or 'unchanged', ''), or ('error', what went wrong)."""
-    src_path    = os.path.join(cnfg.toshy_dir_path, 'desktop', polo_autostart_file_name)
+    src_path    = os.path.join(cnfg.toshy_dir_path, 'desktop-files', polo_autostart_file_name)
     dest_path   = os.path.join(autostart_dir_path, polo_autostart_file_name)
     if polo_autostart_entry_state()[0] == 'ours':
         return 'unchanged', ''
@@ -2407,7 +2407,7 @@ def polo_report_entries(status, changes, problems, notes, autostart_state, trust
         elif not write_failed:
             print(f"Polo will not start the helper at login until this user has its autostart entry "
                     f"(now {autostart_desc}).")
-            copy_hint = (f"copying {os.path.join(cnfg.toshy_dir_path, 'desktop', polo_autostart_file_name)!a} "
+            copy_hint = (f"copying {os.path.join(cnfg.toshy_dir_path, 'desktop-files', polo_autostart_file_name)!a} "
                             f"into {autostart_dir_path!a} gives this user the entry an install would")
             # Only the install asks for admin rights; 'apply-tweaks' does not know whether this
             # user has them

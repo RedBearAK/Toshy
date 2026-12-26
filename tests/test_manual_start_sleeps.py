@@ -347,7 +347,7 @@ def test_systemd_setup_starts_without_pauses_and_keeps_the_status_pauses(tmp_pat
     for unit in units:
         write_program(os.path.join(scratch.toshy, 'systemd-user-service-units', unit),
                       '[Unit]\n', executable=False)
-    write_program(os.path.join(scratch.toshy, 'desktop', 'Toshy_Import_Vars.desktop'),
+    write_program(os.path.join(scratch.toshy, 'desktop-files', 'Toshy_Import_Vars.desktop'),
                   '[Desktop Entry]\n', executable=False)
     result = scratch.run('toshy-systemd-setup.sh')
     assert result.returncode == 0, (result.stdout, result.stderr)

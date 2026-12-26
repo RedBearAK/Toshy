@@ -590,7 +590,7 @@ def _setup_world(world, check_script):
     toshy_dir = world.path('home', '.config', 'toshy')
     shutil.copytree(os.path.join(REPO_DIR, 'systemd-user-service-units'),
                     os.path.join(toshy_dir, 'systemd-user-service-units'))
-    shutil.copytree(os.path.join(REPO_DIR, 'desktop'), os.path.join(toshy_dir, 'desktop'))
+    shutil.copytree(os.path.join(REPO_DIR, 'desktop-files'), os.path.join(toshy_dir, 'desktop-files'))
     remove_path = world.path('home', '.local', 'bin', 'toshy-systemd-remove')
     os.makedirs(os.path.dirname(remove_path), exist_ok=True)
     with open(remove_path, 'w', encoding='utf-8') as remove_file:

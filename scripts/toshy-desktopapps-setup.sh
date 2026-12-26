@@ -26,7 +26,7 @@ fi
 
 # Source locations
 TOSHY_CFG_DIR="${HOME}/.config/toshy"
-DESKTOP_DIR="${TOSHY_CFG_DIR}/desktop"
+DESKTOP_DIR="${TOSHY_CFG_DIR}/desktop-files"
 ASSETS_DIR="${TOSHY_CFG_DIR}/assets"
 
 # Target locations
