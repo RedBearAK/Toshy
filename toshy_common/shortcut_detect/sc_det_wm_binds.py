@@ -12,7 +12,7 @@ Where the bindings come from (checked against the sources, 2026-12):
               (up to 0.56). For a Lua config it names only the
               dispatcher, 'HL.Dispatcher(exec_cmd)', so nothing is read.
     i3        'i3-msg -r -t get_config' (without '-r' the answer is not
-              JSON): every file, variables replaced.
+              JSON): every file, variables replaced. Needs i3 4.20.
     Sway      'swaymsg -r -t get_config': the main file only, as written;
               'include' and 'set' are followed here.
     niri      The config file and its includes; niri has no request for
@@ -20,10 +20,10 @@ Where the bindings come from (checked against the sources, 2026-12):
 
 A reader returns None when the bindings could not be read or understood
 (no tool, no answer in time, unknown format): callers then use their
-default. Bindings that are not a plain key press in the default mode
-(submaps, modes, mouse, one device) are left out. A command bound to a
-key that cannot be named (a keycode, an unknown keysym) is kept with
-combo None. No command found in a binding is ever run.
+default. The list is not complete: bindings that are not a plain key
+press in the default mode (submaps, modes, mouse, one device) or whose
+key cannot be named (a keycode, an unknown keysym) are left out. No
+command found in a binding is ever run.
 """
 __version__ = '20261225'
 
@@ -41,6 +41,7 @@ from toshy_common.shortcut_detect.sc_det_wm_binds_rgx import (
     _rgx_hypr_exec_rules,
     _rgx_i3_bind,
     _rgx_i3_bind_block,
+    _rgx_i3_command,
     _rgx_i3_exec,
     _rgx_i3_include,
     _rgx_i3_line_join,
@@ -56,6 +57,10 @@ from toshy_common.shortcut_detect.sc_det_wm_binds_rgx import (
 WMBind = namedtuple('WMBind', ('combo', 'action', 'argument'))
 
 ACTION_EXEC = 'exec'
+
+# Actions that can open a launcher. Hyprland's 'global' hands the key to a
+# program, such as a desktop shell.
+_COMMAND_ACTIONS = {ACTION_EXEC, 'global'}
 
 _TOOL_TIMEOUT_SEC   = 2
 _MAX_INCLUDED_FILES = 100
@@ -95,19 +100,17 @@ def _file_text(file_path: str) -> 'str | None':
         return None
 
 
-def unmatched_result(binds_lst: 'list[WMBind]', default_combo: 'str | None', what_str: str
-                        ) -> 'tuple | None':
-    """For bindings that were read but hold nothing recognised as
-    what_str. None (use the default) when the default combo runs some
-    command, such as the user's own script, or a command sits on a key
-    that could not be named; else a STATUS_DISABLED result, so a combo
-    that is not bound is not sent."""
-    for bind in binds_lst:
-        if bind.action != ACTION_EXEC:
-            continue
-        if bind.combo is None or bind.combo.lower() == (default_combo or '').lower():
-            return None
-    return (STATUS_DISABLED, None, '', f'no {what_str} found in the bindings')
+def default_taken_result(binds_lst: 'list[WMBind]', default_combo: 'str | None'
+                            ) -> 'tuple | None':
+    """For bindings that hold nothing recognised: a STATUS_DISABLED result
+    when the default combo was seen bound to something that is not a
+    command (sending it would, say, close the window), else None: use the
+    default."""
+    actions_lst = [bind.action for bind in binds_lst
+                    if bind.combo.lower() == (default_combo or '').lower()]
+    if not actions_lst or _COMMAND_ACTIONS.intersection(actions_lst):
+        return None
+    return (STATUS_DISABLED, None, '', f"'{default_combo}' is bound to '{actions_lst[0]}'")
 
 
 ###################################################################################################
@@ -142,10 +145,12 @@ def read_hyprland_binds() -> 'list[WMBind] | None':
             return None
         if any(entry.get(flag) for flag in ('submap', 'mouse', 'longPress', 'catch_all')):
             continue
-        combo_str = None
-        if key_str and not modmask & ~sum(_HYPR_MOD_BITS_DCT):
-            combo_str = _combo([name for bit, name in _HYPR_MOD_BITS_DCT.items() if modmask & bit],
-                                key_str)
+        if modmask & ~sum(_HYPR_MOD_BITS_DCT):
+            continue
+        combo_str = _combo([name for bit, name in _HYPR_MOD_BITS_DCT.items() if modmask & bit],
+                            key_str)
+        if combo_str is None:
+            continue
         if dispatcher in ('exec', 'execr'):
             dispatcher, argument = ACTION_EXEC, _rgx_hypr_exec_rules.sub('', argument)
         binds_lst.append(WMBind(combo_str, dispatcher, argument))
@@ -163,36 +168,48 @@ def _strip_quotes(text_str: str) -> str:
     return text_str
 
 
-def _included_lines(pattern_str: str, base_dir: str) -> 'list[tuple[str, str]]':
-    """Lines of the files a Sway 'include' names, with their folder. Sway
-    expands the words like a shell; command substitution is not done."""
+def _included_paths(pattern_str: str, base_dir: str) -> 'list[str]':
+    """Files a Sway 'include' names. Sway expands the words like a shell;
+    command substitution is not done."""
     if '`' in pattern_str or '$(' in pattern_str:
         return []
     try:
         words_lst = shlex.split(pattern_str)
     except ValueError:
         return []
-    lines_lst = []
+    paths_lst = []
     for word_str in words_lst:
         word_str = os.path.join(base_dir, os.path.expandvars(os.path.expanduser(word_str)))
-        for file_path in sorted(glob.glob(word_str))[:_MAX_INCLUDED_FILES]:
-            lines_lst.extend(_i3_lines(_file_text(file_path) or '', os.path.dirname(file_path)))
-    return lines_lst
+        paths_lst.extend(sorted(glob.glob(word_str)))
+    return paths_lst
 
 
 def _i3_lines(text_str: str, base_dir: 'str | None') -> 'list[tuple[str, str | None]]':
+    """The lines with their folder, trailing backslashes joined."""
     return [(line.strip(), base_dir) for line in _rgx_i3_line_join.sub('', text_str).splitlines()]
 
 
-def parse_i3_config(text_str: str, base_dir: 'str | None' = None) -> 'list[WMBind]':
+def _i3_bind(combo_str: str, commands_str: str) -> WMBind:
+    """commands_str: one or more commands, separated by ';' or ','."""
+    commands_lst = [text_str.strip() for text_str in _rgx_i3_command.findall(commands_str)]
+    exec_matches = [match for match in map(_rgx_i3_exec.match, commands_lst) if match]
+    if not exec_matches:
+        return WMBind(combo_str, commands_str.partition(' ')[0], commands_str)
+    return WMBind(combo_str, ACTION_EXEC,
+                    ' ; '.join(_strip_quotes(match.group(1)) for match in exec_matches))
+
+
+def parse_i3_config(text_str: str, main_path: 'str | None' = None) -> 'list[WMBind]':
     """Bindings of the default mode in an i3 or Sway config. 'include' is
-    followed only when base_dir (the folder of the main file) is given.
-    A later binding of the same key replaces an earlier one, as in Sway."""
-    pending = deque(_i3_lines(text_str, base_dir))
+    followed only when main_path (the file the text came from) is given,
+    and takes each file once, as Sway does. A later binding of the same
+    key replaces an earlier one, as in Sway."""
+    # (line, its folder), or (None, path) for an included file.
+    pending = deque(_i3_lines(text_str, main_path and os.path.dirname(main_path)))
+    seen_paths = {os.path.realpath(main_path)} if main_path else set()
     variables_dct = {}
     binds_dct = {}
     blocks_lst = []         # one entry per open '{': True for a 'bindsym {' block
-    includes_left = _MAX_INCLUDED_FILES
 
     def _expand(value_str: str) -> str:
         for name_str in sorted(variables_dct, key=len, reverse=True):
@@ -201,6 +218,13 @@ def parse_i3_config(text_str: str, base_dir: 'str | None' = None) -> 'list[WMBin
 
     while pending:
         line, line_dir = pending.popleft()
+        if line is None:
+            real_path = os.path.realpath(line_dir)
+            if real_path not in seen_paths and len(seen_paths) <= _MAX_INCLUDED_FILES:
+                seen_paths.add(real_path)
+                pending.extendleft(reversed(
+                    _i3_lines(_file_text(real_path) or '', os.path.dirname(real_path))))
+            continue
         if not line or line.startswith('#'):
             continue
         if line == '}':
@@ -209,6 +233,8 @@ def parse_i3_config(text_str: str, base_dir: 'str | None' = None) -> 'list[WMBin
             continue
         if blocks_lst and blocks_lst[-1]:
             line = f'bindsym {line}'
+        elif line.startswith('$'):
+            line = _expand(line)        # '$bindsym $mod+d ...', as in Manjaro Sway
 
         is_bind_block = bool(_rgx_i3_bind_block.match(line))
         bind_match = None if is_bind_block else _rgx_i3_bind.match(line)
@@ -219,21 +245,11 @@ def parse_i3_config(text_str: str, base_dir: 'str | None' = None) -> 'list[WMBin
             continue            # inside a mode, bar or device block
 
         if bind_match is not None:
-            kind_str, options_str, keys_str, command_str = bind_match.groups()
-            if '--input-device' in options_str:
-                continue
-            combo_str = None
-            keys_str = _expand(keys_str)
-            if kind_str == 'sym':
-                *mods_lst, key_str = keys_str.split('+')
-                combo_str = _combo(mods_lst, key_str)
-            command_str = _expand(command_str).strip()
-            exec_match = _rgx_i3_exec.match(command_str)
-            if exec_match is not None:
-                bind = WMBind(combo_str, ACTION_EXEC, _strip_quotes(exec_match.group(1).strip()))
-            else:
-                bind = WMBind(combo_str, command_str.split()[0], command_str)
-            binds_dct[(combo_str or f'{kind_str} {keys_str}').lower()] = bind
+            options_str, keys_str, commands_str = bind_match.groups()
+            *mods_lst, key_str = _expand(keys_str).split('+')
+            combo_str = _combo(mods_lst, key_str)
+            if combo_str is not None and '--input-device' not in options_str:
+                binds_dct[combo_str.lower()] = _i3_bind(combo_str, _expand(commands_str).strip())
             continue
 
         set_match = _rgx_i3_set.match(line)
@@ -246,10 +262,9 @@ def parse_i3_config(text_str: str, base_dir: 'str | None' = None) -> 'list[WMBin
             binds_dct.pop((_combo(mods_lst, key_str) or '').lower(), None)
             continue
         include_match = _rgx_i3_include.match(line)
-        if include_match is not None and line_dir is not None and includes_left > 0:
-            includes_left -= 1
-            pending.extendleft(reversed(
-                _included_lines(_expand(include_match.group(1)), line_dir)))
+        if include_match is not None and line_dir is not None:
+            pending.extendleft((None, path_str) for path_str in reversed(
+                _included_paths(_expand(include_match.group(1)), line_dir)))
 
     return list(binds_dct.values())
 
@@ -258,12 +273,12 @@ def read_i3_binds() -> 'list[WMBind] | None':
     reply = _tool_json(['i3-msg', '-r', '-t', 'get_config'])
     if not isinstance(reply, dict):
         return None
-    # Since i3 4.20: the main file first, then each included one.
+    # The main file first, then each included one.
     files_lst = reply.get('included_configs')
+    if not isinstance(files_lst, list) or not files_lst:
+        return None
     texts_lst = [file_dct.get('variable_replaced_contents') for file_dct in files_lst
-                    if isinstance(file_dct, dict)] if isinstance(files_lst, list) else []
-    if not texts_lst:
-        texts_lst = [reply.get('config')]
+                    if isinstance(file_dct, dict)]
     if not all(isinstance(text_str, str) for text_str in texts_lst):
         return None
     return parse_i3_config('\n'.join(texts_lst))
@@ -275,8 +290,9 @@ def read_sway_binds() -> 'list[WMBind] | None':
         return None
     version_dct = _tool_json(['swaymsg', '-r', '-t', 'get_version'])
     main_path = version_dct.get('loaded_config_file_name') if isinstance(version_dct, dict) else None
-    base_dir = os.path.dirname(main_path) if isinstance(main_path, str) else '/etc/sway'
-    return parse_i3_config(reply['config'], base_dir)
+    if not isinstance(main_path, str):
+        main_path = '/etc/sway/config'
+    return parse_i3_config(reply['config'], main_path)
 
 
 ###################################################################################################
@@ -402,7 +418,8 @@ def read_niri_binds() -> 'list[WMBind] | None':
             mods_lst = [mod_key if mod_str.strip().lower() == 'mod' else mod_str
                         for mod_str in mods_lst]
             combo_str = _combo(mods_lst, key_str)
-            binds_dct[(combo_str or keys_str).lower()] = WMBind(combo_str, action, argument)
+            if combo_str is not None:
+                binds_dct[combo_str.lower()] = WMBind(combo_str, action, argument)
     return list(binds_dct.values())
 
 # End of file #

@@ -11,9 +11,10 @@ read their entries from a pipe or a dmenu option, or name another mode,
 and are not taken. An unknown command, such as a script, is not guessed.
 
 With several launcher bindings the first by this order is used:
-    1. a list of applications before a list of commands ('run' modes)
-    2. fewer keys in the combo
-    3. earlier in the config
+    1. a combo, or a tap of Super, before a key of its own (XF86Search)
+    2. a list of applications before a list of commands ('run' modes)
+    3. fewer keys in the combo
+    4. earlier in the config
 """
 __version__ = '20261225'
 
@@ -29,6 +30,7 @@ _COMMANDS   = 1
 # Programs that open one kind of list, whatever their options.
 _FIXED_LAUNCHERS_DCT = {
     'bemenu-run':       _COMMANDS,
+    'dmenu_path':       _COMMANDS,          # 'dmenu_path | dmenu | xargs ...'
     'dmenu_run':        _COMMANDS,
     'tofi-run':         _COMMANDS,
     'wmenu-run':        _COMMANDS,
@@ -58,7 +60,8 @@ _MODE_KINDS_DCT = {
     'run':                  _COMMANDS,
 }
 # Entries come from standard input, or the program does not open at all.
-_NOT_A_LAUNCHER_OPTIONS = {'-d', '-dmenu', '--dmenu', '--daemon', '--gapplication-service'}
+_NOT_A_LAUNCHER_OPTIONS = {'-d', '-dmenu', '--dmenu', '--dmenu0', '--daemon',
+                            '--gapplication-service'}
 
 # Desktop shells (DankMaterialShell, Noctalia) open their launcher by a
 # message, such as 'dms ipc call spotlight toggle'. More words after these
@@ -117,16 +120,16 @@ def launcher_kind(command_str: str, _nested: bool = False) -> 'int | None':
     except ValueError:
         return None
 
-    # A pipe feeds the program its entries. The one exception lists programs:
-    # 'dmenu_path | dmenu | xargs swaymsg exec --', once Sway's default.
-    if '|' in words_lst or '|&' in words_lst:
-        return _COMMANDS if words_lst[0] == 'dmenu_path' else None
-
+    # Of a pipe only the first command counts: the others are fed their entries.
     simple_cmds_lst = [[]]
+    is_fed = False
     for word_str in words_lst:
-        if word_str in _SHELL_OPERATORS:
+        if word_str in ('|', '|&'):
+            is_fed = True
+        elif word_str in _SHELL_OPERATORS:
+            is_fed = False
             simple_cmds_lst.append([])
-        else:
+        elif not is_fed:
             simple_cmds_lst[-1].append(word_str)
 
     for simple_cmd_lst in simple_cmds_lst:
@@ -144,11 +147,13 @@ def pick_launcher_bind(binds_lst):
     """The WMBind to use as the launcher, or None."""
     ranked_lst = []
     for idx, bind in enumerate(binds_lst):
-        if bind.action != ACTION_EXEC or bind.combo is None:
+        if bind.action != ACTION_EXEC:
             continue
         kind = launcher_kind(bind.argument)
         if kind is not None:
-            ranked_lst.append(((kind, bind.combo.count('-'), idx), bind))
+            keys_cnt = bind.combo.count('-')
+            is_lone_key = keys_cnt == 0 and bind.combo != 'Super'
+            ranked_lst.append(((is_lone_key, kind, keys_cnt, idx), bind))
     return min(ranked_lst)[1] if ranked_lst else None
 
 # End of file #

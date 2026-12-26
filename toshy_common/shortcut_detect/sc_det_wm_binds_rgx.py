@@ -19,10 +19,12 @@ _rgx_hypr_exec_rules        = re.compile(r'^\[[^\]]*\]\s*')
 # i3/Sway config lines. A trailing backslash joins a line with the next.
 _rgx_i3_line_join           = re.compile(r'\\\r?\n')
 _rgx_i3_set                 = re.compile(r'^set\s+(\$\S+)\s+(.+)$')
-_rgx_i3_bind                = re.compile(r'^bind(sym|code)\s+((?:--\S+\s+)*)([^\s{]\S*)\s+(.+)$')
-_rgx_i3_bind_block          = re.compile(r'^bindsym\s*(?:--\S+\s*)*\{$')
+_rgx_i3_bind                = re.compile(r'^bindsym\s+((?:--\S+\s+)*)([^\s{]\S*)\s+(.+)$')
+_rgx_i3_bind_block          = re.compile(r'^bindsym\s+(?:--\S+\s+)*\{$')
 _rgx_i3_unbind              = re.compile(r'^unbindsym\s+(?:--\S+\s+)*(\S+)$')
 _rgx_i3_include             = re.compile(r'^include\s+(.+)$')
+# One command of a binding; ';' and ',' separate them outside quotes.
+_rgx_i3_command             = re.compile(r'''(?:"[^"]*"|'[^']*'|[^;,])+''')
 _rgx_i3_exec                = re.compile(r'^exec(?:_always)?\s+(?:--no-startup-id\s+)?(.+)$')
 
 # One token of a KDL v1 document, the language of niri's config.

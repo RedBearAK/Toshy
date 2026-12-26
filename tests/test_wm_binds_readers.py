@@ -7,14 +7,15 @@ i3, Sway and niri users write themselves: which commands count as a
 launcher, which binding is picked, and what happens when the bindings
 cannot be read or hold no launcher; and niri's own screenshot actions.
 
-The query tools are replaced by a fake and config files are planted in a
-temporary folder; no compositor is asked. The Hyprland entries follow the
+The query tools are replaced by a fake (or a stand-in program) and config
+files are planted in a temporary folder; no compositor is asked. The Hyprland entries follow the
 format string in Hyprland's source (HyprCtl.cpp 0.50, ipc/s1/Commands.cpp).
 """
 __version__ = '20261225'
 
 import os
 import sys
+import time
 import types
 import tempfile
 
@@ -33,6 +34,7 @@ sys.modules['toshy_common.logger'] = _fake_logger
 
 from toshy_common.env_context import EnvironmentContext
 from toshy_common.screenshots import resolve_outputs as resolve_screenshots
+from toshy_common.screenshots import sshot_readers
 from toshy_common.shortcut_detect import sc_det_wm_binds
 from toshy_common.shortcut_detect.sc_det_result import (
     SOURCE_DEFAULTS_TABLE,
@@ -40,7 +42,7 @@ from toshy_common.shortcut_detect.sc_det_result import (
     STATUS_DISABLED,
     STATUS_RESOLVED,
 )
-from toshy_common.spotlight_input import SLOT_LAUNCHER_UI, resolve_outputs
+from toshy_common.spotlight_input import SLOT_LAUNCHER_UI, resolve_outputs, spli_readers
 from toshy_common.spotlight_input.spli_launcher_cmds import launcher_kind
 
 
@@ -101,21 +103,27 @@ def test_launcher_commands() -> bool:
             'wofi --show drun', 'wofi --show=drun -I', 'fuzzel', 'hyprlauncher', 'walker', 'anyrun',
             'pkill rofi || rofi -show drun', 'pidof wofi && pkill wofi || wofi -S drun',
             'uwsm app -- fuzzel', 'env GTK_THEME=Dark:light exec tofi-drun --drun-launch=true',
-            "sh -c 'pkill fuzzel; fuzzel'", 'qs -c noctalia-shell ipc call launcher toggle',
+            "sh -c 'pkill fuzzel ; fuzzel'", 'tofi-drun | xargs swaymsg exec --',
+            "j4-dmenu-desktop --dmenu='bemenu -i' | xargs swaymsg exec --",
+            'qs -c noctalia-shell ipc call launcher toggle',
             'dms ipc call spotlight toggle', 'noctalia msg panel-toggle launcher'):
         all_ok &= _check(f'applications: {command_str}', launcher_kind(command_str) == 0)
     for command_str in (
             'dmenu_run', 'rofi -show run', 'bemenu-run -i',
-            'dmenu_path | dmenu | xargs swaymsg exec --'):
+            'dmenu_path | dmenu | xargs swaymsg exec --', 'tofi-run | xargs swaymsg exec --'):
         all_ok &= _check(f'commands: {command_str}', launcher_kind(command_str) == 1)
     for command_str in (
             '', 'kitty', '~/.config/rofi/launcher.sh', 'rofi', 'rofi -show emoji',
             'rofi -show power-menu -modi power-menu:rofi-power-menu', 'rofi -show',
             'cliphist list | wofi --dmenu | cliphist decode | wl-copy', 'fuzzel --dmenu',
+            'fuzzel --dmenu0', 'ls ~/notes | fuzzel | xargs foot',
             'wofi --show dmenu', 'walker -m clipboard', 'walker --modules=emojis',
             'dms ipc call clipboard toggle', 'qs ipc call launcher clipboard',
             'notify-send fuzzel', "sh -c 'unclosed", 'pkill fuzzel'):
         all_ok &= _check(f'not a launcher: {command_str!r}', launcher_kind(command_str) is None)
+    if sys.version_info >= (3, 8):
+        # Before Python 3.8 'shlex' leaves an operator without spaces in its word.
+        all_ok &= _check('operator without spaces', launcher_kind('pkill rofi;fuzzel') == 0)
     return all_ok
 
 
@@ -144,16 +152,28 @@ def test_hyprland() -> bool:
             ('applications before commands, then fewer keys',
                 [_hypr_bind(64, 'D', 'rofi -show run'), _hypr_bind(73, 'R', 'fuzzel'), drun],
                 _live('Super-R')),
+            ('a combo before a key of its own, which has fewer parts',
+                [_hypr_bind(0, 'XF86Search', 'fuzzel'), _hypr_bind(65, 'P', 'rofi -show run')],
+                _live('Shift-Super-P')),
+            ('only a key of its own', [terminal, _hypr_bind(0, 'XF86Search', 'fuzzel')],
+                _live('Search')),
             ('only in a submap, on the mouse or held long',
                 [terminal, _hypr_bind(0, 'R', 'fuzzel', submap='menu'),
                     _hypr_bind(64, 'mouse:274', 'fuzzel', mouse=True),
-                    _hypr_bind(64, 'R', 'fuzzel', longPress=True)], _DISABLED),
+                    _hypr_bind(64, 'R', 'fuzzel', longPress=True)], _DEFAULT),
             ('on a keycode', [terminal, _hypr_bind(64, '', 'fuzzel', keycode=40)], _DEFAULT),
             ('on a modifier Toshy does not send', [_hypr_bind(128, 'R', 'fuzzel')], _DEFAULT),
             ("default key runs the user's script",
                 [terminal, _hypr_bind(64, 'D', '~/bin/menu.sh')], _DEFAULT),
             ('default key closes the window',
                 [terminal, _hypr_bind(64, 'D', '', dispatcher='killactive')], _DISABLED),
+            ('the same, with commands on keys that cannot be named',
+                [_hypr_bind(64, 'mouse_down', 'zoom.sh'), _hypr_bind(64, '', 'foot', keycode=36),
+                    _hypr_bind(64, 'D', '', dispatcher='killactive')], _DISABLED),
+            ('default key closes the window, a launcher elsewhere',
+                [_hypr_bind(64, 'D', '', dispatcher='killactive'), drun], _live('Super-R')),
+            ('default key goes to a desktop shell', [terminal,
+                _hypr_bind(64, 'D', 'shell:launcherToggle', dispatcher='global')], _DEFAULT),
             ('Lua config, command hidden', [_hypr_bind(64, 'R', '17',
                 dispatcher='HL.Dispatcher(exec_cmd)')], _DEFAULT),
             ('no answer', None, _DEFAULT),
@@ -197,15 +217,29 @@ def test_i3_and_sway() -> bool:
             ('variables, a joined line and options', _sway(_SWAY_CONFIG), _live('Shift-Alt-p')),
             ('bindsym block', _sway('bindsym --locked {\n Mod4+space exec wofi --show drun\n}\n'),
                 _live('Super-Space')),
-            ('only in a mode', _sway('mode "x" {\n bindsym Mod4+r exec fuzzel\n}\n'), _DISABLED),
+            ('only in a mode', _sway('mode "x" {\n bindsym Mod4+r exec fuzzel\n}\n'), _DEFAULT),
             ('a later binding of the same key wins',
-                _sway('bindsym Mod4+r exec fuzzel\nbindsym Mod4+R kill\n'), _DISABLED),
-            ('unbound again', _sway('bindsym Mod4+r exec fuzzel\nunbindsym Mod4+r\n'), _DISABLED),
+                _sway('bindsym Mod4+d exec fuzzel\nbindsym Mod4+D kill\n'), _DISABLED),
+            ('unbound again', _sway('bindsym Mod4+r exec fuzzel\nunbindsym Mod4+r\n'), _DEFAULT),
+            ('commands in a variable, as in Manjaro Sway',
+                _sway('set $bindsym bindsym --to-code\nset $menu rofi -show combi -modi "drun,run"\n'
+                        '$bindsym Mod4+x kill\n$bindsym Mod1+space exec $menu\n'),
+                _live('Alt-Space')),
+            ('empty command',
+                _sway('set $none ""\nbindsym Mod4+x $none\nbindsym Mod4+g exec fuzzel\n'),
+                _live('Super-g')),
+            ('a command after the launcher', _sway('bindsym Mod4+g exec fuzzel, mode default\n'),
+                _live('Super-g')),
+            ('a command before the launcher',
+                _sway('bindsym Mod4+g mode "a;b"; exec "fuzzel"\n'), _live('Super-g')),
             ('on a keycode', _sway('bindcode Mod4+40 exec fuzzel\n'), _DEFAULT),
             ('included files, one including itself',
                 _sway('include *.conf\nbindsym $super+o exec $menu\n',
                         first='set $super Mod4\ninclude first.conf\n', second='set $menu tofi-drun\n'),
                 _live('Super-o')),
+            ('a file included again is not read again',
+                _sway('include keys.conf\nbindsym Mod4+d kill\ninclude ./keys.conf\n',
+                        keys='bindsym Mod4+d exec fuzzel\n'), _DISABLED),
             ('include by command is not run',
                 _sway('include `touch ran; echo x.conf`\nbindsym Mod4+d exec foot\n',
                         x='bindsym Mod4+r exec fuzzel\n'), _DEFAULT),
@@ -222,8 +256,6 @@ def test_i3_and_sway() -> bool:
                 {'path': '/a', 'variable_replaced_contents': 'bindsym Mod1+Return exec xterm\n'},
                 {'path': '/b', 'variable_replaced_contents':
                     'bindsym Mod1+d exec --no-startup-id dmenu_run\n'}]}, _live('Alt-d')),
-            ('before 4.20', {'config': 'set $mod Mod1\nbindsym $mod+p exec "rofi -show drun"\n'},
-                _live('Alt-p')),
             ('files of another shape', {'config': '', 'included_configs': [{'path': '/a'}]}, _DEFAULT),
             ('no answer', None, _DEFAULT)):
         all_ok &= _check(f'i3, {label_str}: {expected[1]}', _i3(reply) == expected)
@@ -262,7 +294,11 @@ def test_niri() -> bool:
                 _live('Super-Space')),
             ('a later binding of the same key wins',
                 _niri('include "extra/keys.kdl"\nbinds { mod+space { close-window; }; }',
-                        keys='binds { Mod+Space { spawn "fuzzel"; }; }'), _DISABLED),
+                        keys='binds { Mod+Space { spawn "fuzzel"; }; }'), _DEFAULT),
+            ('default key closes the window', _niri('binds { Mod+D { close-window; }; }'), _DISABLED),
+            ('a block switched off',
+                _niri('binds { Mod+P /-{ spawn "fuzzel"; }\n'
+                        'Mod+O { spawn "fuzzel"; }; }'), _live('Super-O')),
             ('another Mod key',
                 _niri('binds { Mod+P { spawn "fuzzel"; }; }\ninput { mod-key "Alt"; }'), _live('Alt-P')),
             ("default key runs the user's script",
@@ -301,6 +337,72 @@ def test_niri_screenshots() -> bool:
     return all_ok
 
 
+def test_time_and_failures() -> bool:
+    print('\n--- time limits and failures ---')
+    all_ok = True
+    parse_i3_config = sc_det_wm_binds.parse_i3_config
+
+    # Takes ages with a pattern that can split the dashes in many ways.
+    start = time.monotonic()
+    parse_i3_config('bindsym ' + '-' * 60 + ' x\n')
+    all_ok &= _check('a long run of dashes', time.monotonic() - start < 2)
+
+    with tempfile.TemporaryDirectory() as temp_dir:
+        for idx in range(40):
+            with open(os.path.join(temp_dir, f'part-{idx:02}.conf'), 'w', encoding='utf-8') as file_obj:
+                file_obj.write('include *.conf\n' + f'bindsym Mod4+F{idx % 12 + 1} exec foot\n' * 50)
+        start = time.monotonic()
+        binds_lst = parse_i3_config('include *.conf\n', os.path.join(temp_dir, 'config'))
+        all_ok &= _check('files that all include each other',
+            len(binds_lst) == 12 and time.monotonic() - start < 2)
+
+    def _broken():
+        raise IndexError('planted')
+
+    saved_reader, saved_niri = spli_readers._WM_BIND_READERS_DCT['sway'], sshot_readers.read_niri_binds
+    spli_readers._WM_BIND_READERS_DCT['sway'] = sshot_readers.read_niri_binds = _broken
+    try:
+        all_ok &= _check('a reader that raises: default launcher', _launcher('sway') == _DEFAULT)
+        all_ok &= _check('a reader that raises: default screenshots',
+            _launcher('niri', resolve_fn=resolve_screenshots, slot_name='area_to_file')
+            == (STATUS_RESOLVED, 'Print', SOURCE_DEFAULTS_TABLE))
+    finally:
+        spli_readers._WM_BIND_READERS_DCT['sway'] = saved_reader
+        sshot_readers.read_niri_binds = saved_niri
+    return all_ok
+
+
+def test_query_tool() -> bool:
+    print('\n--- the query tools ---')
+    saved_path, saved_timeout = os.environ.get('PATH', ''), sc_det_wm_binds._TOOL_TIMEOUT_SEC
+    all_ok = True
+    with tempfile.TemporaryDirectory() as temp_dir:
+        tool_path = os.path.join(temp_dir, 'swaymsg')
+        os.environ['PATH'] = temp_dir + os.pathsep + saved_path
+
+        def _reply(script_str):
+            with open(tool_path, 'w', encoding='utf-8') as file_obj:
+                file_obj.write(f'#!/bin/sh\n{script_str}\n')
+            os.chmod(tool_path, 0o755)
+            return sc_det_wm_binds._tool_json(['swaymsg', '-t', 'two words'])
+
+        try:
+            all_ok &= _check('arguments and output',
+                _reply('printf \'["%s", "%s", "%s"]\' "$#" "$1" "$2"') == ['2', '-t', 'two words'])
+            all_ok &= _check('an error code', _reply("echo '[1]'; exit 2") is None)
+            all_ok &= _check('not JSON', _reply('echo set mod Mod4') is None)
+            sc_det_wm_binds._TOOL_TIMEOUT_SEC = 0.3
+            start = time.monotonic()
+            all_ok &= _check('no answer in time',
+                _reply("exec sleep 5") is None and time.monotonic() - start < 3)
+            all_ok &= _check('no such tool',
+                sc_det_wm_binds._tool_json(['toshy-no-such-tool']) is None)
+        finally:
+            sc_det_wm_binds._TOOL_TIMEOUT_SEC = saved_timeout
+            os.environ['PATH'] = saved_path
+    return all_ok
+
+
 def main():
     results_lst = [
         test_launcher_commands(),
@@ -308,6 +410,8 @@ def main():
         test_i3_and_sway(),
         test_niri(),
         test_niri_screenshots(),
+        test_time_and_failures(),
+        test_query_tool(),
     ]
     passed_cnt = sum(1 for result in results_lst if result)
     print(f'\nScore: {passed_cnt}/{len(results_lst)} test groups passed')

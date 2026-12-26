@@ -43,7 +43,7 @@ from toshy_common.shortcut_detect import (
     read_kde_component,
     read_merged_accel_commands,
 )
-from toshy_common.shortcut_detect.sc_det_wm_binds import read_niri_binds, unmatched_result
+from toshy_common.shortcut_detect.sc_det_wm_binds import default_taken_result, read_niri_binds
 
 
 ###################################################################################################
@@ -238,25 +238,32 @@ _NIRI_ACTION_SLOTS_DCT = {
 }
 
 
-def read_niri() -> dict:
+def _niri_screenshots() -> dict:
     binds_lst = read_niri_binds()
     if binds_lst is None:
         return {}
     results_dct = {}
     for action, slots_tup in _NIRI_ACTION_SLOTS_DCT.items():
         combos_lst = [bind.combo for bind in binds_lst if bind.action == action]
-        named_lst = [combo_str for combo_str in combos_lst if combo_str is not None]
-        if named_lst:
+        if combos_lst:
             # Several keys: the one with the fewest parts, then the first.
-            combo_str = min(named_lst, key=lambda name: name.count('-'))
+            combo_str = min(combos_lst, key=lambda name: name.count('-'))
             result = (STATUS_RESOLVED, combo_str, combo_str, f'niri action {action}')
-        elif combos_lst:
-            result = None       # bound, to a key that cannot be named
         else:
-            result = unmatched_result(binds_lst, NIRI_DEFAULTS_DCT[slots_tup[0]], action)
+            result = default_taken_result(binds_lst, NIRI_DEFAULTS_DCT[slots_tup[0]])
         if result is not None:
             results_dct.update({slot_name: result for slot_name in slots_tup})
     return results_dct
+
+
+def read_niri() -> dict:
+    # Users write this file: no surprise in it may stop the keymapper config.
+    try:
+        return _niri_screenshots()
+    except Exception as read_err:
+        error(f"SSHOT: Reading the bindings of 'niri' failed; using the defaults: {read_err!r}",
+                ctx='DT')
+        return {}
 
 
 # COSMIC: sole screenshot action System(Screenshot) in cosmic-config

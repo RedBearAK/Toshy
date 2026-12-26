@@ -23,11 +23,11 @@ from toshy_common.shortcut_detect.sc_det_cosmic import read_cosmic_shortcuts
 from toshy_common.shortcut_detect.sc_det_lxqt import read_lxqt_panel_action
 from toshy_common.shortcut_detect.sc_det_spices import read_spices_setting
 from toshy_common.shortcut_detect.sc_det_wm_binds import (
+    default_taken_result,
     read_hyprland_binds,
     read_i3_binds,
     read_niri_binds,
     read_sway_binds,
-    unmatched_result,
 )
 from toshy_common.spotlight_input.spli_defaults import (
     LAUNCHER_DEFAULTS_DCT,
@@ -231,8 +231,8 @@ def read_lxqt() -> dict:
 
 
 # Window managers whose users write their own bindings: the binding that
-# runs a known launcher. Without one, unmatched_result() decides between
-# the table default and DISABLED.
+# runs a known launcher. Without one the table default is used, unless
+# that key was seen doing something else.
 _WM_BIND_READERS_DCT = {
     'hyprland': read_hyprland_binds,
     'i3':       read_i3_binds,
@@ -241,7 +241,7 @@ _WM_BIND_READERS_DCT = {
 }
 
 
-def read_wm_launcher(desktop_env: str) -> dict:
+def _wm_launcher(desktop_env: str) -> dict:
     binds_lst = _WM_BIND_READERS_DCT[desktop_env]()
     if binds_lst is None:
         debug(f"SPOTL: Bindings of '{desktop_env}' could not be read; using the default.", ctx='DT')
@@ -250,12 +250,22 @@ def read_wm_launcher(desktop_env: str) -> dict:
     if bind is not None:
         return {SLOT_LAUNCHER_UI: (
             STATUS_RESOLVED, bind.combo, bind.argument, f'{desktop_env} binding of a launcher')}
-    result = unmatched_result(binds_lst, LAUNCHER_DEFAULTS_DCT.get(desktop_env), 'launcher')
+    result = default_taken_result(binds_lst, LAUNCHER_DEFAULTS_DCT.get(desktop_env))
     if result is None:
         return {}
-    error(f"SPOTL: The bindings of '{desktop_env}' contain no launcher Toshy knows, and its "
-            'default key is not bound to a command; Cmd+Space has nothing to emit.', ctx='DT')
+    error(f"SPOTL: No known launcher in the bindings of '{desktop_env}', and the default key "
+            'does something else there; Cmd+Space has nothing to emit.', ctx='DT')
     return {SLOT_LAUNCHER_UI: result}
+
+
+def read_wm_launcher(desktop_env: str) -> dict:
+    # Users write these files: no surprise in one may stop the keymapper config.
+    try:
+        return _wm_launcher(desktop_env)
+    except Exception as read_err:
+        error(f"SPOTL: Reading the bindings of '{desktop_env}' failed; using the default: "
+                f'{read_err!r}', ctx='DT')
+        return {}
 
 
 READERS_DCT = {
