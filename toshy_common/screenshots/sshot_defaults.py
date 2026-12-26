@@ -22,7 +22,7 @@ macOS shortcut reference (verified against Apple support docs, 2026-08):
     Shift+Cmd+5             interactive screenshot/recording toolbar
     + Control (any above)   destination becomes clipboard instead of file
 """
-__version__ = '20260803'
+__version__ = '20261225'
 
 
 
@@ -165,6 +165,45 @@ XFCE_DEFAULTS_DCT = {
     SLOT_AREA_TO_FILE:              'Shift-Print',
 }
 
+# Deepin / DDE
+# Source-verified against linuxdeepin's gsettings schema
+# com.deepin.dde.keybinding.system and the shortcut configs that replace it
+# (org.deepin.dde.keybinding.shortcut.app.*), 2026-12; the keys are the same:
+#   screenshot-fullscreen = ['Print']
+#   screenshot-window     = ['<Alt>Print']
+#   screenshot            = ['<Control><Alt>A']   (area selection + toolbar)
+#   screenshot-delayed    = ['<Control>Print']    (captures after 5 s)
+# There are no clipboard bindings. The tool (deepin-screen-recorder) copies
+# every capture to the clipboard besides saving it, so clipboard slots
+# mirror the file slots; the generic Ctrl+Print would be the delayed shot.
+DEEPIN_DEFAULTS_DCT = {
+    SLOT_INTERACTIVE_UI:            'C-Alt-A',
+    SLOT_FULLSCREEN_TO_FILE:        'Print',
+    SLOT_WINDOW_TO_FILE:            'Alt-Print',
+    SLOT_AREA_TO_FILE:              'C-Alt-A',
+    SLOT_FULLSCREEN_TO_CLIPBOARD:   'Print',
+    SLOT_WINDOW_TO_CLIPBOARD:       'Alt-Print',
+    SLOT_AREA_TO_CLIPBOARD:         'C-Alt-A',
+}
+
+# niri
+# Source-verified against niri main and its latest tag (2026-12),
+# resources/default-config.kdl; every installed config starts as a copy:
+#   Print       { screenshot; }           (interactive UI, area selection)
+#   Ctrl+Print  { screenshot-screen; }
+#   Alt+Print   { screenshot-window; }
+# Every capture goes to a file and the clipboard, so clipboard slots
+# mirror the file slots.
+NIRI_DEFAULTS_DCT = {
+    SLOT_INTERACTIVE_UI:            'Print',
+    SLOT_FULLSCREEN_TO_FILE:        'C-Print',
+    SLOT_WINDOW_TO_FILE:            'Alt-Print',
+    SLOT_AREA_TO_FILE:              'Print',
+    SLOT_FULLSCREEN_TO_CLIPBOARD:   'C-Print',
+    SLOT_WINDOW_TO_CLIPBOARD:       'Alt-Print',
+    SLOT_AREA_TO_CLIPBOARD:         'Print',
+}
+
 # Command fallbacks: per-DE, per-slot candidate command lines used by the
 # keymap builder ONLY for slots that resolve as unresolved (no native
 # binding exists to emit). Candidates are tried in order at keystroke
@@ -220,7 +259,21 @@ COSMIC_DEFAULTS_DCT = {
     SLOT_INTERACTIVE_UI:            'Print',
 }
 
+# LXQt: lxqt-globalkeys ships one screenshot shortcut, Print, which runs
+# ScreenGrab; the configs of lxqt-wayland-session bind Print too. An area
+# has no key of its own, so it runs 'screengrab -r' (--region, ScreenGrab
+# src/core/core.cpp, 2026-12). The user picks file or clipboard in
+# ScreenGrab's window, so clipboard slots mirror the file slots.
+LXQT_DEFAULTS_DCT = {
+    SLOT_FULLSCREEN_TO_FILE:        'Print',
+    SLOT_FULLSCREEN_TO_CLIPBOARD:   'Print',
+}
+
 CMD_FALLBACKS_DCT = {
+    'lxqt': {
+        SLOT_AREA_TO_FILE:              [['screengrab', '-r']],
+        SLOT_AREA_TO_CLIPBOARD:         [['screengrab', '-r']],
+    },
     'cosmic': {
         SLOT_FULLSCREEN_TO_FILE:        [['cosmic-screenshot']],
         SLOT_FULLSCREEN_TO_CLIPBOARD:   [['cosmic-screenshot']],

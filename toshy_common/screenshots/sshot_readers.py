@@ -16,7 +16,7 @@ caller falls through to static defaults for those slots. STATUS_DISABLED
 is a *successful* read of an explicitly disabled shortcut and must NOT
 fall through to defaults.
 """
-__version__ = '20260831'
+__version__ = '20261225'
 
 from toshy_common.logger import error
 from toshy_common.screenshots.sshot_cmd_rgx import (
@@ -169,6 +169,18 @@ def read_cinnamon() -> dict:
 
 def read_mate() -> dict:
     return read_gsettings_family(_MATE_SCHEMA, _MATE_SLOT_KEY_DCT)
+
+
+# Pantheon: the six capture keys have the generic defaults. The interactive
+# tool has a key of its own in newer versions of gala's schema only
+# (interactive-screenshot = ['<Super>Print']; absent in 8.0.0), so there is
+# no table default: a missing key leaves the slot unresolved.
+_PANTHEON_SCHEMA = 'io.elementary.desktop.wm.keybindings'
+
+
+def read_pantheon() -> dict:
+    return read_gsettings_family(
+        _PANTHEON_SCHEMA, {SLOT_INTERACTIVE_UI: 'interactive-screenshot'})
 
 
 ###################################################################################################

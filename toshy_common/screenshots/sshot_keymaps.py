@@ -32,7 +32,7 @@ Typical config usage (the entire config-side footprint):
 
     setup_screenshot_keymaps(globals(), when = lambda ctx: ...)
 """
-__version__ = '20261201'
+__version__ = '20261225'
 
 
 from toshy_common.env_context import EnvironmentContext
@@ -103,7 +103,11 @@ _ESC_FIRST_DELAY_SEC = 0.2
 # - Cinnamon/Mint 22.3 (2026-08): gnome-screenshot's area crosshair does
 #   not mode-shift on the window shortcut, and a second gnome-screenshot
 #   invocation does not replace the first (no single-instance behavior).
-_ESC_FIRST_DESKTOP_ENVS = frozenset({'kde', 'plasma', 'cinnamon'})
+# From the source, not live-tested:
+# - Deepin: the area overlay closes on Esc.
+# - niri: its screenshot binds are ignored while the screenshot UI is open.
+_ESC_FIRST_DESKTOP_ENVS = frozenset(
+    {'kde', 'plasma', 'cinnamon', 'dde', 'deepin', 'niri'})
 
 
 def _require_callable(name_str: str, obj):

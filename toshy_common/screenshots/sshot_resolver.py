@@ -33,7 +33,7 @@ resolve_outputs() is the resolution step behind them; it takes one
 EnvironmentContext (toshy_common.env_context), not loose values, and is
 used by the keymap builder and the diagnostic commands.
 """
-__version__ = '20261201'
+__version__ = '20261225'
 
 
 from toshy_common.env_context import EnvironmentContext
@@ -53,11 +53,14 @@ from toshy_common.shortcut_detect.sc_det_accel_rgx import _rgx_combo_valid
 from toshy_common.screenshots.sshot_defaults import (
     CINNAMON_DEFAULTS_DCT,
     COSMIC_DEFAULTS_DCT,
+    DEEPIN_DEFAULTS_DCT,
     GENERIC_DEFAULTS_DCT,
     GNOME_42_DEFAULTS_DCT,
     GNOME_LEGACY_DEFAULTS_DCT,
     KDE_DEFAULTS_DCT,
+    LXQT_DEFAULTS_DCT,
     MATE_DEFAULTS_DCT,
+    NIRI_DEFAULTS_DCT,
     SLOT_NAMES,
     XFCE_DEFAULTS_DCT,
 )
@@ -67,6 +70,7 @@ from toshy_common.screenshots.sshot_readers import (
     read_gnome,
     read_kde,
     read_mate,
+    read_pantheon,
     read_xfce,
     read_cosmic,
 )
@@ -82,7 +86,11 @@ _FAMILY_TABLES_DCT = {
     'budgie':       GNOME_LEGACY_DEFAULTS_DCT,
     'cinnamon':     CINNAMON_DEFAULTS_DCT,
     'cosmic':       COSMIC_DEFAULTS_DCT,
+    'dde':          DEEPIN_DEFAULTS_DCT,
+    'deepin':       DEEPIN_DEFAULTS_DCT,
+    'lxqt':         LXQT_DEFAULTS_DCT,
     'mate':         MATE_DEFAULTS_DCT,
+    'niri':         NIRI_DEFAULTS_DCT,
     'xfce':         XFCE_DEFAULTS_DCT,
 }
 
@@ -130,6 +138,8 @@ def _run_reader(desktop_env_str: str, de_maj_ver: 'int | None') -> dict:
         return read_cosmic()
     if desktop_env_str == 'mate':
         return read_mate()
+    if desktop_env_str == 'pantheon':
+        return read_pantheon()
     if desktop_env_str == 'xfce':
         return read_xfce()
     return {}

@@ -10,7 +10,7 @@ Defaults are seeded from Toshy's long-standing static per-DE remaps in
 the default config (battle-tested provenance), pending per-DE source
 verification passes.
 """
-__version__ = '20261129'
+__version__ = '20261225'
 
 
 SLOT_LAUNCHER_UI            = 'launcher_ui'
@@ -43,14 +43,28 @@ LAUNCHER_DEFAULTS_DCT = {
     'nebide':       'Super',
     'icewm':        'Super',
     'sway':         'Super-d',
+    'lxqt':         'Alt-F1',           # panel menu default (lxqt-panel, 2026-12)
     'hyprland':     'Super-d',
+    'i3':           'Super-d',          # dmenu (config wizard's default modifier, 2026-12)
     'miracle-wm':   'Super-d',
+    'niri':         'Super-d',          # fuzzel (default-config.kdl, 2026-12)
     'pantheon':     'Alt-F2',
+    'qtile':        'Super-r',          # command prompt (default config, 2026-12)
     'enlightenment': 'C-Alt-Space',
 }
 
 # GNOME pre-45 launcher differs.
 LAUNCHER_GNOME_PRE45 = 'Super-s'
+
+# LXQt on Wayland: the compositor owns the shortcuts, and lxqt-wayland-session
+# ships a config for most. The ones that open the menu or the runner with a key
+# other than Alt+F1, by WINDOW_MGR (2026-12).
+LAUNCHER_LXQT_WAYLAND_DCT = {
+    'hyprland':     'Super',            # panel menu
+    'river':        'Alt-Space',        # lxqt-runner (the menu has no key)
+    'sway':         'Alt-Space',        # lxqt-runner (the menu has no key)
+    'wayfire':      'Super',            # panel menu
+}
 
 # Input switching defaults per DE: slot -> combo. KDE matches macOS
 # (primary = last-used); GNOME-family offers forward/backward cycling.
