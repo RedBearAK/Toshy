@@ -861,6 +861,7 @@ filemanagers = [
     "org.kde.krusader",
     "pcmanfm",
     "pcmanfm-qt",
+    "peony",
     "peony-qt",
     "spacefm",
     "thunar",
@@ -4566,7 +4567,7 @@ keymap("Overrides for PCManFM - Finder Mods", {
 
 # Keybindings overrides for Peony-Qt
 # (overrides some bindings from general file manager code block below)
-hmp_is_peony_qt                 = matchProps(clas="^peony-qt$")
+hmp_is_peony_qt                 = matchProps(clas="^peony(-qt)?$")
 keymap("Overrides for Peony-Qt - Finder Mods", {
     C("RC-Comma"):              None,                           # Block Cmd+Comma (doesn't work in Peony)
     C("RC-Equal"):              C("Shift-C-Equal"),             # Enlarge icons
