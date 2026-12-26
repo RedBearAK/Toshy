@@ -16,6 +16,7 @@ These Toshy terminal commands may provide helpful info:
 - toshy-env               (The environment as seen by Toshy)
 - toshy-devices           (List of input devices libinput can see)
 - toshy-versions          (Change dates of several Toshy components)
+- toshy-tools             (Menu of these and other checks)
 
 
 Try running 'toshy-env' in a terminal to fill out the environment fields below,

@@ -709,6 +709,14 @@ toshy-devices               (show the keymapper's list of evdev devices)
 toshy-versions              (show versions of some major Toshy components)
 ```
 
+These and the other checks can also be picked from a menu, with a short description of each. The menu itself does not need the Toshy Python environment, so it still opens when that is broken. It also has two reports without a command of their own: `env-dump` (saves system details in a zip file to attach to an issue) and `perf-test` (measures the CPU use of the keymapper while you type).  
+
+```
+toshy-tools                     (pick a check or report from a menu)
+toshy-tools --list              (only list the tools)
+toshy-tools <name> [arguments]  (run one directly, e.g. toshy-tools env)
+```
+
 To see a unique identifier that can be used to limit a keymap (or modmap) to only existing (if you use an `if` statement) or only being active on a single machine (if you use it in the `when` conditional of the keymap/modmap), use the `toshy-machine-id` command below. The machine ID that will be shown is a shortened (truncated) hash of the machine ID used by DBus and/or `systemd`. This may be useful if you want to sync a single config file between multiple machines, and one of them has a peculiar keyboard or some hardware/media keys that need to be remapped differently from other machines. This would mostly apply to laptop keyboards. The ID may change if you reinstall Linux on the same machine.  
 
 ```
