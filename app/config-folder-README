@@ -1,0 +1,55 @@
+TOSHY'S FOLDER, ~/.config/toshy
+
+
+Yours:
+
+toshy_config.py
+    Your config file. Edit it between the lines that say SLICE_MARK_START and
+    SLICE_MARK_END: an update carries those parts over to the new version of
+    the file. Changes outside of them are not carried over.
+    After an edit:  toshy-services-restart
+
+toshy_user_preferences.sqlite
+    Your settings from the Toshy Preferences app, the tray menu and
+    'toshy-terminal-menu'. An update keeps them.
+
+
+Toshy's own, replaced by every install or update:
+
+app
+    Toshy itself. Do not edit files in there; an update replaces them.
+
+scripts
+    A link to 'app/scripts'. Toshy's services, login entries and terminal
+    commands find their programs through it, so leave it in place.
+
+.venv
+    The Python environment that Toshy runs in (not there on every system).
+
+
+Before an update replaces this folder, everything in it except '.venv' is
+copied to a new folder in:
+
+~/.config/toshy_config_backups
+
+Other files that you put here are only in that backup after an update.
+To go back to a whole backup, move this folder away first and copy the backup
+folder here in its place, then install Toshy again.
+
+
+To start again with a clean config file:
+
+mv ~/.config/toshy/toshy_config.py ~/.config/toshy/toshy_config.py.old
+cp ~/.config/toshy/app/default-toshy-config/toshy_config.py ~/.config/toshy/toshy_config.py
+toshy-services-restart
+
+For the "barebones" config file, use this as the second command instead:
+
+cp ~/.config/toshy/app/default-toshy-config/toshy_config_barebones.py ~/.config/toshy/toshy_config.py
+
+
+If something in 'app' or the 'scripts' link is damaged or gone, install Toshy
+again with the command on this page, or with 'toshy-reinstall' if that is still
+found:
+
+https://github.com/RedBearAK/toshy/wiki/How-to-install-Toshy-with-a-single-command

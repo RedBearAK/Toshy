@@ -8,7 +8,7 @@ module. It is not a program, and it is not installed with Toshy.
 What the helper is: Polo (the MATE Wayland compositor) tells only a trusted program which
 window has the focus. That program must be started by Polo itself from an autostart entry, be
 owned by root together with all the code it loads, and be on Polo's list of trusted components.
-Toshy's helper, 'toshy-window-info' (its source is in 'polo-provider/'), is such a program. This
+Toshy's helper, 'toshy-window-info' (its source is in 'app/polo-provider/'), is such a program. This
 module installs, checks and removes three things for it:
 
   - the root-owned files:   '/usr/local/libexec/toshy-provider' (the helper) and
@@ -223,7 +223,7 @@ def check_polo_window_info():
 # Polo (MATE on Wayland) offers its window information protocol only to a program that Polo
 # starts itself from an autostart entry, that is a root-owned file run directly, that has only
 # root-owned code loaded, and whose program name is on Polo's GSettings list of trusted
-# components. Toshy installs a small root-owned helper for that ('polo-provider/' in the repo),
+# components. Toshy installs a small root-owned helper for that ('app/polo-provider/' in the repo),
 # which publishes the focused window in a state file that the rest of Toshy reads.
 
 polo_install_prefix         = '/usr/local'
@@ -291,7 +291,7 @@ def polo_install_paths(prefix=polo_install_prefix):
 
 
 def polo_state_file_path():
-    """Path of the state file the helper publishes (see 'polo-provider/')."""
+    """Path of the state file the helper publishes (see 'app/polo-provider/')."""
     # The helper's rule: XDG_RUNTIME_DIR only when it is an absolute path
     runtime_dir = os.environ.get('XDG_RUNTIME_DIR', '')
     if not os.path.isabs(runtime_dir):
@@ -2429,7 +2429,7 @@ def polo_helper_trusted():
 
 def polo_helper_live():
     """True when the helper runs in this session and publishes window information, judged by the
-    installed Polo D-Bus service's own reader ('polo-dbus-service/toshy_polo_state.py'): a valid
+    installed Polo D-Bus service's own reader ('app/polo-dbus-service/toshy_polo_state.py'): a valid
     state file, its pid a running 'toshy-window-info', and a status other than 'unavailable'."""
     module_path = os.path.join(program_folder(cnfg.toshy_dir_path), 'polo-dbus-service', 'toshy_polo_state.py')
     try:

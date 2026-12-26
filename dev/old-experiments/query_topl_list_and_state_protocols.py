@@ -28,7 +28,7 @@ import traceback
 
 # The 'protocols' modules are those of the wlroots service
 repo_root_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
-sys.path.insert(0, os.path.join(repo_root_path, 'wlroots-dbus-service'))
+sys.path.insert(0, os.path.join(repo_root_path, 'app', 'wlroots-dbus-service'))
 
 
 # "List" protocol
