@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# toshy-keymapper-perf
+# toshy-perf-test.sh
 #
 # Measure CPU cycles consumed by the running xwaykeyz keymapper during
 # a fixed window of typing activity. Typing happens directly in this
@@ -8,9 +8,9 @@
 # cycles per character, and cycles per second.
 #
 # Usage:
-#     toshy-keymapper-perf                # 20 sec test, 5 sec prep
-#     toshy-keymapper-perf 30             # 30 sec test, 5 sec prep
-#     toshy-keymapper-perf 30 10          # 30 sec test, 10 sec prep
+#     toshy-tools perf-test               # 20 sec test, 5 sec prep
+#     toshy-tools perf-test 30            # 30 sec test, 5 sec prep
+#     toshy-tools perf-test 30 10         # 30 sec test, 10 sec prep
 #
 # Notes:
 #   - Type directly in THIS terminal during the GO window.
@@ -54,7 +54,9 @@ cleanup() {
     fi
     [[ -n "$TMPFILE" ]] && rm -f "$TMPFILE"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 
 # ── Sanity checks ────────────────────────────────────────────────────────
