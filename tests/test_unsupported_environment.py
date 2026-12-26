@@ -45,7 +45,9 @@ import shutil
 import tempfile
 import subprocess
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, TESTS_DIR, make_program_dir     # noqa: E402
+sys.path.insert(0, TESTS_DIR)
 import test_runtime_link_state as link_cases
 import test_reboot_decision as decision_cases
 from runtime_env_standins import folder_lines
@@ -54,9 +56,8 @@ installer = link_cases.installer
 
 from toshy_common import env_context
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-UNITS_DIR = os.path.join(REPO_DIR, 'systemd-user-service-units')
-SERVICE_SCRIPT = os.path.join(REPO_DIR, 'scripts', 'tshysvc-config')
+UNITS_DIR = os.path.join(SHIPPED_DIR, 'systemd-user-service-units')
+SERVICE_SCRIPT = os.path.join(SHIPPED_DIR, 'scripts', 'tshysvc-config')
 UNSUPPORTED_STATUS = 78
 WINDOW_MGR_NAME = 'xfwl4'
 SESSION_NAME = 'wayland'
@@ -150,10 +151,10 @@ def _run_service_script(scratch_dir, exit_status):
     whether the keymapper ran in the script's own process, the 'pkill' calls)."""
     home_path = os.path.join(scratch_dir, 'home')
     bin_path = os.path.join(home_path, '.local', 'bin')
-    scripts_path = os.path.join(home_path, '.config', 'toshy', 'scripts')
+    scripts_path = os.path.join(make_program_dir(os.path.join(home_path, '.config', 'toshy')), 'scripts')
     runtime_path = os.path.join(scratch_dir, 'runtime')
     log_path = os.path.join(scratch_dir, 'log')
-    for folder_path in (bin_path, scripts_path, runtime_path, log_path):
+    for folder_path in (bin_path, runtime_path, log_path):
         os.makedirs(folder_path, exist_ok=True)
     # The marker of an earlier start in this session, so the script does not sleep.
     open(os.path.join(runtime_path, 'toshy-service-config.start'), 'w').close()
@@ -469,7 +470,7 @@ def test_install_closing_with_status_78():
 
 # A window manager that detection did not identify.
 
-CONFIG_DIR = os.path.join(REPO_DIR, 'default-toshy-config')
+CONFIG_DIR = os.path.join(SHIPPED_DIR, 'default-toshy-config')
 CONFIG_FILES = ('toshy_config.py', 'toshy_config_barebones.py')
 SECTION_START = 'env_ctx         = detect_environment()'
 SECTION_END = '# Global variable to store the local machine ID'

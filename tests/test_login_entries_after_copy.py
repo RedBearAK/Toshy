@@ -34,8 +34,8 @@ import tempfile
 import contextlib
 import subprocess
 
-REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, REPO_DIR)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import program_dir, shipped_dir_in     # noqa: E402
 sys.dont_write_bytecode = True
 
 _saved_environ = dict(os.environ)
@@ -91,7 +91,7 @@ class _Update:
         self.output = io.StringIO()
         self.saved = {}
         os.makedirs(self.autostart)
-        shipped = installer.program_folder(self.checkout)
+        shipped = shipped_dir_in(self.checkout)
         for entry in (KICKSTART_ENTRY, CONFIG_ENTRY):
             _write(os.path.join(shipped, 'desktop-files', entry), '[Desktop Entry]\n')
         for cfg_name in ('toshy_config.py', 'toshy_config_barebones.py'):
@@ -219,9 +219,9 @@ def test_unusable_autostart_folder_does_not_stop_the_tray_step():
 
 def test_strays_in_the_checkout_do_not_stop_the_copy():
     with _Update() as update:
-        entries_dir = os.path.join(installer.program_folder(update.checkout), 'desktop-files')
-        os.symlink('/nonexistent/editor-lock', os.path.join(update.checkout, '.#toshy_tray.py'))
-        os.symlink('/nonexistent/entry', os.path.join(entries_dir, 'gone.desktop'))
+        shipped = shipped_dir_in(update.checkout)
+        os.symlink('/nonexistent/editor-lock', os.path.join(shipped, '.#toshy_tray.py'))
+        os.symlink('/nonexistent/entry', os.path.join(shipped, 'desktop-files', 'gone.desktop'))
         _write(os.path.join(update.checkout, '.venv', 'pyvenv.cfg'), 'home = /usr/bin\n')
         _write(os.path.join(update.checkout, 'result', 'share', 'store.txt'), 'from nix\n')
         assert update.run('install') == 'next step', update.output.getvalue()
@@ -255,12 +255,13 @@ def _no_config_in_the_checkout(source, dest, **kwargs):
 
 def _with_shutil(name, stand_in, action):
     """Run 'action' with a stand-in for shutil.copytree() or shutil.rmtree() where it works on
-    Toshy's folder; the backup's copy and the test's own cleanup keep the real one"""
+    Toshy's folder: the copy fills the program folder, and the removal takes the config folder.
+    The backup's copy and the test's own cleanup keep the real one"""
     saved = getattr(shutil, name)
 
     def for_the_toshy_folder(*args, **kwargs):
-        changed_path = args[1] if name == 'copytree' else args[0]
-        is_toshy_folder = changed_path == installer.cnfg.toshy_dir_path
+        toshy_dir = installer.cnfg.toshy_dir_path
+        is_toshy_folder = args[1] == program_dir(toshy_dir) if name == 'copytree' else args[0] == toshy_dir
         return (stand_in if is_toshy_folder else saved)(*args, **kwargs)
 
     setattr(shutil, name, for_the_toshy_folder)

@@ -30,8 +30,10 @@ import shutil
 import tempfile
 import subprocess
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-REINSTALL_PATH = os.path.join(REPO_DIR, 'scripts', 'bin', 'toshy-reinstall.sh')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import REPO_DIR, SHIPPED_DIR     # noqa: E402
+
+REINSTALL_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-reinstall.sh')
 OS_RELEASE_PATH = '/etc/os-release'
 
 NEW_REV = 'c4f7b2347f3b0a94ee9cd8da39893849ad924873'

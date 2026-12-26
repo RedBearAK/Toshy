@@ -33,7 +33,9 @@ import argparse
 import tempfile
 import subprocess
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import TESTS_DIR     # noqa: E402
+sys.path.insert(0, TESTS_DIR)
 import test_runtime_link_state as link_cases
 
 installer = link_cases.installer

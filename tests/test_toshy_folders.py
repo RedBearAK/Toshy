@@ -12,13 +12,14 @@ __version__ = '20261225'
 
 import os
 import re
+import sys
 import shutil
 import subprocess
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import REPO_DIR, file_named, short_name     # noqa: E402
 from tests.runtime_env_standins import RUNTIME_ENV_PATH, folder_lines
 from toshy_common.toshy_folders import config_folder, program_folder
-
-REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # They set TOSHY_PROGRAM_FOLDER themselves, as they do not need Toshy's Python.
 SETUP_SCRIPTS = ('scripts/bin/toshy-systemd-setup.sh', 'scripts/bin/toshy-systemd-setup-debug.sh',
@@ -64,7 +65,7 @@ def test_shell_and_python_name_the_same_folders(tmp_path):
     # No Python runtime in this home: the file fails, and the folders are set all the same.
     assert _bash(f"source '{RUNTIME_ENV_PATH}' 2>/dev/null && exit 9\n" + SHOW_FOLDERS, home) == (0, expected)
     for script in SETUP_SCRIPTS:
-        with open(os.path.join(REPO_DIR, script), encoding='utf-8') as script_file:
+        with open(file_named(script), encoding='utf-8') as script_file:
             own_lines = re.findall(r'^TOSHY_(?:CONFIG|PROGRAM)_FOLDER=.*\n', script_file.read(), re.M)
         names = [line.partition('=')[0] for line in own_lines]
         assert names in (['TOSHY_PROGRAM_FOLDER'], ['TOSHY_CONFIG_FOLDER', 'TOSHY_PROGRAM_FOLDER']), (script, names)
@@ -85,7 +86,7 @@ def test_no_other_file_names_the_folders_by_hand():
     for path in _searched_files():
         rgx = PYTHON_RGX if path.endswith('.py') else SHELL_RGX
         with open(path, encoding='utf-8') as source_file:
-            found += [(os.path.relpath(path, REPO_DIR), number, line.strip())
+            found += [(short_name(path), number, line.strip())
                       for number, line in enumerate(source_file, 1)
                       if not line.lstrip().startswith('#') and rgx.search(line)]
     by_hand = [f"{path}:{number}: {line}" for path, number, line in found if path not in NAMED_BY_HAND]

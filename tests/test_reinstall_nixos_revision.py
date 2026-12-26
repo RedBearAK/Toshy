@@ -42,8 +42,10 @@ import tarfile
 import tempfile
 import subprocess
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-REINSTALL_PATH = os.path.join(REPO_DIR, 'scripts', 'bin', 'toshy-reinstall.sh')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import REPO_DIR, SHIPPED_DIR     # noqa: E402
+
+REINSTALL_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-reinstall.sh')
 
 LOCKED_REV = '3c9f1e7a52d04b6e8f1a2c3d4e5f60718293a4b5'
 OTHER_REV = '8e2d0c41f9b7a6e5d4c3b2a1908f7e6d5c4b3a29'

@@ -41,11 +41,12 @@ import tempfile
 import subprocess
 import importlib.util
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-SERVICE_DIR = os.path.join(REPO_DIR, 'kwin-dbus-service')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, TESTS_DIR, make_program_dir     # noqa: E402
+
+SERVICE_DIR = os.path.join(SHIPPED_DIR, 'kwin-dbus-service')
 SETUP_PATH = os.path.join(SERVICE_DIR, 'toshy_kwin_script_setup.py')
-KWIN_JS_PATH = os.path.join(REPO_DIR, 'kwin-script', 'kde5_kde6_merged',
+KWIN_JS_PATH = os.path.join(SHIPPED_DIR, 'kwin-script', 'kde5_kde6_merged',
                             'toshy-dbus-notifyactivewindow', 'contents', 'code', 'main.js')
 sys.dont_write_bytecode = True
 
@@ -601,9 +602,9 @@ def _run_setup_main(scenario: 'dict') -> 'tuple':
     saved_path = list(sys.path)
     saved_handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGQUIT)}
     home = os.path.join(bench.scratch, 'home')
-    kickstart = os.path.join(home, '.config', 'toshy', 'scripts', 'toshy-kwin-script-kickstart.sh')
+    program = make_program_dir(os.path.join(home, '.config', 'toshy'))
+    kickstart = os.path.join(program, 'scripts', 'toshy-kwin-script-kickstart.sh')
     kickstart_log = os.path.join(bench.scratch, 'kickstart.log')
-    os.makedirs(os.path.dirname(kickstart))
     with open(kickstart, 'w') as script:
         script.write(f'#!/bin/sh\necho kickstart >> "{kickstart_log}"\n')
     os.chmod(kickstart, 0o755)
@@ -615,7 +616,7 @@ def _run_setup_main(scenario: 'dict') -> 'tuple':
                                                       SETUP_PATH)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        module.program_folder = lambda: os.path.join(home, '.config', 'toshy')
+        module.program_folder = lambda: program
         real_reloader = module.KWinScriptReloader
         module.KWinScriptReloader = lambda **kwargs: real_reloader(sleep=bench.bounded_sleep,
                                                                    clock=bench.clock,

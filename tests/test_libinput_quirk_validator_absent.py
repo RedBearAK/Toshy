@@ -36,9 +36,9 @@ import builtins
 import tempfile
 import subprocess
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
 
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print
@@ -52,7 +52,7 @@ sys.path[:] = _saved_sys_path
 sys.prefix = _saved_sys_prefix
 
 
-SCRIPT_PATH = os.path.join(REPO_DIR, 'scripts', 'bin', 'toshy-libinput.sh')
+SCRIPT_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-libinput.sh')
 QUIRKS_DIR_LINE = 'QUIRKS_DIR="/etc/libinput"'
 
 # The ordinary tools the script's install and remove paths use, linked into the test's PATH

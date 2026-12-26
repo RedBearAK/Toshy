@@ -21,13 +21,12 @@ import subprocess
 
 sys.dont_write_bytecode = True
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-sys.path.insert(0, REPO_DIR)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
 
 from tests.session_env_standins import GateWorld, step, WAITER_PATH
 
-UNIT_PATH = os.path.join(REPO_DIR, 'systemd-user-service-units', 'toshy-session-env.service')
+UNIT_PATH = os.path.join(SHIPPED_DIR, 'systemd-user-service-units', 'toshy-session-env.service')
 
 
 def _stopped_status():

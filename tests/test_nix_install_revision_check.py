@@ -34,7 +34,9 @@ import shutil
 import tempfile
 import subprocess
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import REPO_DIR, TESTS_DIR     # noqa: E402
+sys.path.insert(0, TESTS_DIR)
 import test_runtime_link_state as link_cases
 
 installer = link_cases.installer
@@ -674,8 +676,7 @@ def test_gate_advice_per_distro():
 def test_wrapper_passes_options_through():
     """'nix/install-user-files.sh' hands every argument to the installer, so the option the
     refusal carries over ('--allow-revision-mismatch' among them) reaches it."""
-    wrapper_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'nix',
-                                'install-user-files.sh')
+    wrapper_path = os.path.join(REPO_DIR, 'nix', 'install-user-files.sh')
     with open(wrapper_path) as wrapper_file:
         wrapper_text = wrapper_file.read()
     assert ('exec "${runtime_dir}/bin/python" "$setup_script" install-user-files "$@"'

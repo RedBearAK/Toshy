@@ -45,9 +45,9 @@ import errno
 import signal
 import socket
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import REPO_DIR, SHIPPED_DIR, program_dir     # noqa: E402
 
 # Older versions of the script dropped a marker file into XDG_RUNTIME_DIR at import; it is
 # still pointed at a scratch folder, and the environment and print() are put back afterwards.
@@ -271,7 +271,7 @@ def test_path_guard_refuses_unexpected_paths():
 
 
 def test_autostart_entry_content():
-    entry_path = os.path.join(REPO_DIR, 'desktop-files', installer.polo_autostart_file_name)
+    entry_path = os.path.join(SHIPPED_DIR, 'desktop-files', installer.polo_autostart_file_name)
     parser = configparser.ConfigParser(interpolation=None, strict=True)
     parser.optionxform = str
     with open(entry_path, 'r', encoding='utf-8') as file:
@@ -1098,7 +1098,7 @@ def _change_protocol(paths):
 
 
 def _autostart_entry_bytes():
-    with open(os.path.join(REPO_DIR, 'desktop-files', installer.polo_autostart_file_name), 'rb') as file:
+    with open(os.path.join(SHIPPED_DIR, 'desktop-files', installer.polo_autostart_file_name), 'rb') as file:
         return file.read()
 
 
@@ -1106,7 +1106,8 @@ def _nohelper_toshy_dir(work_dir):
     """A Toshy folder with its desktop entries but no 'polo-provider' folder."""
     toshy_dir = os.path.join(work_dir, 'toshy-without-helper')
     if not os.path.isdir(toshy_dir):
-        shutil.copytree(os.path.join(REPO_DIR, 'desktop-files'), os.path.join(toshy_dir, 'desktop-files'))
+        shutil.copytree(os.path.join(SHIPPED_DIR, 'desktop-files'),
+                        os.path.join(program_dir(toshy_dir), 'desktop-files'))
     return toshy_dir
 
 
@@ -1137,7 +1138,7 @@ def test_helper_status_conditions():
         user_interp = os.path.join(work_dir, 'user-python')
         _write_file(user_interp, '#!/bin/sh\n', 0o755)
         bad_src = os.path.join(work_dir, 'bad-src')
-        shutil.copytree(os.path.join(REPO_DIR, 'polo-provider'), bad_src)
+        shutil.copytree(os.path.join(SHIPPED_DIR, 'polo-provider'), bad_src)
         with open(os.path.join(bad_src, ENTRY), 'w') as file:
             file.write('print("no first line")\n')
 

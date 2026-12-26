@@ -32,15 +32,14 @@ import subprocess
 
 sys.dont_write_bytecode = True
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-sys.path.insert(0, REPO_DIR)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, make_program_dir     # noqa: E402
 
 from tests.session_env_standins import GateWorld, step, WAITER_PATH
 
-CONFIG_SCRIPT = os.path.join(REPO_DIR, 'scripts', 'tshysvc-config')
-KICKSTART_SCRIPT = os.path.join(REPO_DIR, 'scripts', 'toshy-login-kickstart.sh')
-BIN_DIR = os.path.join(REPO_DIR, 'scripts', 'bin')
+CONFIG_SCRIPT = os.path.join(SHIPPED_DIR, 'scripts', 'tshysvc-config')
+KICKSTART_SCRIPT = os.path.join(SHIPPED_DIR, 'scripts', 'toshy-login-kickstart.sh')
+BIN_DIR = os.path.join(SHIPPED_DIR, 'scripts', 'bin')
 GATE_UNIT = 'toshy-session-env.service'
 COMPANIONS = ('toshy-kwin-dbus.service', 'toshy-cosmic-dbus.service', 'toshy-polo-dbus.service',
               'toshy-wlroots-dbus.service')
@@ -149,8 +148,7 @@ def test_first_start_pause():
 
 def _install_waiter(world):
     """The gate's script where the kickstart, the commands and the config look for it."""
-    scripts_dir = world.path('home', '.config', 'toshy', 'scripts')
-    os.makedirs(scripts_dir, exist_ok=True)
+    scripts_dir = os.path.join(make_program_dir(world.path('home', '.config', 'toshy')), 'scripts')
     shutil.copy(WAITER_PATH, os.path.join(scripts_dir, 'tshysvc-session-env'))
     os.chmod(os.path.join(scripts_dir, 'tshysvc-session-env'), 0o755)
 
@@ -452,8 +450,7 @@ def test_kickstart_marker_must_be_a_regular_file():
 
 def _command_world(world, check_script='waiter'):
     _add_tools(world)
-    scripts_dir = world.path('home', '.config', 'toshy', 'scripts')
-    os.makedirs(scripts_dir)
+    scripts_dir = os.path.join(make_program_dir(world.path('home', '.config', 'toshy')), 'scripts')
     if check_script == 'waiter':
         shutil.copy(WAITER_PATH, os.path.join(scripts_dir, 'tshysvc-session-env'))
     elif check_script == 'broken':
@@ -587,10 +584,10 @@ def _setup_world(world, check_script):
     """The install folder the setup scripts copy from (the checkout's units and import entry),
     and a stand-in for the remove command they run first."""
     _command_world(world, check_script)
-    toshy_dir = world.path('home', '.config', 'toshy')
-    shutil.copytree(os.path.join(REPO_DIR, 'systemd-user-service-units'),
-                    os.path.join(toshy_dir, 'systemd-user-service-units'))
-    shutil.copytree(os.path.join(REPO_DIR, 'desktop-files'), os.path.join(toshy_dir, 'desktop-files'))
+    program = make_program_dir(world.path('home', '.config', 'toshy'))
+    shutil.copytree(os.path.join(SHIPPED_DIR, 'systemd-user-service-units'),
+                    os.path.join(program, 'systemd-user-service-units'))
+    shutil.copytree(os.path.join(SHIPPED_DIR, 'desktop-files'), os.path.join(program, 'desktop-files'))
     remove_path = world.path('home', '.local', 'bin', 'toshy-systemd-remove')
     os.makedirs(os.path.dirname(remove_path), exist_ok=True)
     with open(remove_path, 'w', encoding='utf-8') as remove_file:

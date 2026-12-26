@@ -26,7 +26,9 @@ import shutil
 import tempfile
 import subprocess
 
-REPO_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import REPO_DIR     # noqa: E402
+
 SCAFFOLD_PATH = os.path.join(REPO_DIR, 'nix', 'steamos-scaffold.sh')
 TIME_LIMIT_SECONDS = 30
 

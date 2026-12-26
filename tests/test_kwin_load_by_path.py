@@ -22,6 +22,7 @@ The children need a Python with 'gi', 'dbus' and 'cffi' and a 'dbus-daemon' (as 
 __version__ = '20261225'
 
 import os
+import sys
 import json
 import time
 import signal
@@ -30,13 +31,13 @@ import subprocess
 
 import pytest
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, TESTS_DIR     # noqa: E402
 from tests.test_companion_stop_signal import child_python, private_bus     # noqa: F401 (fixtures)
 
-TESTS_DIR       = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR        = os.path.dirname(TESTS_DIR)
-SERVICE_PATH    = os.path.join(REPO_DIR, 'kwin-dbus-service', 'toshy_kwin_dbus_service.py')
+SERVICE_PATH    = os.path.join(SHIPPED_DIR, 'kwin-dbus-service', 'toshy_kwin_dbus_service.py')
 STANDIN_PATH    = os.path.join(TESTS_DIR, 'kwin_scripting_standin.py')
-MAIN_JS         = os.path.join(REPO_DIR, 'kwin-script', 'kde5_kde6_merged',
+MAIN_JS         = os.path.join(SHIPPED_DIR, 'kwin-script', 'kde5_kde6_merged',
                                'toshy-dbus-notifyactivewindow', 'contents', 'code', 'main.js')
 FIRST_NAME      = 'toshy-dbus-notifyactivewindow'
 SECOND_NAME     = 'toshy-dbus-notifyactivewindow-by-path'
@@ -51,8 +52,8 @@ REFUSED_LIMIT   = dict(SHORT_TICKS, REFUSED_LIMIT_S=2.0)    # for one that is ne
 
 RUNNER_CODE = r'''
 import os, sys, json, types, builtins, runpy
-repo_dir, service_path, options = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
-sys.path[:0] = [repo_dir, os.path.join(repo_dir, 'kwin-dbus-service')]
+toshy_dir, service_path, options = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+sys.path[:0] = [toshy_dir, os.path.join(toshy_dir, 'kwin-dbus-service')]
 
 
 def log_line(*args, **kwargs):
@@ -243,7 +244,7 @@ class Bench:
         if script is not None:
             constants['SCRIPT_REL_PATH'] = script
         options = {'constants': constants, 'setup_path': str(self.tmp_path / 'setup.py')}
-        self.service = self.child(Child, str(self.tmp_path / 'runner.py'), REPO_DIR,
+        self.service = self.child(Child, str(self.tmp_path / 'runner.py'), SHIPPED_DIR,
                                   SERVICE_PATH, json.dumps(options))
         return self.service
 

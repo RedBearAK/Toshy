@@ -19,7 +19,8 @@ __version__ = '20261222'
 import os
 import sys
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import TESTS_DIR     # noqa: E402
 if TESTS_DIR not in sys.path:
     sys.path.insert(0, TESTS_DIR)
 

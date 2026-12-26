@@ -28,8 +28,10 @@ import shutil
 import tempfile
 import subprocess
 
-REPO_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-SCRIPTS_DIR = os.path.join(REPO_DIR, 'scripts')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, make_program_dir, short_name     # noqa: E402
+
+SCRIPTS_DIR = os.path.join(SHIPPED_DIR, 'scripts')
 BIN_DIR = os.path.join(SCRIPTS_DIR, 'bin')
 RUNTIME_ENV_PATH = os.path.join(SCRIPTS_DIR, 'toshy-runtime-env.sh')
 LEAVE_CALL = 'toshy_leave_start_folder'
@@ -90,8 +92,8 @@ def _module_launchers():
 def _make_scratch_home(scratch_path, module_name):
     home_dir = os.path.join(scratch_path, 'home dir')
     config_dir = os.path.join(home_dir, '.config', 'toshy')
-    os.makedirs(os.path.join(config_dir, 'scripts'))
-    shutil.copy(RUNTIME_ENV_PATH, os.path.join(config_dir, 'scripts', 'toshy-runtime-env.sh'))
+    program = make_program_dir(config_dir)
+    shutil.copy(RUNTIME_ENV_PATH, os.path.join(program, 'scripts', 'toshy-runtime-env.sh'))
     # Stand-in runtime: no 'activate', so toshy-runtime-env.sh takes the external-runtime branch.
     venv_bin = os.path.join(config_dir, '.venv', 'bin')
     os.makedirs(venv_bin)
@@ -101,7 +103,7 @@ def _make_scratch_home(scratch_path, module_name):
     os.chmod(python_path, 0o755)
     # The stand-in module under the launched name, with package folders above it.
     module_parts = module_name.split('.')
-    package_dir = config_dir
+    package_dir = program
     for part in module_parts[:-1]:
         package_dir = os.path.join(package_dir, part)
         os.makedirs(package_dir, exist_ok=True)
@@ -178,7 +180,7 @@ def test_fence_python_start_leaves_start_folder():
         with open(file_path, 'r', encoding='utf-8', errors='replace') as script_file:
             call_lines = [line_no for line_no, line_text in enumerate(script_file, start=1)
                           if line_text.strip().startswith(LEAVE_CALL)]
-        rel_path = os.path.relpath(file_path, REPO_DIR)
+        rel_path = short_name(file_path)
         for line_no, stripped, _match_obj in runs:
             if not any(call_no < line_no for call_no in call_lines):
                 problems.append(f"'{rel_path}' line {line_no}: {stripped}")

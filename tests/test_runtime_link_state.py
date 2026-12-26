@@ -30,9 +30,9 @@ import builtins
 import tempfile
 import subprocess
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
 
 # At import the script may drop a marker file into XDG_RUNTIME_DIR; point that at a scratch
 # folder, and put the environment and print() back afterwards. Inside a venv the script also
@@ -52,7 +52,7 @@ sys.path[:] = _saved_sys_path
 sys.prefix = _saved_sys_prefix
 shutil.rmtree(_import_runtime_dir, ignore_errors=True)
 
-SEAM_PATH = os.path.join(REPO_DIR, 'scripts', 'toshy-runtime-env.sh')
+SEAM_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'toshy-runtime-env.sh')
 
 
 def _make_python(bin_parent, executable=True):

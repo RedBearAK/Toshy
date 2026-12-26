@@ -21,12 +21,13 @@ import subprocess
 
 import pytest
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import REPO_DIR, SHIPPED_DIR, TESTS_DIR     # noqa: E402
 from tests.test_companion_stop_signal import child_python, private_bus     # noqa: F401 (fixtures)
 from tests.test_kwin_load_by_path import bench                              # noqa: F401 (fixture)
 
-TESTS_DIR       = os.path.dirname(os.path.abspath(__file__))
-SERVICE_DIR     = os.path.join(os.path.dirname(TESTS_DIR), 'kwin-dbus-service')
-VENDORS_DIR     = os.path.join(os.path.dirname(TESTS_DIR), 'vendors')
+SERVICE_DIR     = os.path.join(SHIPPED_DIR, 'kwin-dbus-service')
+VENDORS_DIR     = os.path.join(REPO_DIR, 'vendors')
 
 for folder in (TESTS_DIR, SERVICE_DIR):
     if folder not in sys.path:

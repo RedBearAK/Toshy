@@ -17,9 +17,8 @@ import time
 
 sys.dont_write_bytecode = True
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-sys.path.insert(0, REPO_DIR)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import make_program_dir     # noqa: E402
 
 from tests.session_env_standins import GateWorld, step                       # noqa: E402
 
@@ -31,8 +30,8 @@ WAITING_STEPS = [step(0, ['XDG_SESSION_TYPE=tty'])]
 
 
 def _check_standin(world, pause_secs, status):
-    check_path = world.path('home', '.config', 'toshy', 'scripts', 'tshysvc-session-check')
-    os.makedirs(os.path.dirname(check_path), exist_ok=True)
+    program = make_program_dir(world.path('home', '.config', 'toshy'))
+    check_path = os.path.join(program, 'scripts', 'tshysvc-session-check')
     with open(check_path, 'w', encoding='utf-8') as check_file:
         check_file.write(f'#!/bin/sh\n/bin/sleep {pause_secs}\nexit {status}\n')
     os.chmod(check_path, 0o755)

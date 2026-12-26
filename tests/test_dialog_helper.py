@@ -65,15 +65,14 @@ import textwrap
 import contextlib
 import subprocess
 
-REPO_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-if REPO_DIR not in sys.path:
-    sys.path.insert(0, REPO_DIR)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
 
 from toshy_common import dialog_helper
 from toshy_common import runtime_utils
 from toshy_common import terminal_utils
 
-CONFIG_DIR = os.path.join(REPO_DIR, 'default-toshy-config')
+CONFIG_DIR = os.path.join(SHIPPED_DIR, 'default-toshy-config')
 CONFIG_FILES = ('toshy_config.py', 'toshy_config_barebones.py')
 CALLS_LOG = 'calls.log'
 PROBES_LOG = 'probes.log'
@@ -1468,7 +1467,7 @@ CALLER_EXITS_AT_ONCE = textwrap.dedent('''
 
 def _run_caller_that_exits(tools_dir):
     child_env = dict(os.environ, PATH=tools_dir)
-    return subprocess.run([sys.executable, '-B', '-I', '-c', CALLER_EXITS_AT_ONCE, REPO_DIR],
+    return subprocess.run([sys.executable, '-B', '-I', '-c', CALLER_EXITS_AT_ONCE, SHIPPED_DIR],
                           env=child_env, capture_output=True, text=True, timeout=60)
 
 

@@ -26,18 +26,19 @@ import sys
 import time
 import signal
 import subprocess
+from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, make_program_dir     # noqa: E402
 from tests.runtime_env_standins import folder_lines
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-UNIT_PATH = os.path.join(REPO_DIR, 'systemd-user-service-units', 'toshy-start-notice.service')
-LAUNCHER_PATH = os.path.join(REPO_DIR, 'scripts', 'tshysvc-start-notice')
+UNIT_PATH = os.path.join(SHIPPED_DIR, 'systemd-user-service-units', 'toshy-start-notice.service')
+LAUNCHER_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'tshysvc-start-notice')
 UNIT_NAME = 'toshy-start-notice.service'
 
 
 def _read(*parts):
-    with open(os.path.join(REPO_DIR, *parts), encoding='utf-8') as read_file:
+    with open(os.path.join(SHIPPED_DIR, *parts), encoding='utf-8') as read_file:
         return read_file.read()
 
 
@@ -95,8 +96,7 @@ def test_the_launcher_ignores_pokes_until_the_service_runs(tmp_path):
     assert commands[-1] == ('exec "${TOSHY_PYTHON}" -I -u '
                             '"${TOSHY_PROGRAM_FOLDER}/scripts/toshy-start-notice.py"')
     home = tmp_path / 'home'
-    scripts = home / '.config' / 'toshy' / 'scripts'
-    scripts.mkdir(parents=True)
+    scripts = Path(make_program_dir(home / '.config' / 'toshy')) / 'scripts'
     marker = tmp_path / 'helper-running'
     (scripts / 'toshy-runtime-env.sh').write_text(
         folder_lines() + SLOW_RUNTIME_ENV.format(marker=marker, python=sys.executable))

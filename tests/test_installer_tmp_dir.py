@@ -36,9 +36,9 @@ import builtins
 import tempfile
 import subprocess
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import REPO_DIR, SHIPPED_DIR, make_program_dir, program_dir, shipped_dir_in     # noqa: E402
 
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print
@@ -297,7 +297,7 @@ def test_reboot_marker_not_followed():
     return True
 
 
-BINCOMMANDS_SCRIPT = os.path.join(REPO_DIR, 'scripts', 'toshy-bincommands-setup.sh')
+BINCOMMANDS_SCRIPT = os.path.join(SHIPPED_DIR, 'scripts', 'toshy-bincommands-setup.sh')
 
 
 def _run_bincommands(home: str, path_state: 'str | None', answers: str,
@@ -359,9 +359,9 @@ def test_installer_passes_path_state():
     saved_in_path = installer.home_local_bin_in_path
     saved_module_print = installer.print
     try:
-        os.makedirs(os.path.join(root, 'scripts'))
+        program = make_program_dir(root)
         record = os.path.join(root, 'seen.txt')
-        fake_script = os.path.join(root, 'scripts', 'toshy-bincommands-setup.sh')
+        fake_script = os.path.join(program, 'scripts', 'toshy-bincommands-setup.sh')
         with open(fake_script, 'w') as file:
             file.write('#!/bin/sh\n'
                         f'echo "${{TOSHY_INSTALLER_PATH_STATE:-unset}}" >> \'{record}\'\n')
@@ -690,13 +690,10 @@ def test_restored_db_copy_removed():
                 os.mkdir(work_dir, 0o700)
                 installer._installer_tmp_dir = work_dir
                 source_dir = os.path.join(scratch.root, 'source')
-                os.makedirs(os.path.join(source_dir, 'default-toshy-config'))
-                with open(os.path.join(source_dir, 'default-toshy-config',
-                                        'toshy_config.py'), 'w') as file:
+                default_config_dir = os.path.join(shipped_dir_in(source_dir), 'default-toshy-config')
+                os.makedirs(default_config_dir)
+                with open(os.path.join(default_config_dir, 'toshy_config.py'), 'w') as file:
                     file.write('# default config\n')
-                if case.startswith('restore fails'):
-                    # a folder at the db's name in the new config folder makes the copy fail
-                    os.makedirs(os.path.join(source_dir, db_name))
                 installer.this_file_dir = source_dir
                 toshy_dir = os.path.join(scratch.root, 'home\udcfe', '.config', 'toshy')
                 backup_copy = os.path.join(work_dir, db_name)
@@ -715,6 +712,15 @@ def test_restored_db_copy_removed():
                     config_backup_dir_path='/backups/toshy_stamp\udcfd',
                     db_copy_made_this_run=db_text is not None and 'earlier' not in case)
                 saved_copy = installer.shutil.copy
+                saved_copytree = installer.shutil.copytree
+
+                def copytree_and_block_the_db(source, destination, *args, **kwargs):
+                    # A folder at the db's name in the new config folder makes the restore fail.
+                    # copytree() calls itself for each subfolder: only the outer call adds it.
+                    result = saved_copytree(source, destination, *args, **kwargs)
+                    if destination == program_dir(toshy_dir):
+                        os.makedirs(os.path.join(toshy_dir, db_name))
+                    return result
 
                 def copy_cut_short(source, destination):
                     result = saved_copy(source, destination)
@@ -725,10 +731,13 @@ def test_restored_db_copy_removed():
 
                 if case == 'size differs':
                     installer.shutil.copy = copy_cut_short
+                if case.startswith('restore fails'):
+                    installer.shutil.copytree = copytree_and_block_the_db
                 try:
                     installer.install_toshy_files()
                 finally:
                     installer.shutil.copy = saved_copy
+                    installer.shutil.copytree = saved_copytree
                 restored = os.path.join(toshy_dir, db_name)
                 if case in ['copy restored', 'empty copy']:
                     with open(restored) as file:
@@ -780,9 +789,9 @@ def test_unremovable_db_copy_not_restored_later():
             os.mkdir(work_dir, 0o700)
             installer._installer_tmp_dir = work_dir
             source_dir = os.path.join(scratch.root, 'source')
-            os.makedirs(os.path.join(source_dir, 'default-toshy-config'))
-            with open(os.path.join(source_dir, 'default-toshy-config',
-                                    'toshy_config.py'), 'w') as file:
+            default_config_dir = os.path.join(shipped_dir_in(source_dir), 'default-toshy-config')
+            os.makedirs(default_config_dir)
+            with open(os.path.join(default_config_dir, 'toshy_config.py'), 'w') as file:
                 file.write('# default config\n')
             installer.this_file_dir = source_dir
             home = os.path.join(scratch.root, 'home\udcfe')
@@ -870,9 +879,9 @@ def test_unrestored_db_copy_notice():
                     os.mkdir(work_dir, 0o700)
                 installer._installer_tmp_dir = work_dir
                 source_dir = os.path.join(scratch.root, 'source')
-                os.makedirs(os.path.join(source_dir, 'default-toshy-config'))
-                with open(os.path.join(source_dir, 'default-toshy-config',
-                                        'toshy_config.py'), 'w') as file:
+                default_config_dir = os.path.join(shipped_dir_in(source_dir), 'default-toshy-config')
+                os.makedirs(default_config_dir)
+                with open(os.path.join(default_config_dir, 'toshy_config.py'), 'w') as file:
                     file.write('# default config\n')
                 installer.this_file_dir = source_dir
                 home = os.path.join(scratch.root, "home dir é's")

@@ -18,7 +18,8 @@ import os
 import sys
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests import shipped_paths     # noqa: E402, F401 (puts Toshy's folders on sys.path)
 
 from toshy_common import wayland_string_decoding as decoding
 

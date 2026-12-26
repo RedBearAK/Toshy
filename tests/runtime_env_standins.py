@@ -9,9 +9,12 @@ __version__ = '20261225'
 
 import os
 import re
+import sys
 
-REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RUNTIME_ENV_PATH = os.path.join(REPO_DIR, 'scripts', 'toshy-runtime-env.sh')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
+
+RUNTIME_ENV_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'toshy-runtime-env.sh')
 
 
 def folder_lines():

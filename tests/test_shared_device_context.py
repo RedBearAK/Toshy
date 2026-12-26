@@ -21,7 +21,8 @@ import time
 import calendar
 import tempfile
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests import shipped_paths     # noqa: E402, F401 (puts Toshy's folders on sys.path)
 
 # Pin the process time zone BEFORE importing the module under test or computing
 # any expected epoch. The bug these tests guard against (UTC stamps read as

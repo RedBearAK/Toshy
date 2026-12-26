@@ -33,9 +33,9 @@ import shutil
 import builtins
 import tempfile
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests import shipped_paths     # noqa: E402, F401 (puts Toshy's folders on sys.path)
 
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print

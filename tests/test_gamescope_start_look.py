@@ -30,9 +30,8 @@ import subprocess
 
 sys.dont_write_bytecode = True
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-sys.path.insert(0, REPO_DIR)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import TESTS_DIR     # noqa: E402
 if TESTS_DIR not in sys.path:
     sys.path.insert(0, TESTS_DIR)
 

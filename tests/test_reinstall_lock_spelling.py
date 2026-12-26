@@ -28,8 +28,10 @@ import shutil
 import tempfile
 import subprocess
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-SCRIPT_PATH = os.path.join(REPO_DIR, 'scripts', 'bin', 'toshy-reinstall.sh')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
+
+SCRIPT_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-reinstall.sh')
 OS_RELEASE_PATH = '/etc/os-release'
 SYSTEM_FLAKE_PATH = '/etc/nixos/flake.nix'
 FUNCTION_STARTS = ('nix_version_kind() {', 'old_lock_spelling_may_help() {')

@@ -22,10 +22,12 @@ import signal
 import tempfile
 import subprocess
 
-REPO_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-BIN_DIR = os.path.join(REPO_DIR, 'scripts', 'bin')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
+
+BIN_DIR = os.path.join(SHIPPED_DIR, 'scripts', 'bin')
 SCRIPT_PATH = os.path.join(BIN_DIR, 'toshy-tools.sh')
-MENU_PATH = os.path.join(REPO_DIR, 'scripts', 'toshy-command-menu.sh')
+MENU_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'toshy-command-menu.sh')
 
 ENV_TOOL = '#!/bin/sh\necho "env tool: $# [$1] [$2]"\nexit 7\n'
 DUMP_TOOL = '#!/bin/sh\necho "dump tool"\n'

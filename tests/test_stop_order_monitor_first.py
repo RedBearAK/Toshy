@@ -20,14 +20,13 @@ import subprocess
 
 sys.dont_write_bytecode = True
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-sys.path.insert(0, REPO_DIR)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
 
 from tests.session_env_standins import GateWorld, step
 from tests.test_session_env_consumers import _command_world, _run_command
 
-BIN_DIR = os.path.join(REPO_DIR, 'scripts', 'bin')
+BIN_DIR = os.path.join(SHIPPED_DIR, 'scripts', 'bin')
 MONITOR_UNIT = 'toshy-session-monitor.service'
 GATE_UNIT = 'toshy-session-env.service'
 OTHER_UNITS = ('toshy-cosmic-dbus.service', 'toshy-polo-dbus.service', 'toshy-kwin-dbus.service',

@@ -48,13 +48,14 @@ import shutil
 import tempfile
 import subprocess
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import REPO_DIR, SHIPPED_DIR, TESTS_DIR     # noqa: E402
+sys.path.insert(0, TESTS_DIR)
 import test_runtime_link_state as link_cases
 from tests.installer_names import whole_installer     # noqa: E402
 
 installer = whole_installer(link_cases.installer)
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 RC_REMINDER_MARK = 'RC FILES REMINDER STAND-IN'
 BANNER_MARK = 'REBOOT BANNER STAND-IN'
 PERMISSIONS_LINE = 'ALERT: Permissions changed. You MUST reboot for Toshy to work.'
@@ -1100,7 +1101,7 @@ def test_virtual_kbd_name_matches_keymapper():
     assert installer.keymapper_virtual_kbd_name == (
         f'{installer.keymapper_virtual_kbd_prefix} Keyboard'), installer.keymapper_virtual_kbd_name
 
-    libinput_path = os.path.join(REPO_DIR, 'scripts', 'bin', 'toshy-libinput.sh')
+    libinput_path = os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-libinput.sh')
     with open(libinput_path, encoding='utf-8') as libinput_file:
         pattern_lines = [libinput_line.strip() for libinput_line in libinput_file
                          if libinput_line.startswith('VIRT_KBD_PATTERN=')]
@@ -1191,7 +1192,7 @@ def test_watch_covers_a_restart_cycle():
     """The watch lasts at least one failed start-and-restart cycle of the shipped unit:
     RestartSec plus the ExecStartPre waits, and longer than the first-start sleep of the
     service script, so a start that fails cannot pass between two looks."""
-    unit_path = os.path.join(REPO_DIR, 'systemd-user-service-units', 'toshy-config.service')
+    unit_path = os.path.join(SHIPPED_DIR, 'systemd-user-service-units', 'toshy-config.service')
     with open(unit_path, encoding='utf-8') as unit_file:
         unit_lines = [unit_line.strip() for unit_line in unit_file]
     restart_secs = [float(unit_line.split('=', 1)[1]) for unit_line in unit_lines
@@ -1199,7 +1200,7 @@ def test_watch_covers_a_restart_cycle():
     assert len(restart_secs) == 1, restart_secs
     assert 'Restart=always' in unit_lines, unit_lines
 
-    pre_path = os.path.join(REPO_DIR, 'scripts', 'toshy-service-config-execstartpre.sh')
+    pre_path = os.path.join(SHIPPED_DIR, 'scripts', 'toshy-service-config-execstartpre.sh')
     with open(pre_path, encoding='utf-8') as pre_file:
         pre_lines = [pre_line.strip() for pre_line in pre_file]
     loop_lines = [pre_line for pre_line in pre_lines if pre_line.startswith('for _ in {1..')]
@@ -1208,7 +1209,7 @@ def test_watch_covers_a_restart_cycle():
     loop_count = int(loop_lines[0].split('{1..', 1)[1].split('}', 1)[0])
     pre_secs = loop_count * float(sleep_lines[0].split()[1])
 
-    svc_path = os.path.join(REPO_DIR, 'scripts', 'tshysvc-config')
+    svc_path = os.path.join(SHIPPED_DIR, 'scripts', 'tshysvc-config')
     with open(svc_path, encoding='utf-8') as svc_file:
         svc_sleeps = [svc_line.strip() for svc_line in svc_file
                       if svc_line.strip().startswith('sleep ')]

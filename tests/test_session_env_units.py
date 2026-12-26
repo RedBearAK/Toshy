@@ -22,9 +22,10 @@ import sys
 
 sys.dont_write_bytecode = True
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-UNIT_DIR = os.path.join(REPO_DIR, 'systemd-user-service-units')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
+
+UNIT_DIR = os.path.join(SHIPPED_DIR, 'systemd-user-service-units')
 GATE_UNIT = 'toshy-session-env.service'
 GATED_UNITS = ('toshy-cosmic-dbus.service', 'toshy-kwin-dbus.service', 'toshy-polo-dbus.service',
                'toshy-wlroots-dbus.service', 'toshy-config.service', 'toshy-start-notice.service')
@@ -49,7 +50,7 @@ def _unit_sections(unit_name):
 
 
 def _read(*parts):
-    with open(os.path.join(REPO_DIR, *parts), encoding='utf-8') as text_file:
+    with open(os.path.join(SHIPPED_DIR, *parts), encoding='utf-8') as text_file:
         return text_file.read()
 
 
@@ -70,7 +71,7 @@ def test_gate_unit_values():
         assert key not in service and key not in sections['Unit'], key
     waiter_text = _read('scripts', 'tshysvc-session-env')
     assert re.search(r'^SOFT_READY_STATUS=3$', waiter_text, re.M), 'status differs from the unit'
-    assert os.access(os.path.join(REPO_DIR, 'scripts', 'tshysvc-session-env'), os.X_OK)
+    assert os.access(os.path.join(SHIPPED_DIR, 'scripts', 'tshysvc-session-env'), os.X_OK)
 
 
 def test_units_want_and_follow_the_gate():

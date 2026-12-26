@@ -42,20 +42,20 @@ import sqlite3
 import threading
 import subprocess
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, make_program_dir     # noqa: E402
 from tests.runtime_env_standins import folder_lines
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-SCRIPT_PATH = os.path.join(REPO_DIR, 'scripts', 'bin', 'toshy-config-start.sh')
-STOP_SCRIPT_PATH = os.path.join(REPO_DIR, 'scripts', 'bin', 'toshy-config-stop.sh')
+SCRIPT_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-config-start.sh')
+STOP_SCRIPT_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-config-stop.sh')
 # Every script that stops a running keymapper; each stops the runner first.
 RUNNER_STOP_SITES = (SCRIPT_PATH, STOP_SCRIPT_PATH,
-                     os.path.join(REPO_DIR, 'scripts', 'bin', 'toshy-config-start-verbose.sh'),
-                     os.path.join(REPO_DIR, 'scripts', 'tshysvc-config'))
-KEYCHECK_PATH = os.path.join(REPO_DIR, 'toshy_common', 'keycheck.py')
+                     os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-config-start-verbose.sh'),
+                     os.path.join(SHIPPED_DIR, 'scripts', 'tshysvc-config'))
+KEYCHECK_PATH = os.path.join(SHIPPED_DIR, 'toshy_common', 'keycheck.py')
 RUNNER_STOP_LINE = re.compile("^pkill -u \"\\$UID\" -f '([^']+)'$", re.MULTILINE)
-RUNNER_PATH = os.path.join(REPO_DIR, 'scripts', 'toshy-config-start-notice.py')
-NOTICE_PATH = os.path.join(REPO_DIR, 'scripts', 'toshy-start-notice.py')
+RUNNER_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'toshy-config-start-notice.py')
+NOTICE_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'toshy-start-notice.py')
 PIPE_BUFFER = 65536
 
 DEVICES = ('N: Name="AT Translated Set 2 keyboard"\nH: Handlers=sysrq kbd leds event3\n\n'
@@ -216,7 +216,8 @@ class Home:
         self.keymapper_bin = os.path.join(self.root, 'keymapper-bin')
         self.proc = os.path.join(self.root, 'proc')
         self.toshy = os.path.join(self.home, '.config', 'toshy')
-        scripts = os.path.join(self.toshy, 'scripts')
+        program = make_program_dir(self.toshy)
+        scripts = os.path.join(program, 'scripts')
         local_bin = os.path.join(self.home, '.local', 'bin')
         python = sys.executable
         recorder = RECORDER.format(root=self.root)
@@ -241,10 +242,10 @@ class Home:
             write_program(self.runner_path, runner_text.replace(
                 "\nPROC_DIR = '/proc'", f"\nPROC_DIR = {self.proc!r}"), executable=False)
             shutil.copy(NOTICE_PATH, os.path.join(scripts, 'toshy-start-notice.py'))
-            common = os.path.join(self.toshy, 'toshy_common')
+            common = os.path.join(program, 'toshy_common')
             os.makedirs(common)
             for name in ('__init__.py', 'stdio_fence.py'):
-                shutil.copy(os.path.join(REPO_DIR, 'toshy_common', name), common)
+                shutil.copy(os.path.join(SHIPPED_DIR, 'toshy_common', name), common)
             write_program(os.path.join(scripts, 'toshy-start-splash.py'), WINDOW_STANDIN,
                           executable=False)
         write_program(os.path.join(self.proc, 'bus', 'input', 'devices'), DEVICES, False)

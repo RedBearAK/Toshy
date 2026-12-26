@@ -20,7 +20,8 @@ helper or setting in the region must force a decision here.
 import os
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import REPO_DIR, SHIPPED_DIR     # noqa: E402
 
 from xwaykeyz import transform
 from xwaykeyz import config_api
@@ -41,10 +42,9 @@ def _find_config_path() -> str:
     (~/.config/toshy/toshy_config.py, i.e. toshy_config.py next to the
     tests folder). In the installed layout the LIVE config is scanned,
     user slice content included."""
-    base_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
     candidates = [
-        os.path.join(base_dir, 'default-toshy-config', 'toshy_config.py'),
-        os.path.join(base_dir, 'toshy_config.py'),
+        os.path.join(SHIPPED_DIR, 'default-toshy-config', 'toshy_config.py'),
+        os.path.join(REPO_DIR, 'toshy_config.py'),
     ]
     for candidate in candidates:
         if os.path.isfile(candidate):

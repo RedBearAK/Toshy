@@ -26,8 +26,10 @@ import importlib.machinery
 
 sys.dont_write_bytecode = True
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-PROVIDER_PATH = os.path.normpath(os.path.join(REPO_DIR, 'polo-provider', 'toshy-window-info'))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
+
+PROVIDER_PATH = os.path.normpath(os.path.join(SHIPPED_DIR, 'polo-provider', 'toshy-window-info'))
 
 
 def _load_provider():

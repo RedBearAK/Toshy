@@ -27,10 +27,9 @@ import os
 import ast
 import sys
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, TESTS_DIR     # noqa: E402
 
 from tests import proc_launcher_loader       # noqa: E402, F401
 
@@ -128,7 +127,7 @@ def test_loaded_modules_are_real():
     """What sys.modules holds for the two is loaded from their files in toshy_common/."""
     for name in SHARED_MODULES:
         module = sys.modules[name]
-        real_path = os.path.join(REPO_DIR, *name.split('.')) + '.py'
+        real_path = os.path.join(SHIPPED_DIR, *name.split('.')) + '.py'
         loaded_path = getattr(module, '__file__', None)
         assert loaded_path and os.path.realpath(loaded_path) == os.path.realpath(real_path), (
             f"a test file left a stand-in for '{name}' in sys.modules: {module!r}")

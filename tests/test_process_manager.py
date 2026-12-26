@@ -30,9 +30,9 @@ import signal
 import tempfile
 import subprocess
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import program_dir     # noqa: E402
 
 LOG_LINES: 'list[str]' = []
 
@@ -361,7 +361,7 @@ def test_fake_proc_identity_checks():
     signalled; a process that changes identity after SIGTERM gets no SIGKILL; an unexpected
     error in the check signals nothing, and the next write replaces the lock."""
     pid = 4242 if os.getpid() != 4242 else 4243
-    tray_args = [b'/usr/bin/python3', b'/home/someone/.config/toshy/toshy_tray.py']
+    tray_args = [b'/usr/bin/python3', os.fsencode(program_dir('/home/someone/.config/toshy')) + b'/toshy_tray.py']
     saved_proc_root = process_manager.proc_root
     with _Scratch() as scratch:
         fake_proc = os.path.join(scratch.root, 'proc')
@@ -445,7 +445,8 @@ def test_lockfile_not_regular():
 
 def test_cmdline_names_component():
     """The launch forms of 'toshy-tray.sh' and 'toshy-gui.sh' match their own component only."""
-    tray_args = ['/home/user/.config/toshy/.venv/bin/python', '/home/user/.config/toshy/toshy_tray.py']
+    tray_args = ['/home/user/.config/toshy/.venv/bin/python',
+                 program_dir('/home/user/.config/toshy') + '/toshy_tray.py']
     gui_args = ['/nix/store/abc-python3-env/bin/python', '-m', 'toshy_gui']
     cases = [
         (tray_args,                                     'tray',     True),

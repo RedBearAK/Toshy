@@ -21,9 +21,10 @@ import shutil
 import signal
 import subprocess
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-STOP_SCRIPT_PATH = os.path.join(REPO_DIR, 'scripts', 'bin', 'toshy-config-stop.sh')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
+
+STOP_SCRIPT_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-config-stop.sh')
 
 # A 'pkill' line of the stop script whose pattern names 'toshy-config-start' (the splash
 # runner's line, 'toshy-config-start-notice', is another stop).

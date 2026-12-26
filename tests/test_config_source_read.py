@@ -45,9 +45,8 @@ import shutil
 import tempfile
 import contextlib
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-if REPO_DIR not in sys.path:
-    sys.path.insert(0, REPO_DIR)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
 
 from tests import test_runtime_link_state as link_cases
 
@@ -58,8 +57,8 @@ installer = link_cases.installer
 if not hasattr(installer, 'cnfg'):
     installer.cnfg = installer.InstallerSettings()
 
-DEFAULT_CONFIG_PATH = os.path.join(REPO_DIR, 'default-toshy-config', 'toshy_config.py')
-BAREBONES_CONFIG_PATH = os.path.join(REPO_DIR, 'default-toshy-config', 'toshy_config_barebones.py')
+DEFAULT_CONFIG_PATH = os.path.join(SHIPPED_DIR, 'default-toshy-config', 'toshy_config.py')
+BAREBONES_CONFIG_PATH = os.path.join(SHIPPED_DIR, 'default-toshy-config', 'toshy_config_barebones.py')
 
 SLICE_START = b'###  SLICE_MARK_START: %s  ###  EDITS OUTSIDE THESE MARKS WILL BE LOST ON UPGRADE'
 SLICE_END = b'###  SLICE_MARK_END: %s  ###  EDITS OUTSIDE THESE MARKS WILL BE LOST ON UPGRADE'

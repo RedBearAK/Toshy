@@ -20,8 +20,10 @@ import os
 import sys
 import subprocess
 
-REPO_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-SCRIPT_PATH = os.path.join(REPO_DIR, 'scripts', 'kglobalaccel-current-app.sh')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
+
+SCRIPT_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'kglobalaccel-current-app.sh')
 
 # (major, minor, patch) and whether the script should go on. Not in order, with a repeat of
 # a major number after a gap, so the cases are not a simple step pattern.

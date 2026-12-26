@@ -28,8 +28,10 @@ import shutil
 import tempfile
 import subprocess
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-SCRIPT_PATH = os.path.join(REPO_DIR, 'scripts', 'bin', 'toshy-fnmode.sh')
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
+
+SCRIPT_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-fnmode.sh')
 BASH_PATH = shutil.which('bash') or '/bin/bash'
 
 # Records each call as one line. The 'sudo' stand-in also records what is piped to 'tee'.

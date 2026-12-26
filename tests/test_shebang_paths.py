@@ -21,7 +21,8 @@ import os
 import sys
 import subprocess
 
-REPO_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import REPO_DIR     # noqa: E402
 
 # The forms a shell script may start with: bash found through 'env' (the project's usual
 # form), and POSIX 'sh', which every system has at '/bin/sh' (used by 'scripts/bootstrap.sh',

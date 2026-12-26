@@ -23,6 +23,8 @@ import shlex
 import shutil
 import tempfile
 
+from tests.shipped_paths import shipped_dir_in
+
 RUN_ROOT_PREFIX = 'toshy-test-run-'
 LOCK_FILE_NAME = 'run.lock'
 NEW_LOCK_SUFFIX = '.new'        # the lock's name until it is held
@@ -713,18 +715,18 @@ def snapshot_changes(before: 'dict', after: 'dict') -> 'list[str]':
 
 # ------------------------------------------------------------- the bytecode check
 
-# The folders of the checkout that test children import from. A run started with
+# The folders of the checkout that test children import from ('tests' and shipped ones). A run started with
 # PYTHONDONTWRITEBYTECODE=1 leaves no new bytecode in them (or in the checkout's top
 # '__pycache__'): a child started with '-I' ignores that variable and needs '-B' of its own.
-BYTECODE_FOLDERS = ('tests', 'toshy_common', 'scripts', 'default-toshy-config')
+BYTECODE_SHIPPED_FOLDERS = ('toshy_common', 'scripts', 'default-toshy-config')
 
 
 def bytecode_listing(checkout_dir: 'str') -> 'set[str]':
     """The '__pycache__' folders and the '.pyc' files in them, under the checkout's
-    BYTECODE_FOLDERS and in its top '__pycache__'. Read-only, symbolic links not followed."""
+    'tests' and BYTECODE_SHIPPED_FOLDERS and in its top '__pycache__'. Read-only, symbolic links not followed."""
     found = set()
-    tops = [os.path.join(checkout_dir, '__pycache__')]
-    tops += [os.path.join(checkout_dir, folder) for folder in BYTECODE_FOLDERS]
+    tops = [os.path.join(checkout_dir, '__pycache__'), os.path.join(checkout_dir, 'tests')]
+    tops += [os.path.join(shipped_dir_in(checkout_dir), folder) for folder in BYTECODE_SHIPPED_FOLDERS]
     for top in tops:
         for dir_path, _dir_names, file_names in os.walk(top):
             if os.path.basename(dir_path) != '__pycache__':

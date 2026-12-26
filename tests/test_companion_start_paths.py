@@ -38,17 +38,17 @@ import importlib.machinery
 
 sys.dont_write_bytecode = True
 
-REPO_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
-sys.path.insert(0, REPO_DIR)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
 
 from tests.companion_gate_standins import SessionWorld, QUIET_LISTING, COSMIC_LISTING, report, finish
 from toshy_common.companion_gate import TOO_EARLY_EXIT_STATUS
 
 SERVICE_PATHS = {
-    'cosmic':   os.path.join(REPO_DIR, 'cosmic-dbus-service', 'toshy_cosmic_dbus_service.py'),
-    'kwin':     os.path.join(REPO_DIR, 'kwin-dbus-service', 'toshy_kwin_dbus_service.py'),
-    'polo':     os.path.join(REPO_DIR, 'polo-dbus-service', 'toshy_polo_dbus_service.py'),
-    'wlroots':  os.path.join(REPO_DIR, 'wlroots-dbus-service', 'toshy_wlroots_dbus_service.py'),
+    'cosmic':   os.path.join(SHIPPED_DIR, 'cosmic-dbus-service', 'toshy_cosmic_dbus_service.py'),
+    'kwin':     os.path.join(SHIPPED_DIR, 'kwin-dbus-service', 'toshy_kwin_dbus_service.py'),
+    'polo':     os.path.join(SHIPPED_DIR, 'polo-dbus-service', 'toshy_polo_dbus_service.py'),
+    'wlroots':  os.path.join(SHIPPED_DIR, 'wlroots-dbus-service', 'toshy_wlroots_dbus_service.py'),
 }
 
 NOT_MINE_LINES = {

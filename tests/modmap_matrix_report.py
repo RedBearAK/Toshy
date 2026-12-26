@@ -10,7 +10,8 @@ Toshy/tests/modmap_matrix_report.py
 import os
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests import shipped_paths     # noqa: E402, F401 (puts Toshy's folders on sys.path)
 
 from toshy_common.modifier_modes import CAPSLOCK_MODES
 

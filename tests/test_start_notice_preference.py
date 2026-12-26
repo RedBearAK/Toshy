@@ -25,10 +25,8 @@ import types
 import sqlite3
 import tempfile
 
-TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
-REPO_DIR = os.path.dirname(TESTS_DIR)
-if REPO_DIR not in sys.path:
-    sys.path.insert(0, REPO_DIR)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, TESTS_DIR     # noqa: E402
 if TESTS_DIR not in sys.path:
     sys.path.insert(0, TESTS_DIR)
 
@@ -176,7 +174,7 @@ def test_terminal_menu_toggle():
             busy_item = next(entry for entry in tmenu_model.build_visible_items(cnfg, busy_ctx)
                              if entry.item_id == 'pref_start_splash')
             assert busy_item.enabled is False and busy_item.disabled_reason
-        toggle = _function(os.path.join(REPO_DIR, 'toshy_common', 'terminal_menu',
+        toggle = _function(os.path.join(SHIPPED_DIR, 'toshy_common', 'terminal_menu',
                                         'tmenu_main.py'), '_do_toggle_pref', 'TerminalMenuApp')
         app = types.SimpleNamespace(cnfg=cnfg)
         toggle(app, item)
@@ -192,7 +190,7 @@ def test_terminal_menu_toggle():
 
 
 def test_tray_handler_toggles():
-    tray_path = os.path.join(REPO_DIR, 'toshy_tray.py')
+    tray_path = os.path.join(SHIPPED_DIR, 'toshy_tray.py')
     with tempfile.TemporaryDirectory() as folder:
         cnfg = _settings(folder)
         item = _Widget(True)
@@ -216,7 +214,7 @@ def test_tray_handler_toggles():
 def test_tray_offers_the_switch_without_systemd():
     """The tray's module-level statements that make the item (any top-level statement that
     names 'start_splash_item', a condition around them included), run without systemd."""
-    tray_path = os.path.join(REPO_DIR, 'toshy_tray.py')
+    tray_path = os.path.join(SHIPPED_DIR, 'toshy_tray.py')
     with open(tray_path, encoding='utf-8') as tray_file:
         tree = ast.parse(tray_file.read(), tray_path)
     found = [node for node in tree.body
@@ -242,7 +240,7 @@ def test_tray_offers_the_switch_without_systemd():
 
 
 def test_preferences_app_handler_toggles():
-    panel_path = os.path.join(REPO_DIR, 'toshy_gui', 'gui', 'tools_panel.py')
+    panel_path = os.path.join(SHIPPED_DIR, 'toshy_gui', 'gui', 'tools_panel.py')
     with tempfile.TemporaryDirectory() as folder:
         cnfg = _settings(folder)
         handler = _function(panel_path, 'on_start_splash_toggled', 'ToolsPanel',
@@ -261,7 +259,7 @@ def test_preferences_app_offers_the_switch_without_systemd():
     """The app's 'create_autostart_controls', run with stand-in GTK widgets without systemd:
     the checkbox is sensitive and connected, and its tooltip and the help say nothing of
     systemd."""
-    panel_path = os.path.join(REPO_DIR, 'toshy_gui', 'gui', 'tools_panel.py')
+    panel_path = os.path.join(SHIPPED_DIR, 'toshy_gui', 'gui', 'tools_panel.py')
     shown_help = []
     with tempfile.TemporaryDirectory() as folder:
         cnfg = _settings(folder)

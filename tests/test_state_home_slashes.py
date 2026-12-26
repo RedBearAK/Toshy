@@ -28,16 +28,15 @@ import shutil
 import tempfile
 import subprocess
 
-REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
-if REPO_DIR not in sys.path:
-    sys.path.insert(0, REPO_DIR)
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import REPO_DIR, SHIPPED_DIR     # noqa: E402
 
 from tests import test_runtime_link_state as link_cases
 
 # (script, the variable that holds the trimmed value)
 SCRIPT_ITEMS = (
-    (os.path.join(REPO_DIR, 'scripts', 'toshy-runtime-env.sh'), '_toshy_state_home'),
-    (os.path.join(REPO_DIR, 'scripts', 'bin', 'toshy-reinstall.sh'), 'state_home'),
+    (os.path.join(SHIPPED_DIR, 'scripts', 'toshy-runtime-env.sh'), '_toshy_state_home'),
+    (os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-reinstall.sh'), 'state_home'),
     (os.path.join(REPO_DIR, 'nix', 'install-user-files.sh'), 'state_home'),
 )
 BLOCK_START = 'if [[ "${XDG_STATE_HOME:-}" == /* ]]; then'
