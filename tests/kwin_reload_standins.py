@@ -26,7 +26,7 @@ The state between calls (answers used, start seen, unload lag left) is in the st
 Variables: FAKE_KWIN_SCENARIO (scenario file), FAKE_KWIN_STATE (state file),
 FAKE_KWIN_LOG (call log).
 """
-__version__ = '20261222'
+__version__ = '20261225'
 
 import os
 import sys
@@ -96,23 +96,35 @@ def format_void(tool: 'str') -> 'str':
 
 
 def format_window(tool: 'str', resource_class: 'str') -> 'str':
-    entries = [('caption', PLASMA_CAPTION), ('resource_class', resource_class),
-               ('resource_name', resource_class.rsplit('.', 1)[-1].lower())]
+    return format_entries(tool, [
+        ('caption', PLASMA_CAPTION), ('resource_class', resource_class),
+        ('resource_name', resource_class.rsplit('.', 1)[-1].lower()),
+        ('has_window', resource_class != 'NO_DATA')])
+
+
+def format_entries(tool: 'str', entries: 'list') -> 'str':
+    """A GetActiveWindow reply (strings and booleans) with the entries in the given order"""
     if tool == 'dbus-send':
         lines = ['method return time=1766450000.3 sender=:1.9 -> destination=:1.99 serial=8 '
                  'reply_serial=2', '   array [']
         for key, value in entries:
+            shown = str(value).lower() if isinstance(value, bool) else f'"{value}"'
+            dbus_type = 'boolean' if isinstance(value, bool) else 'string'
             lines += ['      dict entry(', f'         string "{key}"',
-                      f'         variant             string "{value}"', '      )']
+                      f'         variant             {dbus_type} {shown}', '      )']
         lines.append('   ]')
         return '\n'.join(lines) + '\n'
     if tool == 'gdbus':
         parts = []
         for key, value in entries:
-            quoted = f'"{value}"' if "'" in value else f"'{value}'"
+            if isinstance(value, bool):
+                quoted = str(value).lower()
+            else:
+                quoted = f'"{value}"' if "'" in value else f"'{value}'"
             parts.append(f"'{key}': <{quoted}>")
         return '({' + ', '.join(parts) + '},)\n'
-    return ''.join(f'{key}: {value}\n' for key, value in entries)
+    return ''.join(f'{key}: {str(value).lower() if isinstance(value, bool) else value}\n'
+                   for key, value in entries)
 
 
 def _load_json(path: 'str', default):

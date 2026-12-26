@@ -18,7 +18,7 @@ from i3ipc import Con
 # Removing the typing import to avoid trouble with Python 3.15+
 # from typing import Dict, Optional
 
-from .logger import error, debug, info, settle_streams
+from .logger import error, debug, info, warn, settle_streams
 
 # Provider classes for window context info
 
@@ -1000,6 +1000,13 @@ class Wl_KWin_WindowContext(WindowContextProviderInterface):
     """Window context provider object for kwin_wayland environments, such
     as KDE Plasma, LXQt and other DEs that can use kwin_wayland."""
 
+    # time.monotonic() of the first query the service answered without a window, or None
+    # while it has one
+    no_window_since             = None
+
+    # True while the service's replies have no usable 'has_window'
+    has_window_missing          = False
+
     def __init__(self):
         from dbus.exceptions import DBusException
 
@@ -1032,6 +1039,36 @@ class Wl_KWin_WindowContext(WindowContextProviderInterface):
             ('wayland', 'kde'),
         ]
 
+    def _no_window_yet(self):
+        """The service answers, but has no window: no context, so keys pass through. Logs one
+        line when this starts and none while it lasts; it can start again in a session, because
+        the service forgets its window when KWin restarts."""
+        self.wm_class = self.wm_name = self.res_name = None     # no earlier window lives on
+        if self.no_window_since is None:
+            self.no_window_since = time.monotonic()
+            warn("KWIN_DBUS_CTX: The Toshy KWin D-Bus service has no window: the Toshy KWin "
+                 "script has not reported one since the service or KWin started. Keys pass "
+                 "through without remapping until it does.")
+        return NO_CONTEXT_WAS_ERROR
+
+    def _window_reported(self):
+        """The service has a window: ends the state of _no_window_yet(), with one line."""
+        if self.no_window_since is None:
+            return
+        waited = max(0, int(time.monotonic() - self.no_window_since))
+        self.no_window_since = None
+        info(f"KWIN_DBUS_CTX: The Toshy KWin D-Bus service has a window now, {waited} s after "
+             f"the first key press without one. Keys are remapped.")
+
+    def _check_has_window(self, usable):
+        """Logs one error line when the replies begin to lack a usable 'has_window'."""
+        if not usable and not self.has_window_missing:
+            error(f"KWIN_DBUS_CTX: The Toshy KWin D-Bus service ('{self.toshy_dbus_obj}') gives no "
+                  f"usable 'has_window' in its reply, so it is older than this keymapper or was not "
+                  f"updated with it: while no window is known yet, shortcuts can be wrong, for "
+                  f"example in terminals. Update Toshy so that both match, then restart its services.")
+        self.has_window_missing = not usable
+
     def get_window_context(self):
         """
         Return window context to KeyContext
@@ -1057,6 +1094,18 @@ class Wl_KWin_WindowContext(WindowContextProviderInterface):
             except self.DBusException as dbus_error: 
                 debug(f'Error returned from Toshy KWIN D-Bus service:\n\t{dbus_error}')
                 return NO_CONTEXT_WAS_ERROR
+
+        # 'has_window' is false while the service has had no window report since it or KWin
+        # started. It may be absent: the service comes with Toshy, the keymapper can be installed
+        # separately, so an older service is possible. Its three fields are then used as they are.
+        # A value that is not a boolean or integer counts as absent. An error line tells of both.
+        # Read before the str() conversion below, which would make False a truthy 'False'.
+        has_window          = window_info_dct.get('has_window')
+        usable              = isinstance(has_window, int)       # dbus.Boolean is an int
+        self._check_has_window(usable)
+        if usable and not has_window:
+            return self._no_window_yet()
+        self._window_reported()
 
         # native_dict = {str(key): str(value) for key, value in dbus_dict.items()}
         new_wdw_info_dct    = {str(key): str(value) for key, value in window_info_dct.items()}

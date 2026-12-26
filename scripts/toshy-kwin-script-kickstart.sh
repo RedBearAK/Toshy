@@ -27,6 +27,8 @@ fi
 # script's service, 'org.toshy.Plasma') or 'wlroots' ('org.toshy.Wlroots'). Its
 # 'GetActiveWindow' reply (an a{sv} of strings, read with 'busctl --json=short' and parsed
 # strictly) holds a window when any field differs from the service's placeholder for it.
+# The KWin service also sends a boolean 'has_window', which then decides instead of the
+# fields; without it (an older service, still running during an update) the fields decide.
 # Anything else is doubt: no or another argument, no 'busctl' or 'timeout', no answer, a
 # placeholder reply, or a reply that does not parse. On doubt while a start splash is up
 # (the start notice service, START_NOTICE_UNIT, is active and its status text begins with
@@ -61,6 +63,8 @@ kickstart_log() {
 # Exit 0 when the context service holds a window; otherwise print why not and exit 1.
 context_holds_window() {
     local bus_name keys=() placeholders=() reply body key value index seen=() real=0
+    local comma has_window=''
+    local flag_re='^"has_window":\{"type":"b","data":(true|false)\}(,?)'
     local entry_re='^"([a-z_]{1,32})":\{"type":"s","data":"(([^"\\]|\\.)*)"\}(,?)'
     local prefix='{"type":"a{sv}","data":[{' suffix='}]}'
     case "$CONTEXT_SERVICE" in
@@ -93,18 +97,24 @@ context_holds_window() {
     body="${reply#"$prefix"}"
     body="${body%"$suffix"}"
     while [[ -n "$body" ]]; do
-        if [[ ! "$body" =~ $entry_re ]]; then
+        key=''
+        if [[ "$CONTEXT_SERVICE" == 'kwin' && -z "$has_window" && "$body" =~ $flag_re ]]; then
+            has_window="${BASH_REMATCH[1]}"
+            comma="${BASH_REMATCH[2]}"
+        elif [[ "$body" =~ $entry_re ]]; then
+            key="${BASH_REMATCH[1]}"
+            value="${BASH_REMATCH[2]}"
+            comma="${BASH_REMATCH[4]}"
+        else
             echo "a reply from '${bus_name}' not understood"
             return 1
         fi
-        key="${BASH_REMATCH[1]}"
-        value="${BASH_REMATCH[2]}"
         body="${body:${#BASH_REMATCH[0]}}"
-        if [[ "${BASH_REMATCH[4]}" == ',' && -z "$body" ]] \
-                || [[ "${BASH_REMATCH[4]}" != ',' && -n "$body" ]]; then
+        if [[ "$comma" == ',' && -z "$body" ]] || [[ "$comma" != ',' && -n "$body" ]]; then
             echo "a reply from '${bus_name}' not understood"
             return 1
         fi
+        [[ -z "$key" ]] && continue     # 'has_window'
         for index in "${!keys[@]}"; do
             [[ "${keys[$index]}" == "$key" ]] && break
         done
@@ -119,6 +129,10 @@ context_holds_window() {
         echo "a reply from '${bus_name}' not understood"
         return 1
     fi
+    case "$has_window" in
+        true)   real=1 ;;
+        false)  real=0 ;;
+    esac
     if (( real == 0 )); then
         echo "'${bus_name}' has no window yet"
         return 1
