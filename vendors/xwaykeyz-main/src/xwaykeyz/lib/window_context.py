@@ -1000,9 +1000,8 @@ class Wl_KWin_WindowContext(WindowContextProviderInterface):
     """Window context provider object for kwin_wayland environments, such
     as KDE Plasma, LXQt and other DEs that can use kwin_wayland."""
 
-    # time.monotonic() of the first query the service answered without a window, or None
-    # while it has one
-    no_window_since             = None
+    # True from the first query the service answered without a window to the next with one
+    no_window_known             = False
 
     # True while the service's replies have no usable 'has_window'
     has_window_missing          = False
@@ -1044,21 +1043,21 @@ class Wl_KWin_WindowContext(WindowContextProviderInterface):
         line when this starts and none while it lasts; it can start again in a session, because
         the service forgets its window when KWin restarts."""
         self.wm_class = self.wm_name = self.res_name = None     # no earlier window lives on
-        if self.no_window_since is None:
-            self.no_window_since = time.monotonic()
+        if not self.no_window_known:
+            self.no_window_known = True
             warn("KWIN_DBUS_CTX: The Toshy KWin D-Bus service has no window: the Toshy KWin "
                  "script has not reported one since the service or KWin started. Keys pass "
                  "through without remapping until it does.")
         return NO_CONTEXT_WAS_ERROR
 
     def _window_reported(self):
-        """The service has a window: ends the state of _no_window_yet(), with one line."""
-        if self.no_window_since is None:
+        """The service has a window: ends the state of _no_window_yet(), with one line. The line
+        gives no duration: the service is only asked at a key press, so the window may have been
+        there for long."""
+        if not self.no_window_known:
             return
-        waited = max(0, int(time.monotonic() - self.no_window_since))
-        self.no_window_since = None
-        info(f"KWIN_DBUS_CTX: The Toshy KWin D-Bus service has a window now, {waited} s after "
-             f"the first key press without one. Keys are remapped.")
+        self.no_window_known = False
+        info("KWIN_DBUS_CTX: The Toshy KWin D-Bus service has a window now. Keys are remapped.")
 
     def _check_has_window(self, usable):
         """Logs one error line when the replies begin to lack a usable 'has_window'."""
