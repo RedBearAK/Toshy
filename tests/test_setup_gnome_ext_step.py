@@ -29,17 +29,16 @@ Tests for how 'setup_toshy.py' uses 'toshy_common/gnome_ext_install.py':
   turn into '--skip-gnome-extensions' in the setting or in rerun advice.
 
 'setup_toshy.py' is imported as a module the same way 'tests/test_installer_tmp_dir.py' does it: the
-logger is stubbed first, and the environment, print(), sys.path and sys.prefix are put back right
+environment, print(), sys.path and sys.prefix are put back right
 after the import. Not run as root: importing the installer as root makes it exit at once.
 
 Runnable standalone (accumulates a score in main) and collectable by pytest (bool-returning test
 functions).
 """
-__version__ = '20261220'
+__version__ = '20261225'
 
 import os
 import sys
-import types
 import builtins
 import argparse
 import subprocess as subprocess_module
@@ -47,16 +46,6 @@ import subprocess as subprocess_module
 REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
-
-_fake_logger = types.ModuleType('toshy_common.logger')
-_fake_logger.debug = lambda *args, **kwargs: None
-_fake_logger.error = lambda *args, **kwargs: None
-_fake_logger.warn = lambda *args, **kwargs: None
-_fake_logger.info = lambda *args, **kwargs: None
-_fake_logger.VERBOSE = False
-_fake_logger.FLUSH = False
-_saved_logger = sys.modules.get('toshy_common.logger')
-sys.modules['toshy_common.logger'] = _fake_logger
 
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print
@@ -68,8 +57,6 @@ os.environ.update(_saved_environ)
 builtins.print = _saved_print
 sys.path[:] = _saved_sys_path
 sys.prefix = _saved_sys_prefix
-if _saved_logger is not None:
-    sys.modules['toshy_common.logger'] = _saved_logger
 
 from tests.installer_names import whole_installer     # noqa: E402
 installer = whole_installer(installer)

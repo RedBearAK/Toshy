@@ -9,43 +9,31 @@ resolution is deterministic.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261221'
+__version__ = '20261225'
 
 
 import os
 import sys
-import types
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 
-# Stub out proc_launcher BEFORE package imports: it pulls in the xwaykeyz
-# logger at module level, and stubbing also lets tests record launch
-# attempts instead of spawning processes.
-_launch_calls_lst = []
-
-
-def _fake_launch_detached(args, **kwargs):
-    _launch_calls_lst.append(list(args))
-    return False        # simulate command not found on PATH
-
-
-_fake_proc_launcher = types.ModuleType('toshy_common.proc_launcher')
-_fake_proc_launcher.launch_detached = _fake_launch_detached
-sys.modules['toshy_common.proc_launcher'] = _fake_proc_launcher
-_fake_logger = types.ModuleType('toshy_common.logger')
-_fake_logger.debug = lambda *args, **kwargs: None
-_fake_logger.error = lambda *args, **kwargs: None
-_fake_logger.warn = lambda *args, **kwargs: None
-_fake_logger.VERBOSE = False
-sys.modules['toshy_common.logger'] = _fake_logger
-
+from tests import proc_launcher_loader       # noqa: F401  (loads it without the keymapper too)
 from toshy_common.shortcut_detect import sc_det_fallback
 from toshy_common.screenshots.sshot_defaults import (
     SLOT_AREA_TO_FILE,
     SLOT_FULLSCREEN_TO_FILE,
 )
 from toshy_common.screenshots.sshot_keymaps import setup_screenshot_keymaps
+
+
+# Launch attempts are recorded here instead of spawning processes.
+_launch_calls_lst = []
+
+
+def _fake_launch_detached(args, **kwargs):
+    _launch_calls_lst.append(list(args))
+    return False        # simulate command not found on PATH
 
 
 # Full Spectacle section so every file slot resolves from "live" data.
@@ -257,7 +245,6 @@ def _cinnamon_command_fallback() -> bool:
 
     if callable(fallback_fn):
         _launch_calls_lst.clear()
-        # Set here too: another test file may have loaded the module with its own stand-in
         real_launch = sc_det_fallback.launch_detached
         sc_det_fallback.launch_detached = _fake_launch_detached
         try:

@@ -13,12 +13,11 @@ the machine running the tests.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261029'
+__version__ = '20261225'
 
 import os
 import sys
 import time
-import types
 import calendar
 import tempfile
 
@@ -31,19 +30,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 # offset, so hour-granular mistakes and sign mistakes both show up.
 os.environ['TZ'] = 'Asia/Kolkata'
 time.tzset()
-
-# Stub the logger BEFORE importing the module under test. Sibling test files
-# install their own stubs of 'toshy_common.logger' (without 'warn') into
-# sys.modules, and whichever stub is present when shared_device_context is
-# first imported is the one it binds to. When pytest collects the whole
-# folder in one process that may be a sibling's stub, so this file installs
-# a complete one of its own just before the import.
-_fake_logger = types.ModuleType('toshy_common.logger')
-_fake_logger.debug = lambda *args, **kwargs: None
-_fake_logger.error = lambda *args, **kwargs: None
-_fake_logger.warn = lambda *args, **kwargs: None
-_fake_logger.VERBOSE = False
-sys.modules['toshy_common.logger'] = _fake_logger
 
 from toshy_common import shared_device_context as sdc
 

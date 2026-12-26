@@ -22,13 +22,13 @@ with an error, so a call that reaches one fails the test. The other pip commands
 recorded, not run.
 
 'setup_toshy.py' is imported as a module the same way 'tests/test_pythonpath_clear.py' does
-it: the logger is stubbed first, and the environment, print(), sys.path and sys.prefix are
+it: the environment, print(), sys.path and sys.prefix are
 put back right after the import.
 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261223'
+__version__ = '20261225'
 
 import os
 import sys
@@ -42,15 +42,6 @@ import subprocess
 REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
-
-_fake_logger = types.ModuleType('toshy_common.logger')
-_fake_logger.debug = lambda *args, **kwargs: None
-_fake_logger.error = lambda *args, **kwargs: None
-_fake_logger.warn = lambda *args, **kwargs: None
-_fake_logger.info = lambda *args, **kwargs: None
-_fake_logger.VERBOSE = False
-_fake_logger.FLUSH = False
-sys.modules['toshy_common.logger'] = _fake_logger
 
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print

@@ -15,7 +15,7 @@ folder here, so nothing is made in the real /tmp except the private fallback fol
 the tests remove.
 
 'setup_toshy.py' is imported as a module the same way 'tests/test_setup_polo_provider.py'
-does it: the logger is stubbed first, and the environment, print(), sys.path and sys.prefix
+does it: the environment, print(), sys.path and sys.prefix
 are put back right after the import.
 
 Not run as root: importing the installer as root makes it exit at once (it refuses root).
@@ -23,7 +23,7 @@ Not run as root: importing the installer as root makes it exit at once (it refus
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261219'
+__version__ = '20261225'
 
 import os
 import sys
@@ -39,15 +39,6 @@ import subprocess
 REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
-
-_fake_logger = types.ModuleType('toshy_common.logger')
-_fake_logger.debug = lambda *args, **kwargs: None
-_fake_logger.error = lambda *args, **kwargs: None
-_fake_logger.warn = lambda *args, **kwargs: None
-_fake_logger.info = lambda *args, **kwargs: None
-_fake_logger.VERBOSE = False
-_fake_logger.FLUSH = False
-sys.modules['toshy_common.logger'] = _fake_logger
 
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print
@@ -637,20 +628,16 @@ def test_sigterm_removes_private_folder():
         os.mkdir(scratch.user_dir)
         os.chmod(scratch.user_dir, 0o755)           # squatted, so the private folder is used
         child_code = '\n'.join([
-            'import sys, types, time',
+            'import sys, time',
             f'sys.path.insert(0, {REPO_DIR!r})',
             'sys.dont_write_bytecode = True',
-            "fake_logger = types.ModuleType('toshy_common.logger')",
-            "for name in ['debug', 'error', 'warn', 'info']:",
-            '    setattr(fake_logger, name, lambda *args, **kwargs: None)',
-            'fake_logger.VERBOSE = False',
-            'fake_logger.FLUSH = False',
-            "sys.modules['toshy_common.logger'] = fake_logger",
+            'answer_out = sys.stdout',
+            'sys.stdout = sys.stderr            # for the log lines: stdout carries the answer only',
             'import setup_toshy as installer',
             f'installer.shared_tmp_root = {scratch.shared_root!r}',
             f'installer.fallback_tmp_parents = [{scratch.private_parent!r}]',
-            "sys.stdout.write(installer.installer_tmp_dir() + '\\n')",
-            'sys.stdout.flush()',
+            "answer_out.write(installer.installer_tmp_dir() + '\\n')",
+            'answer_out.flush()',
             'time.sleep(30)',
         ])
         child = subprocess.Popen([sys.executable, '-c', child_code], stdout=subprocess.PIPE,

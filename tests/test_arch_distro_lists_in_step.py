@@ -17,31 +17,21 @@ that version, and a distro outside the group without a version gets 'none_detect
 detector's release file reader is patched, so the host's release files are never read.
 
 'setup_toshy.py' is imported as a module the same way 'tests/test_installer_leap_version.py'
-does it: the logger is stubbed first, and the environment, print(), sys.path and sys.prefix
+does it: the environment, print(), sys.path and sys.prefix
 are put back right after the import.
 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (test functions assert, and return True for the standalone score).
 """
-__version__ = '20261220'
+__version__ = '20261225'
 
 import os
 import sys
-import types
 import builtins
 
 REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
-
-_fake_logger = types.ModuleType('toshy_common.logger')
-_fake_logger.debug = lambda *args, **kwargs: None
-_fake_logger.error = lambda *args, **kwargs: None
-_fake_logger.warn = lambda *args, **kwargs: None
-_fake_logger.info = lambda *args, **kwargs: None
-_fake_logger.VERBOSE = False
-_fake_logger.FLUSH = False
-sys.modules['toshy_common.logger'] = _fake_logger
 
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print

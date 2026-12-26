@@ -6,26 +6,14 @@ Focused tests for the Spotlight/input-switching dual-arrangement keymap
 builder: arrangement contents, cohabiting GUI/terminal spellings,
 blockers, decorator wrapping, and swap-flag condition gating.
 """
-__version__ = '20260804'
+__version__ = '20261225'
 
 import os
 import sys
-import types
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 
-# Stub sibling deps BEFORE package imports (proc_launcher pulls the
-# xwaykeyz logger; logger not needed in isolated tests).
-_fake_proc_launcher = types.ModuleType('toshy_common.proc_launcher')
-_fake_proc_launcher.launch_detached = lambda args, **kwargs: False
-sys.modules['toshy_common.proc_launcher'] = _fake_proc_launcher
-_fake_logger = types.ModuleType('toshy_common.logger')
-_fake_logger.debug = lambda *args, **kwargs: None
-_fake_logger.error = lambda *args, **kwargs: None
-_fake_logger.warn = lambda *args, **kwargs: None
-_fake_logger.VERBOSE = False
-sys.modules['toshy_common.logger'] = _fake_logger
-
+from tests import proc_launcher_loader       # noqa: F401  (loads it without the keymapper too)
 from toshy_common.spotlight_input.spli_keymaps import setup_spotlight_input_keymaps
 
 

@@ -12,7 +12,7 @@ with UTF-8 streams that encode strictly, and runs the gate of 'install', 'instal
 or 'nix-install' that prints the message, up to its exit. The case passes when nothing but
 SystemExit is raised and the output names the path with the byte escaped.
 
-The installer is imported through 'test_runtime_link_state.py', which stubs the logger; the
+The installer is imported through 'test_runtime_link_state.py'; the
 cases put a printing error() in place while they run. Environment detection is replaced by a
 stand-in that only sets the distro ID, so no case reads or changes anything outside its
 scratch folder.
@@ -20,7 +20,7 @@ scratch folder.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261213'
+__version__ = '20261225'
 
 import io
 import os

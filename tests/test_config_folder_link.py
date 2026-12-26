@@ -30,13 +30,13 @@ steps replaced, and each must show the notice right after the shell files remind
 check asserts the same pairing at every call of show_rc_files_reminder() in the installer,
 so closing lines added later are held to it too.
 
-The installer is imported through 'test_runtime_link_state.py', which stubs the logger; the
+The installer is imported through 'test_runtime_link_state.py'; the
 cases put printing error() and warn() in place while they run.
 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261219'
+__version__ = '20261225'
 
 import ast
 import io

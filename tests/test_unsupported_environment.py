@@ -29,13 +29,13 @@ method for this session type and window manager":
   - The closing lines for that result: the new warning and text, without the "Could not
     confirm" warning or the log advice, with and without the reboot banner.
 
-The installer is imported through 'test_runtime_link_state.py', which stubs the logger; the
+The installer is imported through 'test_runtime_link_state.py'; the
 closing is run through the harness of 'test_reboot_decision.py'.
 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261223'
+__version__ = '20261225'
 
 import io
 import os

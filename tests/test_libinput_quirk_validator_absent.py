@@ -21,17 +21,16 @@ stand-ins for 'sudo' (runs the command as the user) and, where a case wants it, 
 The real '/etc' and the real 'libinput' are never reached. The installer's subprocess.run
 is replaced by a recorder; print() and error() by recorders.
 
-'setup_toshy.py' is imported as 'tests/test_steamos_install_route.py' does it: the logger is
-stubbed first, and the environment, print(), sys.path and sys.prefix are put back right after.
+'setup_toshy.py' is imported as 'tests/test_steamos_install_route.py' does it: the
+environment, print(), sys.path and sys.prefix are put back right after.
 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (test functions assert, and return True for the standalone score).
 """
-__version__ = '20261223'
+__version__ = '20261225'
 
 import os
 import sys
-import types
 import shutil
 import builtins
 import tempfile
@@ -40,15 +39,6 @@ import subprocess
 REPO_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 sys.path.insert(0, REPO_DIR)
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
-
-_fake_logger = types.ModuleType('toshy_common.logger')
-_fake_logger.debug = lambda *args, **kwargs: None
-_fake_logger.error = lambda *args, **kwargs: None
-_fake_logger.warn = lambda *args, **kwargs: None
-_fake_logger.info = lambda *args, **kwargs: None
-_fake_logger.VERBOSE = False
-_fake_logger.FLUSH = False
-sys.modules['toshy_common.logger'] = _fake_logger
 
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print

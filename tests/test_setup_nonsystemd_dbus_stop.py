@@ -5,13 +5,13 @@ tests/test_setup_nonsystemd_dbus_stop.py
 Tests for the stop of this user's Toshy D-Bus services at an uninstall without systemd in
 'setup_toshy.py': the pattern given to 'pkill -f' (the whole command line the launchers run,
 with the script path written literally), the forms of the script path on that command line, the handling of pkill's exit statuses, and a missing pkill.
-The installer is imported through the Polo provider setup test module, which stubs the logger
-and restores the environment the import changes.
+The installer is imported through the Polo provider setup test module, which
+restores the environment the import changes.
 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261213'
+__version__ = '20261225'
 
 import os
 import re
