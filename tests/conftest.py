@@ -78,6 +78,7 @@ does not load this file and runs without it.
 __version__ = '20261223'
 
 import os
+import inspect
 import sys
 import atexit
 import pytest
@@ -212,6 +213,19 @@ def home_fence_check():
                     for line in _new_real_globals()]
     if after_lines:
         pytest.fail('test fence:\n  ' + '\n  '.join(after_lines), pytrace=False)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_pyfunc_call(pyfuncitem):
+    """Many test files also run as plain scripts, where a test answers True or False. pytest
+    itself only warns about a returned value, so a False would count as passed."""
+    if inspect.iscoroutinefunction(pyfuncitem.obj) or inspect.isasyncgenfunction(pyfuncitem.obj):
+        return None         # pytest's own caller refuses these
+    argnames = pyfuncitem._fixtureinfo.argnames
+    result = pyfuncitem.obj(**{name: pyfuncitem.funcargs[name] for name in argnames})
+    if result is False:
+        pytest.fail('the test returned False (see its [FAIL] lines)', pytrace=False)
+    return True
 
 
 def pytest_collectreport(report):
