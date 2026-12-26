@@ -39,6 +39,7 @@ _fake_logger.error = lambda *args, **kwargs: None
 _fake_logger.VERBOSE = False
 sys.modules['toshy_common.logger'] = _fake_logger
 
+from toshy_common.shortcut_detect import sc_det_fallback
 from toshy_common.screenshots.sshot_defaults import (
     SLOT_AREA_TO_FILE,
     SLOT_FULLSCREEN_TO_FILE,
@@ -255,7 +256,13 @@ def _cinnamon_command_fallback() -> bool:
 
     if callable(fallback_fn):
         _launch_calls_lst.clear()
-        result = fallback_fn(None)
+        # Set here too: another test file may have loaded the module with its own stand-in
+        real_launch = sc_det_fallback.launch_detached
+        sc_det_fallback.launch_detached = _fake_launch_detached
+        try:
+            result = fallback_fn(None)
+        finally:
+            sc_det_fallback.launch_detached = real_launch
         all_ok &= _check('callable returns None and tries candidates in order',
             result is None
             and _launch_calls_lst == [['cinnamon-screenshot', '-i'],
