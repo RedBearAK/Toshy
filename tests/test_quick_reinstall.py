@@ -193,6 +193,19 @@ def test_other_branch_with_custom():
     return True
 
 
+def test_words_that_are_no_option_are_asked_again():
+    """A 'y' at the options prompt went to the setup script, which stopped after the download."""
+    for typed, option in (('y\nnone\n\n', ''), ('Y\n  --skip-native\n', '--skip-native '),
+                            ('--skip-native\ne\nyes\n--fancy-pants\n', '--fancy-pants ')):
+        with Scene() as scene:
+            status, output = scene.run(scene.reinstall, answers=f'custom\ny\n{typed}\n\nreply\n')
+            assert status == 0, (typed, output)
+            assert 'is not an option' in output, (typed, output)
+            assert scene.calls() == [f'curl {MAIN_URL}', f'setup install {option}--admin-capable yes',
+                                        'answer reply'], (typed, output)
+    return True
+
+
 def test_other_answers_cancel():
     with Scene() as scene:
         # The last one is Ctrl+D, the end of the input
@@ -424,6 +437,7 @@ def main():
     tests = [
         test_all_ways_lead_to_the_same_install,
         test_other_branch_with_custom,
+        test_words_that_are_no_option_are_asked_again,
         test_other_answers_cancel,
         test_refusals_advise,
         test_input_that_is_no_terminal,

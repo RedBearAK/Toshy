@@ -125,6 +125,29 @@ check_system_updated() {
     esac
 }
 
+# Ask for the options until they can be some: every option starts with a dash. A 'y' typed here
+# by habit would otherwise end the setup script after the download.
+read_install_options() {
+    while true; do
+        USER_OPTIONS=""     # a failed read (the terminal is gone) then counts as none
+        read_interactive "Options (or Enter for none): " USER_OPTIONS
+
+        case "$USER_OPTIONS" in
+            "")
+                INSTALL_ARGS="install"
+                return 0
+                ;;
+            -*)
+                INSTALL_ARGS="install $USER_OPTIONS"
+                return 0
+                ;;
+            *)
+                echo_unbuffered "'$USER_OPTIONS' is not an option: options start with '--'. Press Enter for none."
+                ;;
+        esac
+    done
+}
+
 # Get install options from user with immediate confirmation
 get_install_options() {
     show_install_options
@@ -132,13 +155,7 @@ get_install_options() {
     echo_unbuffered
     sleep 0.1
 
-    read_interactive "Options (or Enter for none): " USER_OPTIONS
-
-    if [ -n "$USER_OPTIONS" ]; then
-        INSTALL_ARGS="install $USER_OPTIONS"
-    else
-        INSTALL_ARGS="install"
-    fi
+    read_install_options
 
     # Immediate confirmation/edit loop
     echo_unbuffered
@@ -161,13 +178,7 @@ get_install_options() {
         elif [ "$confirm" = "e" ]; then
             show_install_options
 
-            read_interactive "Options (or Enter for none): " USER_OPTIONS
-
-            if [ -n "$USER_OPTIONS" ]; then
-                INSTALL_ARGS="install $USER_OPTIONS"
-            else
-                INSTALL_ARGS="install"
-            fi
+            read_install_options
 
             echo_unbuffered
             echo_unbuffered "Install command:  ./setup_toshy.py $INSTALL_ARGS"
