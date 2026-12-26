@@ -51,7 +51,7 @@ for version in "$OLD_VERSION" "$NEW_VERSION"; do
     [ "$actual" = "$version" ] || { echo "  container: pip installed pywayland $actual, not $version" >&2; exit 1; }
     say "running the pywayland $version scanner into '"'"'$label'"'"'"
     "/tmp/venv-$version/bin/python" -I -B -m pywayland.scanner -o "/out/$label" -i /in/mate-appmenu-v1.xml
-    printf "pywayland scanner %s\nsource: mate-appmenu-v1.xml, sha256 %s\nDo not edit the generated files; regenerate with scripts/dev/regen-polo-protocols.sh\n" \
+    printf "pywayland scanner %s\nsource: mate-appmenu-v1.xml, sha256 %s\nDo not edit the generated files; regenerate with dev/protocols/regen-polo-protocols.sh\n" \
         "$version" "$sha" > "/out/$label/GENERATED_BY"
 done
 '

@@ -42,8 +42,9 @@ xwaykeyz.lib.logger.VERBOSE = True
 # Add paths to avoid errors like ModuleNotFoundError or ImportError
 home_dir            = os.path.expanduser("~")
 run_tmp_dir         = os.environ.get('XDG_RUNTIME_DIR') or '/tmp'
-parent_folder_path  = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
-current_folder_path = os.path.abspath(os.path.dirname(__file__))
+# (the repository root for 'toshy_common', the wlroots service's folder for 'protocols')
+parent_folder_path  = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+current_folder_path = os.path.join(parent_folder_path, 'wlroots-dbus-service')
 
 sys.path.insert(0, current_folder_path)
 sys.path.insert(0, parent_folder_path)

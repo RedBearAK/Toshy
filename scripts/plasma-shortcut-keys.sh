@@ -51,7 +51,7 @@
 # 'yourShortcutsChanged' signal to the program that owns the action. KWin's task switcher
 # keeps its own copy of its actions' keys and refreshes it only on that signal; after
 # 'setShortcutKeys' the switcher holds stale keys and its window never appears (each key
-# press jumps straight to the next window). See 'scripts/plasma-shortcuts-dbus.md'.
+# press jumps straight to the next window). See 'docs/plasma-shortcuts-dbus.md' in the repository.
 #
 # "Foreign" means "another program's action": this script is an outsider changing actions that
 # a running KWin or plasmashell owns, and the signal is how the owner hears of it. Neither

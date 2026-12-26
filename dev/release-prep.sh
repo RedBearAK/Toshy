@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/release-prep.sh
+# dev/release-prep.sh
 #
 # Generate the input files used to compose Toshy release notes.
 # Auto-detects the most recent Toshy_v* tag and writes four files

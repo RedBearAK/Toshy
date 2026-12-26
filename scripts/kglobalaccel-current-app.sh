@@ -17,7 +17,7 @@
 # (empty) keys, took the shortcut for one without a modifier and skipped the switcher
 # window: each press jumped straight to the next window. An "Apply" in System Settings on
 # these actions cured it because Apply sends 'setForeignShortcutKeys'. Details, with the
-# KDE source references: 'scripts/plasma-shortcuts-dbus.md'.
+# KDE source references: 'docs/plasma-shortcuts-dbus.md' in the repository.
 #
 # Keys are cleared with an empty list, not a key of zeros (Plasma 6.6 stores '[0, 0, 0, 0]'
 # as a key). Every key is four integers: a shorter key struct aborts 'kwin_wayland' on KDE

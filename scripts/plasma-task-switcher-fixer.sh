@@ -14,7 +14,7 @@
 #
 # HOW THIS IS APPLIED ON PLASMA 6, WITHOUT A LOGOUT
 #
-# (The same facts, with working command lines, are in 'scripts/plasma-shortcuts-dbus.md'.)
+# (The same facts, with working command lines, are in 'docs/plasma-shortcuts-dbus.md' in the repository.)
 #
 # Switcher settings: KWin reads the '[TabBox]' and '[TabBoxAlternative]' groups of 'kwinrc'
 # again on 'org.kde.KWin.reconfigure' (kwin 'src/workspace.cpp' Workspace::slotReconfigure,

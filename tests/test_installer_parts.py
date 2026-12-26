@@ -16,7 +16,8 @@ Tests for the seam between 'setup_toshy.py' and the modules split off from it in
 - The folder is found next to 'setup_toshy.py' from any start folder, and a module of the same
   name in the start folder is not loaded. This starts a copy of the script's import lines alone,
   never the installer.
-- install_toshy_files() leaves the folder out of the user's config folder.
+- install_toshy_files() copies to the user's config folder the top-level names listed in
+  INSTALLED_TOP_LEVEL and no others ('dev', 'docs' and 'toshy_installer' stay out).
 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (test functions assert, and return True for the standalone score).
@@ -221,7 +222,17 @@ class _CopyReached(Exception):
     """Ends install_toshy_files() at its copy of the source folder."""
 
 
-def test_folder_is_not_copied_to_the_user():
+# What the installer copies to '~/.config/toshy', by top-level name. A new name at the top of the
+# repository fails the test below until it is added here, or to 'patterns_to_ignore' in the installer.
+INSTALLED_TOP_LEVEL = {
+    'assets', 'cinnamon-extension', 'cosmic-dbus-service', 'default-toshy-config', 'desktop',
+    'kwin-dbus-service', 'kwin-script', 'polo-dbus-service', 'polo-provider', 'scripts',
+    'systemd-user-service-units', 'toshy_common', 'toshy_gui', 'toshy_layout_selector.py',
+    'toshy_tray.py', 'wlroots-dbus-service', 'wlroots-dev',
+}
+
+
+def test_only_the_listed_names_are_copied_to_the_user():
     copies = []
 
     def fake_copytree(source, dest, ignore=None):
@@ -239,10 +250,27 @@ def test_folder_is_not_copied_to_the_user():
         except _CopyReached:
             pass
     assert [os.path.realpath(source) for source, _ignore in copies] == [REPO_DIR], copies
-    names = os.listdir(REPO_DIR)
-    left_out = copies[0][1](REPO_DIR, names)
-    assert 'toshy_installer' in names and 'toshy_installer' in left_out, left_out
-    assert not {'toshy_common', 'toshy_gui', 'polo-provider'} & set(left_out), left_out
+    ignore_fn = copies[0][1]
+
+    kept_out = {'dev', 'docs', 'toshy_installer'}
+    assert set(ignore_fn(REPO_DIR, sorted(kept_out))) == kept_out
+
+    # The tracked files, so that a stray file in the working folder does not count
+    if not os.path.exists(os.path.join(REPO_DIR, '.git')) or shutil.which('git') is None:
+        print('SKIP: no git checkout, so no list of the repository\'s files')
+        return True
+    listing = subprocess.run(['git', '-C', REPO_DIR, 'ls-files', '-z'], stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
+    assert listing.returncode == 0, listing.stderr
+    tracked = [path.split('/') for path in listing.stdout.split('\0') if path]
+    top_level = {parts[0] for parts in tracked}
+    assert kept_out <= top_level, sorted(top_level)
+
+    # copytree() asks about the names of each folder it enters: a file is copied when no part of
+    # its path is left out
+    installed = [parts for parts in tracked if not ignore_fn(REPO_DIR, parts)]
+    installed_top_level = {parts[0] for parts in installed}
+    assert installed_top_level == INSTALLED_TOP_LEVEL, sorted(installed_top_level ^ INSTALLED_TOP_LEVEL)
     return True
 
 
@@ -254,7 +282,7 @@ def main():
         test_hand_over_gives_the_installers_own_objects,
         test_stand_ins_reach_the_file_that_reads_them,
         test_found_from_any_start_folder,
-        test_folder_is_not_copied_to_the_user,
+        test_only_the_listed_names_are_copied_to_the_user,
     ]
     passed = 0
     for test in tests:
