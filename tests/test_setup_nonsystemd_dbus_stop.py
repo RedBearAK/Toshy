@@ -4,7 +4,9 @@ tests/test_setup_nonsystemd_dbus_stop.py
 
 Tests for the stop of this user's Toshy D-Bus services at an uninstall without systemd in
 'setup_toshy.py': the pattern given to 'pkill -f' (the whole command line the launchers run,
-with the script path written literally), the forms of the script path on that command line, the handling of pkill's exit statuses, and a missing pkill.
+with the script path written literally), the forms of the script path on that command line (also as a
+version from before the 'app' folder started it), the handling of pkill's exit statuses, and a missing
+pkill.
 The installer is imported through the Polo provider setup test module, which
 restores the environment the import changes.
 
@@ -21,7 +23,7 @@ import contextlib
 import subprocess
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from tests.shipped_paths import program_dir     # noqa: E402
+from tests.shipped_paths import file_named, program_dir     # noqa: E402
 
 from tests.test_setup_polo_provider import installer, _StandIn, _Messages     # noqa: E402
 
@@ -130,8 +132,41 @@ def test_stop_nonsystemd_dbus_services():
     return True
 
 
+def test_services_of_both_layouts_are_matched():
+    """The command lines the launchers make, with TOSHY_PROGRAM_FOLDER as it is now and as it was
+    when Toshy's files were directly in the config folder: one pattern matches each. A service of
+    another user or in another folder is not matched."""
+    home = '/home/odd.name (old)'
+    config_dir = home + '/.config/toshy'
+    saved_home = os.environ.get('HOME')
+    os.environ['HOME'] = home
+    try:
+        with _StandIn(cnfg=types.SimpleNamespace(toshy_dir_path=config_dir)):
+            for script_rel_path in installer.nonsystemd_dbus_service_scripts:
+                name = script_rel_path.partition('-dbus-service')[0]
+                with open(file_named(f'scripts/bin/toshy-{name}-dbus-service.sh'), encoding='utf-8') as launcher:
+                    words = re.search(r'^exec "\$\{TOSHY_PYTHON\}" (.*)$', launcher.read(), re.MULTILINE).group(1)
+                words = words.replace('"', '').replace('${FILE_NAME}', f'toshy_{name}_dbus_service')
+                patterns = [installer.nonsystemd_dbus_service_pattern(path)
+                            for path in installer.nonsystemd_dbus_service_paths(script_rel_path)]
+                for folder, expected in [(config_dir + '/app', 1), (config_dir, 1), (config_dir + '/apps', 0),
+                                         ('/home/another/.config/toshy/app', 0), (config_dir + '/app/app', 0)]:
+                    line = f'{config_dir}/.venv/bin/python ' + words.replace('${TOSHY_PROGRAM_FOLDER}', folder)
+                    assert line.endswith(f'-u {folder}/{script_rel_path}'), line
+                    matching = [pattern for pattern in patterns if re.search(pattern, line)]
+                    assert len(matching) == expected, (line, matching)
+    finally:
+        if saved_home is None:
+            os.environ.pop('HOME', None)
+        else:
+            os.environ['HOME'] = saved_home
+    print('PASS test_services_of_both_layouts_are_matched')
+    return True
+
+
 def main():
     test_fns = [
+        test_services_of_both_layouts_are_matched,
         test_regex_literal_matches_only_itself,
         test_stop_nonsystemd_dbus_services,
     ]
