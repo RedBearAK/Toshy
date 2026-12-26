@@ -37,6 +37,11 @@ if [ "$KDE_ver" = "5" ] || [ "$KDE_ver" = "6" ]; then
     "$kwriteconfig_cmd" --file konsolerc --group "TabBar" --key "ExpandTabWidth" 'true'
     "$kwriteconfig_cmd" --file konsolerc --group "TabBar" --key "TabBarPosition" 'Bottom'
 
+    # Konsole reads these settings only when it starts, and has no call to read them again.
+    # 'New Window' opens a window of the same process; it does not write its old values back.
+    echo "Konsole uses these settings when it is started. One that is running now keeps the old"
+    echo "ones, also in windows opened from it, until all its windows are closed."
+
     if [ -n "$write_failed" ]; then
         echo "Finished, but some settings could not be written."
         exit 1

@@ -266,7 +266,8 @@ apply_plasma6_live() {
     fi
 
     if $reconfigured; then
-        echo "KWin reloaded the task switcher settings."
+        echo "KWin reloaded the task switcher settings. (The 'Highlight Window' effect goes off"
+        echo "at the next login; the task switcher itself no longer highlights windows.)"
     else
         echo "KWin did not take the reconfigure call: the task switcher settings take"
         echo "effect at the next login."
