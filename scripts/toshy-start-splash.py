@@ -79,7 +79,7 @@ Usage: toshy-start-splash.py --status-file=PATH|- --text-starting=TEXT --text-re
                              [--icon=PNG]
 (each value joined to its option with '=', so a text starting with '-' is not an option)
 """
-__version__ = '20261223'
+__version__ = '20261226'
 
 import os
 import re
@@ -93,8 +93,9 @@ import threading
 import subprocess
 
 # The Toshy folder (this file is in its 'scripts' folder), for 'toshy_common.stdio_fence':
-# last on the module path, so nothing in it can stand in for a standard module.
-TOSHY_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# last on the module path, so nothing in it can stand in for a standard module. The real path,
+# as the folder can be reached through a link.
+TOSHY_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 if TOSHY_DIR not in sys.path:
     sys.path.append(TOSHY_DIR)
 

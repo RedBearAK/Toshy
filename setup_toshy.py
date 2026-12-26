@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261225'                        # CLI option "--version" will print this out.
+__version__ = '20261226'                        # CLI option "--version" will print this out.
 
 import os
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'     # prevent this script from creating cache files
@@ -5283,7 +5283,7 @@ def install_libinput_dwt_quirk():
     print(f'\n\n§  Installing libinput disable-while-typing quirk for virtual keyboard...\n'
             f'{cnfg.separator}')
 
-    script_path = os.path.join(this_file_dir, 'scripts', 'bin', 'toshy-libinput.sh')
+    script_path = shipped_path('scripts', 'bin', 'toshy-libinput.sh')
 
     if not os.path.isfile(script_path):
         error(f'Cannot find toshy-libinput.sh at: {script_path}')
@@ -8113,7 +8113,7 @@ def apply_tweaks_Cinnamon():
     """Utility function to add desktop tweaks to Cinnamon"""
 
     cmd_lst         = ['bash', './install.sh']
-    dir_path        = os.path.join(this_file_dir, 'cinnamon-extension')
+    dir_path        = shipped_path('cinnamon-extension')
 
     try:
         if run_unless_missing(subprocess.run, cmd_lst, 'the Cinnamon extension install',
@@ -8539,7 +8539,7 @@ def run_plasma_shortcut_keys(mode: 'str', component: 'str', action: 'str',
     printed (one 'a,b,c,d' text per key; for 'set', the keys read back), messages its
     standard error; (None, [], '') when the helper is missing or could not run. The
     messages are not printed here: a caller that cares reports them with its failure."""
-    helper_path = os.path.join(this_file_dir, 'scripts', 'plasma-shortcut-keys.sh')
+    helper_path = shipped_path('scripts', 'plasma-shortcut-keys.sh')
     if not os.path.isfile(helper_path):
         return None, [], ''
     cmd_lst = ['bash', helper_path, mode, component, action] + list(keys_lst or [])
@@ -8685,7 +8685,7 @@ def apply_tweaks_KDE():
         do_kwin_reconfigure()
 
         fix_task_switcher_cmd = [
-            os.path.join(this_file_dir, 'scripts', 'plasma-task-switcher-fixer.sh')]
+            shipped_path('scripts', 'plasma-task-switcher-fixer.sh')]
         try:
             subprocess.run(fix_task_switcher_cmd, check=True)
         except subprocess.CalledProcessError as proc_err:
@@ -9150,7 +9150,7 @@ def installed_or_shipped_script(installed_path, *shipped_parts):
     $HOME alone, so either copy does the same job."""
     if os.path.exists(installed_path):
         return installed_path
-    return os.path.join(this_file_dir, *shipped_parts)
+    return shipped_path(*shipped_parts)
 
 
 # The D-Bus services that 'toshy-config-start' starts in the background on systems without
@@ -10118,6 +10118,12 @@ def runtime_link_places():
     if xdg_link_path == default_link_path:
         return [default_link_path]
     return [xdg_link_path, default_link_path]
+
+
+def shipped_path(*parts):
+    """Path of a file or folder in this checkout that the installer copies to the user's machine.
+    Everything else here (the installer's own files, 'vendors', 'nix') is in 'this_file_dir'."""
+    return os.path.join(this_file_dir, *parts)
 
 
 def message_path(path_text):

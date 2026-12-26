@@ -52,7 +52,7 @@ outcome) the texts go to notifications ('notify-send'); without a session bus or
 
 Usage: toshy-config-start-notice.py --pid=PID [--limit=SECONDS]
 """
-__version__ = '20261223'
+__version__ = '20261226'
 
 import os
 import sys
@@ -62,8 +62,9 @@ import signal
 import importlib.util
 
 # The Toshy folder (this file is in its 'scripts' folder), for 'toshy_common.stdio_fence':
-# last on the module path, so nothing in it can stand in for a standard module.
-TOSHY_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# last on the module path, so nothing in it can stand in for a standard module. The real path,
+# as the folder can be reached through a link.
+TOSHY_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 if TOSHY_DIR not in sys.path:
     sys.path.append(TOSHY_DIR)
 

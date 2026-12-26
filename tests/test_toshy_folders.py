@@ -34,7 +34,6 @@ NAMED_BY_HAND = {
     'setup_toshy.py',                       # the same, to stop the services
     'scripts/toshy-start-notice.py',        # these two also work without 'toshy_common'
     'scripts/toshy-start-splash.py',
-    'scripts/toshy_versions.py',            # finds 'toshy_common' with it
 }
 
 # Nor folders with a name that starts with a dot

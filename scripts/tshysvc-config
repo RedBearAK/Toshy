@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # -*- mode: sh -*-
 # vim: set ft=sh:
-SCRIPT_VERSION="20261225"
+SCRIPT_VERSION="20261226"
 echo "Toshy Config Service Version: $SCRIPT_VERSION"
 
 
@@ -230,6 +230,9 @@ trap runtime_exit_notice EXIT
 # shellcheck disable=SC1091
 source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 79
 trap - EXIT
+# The keymapper finds "toshy_common" for the config file with this. The default config file puts
+# its folder on the path itself, but a config file from another Toshy version may look elsewhere.
+toshy_prepend_pythonpath "${TOSHY_PROGRAM_FOLDER}"
 if RUNTIME_NOTICE_MARKER="$(runtime_notice_marker)" && [[ -f "$RUNTIME_NOTICE_MARKER" ]]
 then
     rm -f -- "$RUNTIME_NOTICE_MARKER"
