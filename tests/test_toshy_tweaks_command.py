@@ -244,6 +244,33 @@ def test_fixer_main_from_any_folder_and_with_failures():
     return True
 
 
+def test_fixer_reports_a_failed_write():
+    """One setting that cannot be written: the others are, and the script ends with 1."""
+    for name, fails_on in ((FIXERS[0], 'PreviewSize'), (FIXERS[1], 'ExpandTabWidth'),
+                           (FIXERS[2], 'historyBehavior')):
+        for marker, status in ((fails_on, 1), ('no such key', 0)):
+            with _Scratch('6') as scratch:
+                writes_path = os.path.join(scratch.root, 'writes')
+                tool_dir = os.path.join(scratch.root, 'writer')
+                os.mkdir(tool_dir)
+                tool_path = os.path.join(tool_dir, 'kwriteconfig6')
+                with open(tool_path, 'w', encoding='utf-8') as tool_file:
+                    tool_file.write(f"#!/bin/sh\necho x >> '{writes_path}'\n"
+                                    f"case \"$*\" in *'{marker}'*) exit 1 ;; esac\n")
+                os.chmod(tool_path, 0o755)
+                script_path = os.path.join(SCRIPTS_DIR, name)
+                result = subprocess.run(['bash', script_path], cwd=scratch.start_dir, timeout=20,
+                                        env={'PATH': f"{tool_dir}{os.pathsep}{os.environ['PATH']}",
+                                             'HOME': scratch.root, 'KDE_SESSION_VERSION': '6'},
+                                        stdin=subprocess.DEVNULL, capture_output=True, text=True)
+                assert result.returncode == status, (name, marker, result)
+                with open(script_path, encoding='utf-8') as script_file:
+                    expected = script_file.read().count('"$kwriteconfig_cmd" --file')
+                with open(writes_path, encoding='utf-8') as writes_file:
+                    assert len(writes_file.readlines()) == expected, (name, marker)
+    return True
+
+
 def main() -> int:
     test_fns = [
         test_every_row_has_its_file_and_its_text,
@@ -253,6 +280,7 @@ def main() -> int:
         test_menu_asks_before_it_runs,
         test_menus_change_to_each_other,
         test_fixer_main_from_any_folder_and_with_failures,
+        test_fixer_reports_a_failed_write,
     ]
     passed_cnt = 0
     for test_fn in test_fns:

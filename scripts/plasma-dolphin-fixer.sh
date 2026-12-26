@@ -31,6 +31,10 @@ if [ "$KDE_ver" = "5" ] || [ "$KDE_ver" = "6" ]; then
 
     echo "Setting up Dolphin the way I like it..."
 
+    # Any command below that fails is noted, and the others still run
+    write_failed=''
+    trap 'write_failed=yes' ERR
+
     # [General]
     # ConfirmClosingMultipleTabs=false
     # GlobalViewProps=false
@@ -68,6 +72,11 @@ if [ "$KDE_ver" = "5" ] || [ "$KDE_ver" = "6" ]; then
     # IconSize=22
 
     "$kwriteconfig_cmd" --file dolphinrc --group "PlacesPanel" --key "IconSize" '22'
+
+    if [ -n "$write_failed" ]; then
+        echo "Finished, but some settings could not be written."
+        exit 1
+    fi
 
     echo "Finished."
 

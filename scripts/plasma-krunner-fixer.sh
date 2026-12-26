@@ -25,6 +25,10 @@ if [ "$KDE_ver" = "5" ] || [ "$KDE_ver" = "6" ]; then
 
     echo "Setting up 'krunner' the way I like it..."
 
+    # Any command below that fails is noted, and the others still run
+    write_failed=''
+    trap 'write_failed=yes' ERR
+
     # [General]
     # ActivateWhenTypingOnDesktop=false
     # font=Noto Sans,20,-1,5,60,0,0,0,0,0
@@ -54,6 +58,11 @@ if [ "$KDE_ver" = "5" ] || [ "$KDE_ver" = "6" ]; then
 
     "$kwriteconfig_cmd" --file krunnerrc --group "Plugins" --group "Favorites" \
         --key "plugins" 'krunner_sessions,krunner_services,krunner_systemsettings'
+
+    if [ -n "$write_failed" ]; then
+        echo "Finished, but some settings could not be written."
+        exit 1
+    fi
 
     echo "Finished."
 
