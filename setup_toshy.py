@@ -45,6 +45,7 @@ from toshy_common import desktop_session_startup
 from toshy_common.env_context import (EnvironmentContext, detect_environment, detect_own_session,
                                         is_gamescope_env, window_mgr_identified)
 from toshy_common.logger import debug, error, warn, info
+from toshy_common.toshy_folders import config_folder, program_folder
 from toshy_installer import polo_helper
 
 logger.FLUSH = True
@@ -273,7 +274,7 @@ class InstallerSettings:
         self.py_interp_ver_str      = f'{py_ver_mjr}.{py_ver_mnr}'
         self.py_interp_path         = shutil.which('python3')
 
-        self.toshy_dir_path         = os.path.join(home_dir, '.config', 'toshy')
+        self.toshy_dir_path         = config_folder(home_dir)
         self.db_file_name           = 'toshy_user_preferences.sqlite'
         self.db_file_path           = os.path.join(self.toshy_dir_path, self.db_file_name)
         self.backup_succeeded       = None
@@ -6036,7 +6037,7 @@ def print_uninstall_leftovers():
     show_command('nix-collect-garbage -d')
     show_text("Removing Nix itself is the Nix installer's own uninstall procedure.")
     if on_steamos:
-        libinput_script = os.path.join(cnfg.toshy_dir_path, 'scripts', 'bin',
+        libinput_script = os.path.join(program_folder(cnfg.toshy_dir_path), 'scripts', 'bin',
                                         'toshy-libinput.sh')
         show_text(f"The 'uinput' line in {message_path('/etc/modules-load.d/uinput.conf')} "
                     f"and the '[XWayKeyz Virtual Keyboard]' section in "
@@ -6975,14 +6976,14 @@ def install_toshy_files():
         error(f"Failed to create backup directory: {os_error}")
     if cnfg.barebones_config is True:
         toshy_default_cfg_barebones = os.path.join(
-            cnfg.toshy_dir_path, 'default-toshy-config', 'toshy_config_barebones.py')
+            program_folder(cnfg.toshy_dir_path), 'default-toshy-config', 'toshy_config_barebones.py')
         toshy_new_cfg = os.path.join(
             cnfg.toshy_dir_path, 'toshy_config.py')
         shutil.copy(toshy_default_cfg_barebones, toshy_new_cfg)
         print(f'Installed default "barebones" Toshy config file.')
     else:
         toshy_default_cfg = os.path.join(
-            cnfg.toshy_dir_path, 'default-toshy-config', 'toshy_config.py')
+            program_folder(cnfg.toshy_dir_path), 'default-toshy-config', 'toshy_config.py')
         toshy_new_cfg = os.path.join(
             cnfg.toshy_dir_path, 'toshy_config.py')
         shutil.copy(toshy_default_cfg, toshy_new_cfg)
@@ -7507,7 +7508,7 @@ def install_bin_commands():
     # asking). Run by hand, it checks for itself.
     script_env  = dict(os.environ)
     script_env['TOSHY_INSTALLER_PATH_STATE'] = 'good' if home_local_bin_in_path else 'fix'
-    script_path = os.path.join(cnfg.toshy_dir_path, 'scripts', 'toshy-bincommands-setup.sh')
+    script_path = os.path.join(program_folder(cnfg.toshy_dir_path), 'scripts', 'toshy-bincommands-setup.sh')
     # The script's output is passed on line by line as it comes, byte for byte; its "Needs a
     # look:" lines are also kept (decoded as file names are, so any byte survives), to be
     # repeated after it and at the end of the install
@@ -7605,7 +7606,7 @@ def install_desktop_apps():
     installing app icons, and replacing the '$HOME' placeholder in the desktop files.
     """
     print(f'\n\n§  Installing Toshy desktop apps...\n{cnfg.separator}')
-    script_path = os.path.join(cnfg.toshy_dir_path, 'scripts', 'toshy-desktopapps-setup.sh')
+    script_path = os.path.join(program_folder(cnfg.toshy_dir_path), 'scripts', 'toshy-desktopapps-setup.sh')
 
     try:
         subprocess.run([script_path], check=True)
@@ -7783,7 +7784,7 @@ def setup_kwin_dbus_script():
         safe_shutdown(1)
 
     kwin_script_name        = 'toshy-dbus-notifyactivewindow'
-    kwin_script_path        = os.path.join( cnfg.toshy_dir_path,
+    kwin_script_path        = os.path.join( program_folder(cnfg.toshy_dir_path),
                                             'kwin-script',
                                             # f'kde{KDE_ver}',
                                             'kde5_kde6_merged',
@@ -7940,7 +7941,7 @@ def setup_systemd_services():
     """Invoke the systemd setup script to install the systemd service units"""
     print(f'\n\n§  Setting up the Toshy systemd services...\n{cnfg.separator}')
     if systemd_services_in_use():
-        script_path = os.path.join(cnfg.toshy_dir_path, 'scripts', 'bin', 'toshy-systemd-setup.sh')
+        script_path = os.path.join(program_folder(cnfg.toshy_dir_path), 'scripts', 'bin', 'toshy-systemd-setup.sh')
         subprocess.run([script_path])
         print(f'Finished setting up Toshy systemd services.')
     else:
@@ -7955,7 +7956,7 @@ def autostart_systemd_kickstarter():
     ensure_XDG_autostart_dir_exists()
 
     svcs_kick_dt_file_name  = 'Toshy_Systemd_Service_Kickstart.desktop'
-    toshy_dt_files_path     = os.path.join(cnfg.toshy_dir_path, 'desktop-files')
+    toshy_dt_files_path     = os.path.join(program_folder(cnfg.toshy_dir_path), 'desktop-files')
     svcs_kick_dt_file       = os.path.join(toshy_dt_files_path, svcs_kick_dt_file_name)
     # autostart_dir_path      = os.path.join(home_dir, '.config', 'autostart')
     dest_link_file          = os.path.join(autostart_dir_path, svcs_kick_dt_file_name)
@@ -7976,9 +7977,8 @@ def autostart_config_nonsystemd():
     print(f'\n\n§  Setting up config autostart for non-systemd systems...\n{cnfg.separator}')
 
     # Path to the database file
-    toshy_cfg_dir_path          = os.path.join(home_dir, '.config', 'toshy')
     prefs_db_file_name          = 'toshy_user_preferences.sqlite'
-    prefs_db_file_path          = os.path.join(toshy_cfg_dir_path, prefs_db_file_name)
+    prefs_db_file_path          = os.path.join(cnfg.toshy_dir_path, prefs_db_file_name)
 
     autostart_preference        = True  # Default to autostarting the config process
 
@@ -8008,7 +8008,7 @@ def autostart_config_nonsystemd():
             print("Defaulting to enabling config autostart for non-systemd systems.")
 
     cfg_autostart_dt_file_name  = 'Toshy_Config_Autostart.desktop'
-    toshy_dt_files_path         = os.path.join(cnfg.toshy_dir_path, 'desktop-files')
+    toshy_dt_files_path         = os.path.join(program_folder(cnfg.toshy_dir_path), 'desktop-files')
     cfg_autostart_dt_file       = os.path.join(toshy_dt_files_path, cfg_autostart_dt_file_name)
     dest_link_file              = os.path.join(autostart_dir_path, cfg_autostart_dt_file_name)
 
@@ -8051,9 +8051,8 @@ def autostart_tray_icon():
     print(f'\n\n§  Setting up tray icon to load automatically at login...\n{cnfg.separator}')
 
     # Path to the database file
-    toshy_cfg_dir_path          = os.path.join(home_dir, '.config', 'toshy')
     prefs_db_file_name          = 'toshy_user_preferences.sqlite'
-    prefs_db_file_path          = os.path.join(toshy_cfg_dir_path, prefs_db_file_name)
+    prefs_db_file_path          = os.path.join(cnfg.toshy_dir_path, prefs_db_file_name)
 
     autostart_preference        = True  # Default to autostarting tray icon
 
@@ -9159,13 +9158,14 @@ def nonsystemd_dbus_service_pattern(script_path):
 
 def nonsystemd_dbus_service_paths(script_rel_path):
     """The forms in which a service script's path appears on the service's command line: as the
-    launcher ('scripts/bin/toshy-*-dbus-service.sh') writes it, "${HOME}/.config/toshy/...", and
+    launcher ('scripts/bin/toshy-*-dbus-service.sh') has it, "${HOME}/.config/toshy/...", and
     as the Toshy folder's normalized path, when that differs (a HOME ending in a slash)."""
     forms = []
     home_env = os.environ.get('HOME', '')
     if home_env:
-        forms.append(home_env + '/.config/toshy/' + script_rel_path.replace(os.sep, '/'))
-    normalized = os.path.join(cnfg.toshy_dir_path, script_rel_path)
+        launcher_folder = program_folder(home_env + '/.config/toshy')
+        forms.append(launcher_folder + '/' + script_rel_path.replace(os.sep, '/'))
+    normalized = os.path.join(program_folder(cnfg.toshy_dir_path), script_rel_path)
     if normalized not in forms:
         forms.append(normalized)
     return forms
@@ -9198,7 +9198,7 @@ def stop_nonsystemd_dbus_services():
                         f"{result.returncode}): {result.stderr.strip()!a}")
         if stopped:
             print(f"Stopped the D-Bus service "
-                    f"{os.path.join(cnfg.toshy_dir_path, script_rel_path)!a}.")
+                    f"{os.path.join(program_folder(cnfg.toshy_dir_path), script_rel_path)!a}.")
 
 
 def print_cosmic_compose_backup_note():
@@ -9270,7 +9270,7 @@ def uninstall_toshy():
         run_unless_missing(subprocess.run, [toshy_svcs_stop_cmd], 'stopping the Toshy services')
         # run the systemd-remove script
         sysd_rm_cmd = installed_or_shipped_script(
-            os.path.join(cnfg.toshy_dir_path, 'scripts', 'bin', 'toshy-systemd-remove.sh'),
+            os.path.join(program_folder(cnfg.toshy_dir_path), 'scripts', 'bin', 'toshy-systemd-remove.sh'),
             'scripts', 'bin', 'toshy-systemd-remove.sh')
         run_unless_missing(subprocess.run, [sysd_rm_cmd], 'removing the Toshy services')
     else:
@@ -9364,7 +9364,7 @@ def uninstall_toshy():
 
     # run the desktopapps-remove script
     apps_rm_cmd = installed_or_shipped_script(
-        os.path.join(cnfg.toshy_dir_path, 'scripts', 'toshy-desktopapps-remove.sh'),
+        os.path.join(program_folder(cnfg.toshy_dir_path), 'scripts', 'toshy-desktopapps-remove.sh'),
         'scripts', 'toshy-desktopapps-remove.sh')
     try:
         run_unless_missing(subprocess.run, [apps_rm_cmd], 'removing the Toshy desktop apps',
@@ -9374,7 +9374,7 @@ def uninstall_toshy():
 
     # run the bincommands-remove script
     bin_rm_cmd = installed_or_shipped_script(
-        os.path.join(cnfg.toshy_dir_path, 'scripts', 'toshy-bincommands-remove.sh'),
+        os.path.join(program_folder(cnfg.toshy_dir_path), 'scripts', 'toshy-bincommands-remove.sh'),
         'scripts', 'toshy-bincommands-remove.sh')
     try:
         run_unless_missing(subprocess.run, [bin_rm_cmd], 'removing the Toshy bin commands',

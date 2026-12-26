@@ -89,7 +89,8 @@ def test_module_does_not_reach_back_into_the_installer():
             assert node.level == 0 and '*' not in [alias.name for alias in node.names], ast.unparse(node)
             imported.append(node.module)
     assert 'setup_toshy' not in imported and '__main__' not in imported, imported
-    others = [name for name in imported if name != 'toshy_common.logger']
+    others = [name for name in imported
+                if name not in ('toshy_common.logger', 'toshy_common.toshy_folders')]
     if hasattr(sys, 'stdlib_module_names'):     # Python 3.10
         assert [name for name in others if name.split('.')[0] not in sys.stdlib_module_names] == []
 

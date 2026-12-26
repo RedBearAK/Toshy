@@ -55,8 +55,9 @@ touches only folders it has opened and checked itself.
 What the module needs from the installer comes in through set_up(), and only there. It never
 imports 'setup_toshy': that file runs as '__main__', so an import would run a second copy of it
 with settings of its own. It must load on Python 3.6 or later before Toshy's venv exists, so it
-imports only the standard library and 'toshy_common.logger'. print() is the installer's own,
-which flushes: 'setup_toshy.py' puts it in place of the built-in one.
+imports only the standard library, 'toshy_common.logger' and 'toshy_common.toshy_folders'.
+print() is the installer's own, which flushes: 'setup_toshy.py' puts it in place of the built-in
+one.
 """
 __version__ = '20261225'
 
@@ -77,6 +78,7 @@ import importlib.util
 from subprocess import DEVNULL, PIPE
 
 from toshy_common.logger import debug, error
+from toshy_common.toshy_folders import program_folder
 
 # What 'setup_toshy.py' may use (see above). 'tests/test_installer_parts.py' holds both sides to it.
 __all__ = [
@@ -978,7 +980,7 @@ def polo_autostart_entry_state():
     file (not a link) with the content Toshy installs, ('absent', '') for nothing, or ('other',
     what it is) for anything else (a folder, a link, a file that cannot be read or holds other
     content). Only 'ours' counts as an entry Polo will start the helper from."""
-    src_path    = os.path.join(cnfg.toshy_dir_path, 'desktop-files', polo_autostart_file_name)
+    src_path    = os.path.join(program_folder(cnfg.toshy_dir_path), 'desktop-files', polo_autostart_file_name)
     dest_path   = os.path.join(autostart_dir_path, polo_autostart_file_name)
     if not os.path.lexists(dest_path):
         return 'absent', ''
@@ -1002,7 +1004,7 @@ def polo_write_autostart_entry():
     already there (polo_autostart_entry_state() 'ours'). Polo judges a user's entry by the
     program on its 'Exec=' line, so the file is copied, not linked. Prints nothing. Returns
     ('written' or 'unchanged', ''), or ('error', what went wrong)."""
-    src_path    = os.path.join(cnfg.toshy_dir_path, 'desktop-files', polo_autostart_file_name)
+    src_path    = os.path.join(program_folder(cnfg.toshy_dir_path), 'desktop-files', polo_autostart_file_name)
     dest_path   = os.path.join(autostart_dir_path, polo_autostart_file_name)
     if polo_autostart_entry_state()[0] == 'ours':
         return 'unchanged', ''
@@ -1224,7 +1226,7 @@ def polo_helper_status(paths=None, src_dir=None):
     reading content cannot hide them. The copy of pywayland and cffi is not compared with the
     venv here: '--check' shows that it loads, and only the install step needs the venv."""
     paths           = paths or polo_install_paths()
-    src_dir         = src_dir or os.path.join(cnfg.toshy_dir_path, polo_src_dir_name)
+    src_dir         = src_dir or os.path.join(program_folder(cnfg.toshy_dir_path), polo_src_dir_name)
     if not any(os.path.lexists(paths[key]) for key in ('libexec_dir', 'lib_dir')):
         return 'absent', ''
     if not os.path.isfile(os.path.join(src_dir, polo_trusted_component)):
@@ -2028,7 +2030,7 @@ def install_polo_window_info():
     print(f'\n\n§  Installing the Polo window information helper...\n{cnfg.separator}')
 
     paths           = polo_install_paths()
-    src_dir         = os.path.join(cnfg.toshy_dir_path, polo_src_dir_name)
+    src_dir         = os.path.join(program_folder(cnfg.toshy_dir_path), polo_src_dir_name)
 
     def skip_install():
         print("Skipping the install of the Polo window information helper. The rest of Toshy is "
@@ -2407,7 +2409,7 @@ def polo_report_entries(status, changes, problems, notes, autostart_state, trust
         elif not write_failed:
             print(f"Polo will not start the helper at login until this user has its autostart entry "
                     f"(now {autostart_desc}).")
-            copy_hint = (f"copying {os.path.join(cnfg.toshy_dir_path, 'desktop-files', polo_autostart_file_name)!a} "
+            copy_hint = (f"copying {os.path.join(program_folder(cnfg.toshy_dir_path), 'desktop-files', polo_autostart_file_name)!a} "
                             f"into {autostart_dir_path!a} gives this user the entry an install would")
             # Only the install asks for admin rights; 'apply-tweaks' does not know whether this
             # user has them
@@ -2429,7 +2431,7 @@ def polo_helper_live():
     """True when the helper runs in this session and publishes window information, judged by the
     installed Polo D-Bus service's own reader ('polo-dbus-service/toshy_polo_state.py'): a valid
     state file, its pid a running 'toshy-window-info', and a status other than 'unavailable'."""
-    module_path = os.path.join(cnfg.toshy_dir_path, 'polo-dbus-service', 'toshy_polo_state.py')
+    module_path = os.path.join(program_folder(cnfg.toshy_dir_path), 'polo-dbus-service', 'toshy_polo_state.py')
     try:
         module_spec = importlib.util.spec_from_file_location('toshy_polo_state', module_path)
         state_module = importlib.util.module_from_spec(module_spec)
