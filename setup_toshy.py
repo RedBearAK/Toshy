@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261225'                        # CLI option "--version" will print this out.
+__version__ = '20261226'                        # CLI option "--version" will print this out.
 
 import os
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'     # prevent this script from creating cache files
@@ -6931,6 +6931,35 @@ def show_unrestored_db_copy(db_backup_path: str):
             f"cp -- {_pasteable_path(db_backup_path)} {_pasteable_path(db_target_path)}")
 
 
+def stop_after_failed_copy(what_failed: str, file_err: OSError):
+    """End the installer when Toshy's own files could not be replaced: nothing after that step
+    can work. Says what failed, and how to get the user's old folder back from this run's
+    backup: a new run takes the config's customizations and the preferences from the config
+    folder, which may be gone or incomplete now."""
+    problem_text = str(file_err)
+    # copytree() goes on after a failure and lists every file in one error: a full disk gives
+    # hundreds. One of them says enough.
+    if isinstance(file_err, shutil.Error) and file_err.args and isinstance(file_err.args[0], list):
+        problems = file_err.args[0]
+        if problems and isinstance(problems[0], tuple):
+            problem_text = str(problems[0][-1])
+        if len(problems) > 1:
+            problem_text += f' (the first of {len(problems)} problems)'
+    print()
+    error(f"{what_failed}:\n\t{problem_text!a}")
+    error('The installation stops here, and it is not complete.')
+    backup_dir = cnfg.config_backup_dir_path
+    if backup_dir is not None:
+        folder_text = _pasteable_path(cnfg.toshy_dir_path)
+        error(f"Your config file and preferences are in this run's backup: {message_path(backup_dir)}")
+        error("When the problem is solved, put the backup back and run the installer again. It "
+                "takes your customizations from there:\n\n"
+                f"    mkdir -p {folder_text} && cp -a {_pasteable_path(backup_dir + '/.')} {folder_text}\n")
+    else:
+        error('Run the installer again when the problem is solved.')
+    safe_shutdown(1)
+
+
 def install_toshy_files():
     """Install Toshy files"""
     print(f'\n\n§  Installing Toshy files...\n{cnfg.separator}')
@@ -6938,12 +6967,12 @@ def install_toshy_files():
         error(f'Backup of Toshy config folder failed? Bailing out.')
         safe_shutdown(1)
     keymapper_tmp_dir           = os.path.basename(cnfg.keymapper_tmp_path)
+    if os.path.exists(cnfg.toshy_dir_path):
+        try:
+            shutil.rmtree(cnfg.toshy_dir_path)
+        except OSError as file_err:
+            stop_after_failed_copy('Failed to remove the existing Toshy config folder', file_err)
     try:
-        if os.path.exists(cnfg.toshy_dir_path):
-            try:
-                shutil.rmtree(cnfg.toshy_dir_path)
-            except (OSError, PermissionError, FileNotFoundError) as file_err:
-                error(f'Problem removing existing Toshy config folder after backup:\n\t{file_err}')
         patterns_to_ignore = [
             '.git',
             '.github',
@@ -6972,24 +7001,14 @@ def install_toshy_files():
         ignore_fn = shutil.ignore_patterns(*patterns_to_ignore)
         # Copy files recursively from source to destination
         shutil.copytree(this_file_dir, cnfg.toshy_dir_path, ignore=ignore_fn)
-    except shutil.Error as copy_error:
-        error(f"Failed to copy directory: {copy_error}")
-    except OSError as os_error:
-        error(f"Failed to create backup directory: {os_error}")
-    if cnfg.barebones_config is True:
-        toshy_default_cfg_barebones = os.path.join(
-            program_folder(cnfg.toshy_dir_path), 'default-toshy-config', 'toshy_config_barebones.py')
-        toshy_new_cfg = os.path.join(
-            cnfg.toshy_dir_path, 'toshy_config.py')
-        shutil.copy(toshy_default_cfg_barebones, toshy_new_cfg)
-        print(f'Installed default "barebones" Toshy config file.')
-    else:
-        toshy_default_cfg = os.path.join(
-            program_folder(cnfg.toshy_dir_path), 'default-toshy-config', 'toshy_config.py')
-        toshy_new_cfg = os.path.join(
-            cnfg.toshy_dir_path, 'toshy_config.py')
-        shutil.copy(toshy_default_cfg, toshy_new_cfg)
-        print(f'Installed default Toshy config file.')
+        barebones_word = '"barebones" ' if cnfg.barebones_config is True else ''
+        default_cfg_name = 'toshy_config_barebones.py' if barebones_word else 'toshy_config.py'
+        shutil.copy(
+            os.path.join(program_folder(cnfg.toshy_dir_path), 'default-toshy-config', default_cfg_name),
+            os.path.join(cnfg.toshy_dir_path, 'toshy_config.py'))
+        print(f'Installed default {barebones_word}Toshy config file.')
+    except OSError as file_err:         # shutil.Error is one, too
+        stop_after_failed_copy('Failed to copy the Toshy files', file_err)
     print(f"Toshy files installed in '{cnfg.toshy_dir_path}'.")
 
     # Copy the existing user prefs database file back, only when this run made the copy: a
@@ -7917,9 +7936,9 @@ def ensure_XDG_autostart_dir_exists():
     if not os.path.isdir(autostart_dir_path):
         try:
             os.makedirs(autostart_dir_path, exist_ok=True)
-        except (PermissionError, NotADirectoryError) as file_err:
+        except OSError as file_err:
+            # The callers' own command fails then, and each of them decides what that means
             error(f"Problem trying to make sure '{autostart_dir_path}' exists.\n\t{file_err}")
-            safe_shutdown(1)
 
 
 def cleanup_legacy_kwin_dbus_autostart():
@@ -7967,8 +7986,8 @@ def autostart_systemd_kickstarter():
     try:
         subprocess.run(cmd_lst, check=True)
     except subprocess.CalledProcessError as proc_err:
+        # Not a reason to stop: most of the install is still to come
         error(f'Problem while setting up systemd kickstarter:\n\t{proc_err}')
-        safe_shutdown(1)
 
 
 def autostart_config_nonsystemd():
@@ -8021,8 +8040,8 @@ def autostart_config_nonsystemd():
             subprocess.run(cmd_lst, check=True)
             print('Toshy config will start at login on systems without systemd.')
         except subprocess.CalledProcessError as proc_err:
+            # Not a reason to stop: most of the install is still to come
             error(f'Problem while setting up config autostart:\n\t{proc_err}')
-            safe_shutdown(1)
     else:
         cmd_lst                 = ['rm', '-f', dest_link_file]
         try:
@@ -9759,6 +9778,12 @@ def run_install_sequence(cnfg: InstallerSettings):
         backup_toshy_config()
         install_toshy_files()
 
+        # The two login entries that lead into Toshy's folder, right after its files are there: a
+        # renamed folder in a new version leaves the old entries leading nowhere, and the steps
+        # below can take minutes or end the run. They use no step below.
+        autostart_systemd_kickstarter()
+        autostart_config_nonsystemd()
+
         prep_keymapper_files()
         setup_python_vir_env()
         install_pip_packages()
@@ -9779,10 +9804,6 @@ def run_install_sequence(cnfg: InstallerSettings):
         cleanup_legacy_kwin_dbus_autostart()
 
         setup_systemd_services()
-
-        autostart_systemd_kickstarter()
-
-        autostart_config_nonsystemd()
 
         autostart_tray_icon()
         apply_desktop_tweaks()
@@ -9818,6 +9839,10 @@ def install_user_files_steps():
     backup_toshy_config()
     install_toshy_files()
 
+    # Right after the files are there, as in run_install_sequence()
+    autostart_systemd_kickstarter()
+    autostart_config_nonsystemd()
+
     install_bin_commands()
     install_desktop_apps()
 
@@ -9830,10 +9855,6 @@ def install_user_files_steps():
     cleanup_legacy_kwin_dbus_autostart()
 
     setup_systemd_services()
-
-    autostart_systemd_kickstarter()
-
-    autostart_config_nonsystemd()
 
     # The Polo window information helper (install_polo_window_info) is not installed here: it needs
     # root-owned files under '/usr/local'. The tweaks step still sets this user's entries for an
