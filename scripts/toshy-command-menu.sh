@@ -94,12 +94,25 @@ find_tool() {
     check_file "this ${entry_word}" "${tool_path}"
 }
 
-# find_and_prepare <number or name> [arguments]: sets 'run_command', ready to be run
-find_and_prepare() {
-    find_tool "$1" || return
-    shift
+# prepare_entry [arguments]: sets 'run_command' for the entry that 'find_tool' found
+prepare_entry() {
     run_command=("${tool_path}" "$@")
     before_run "${tool_name}"
+}
+
+# The menu has the terminal's second screen, as editors do, so that lists do not pile up. What
+# an entry shows goes to the normal screen and is still there after the menu has ended.
+on_menu_screen=""
+menu_screen() {
+    # A text console and GNU screen may have no second one, and would only clear the first
+    [[ "${TERM:-dumb}" == @(dumb|linux) || -n "${STY:-}" ]] && return
+    on_menu_screen=yes
+    printf '\e[?1049h\e[H\e[2J'
+}
+
+normal_screen() {
+    [[ -n "${on_menu_screen}" ]] && printf '\e[?1049l'
+    on_menu_screen=""
 }
 
 leave_menu() {
@@ -112,8 +125,10 @@ leave_menu() {
 run_menu() {
     local choice status tty_state other_path="${script_dir}/${other_command}.sh"
     local question="Number or name of a ${entry_word}, 't' for ${other_command}, or 'q' to quit: "
+    trap normal_screen EXIT
     while true; do
         trap 'leave_menu 130' INT
+        menu_screen
         print_list
         # Asked again without the list after a wrong or empty answer
         while true; do
@@ -121,25 +136,29 @@ run_menu() {
             [[ "${choice}" == [qQ] ]] && exit 0
             if [[ "${choice}" == [tT] ]]; then
                 # In place of this menu, so going back and forth does not stack them up
-                check_file "'${other_command}'" "${other_path}" && exec "${other_path}"
-                continue
+                check_file "'${other_command}'" "${other_path}" || continue
+                normal_screen
+                exec "${other_path}"
             fi
-            [[ -n "${choice}" ]] && find_and_prepare "${choice}" && break
+            [[ -n "${choice}" ]] && find_tool "${choice}" && break
         done
 
+        normal_screen
+        printf '\n--- %s %s ---\n' "${command_name}" "${tool_name}"
         tty_state="$(stty -g 2>/dev/null)"
-        # Ctrl+C reaches the tool and this script. A trap that does nothing keeps the menu
-        # alive; unlike an ignored signal, it is not passed on to the tool.
-        trap ':' INT
-        echo
-        "${run_command[@]}"
-        status=$?
-        trap 'leave_menu 130' INT
-        # A tool that was stopped halfway may leave the terminal without echo.
-        [[ -n "${tty_state}" ]] && stty "${tty_state}" 2>/dev/null
-
-        printf '\n'
-        (( status == 0 )) || echo "(The ${entry_word} ended with exit status ${status}.)"
+        if prepare_entry; then
+            # Ctrl+C reaches the tool and this script. A trap that does nothing keeps the menu
+            # alive; unlike an ignored signal, it is not passed on to the tool.
+            trap ':' INT
+            echo
+            "${run_command[@]}"
+            status=$?
+            trap 'leave_menu 130' INT
+            # A tool that was stopped halfway may leave the terminal without echo.
+            [[ -n "${tty_state}" ]] && stty "${tty_state}" 2>/dev/null
+            printf '\n'
+            (( status == 0 )) || echo "(The ${entry_word} ended with exit status ${status}.)"
+        fi
         read -r -s -n 1 -p "Press any key to return to the menu: " || leave_menu
         # The rest of a key that sends several characters, such as an arrow key
         while read -r -s -n 1 -t 0.05; do :; done
@@ -164,7 +183,9 @@ command_menu_main() {
             fi
             ;;
         *)
-            find_and_prepare "$@" || exit
+            find_tool "$1" || exit
+            shift
+            prepare_entry "$@" || exit
             exec "${run_command[@]}"
             ;;
     esac

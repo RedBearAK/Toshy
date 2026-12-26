@@ -173,8 +173,10 @@ def test_menu_asks_before_it_runs():
             menu.send('krunner\n')
             assert 'krunnerrc' in menu.expect(QUESTION)
             menu.send('\n')
-            assert 'Nothing was changed.' in menu.expect(tools_test.PROMPT)
+            assert 'Nothing was changed.' in menu.expect(tools_test.RETURN_PROMPT)
             assert scratch.log() == []
+            menu.send(' ')
+            menu.expect(tools_test.PROMPT)
             menu.send('3\n')
             assert 'konsolerc' in menu.expect(QUESTION)
             menu.send('y\n')
