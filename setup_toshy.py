@@ -6891,6 +6891,7 @@ def show_linked_cfg_file_reminder(lb):
 # What the installer put into the config folder itself before Toshy's files went into 'app', in any
 # release since March 2024 and on the main branch between them. 'toshy_tray.py' was always there, and
 # is how that layout is recognised; it is last, so that a removal that was cut short is taken up again.
+# '.git' is decided by its content, in is_git_folder_of_toshy().
 older_layout_names = (
     '__pycache__', 'assets', 'cinnamon-extension', 'cosmic-dbus-service', 'default-toshy-config', 'desktop',
     'desktop-files', 'kde-kwin-dbus-service', 'kde-kwin-script', 'kwin-dbus-service', 'kwin-script', 'lib',
@@ -6900,7 +6901,23 @@ older_layout_names = (
 )
 
 
-def stop_after_failed_copy(what_failed: str, file_err: OSError):
+def is_git_folder_of_toshy(git_dir_path: str) -> bool:
+    """Whether this '.git' came with a clone of Toshy: releases until 26.07 copied it along when they
+    were installed from one. Any other, and one that cannot be read, is taken for the user's own."""
+    git_cfg_path = os.path.join(git_dir_path, 'config')
+    if os.path.islink(git_dir_path) or not os.path.isfile(git_cfg_path):
+        return False
+    try:
+        with open(git_cfg_path, encoding='UTF-8', errors='replace') as file:
+            git_cfg_text = file.read()
+    except OSError:
+        return False
+    # Only where it was cloned from: a repository of the user's can name Toshy as a submodule
+    return re.search(r'^\[remote "origin"\]\n(?:[ \t].*\n)*?[ \t]+url = \S*[/:]RedBearAK/toshy(?:\.git)?/?$',
+                        git_cfg_text, re.MULTILINE | re.IGNORECASE) is not None
+
+
+def stop_after_failed_copy(what_failed: str, file_err: OSError, old_version_is_whole: bool = True):
     """End the installer when Toshy's own files could not be replaced: nothing after that step
     can work. The user's files are still in their place."""
     problem_text = str(file_err)
@@ -6917,6 +6934,8 @@ def stop_after_failed_copy(what_failed: str, file_err: OSError):
     error('The installation stops here, and it is not complete.')
     error(f"Your own files in {message_path(cnfg.toshy_dir_path)} were not changed. Run the installer again "
             "when the problem is solved.")
+    if not old_version_is_whole:
+        error('Toshy cannot run until the installer has succeeded.')
     safe_shutdown(1)
 
 
@@ -6944,13 +6963,18 @@ def install_toshy_files():
         safe_shutdown(1)
     toshy_dir_path = cnfg.toshy_dir_path
     # All that is new is written here first, so that a full disk stops the install with the old
-    # version still whole. What is old is then moved in here and what is new moved out, and a service
-    # that starts meanwhile finds the files of one version or none.
+    # version still whole. What is old is then moved in here and what is new moved out. A service
+    # that starts meanwhile finds the program files of one version or none; for a moment the new ones
+    # are beside the old config file, which works, and never the other way around.
     update_dir_path = os.path.join(toshy_dir_path, '.update-in-progress')
     new_app_path = os.path.join(update_dir_path, 'app')
-    try:
-        if os.path.lexists(update_dir_path):        # left by a run that was cut short
+    if os.path.lexists(update_dir_path):
+        try:
             shutil.rmtree(update_dir_path)
+        except OSError as file_err:
+            stop_after_failed_copy('Failed to remove a folder that an earlier run left. Remove it by hand: '
+                                    f'{message_path(update_dir_path)}', file_err)
+    try:
         # All of 'app' and nothing else goes to the user, with one exception: 'toshy-reinstall'
         # needs 'bootstrap.sh', which is not in 'app' because the public install command downloads
         # it from 'scripts' at the top of the repository.
@@ -6969,19 +6993,33 @@ def install_toshy_files():
         shutil.rmtree(update_dir_path, ignore_errors=True)
         stop_after_failed_copy('Failed to copy the Toshy files', file_err)
 
-    old_names = ['app', 'scripts', '.venv']
+    old_names = ['app', 'scripts', 'README', '.venv']
     if os.path.isfile(os.path.join(toshy_dir_path, 'toshy_tray.py')):
+        if is_git_folder_of_toshy(os.path.join(toshy_dir_path, '.git')):
+            old_names.append('.git')
         old_names.extend(older_layout_names)
     old_names = [name for name in old_names if os.path.lexists(os.path.join(toshy_dir_path, name))]
     old_dir_path = os.path.join(update_dir_path, 'old')
+    moves = [(os.path.join(toshy_dir_path, name), os.path.join(old_dir_path, name)) for name in old_names]
+    # The config file is last: it needs the others, and it is the only one that goes over an old
+    # file. No later move can fail then, so that one never has to be put back.
+    moves += [(os.path.join(update_dir_path, name), os.path.join(toshy_dir_path, name))
+                for name in ('app', 'scripts', 'README', 'toshy_config.py')]
+    moves_done = []
     try:
         os.mkdir(old_dir_path)
-        for name in old_names:
-            os.rename(os.path.join(toshy_dir_path, name), os.path.join(old_dir_path, name))
-        for name in ('app', 'scripts', 'README', 'toshy_config.py'):    # the config after what it needs
-            os.replace(os.path.join(update_dir_path, name), os.path.join(toshy_dir_path, name))
+        for source_path, dest_path in moves:
+            os.rename(source_path, dest_path)
+            moves_done.append((source_path, dest_path))
     except OSError as file_err:
-        stop_after_failed_copy('Failed to replace the Toshy files', file_err)
+        old_version_is_whole = True
+        try:
+            for source_path, dest_path in reversed(moves_done):
+                os.rename(dest_path, source_path)
+            shutil.rmtree(update_dir_path, ignore_errors=True)
+        except OSError:
+            old_version_is_whole = False
+        stop_after_failed_copy('Failed to replace the Toshy files', file_err, old_version_is_whole)
     shutil.rmtree(update_dir_path, ignore_errors=True)
     if os.path.lexists(update_dir_path):
         warn(f'Could not remove the old Toshy files in {message_path(update_dir_path)}. Remove that folder '

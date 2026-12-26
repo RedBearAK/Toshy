@@ -29,6 +29,9 @@ scripts
 .venv
     The Python environment that Toshy runs in (not there on every system).
 
+README
+    This text.
+
 
 Before an update changes anything here, everything in this folder except '.venv'
 is copied to a new folder in:

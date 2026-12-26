@@ -42,7 +42,7 @@ ALLOWED = {
     ('test_app_folder_install.py', "'scripts' joined to toshy_dir"): 'the link there is what it tests',
     ('test_config_folder_link.py', "'default-toshy-config' joined to toshy_dir"):
         'what an older install left in the config folder',
-    ('test_login_entries_after_copy.py', "'assets' joined to toshy_dir"): 'the same',
+    ('test_login_entries_after_copy.py', "'scripts' joined to toshy_dir"): 'the same',
     ('test_login_entries_after_copy.py', "'toshy_tray.py' joined to toshy_dir"): 'the same',
     ('test_gamescope_start_look.py', "'scripts' joined to config_dir"): 'the address that stays valid',
     ('test_launcher_start_folder.py', "'.config/toshy/toshy_tray.py' in a string"):

@@ -16,6 +16,8 @@ stand-ins are those of 'tests/test_login_entries_after_copy.py').
   backed up with what it leads to.
 - An update from the older layout removes every name that such a version had there, and says so.
   In a folder of the new layout the same names are the user's.
+- 'README' is Toshy's name, whatever the user has there. In an older layout, '.git' goes when it came
+  from a clone of Toshy; any other stays.
 - A program that has the preferences open, also in the middle of a write, keeps the same file.
 - The new config file comes after the new program files and after the old venv is gone.
 - A backup of either layout can be put back as the README says, and an install after it works.
@@ -240,6 +242,74 @@ def test_the_same_names_in_the_new_layout_are_the_users():
         _assert_new_layout(update, {name.split('/')[0] for name in users})
         assert all(_read(update.toshy_dir, name) == f"mine: '{name}'\n" for name in users)
         assert 'older version were removed' not in update.output.getvalue()[printed_before:]
+
+
+def test_a_readme_of_the_user_gives_way():
+    """A folder of that name, a link to one that leads out, and a file, in both layouts"""
+    for kind in ('folder', 'link', 'file'):
+        with _Update(config_entry_wanted=True) as update:
+            readme, outside = os.path.join(update.toshy_dir, 'README'), os.path.join(update.root, 'texts')
+            _write(os.path.join(outside, 'todo.txt'), 'mine\n')
+            for layout in ('older', 'new'):
+                if os.path.lexists(readme):
+                    os.unlink(readme)
+                if kind == 'folder':
+                    shutil.copytree(outside, readme)
+                elif kind == 'link':
+                    os.symlink(outside, readme)
+                else:
+                    _write(readme, 'mine\n')
+                assert update.run('install') == 'next step', (kind, layout, update.output.getvalue())
+                _assert_new_layout(update)
+                assert _read(readme) == "stand-in for 'config-folder-README'\n", (kind, layout)
+                assert not os.path.islink(readme) and _read(outside, 'todo.txt') == 'mine\n', (kind, layout)
+                saved = os.path.join(installer.cnfg.config_backup_dir_path, 'README')
+                assert _read(saved if kind == 'file' else os.path.join(saved, 'todo.txt')) == 'mine\n', (kind, layout)
+                _set_backup_aside(update, 'toshy_20240506_07080' + str(len(layout)))
+                update.new_run()
+
+
+GIT_CONFIG = """\
+[core]
+	repositoryformatversion = 0
+	bare = false
+[remote "origin"]
+	fetch = +refs/heads/*:refs/remotes/origin/*
+	url = {url}
+[branch "main"]
+	remote = origin
+"""
+TOSHYS_GIT = [GIT_CONFIG.format(url=url) for url in (
+    'https://github.com/RedBearAK/toshy.git', 'https://github.com/redbearak/Toshy', 'git@github.com:RedBearAK/toshy.git',
+    'ssh://git@github.com/RedBearAK/Toshy.git/')]
+USERS_GIT = [
+    GIT_CONFIG.format(url='git@github.com:somebody/dotfiles.git'),
+    GIT_CONFIG.format(url='https://github.com/RedBearAK/toshy-themes.git'),
+    GIT_CONFIG.format(url='https://github.com/NotRedBearAK/toshy.git'),
+    GIT_CONFIG.format(url='~/dotfiles') + '[submodule "toshy"]\n\turl = https://github.com/RedBearAK/toshy.git\n',
+    '[core]\n\tbare = false\n', '', None, 'no permission', 'in the new layout']
+
+
+@pytest.mark.parametrize('git_config', TOSHYS_GIT + USERS_GIT)
+def test_git_folder_of_a_toshy_clone_goes_and_others_stay(git_config):
+    with _Update(config_entry_wanted=True) as update:
+        git_dir = os.path.join(update.toshy_dir, '.git')
+        if git_config == 'in the new layout':
+            assert update.run('install') == 'next step', update.output.getvalue()
+            _set_backup_aside(update)
+            update.new_run()
+        _write(os.path.join(git_dir, 'HEAD'), 'ref: refs/heads/main\n')
+        if git_config is not None:
+            text = git_config if git_config not in ('no permission', 'in the new layout') else TOSHYS_GIT[0]
+            _write(os.path.join(git_dir, 'config'), text)
+        toshys = git_config in TOSHYS_GIT
+        if git_config == 'no permission':       # the backup refuses such a file, so only the check itself
+            os.chmod(os.path.join(git_dir, 'config'), 0)
+            assert installer.is_git_folder_of_toshy(git_dir) is False
+            return
+        assert update.run('install') == 'next step', update.output.getvalue()
+        _assert_new_layout(update, [] if toshys else ['.git'])
+        assert os.path.isfile(os.path.join(installer.cnfg.config_backup_dir_path, '.git', 'HEAD'))
 
 
 def test_open_preferences_stay_the_same_file():

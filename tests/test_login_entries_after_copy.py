@@ -12,10 +12,10 @@ steps; every other step of the sequence is a stand-in.
   entry.
 - What lies beside 'app' in the checkout (a leftover '.venv' or 'result', a link that leads nowhere)
   is not copied and does not stop the copy. A link to a file inside 'app' is copied as that file.
-- When Toshy's files cannot be copied, the installer says what failed and ends with status 1, with
-  the old install, its venv included, as it was. When the old files cannot be moved out of the way,
-  the user's files are as they were. Runs after one or more failed ones carry the user's
-  customizations and preferences over.
+- When Toshy's files cannot be copied, or an old or new one cannot be moved, the installer says what
+  failed and ends with status 1, with the old install, its venv included, as it was. When that cannot
+  be put back either, it says that Toshy cannot run. Runs after one or more failed ones carry the
+  user's customizations and preferences over.
 
 Runnable standalone (accumulates a score in main) and collectable by pytest.
 """
@@ -266,16 +266,17 @@ def _with_copytree(stand_in, action):
         shutil.copytree = saved
 
 
-def _with_rename_refused(name, action):
-    """Run 'action' while 'name' in Toshy's folder cannot be moved away"""
+def _with_rename_refused(names, action):
+    """Run 'action' while these paths inside Toshy's folder cannot be moved to another place"""
     saved = os.rename
+    refused = {os.path.join(installer.cnfg.toshy_dir_path, name) for name in names}
 
-    def refuse_one(source, dest):
-        if source == os.path.join(installer.cnfg.toshy_dir_path, name):
+    def refuse_some(source, dest):
+        if source in refused:
             raise PermissionError(errno.EACCES, 'Permission denied', source)
         saved(source, dest)
 
-    os.rename = refuse_one
+    os.rename = refuse_some
     try:
         return action()
     finally:
@@ -300,6 +301,8 @@ def _everything_in(folder):
 
 def _remove_backup():
     """This run's backup, as the next run may come within the same second and use the same name"""
+    for place, _folders, _names in os.walk(installer.cnfg.config_backup_dir_path):
+        os.chmod(place, 0o755)      # a folder without write permission is one in the backup, too
     shutil.rmtree(installer.cnfg.config_backup_dir_path)
 
 
@@ -340,23 +343,91 @@ def test_failed_copy_stops_and_leaves_the_old_install():
     return True
 
 
-def test_old_files_that_cannot_be_moved_stop_the_install():
-    # 'toshy_tray.py' is the last of them, and 'desktop' is after 'assets'
-    for name in ('.venv', 'desktop', 'toshy_tray.py'):
-        with _Update(config_entry_wanted=False) as update:
-            _write(os.path.join(update.toshy_dir, 'assets', 'icon.svg'), '<svg/>\n')
-            before = _everything_in(update.toshy_dir)
-            status = _with_rename_refused(name, lambda: update.run('install'))
-            printed = update.output.getvalue()
-            assert status == 1 and 'Failed to replace the Toshy files' in printed, (name, status, printed)
-            assert 'Permission denied' in printed and 'Toshy files installed' not in printed, (name, printed)
-            after = _everything_in(update.toshy_dir)
-            for users_file in ('toshy_config.py', DB_NAME):
-                assert after[users_file] == before[users_file], (name, users_file)
-            _remove_backup()
-            _assert_next_run_works(update, name)
-            assert sorted(os.listdir(update.toshy_dir)) == sorted(
-                ['README', 'app', 'scripts', 'toshy_config.py', DB_NAME]), (name, os.listdir(update.toshy_dir))
+STAGE = '.update-in-progress'
+# In the order of the moves: the first, some in the middle, the last old one, and then the new ones
+OLDER_LAYOUT_MOVES = ('scripts', '.venv', 'desktop', 'toshy_tray.py', f'{STAGE}/app', f'{STAGE}/README',
+                        f'{STAGE}/toshy_config.py')
+NEW_LAYOUT_MOVES = ('app', 'README', '.venv', f'{STAGE}/scripts', f'{STAGE}/toshy_config.py')
+
+
+def _older_or_new_layout(update, layout):
+    if layout == 'older':
+        _write(os.path.join(update.toshy_dir, 'scripts', 'tshysvc-config'), 'old\n')
+        _write(os.path.join(update.toshy_dir, '__pycache__', 'toshy_tray.cpython-312.pyc'), 'old\n')
+    else:
+        assert update.run('install') == 'next step', update.output.getvalue()
+        _remove_backup()
+        _write(os.path.join(update.toshy_dir, '.venv', 'bin', 'python'), '# not a real one\n')
+        update.new_run()
+    _write(os.path.join(update.toshy_dir, 'own_terminals.py'), "names = ['foot']\n")
+
+
+def test_refused_move_puts_the_old_version_back():
+    for layout, names in (('older', OLDER_LAYOUT_MOVES), ('new', NEW_LAYOUT_MOVES)):
+        for name in names:
+            label = (layout, name)
+            with _Update(config_entry_wanted=False) as update:
+                _older_or_new_layout(update, layout)
+                before, printed_before = _everything_in(update.toshy_dir), len(update.output.getvalue())
+                status = _with_rename_refused([name], lambda: update.run('install'))
+                printed = update.output.getvalue()[printed_before:]
+                assert status == 1 and 'Failed to replace the Toshy files' in printed, (label, status, printed)
+                assert 'Permission denied' in printed and 'Toshy files installed' not in printed, (label, printed)
+                assert 'were not changed.' in printed and 'Toshy cannot run' not in printed, (label, printed)
+                assert _everything_in(update.toshy_dir) == before, label
+                _remove_backup()
+                _assert_next_run_works(update, label)
+                assert sorted(os.listdir(update.toshy_dir)) == sorted(
+                    ['README', 'app', 'scripts', 'toshy_config.py', 'own_terminals.py', DB_NAME]), label
+    return True
+
+
+def test_folder_without_write_permission_is_such_a_move():
+    with _Update(config_entry_wanted=False) as update:
+        _older_or_new_layout(update, 'older')
+        cache_dir = os.path.join(update.toshy_dir, '__pycache__')
+        before = _everything_in(update.toshy_dir)
+        os.chmod(cache_dir, 0o555)
+        try:
+            assert update.run('install') == 1, update.output.getvalue()
+        finally:
+            os.chmod(cache_dir, 0o755)
+        assert "/__pycache__'" in update.output.getvalue(), update.output.getvalue()
+        assert _everything_in(update.toshy_dir) == before
+        _remove_backup()
+        _assert_next_run_works(update, 'made writable')
+    return True
+
+
+def test_old_version_that_cannot_be_put_back_is_said():
+    with _Update(config_entry_wanted=False) as update:
+        _older_or_new_layout(update, 'older')
+        before = _everything_in(update.toshy_dir)
+        status = _with_rename_refused(['desktop', f'{STAGE}/old/scripts'], lambda: update.run('install'))
+        printed = update.output.getvalue()
+        assert status == 1 and 'Toshy cannot run until the installer has succeeded.' in printed, printed
+        after = _everything_in(update.toshy_dir)
+        for users_file in ('toshy_config.py', 'own_terminals.py', DB_NAME):
+            assert after[users_file] == before[users_file], users_file
+        _remove_backup()
+        _assert_next_run_works(update, 'after a failed return')
+    return True
+
+
+def test_leftover_that_cannot_be_removed_is_named():
+    with _Update(config_entry_wanted=False) as update:
+        locked_dir = os.path.join(update.toshy_dir, STAGE, 'old', 'app', '__pycache__')
+        _write(os.path.join(locked_dir, 'logger.cpython-312.pyc'), 'old\n')
+        os.chmod(locked_dir, 0o555)
+        try:
+            assert update.run('install') == 1, update.output.getvalue()
+        finally:
+            os.chmod(locked_dir, 0o755)
+        printed = update.output.getvalue()
+        assert f"Remove it by hand: '{os.path.join(update.toshy_dir, STAGE)}'" in printed, printed
+        assert 'Permission denied' in printed and 'Failed to copy' not in printed, printed
+        _remove_backup()
+        _assert_next_run_works(update, 'made writable')
     return True
 
 
@@ -391,7 +462,10 @@ def main() -> int:
         test_unusable_autostart_folder_does_not_stop_the_tray_step,
         test_strays_in_the_checkout_do_not_matter,
         test_failed_copy_stops_and_leaves_the_old_install,
-        test_old_files_that_cannot_be_moved_stop_the_install,
+        test_refused_move_puts_the_old_version_back,
+        test_folder_without_write_permission_is_such_a_move,
+        test_old_version_that_cannot_be_put_back_is_said,
+        test_leftover_that_cannot_be_removed_is_named,
         test_runs_after_several_failed_ones_carry_everything_over,
         test_failed_copy_of_a_first_install,
     ]
