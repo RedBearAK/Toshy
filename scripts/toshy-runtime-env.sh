@@ -27,6 +27,10 @@
 # in RestartPreventExitStatus, so a runtime that does not start stops them after one start.
 # Other launchers (the tray, the GUI, terminal commands) exit with 1.
 #
+# In every case, also when it returns 1, this file sets (does not export) the folders:
+#   - TOSHY_CONFIG_FOLDER, with the user's config file, the preferences and the venv
+#   - TOSHY_PROGRAM_FOLDER, with Toshy's own files, which every install replaces
+#
 # On success this file will have:
 #   - Put the runtime's bin dir on PATH (via venv activate if present,
 #     otherwise by direct PATH prepend for external runtimes)
@@ -36,7 +40,7 @@
 # Deliberately not named SCRIPT_VERSION: this file is sourced, and
 # assigning SCRIPT_VERSION here would clobber the caller's variable.
 # shellcheck disable=SC2034
-TOSHY_RUNTIME_ENV_VERSION='20261222'
+TOSHY_RUNTIME_ENV_VERSION='20261225'
 
 
 # Guard: this file must be sourced, not executed.
@@ -45,6 +49,15 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
     exit 1
 fi
 
+
+# Toshy's two folders. Their one definition for the shell scripts, as
+# toshy_common/toshy_folders.py is for the Python code; the two must agree. They are one
+# folder now, but a script names the one it means: TOSHY_PROGRAM_FOLDER for anything that
+# comes from the repository, TOSHY_CONFIG_FOLDER for what belongs to the user. Not exported,
+# and not named TOSHY_CONFIG_DIR, which is an override that the Python code reads from the
+# environment.
+TOSHY_CONFIG_FOLDER="${HOME}/.config/toshy"
+TOSHY_PROGRAM_FOLDER="${TOSHY_CONFIG_FOLDER}"
 
 # Put the given folders first on PYTHONPATH and export it, with no empty element.
 # Python reads an empty element (a leading, trailing or doubled ':') as the current
@@ -96,7 +109,7 @@ toshy_leave_start_folder() {
 # exit status is the check's (see the module); 124 means it was stopped at the time limit.
 toshy_gamescope_session() {
     (
-        toshy_prepend_pythonpath "${HOME}/.config/toshy"
+        toshy_prepend_pythonpath "${TOSHY_PROGRAM_FOLDER}"
         toshy_leave_start_folder || exit 2
         if command -v timeout >/dev/null 2>&1; then
             exec timeout 30 "${TOSHY_PYTHON}" -m toshy_common.gamescope_session "$@"
@@ -130,7 +143,7 @@ if [[ "${XDG_STATE_HOME:-}" == /* ]]; then
         _toshy_xdg_link="${_toshy_state_home}/toshy/runtime"
     fi
 fi
-_toshy_venv_dir="$HOME/.config/toshy/.venv"
+_toshy_venv_dir="${TOSHY_CONFIG_FOLDER}/.venv"
 
 # Existence of the link in any form (even dangling) means an external
 # runtime was deliberately configured. It must validate below.

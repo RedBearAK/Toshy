@@ -110,6 +110,12 @@ else:
     printf '%s\n' "$rev_state"
 }
 
+# The same folders as in 'toshy-runtime-env.sh', which this script does not load: that file looks
+# for Toshy's Python, and a reinstall has to work without one ('tests/test_toshy_folders.py'
+# compares the two)
+TOSHY_CONFIG_FOLDER="$HOME/.config/toshy"
+TOSHY_PROGRAM_FOLDER="$TOSHY_CONFIG_FOLDER"
+
 show_usage() {
     echo "Usage: toshy-reinstall [--quick | --custom]"
     echo
@@ -142,7 +148,7 @@ refuse() {
 # Python that does not start, or not in time, is no reason either: a reinstall repairs those.
 # It gets one second, and once more four with a line that says so.
 installed_without_dbus() {
-    local venv_python="$HOME/.config/toshy/.venv/bin/python" seconds check_status
+    local venv_python="$TOSHY_CONFIG_FOLDER/.venv/bin/python" seconds check_status
     for seconds in 1 4; do
         if (( seconds > 1 )); then
             echo "Waiting up to ${seconds} seconds for '${venv_python}' to name its packages..."
@@ -170,7 +176,7 @@ refuse_without_terminal() {
 # For the quick way: stop, before anything else happens, where the usual answers to the
 # questions of the bootstrap do not fit.
 refuse_unless_repeatable() {
-    local config_dir="$HOME/.config/toshy"
+    local config_dir="$TOSHY_CONFIG_FOLDER"
     if [[ -L "$config_dir" ]]; then
         refuse "'${config_dir}' is a symbolic link." \
             "The installer replaces this folder and cannot do that through a link. Put a" \
@@ -447,7 +453,7 @@ fi
 # without Toshy, where it asks all its questions.
 # ---------------------------------------------------------------------------
 if [[ "$os_release_id" != "nixos" ]]; then
-    bootstrap_path="$HOME/.config/toshy/scripts/bootstrap.sh"
+    bootstrap_path="$TOSHY_PROGRAM_FOLDER/scripts/bootstrap.sh"
     if [[ ! -f "$bootstrap_path" ]]; then
         refuse "There is no Toshy install here with a '${bootstrap_path}'." \
             "To install Toshy, use the command on this page:" \

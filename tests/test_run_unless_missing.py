@@ -363,7 +363,7 @@ def test_uninstall_scripts_fall_back_to_shipped_copies():
             with open(path) as script_file:
                 text = ''.join(line for line in script_file if not line.lstrip().startswith('#'))
             # Each works from $HOME alone: nothing in it reads the config folder.
-            for config_ref in ('.config/toshy', 'TOSHY_CFG', 'toshy-runtime-env'):
+            for config_ref in ('.config/toshy', 'TOSHY_CONFIG', 'TOSHY_PROGRAM', 'toshy-runtime-env'):
                 assert config_ref not in text, f'{parts[-1]} uses {config_ref!r}'
         return True
     finally:

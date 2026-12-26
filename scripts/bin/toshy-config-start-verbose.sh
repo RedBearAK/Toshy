@@ -59,7 +59,7 @@ fi
 
 # Start keymapper (xwaykeyz or keyszer) with verbose flag [-v] and anti-buffering flag [--flush]
 if command -v xwaykeyz >/dev/null 2>&1; then
-    xwaykeyz --flush -w -v -c "$HOME/.config/toshy/toshy_config.py"
+    xwaykeyz --flush -w -v -c "${TOSHY_CONFIG_FOLDER}/toshy_config.py"
 else
     echo -e "The \"xwaykeyz\" command was not found in: \n$PATH."
     echo "Toshy config cannot be loaded until \"xwaykeyz\" is available."

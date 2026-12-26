@@ -25,7 +25,7 @@ source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 1
 # TOSHY_LAUNCHER_NAME tells the module's argparse help to display the
 # command name as invoked (the ~/.local/bin symlink name), so a renamed
 # command automatically shows its new name.
-toshy_prepend_pythonpath "${HOME}/.config/toshy"
+toshy_prepend_pythonpath "${TOSHY_PROGRAM_FOLDER}"
 export TOSHY_LAUNCHER_NAME="${0##*/}"
 toshy_leave_start_folder || exit 1
 exec "${TOSHY_PYTHON}" -m toshy_common.shortcut_detect "$@"

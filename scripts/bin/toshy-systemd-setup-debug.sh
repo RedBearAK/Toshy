@@ -103,15 +103,17 @@ fi
 # Set up paths
 LOCAL_BIN_PATH="$HOME/.local/bin"
 USER_SYSD_PATH="$HOME/.config/systemd/user"
-TOSHY_CFG_PATH="$HOME/.config/toshy"
-SYSD_UNIT_PATH="$TOSHY_CFG_PATH/systemd-user-service-units"
+# The same folder as in 'toshy-runtime-env.sh', which this script does not load: that file looks
+# for Toshy's Python, which is not needed here ('tests/test_toshy_folders.py' compares the two)
+TOSHY_PROGRAM_FOLDER="$HOME/.config/toshy"
+SYSD_UNIT_PATH="$TOSHY_PROGRAM_FOLDER/systemd-user-service-units"
 
 DELAY=0.5
 
 print_info "Configuration paths:"
 print_info "  LOCAL_BIN_PATH: $LOCAL_BIN_PATH"
 print_info "  USER_SYSD_PATH: $USER_SYSD_PATH"
-print_info "  TOSHY_CFG_PATH: $TOSHY_CFG_PATH"
+print_info "  TOSHY_PROGRAM_FOLDER: $TOSHY_PROGRAM_FOLDER"
 print_info "  SYSD_UNIT_PATH: $SYSD_UNIT_PATH"
 
 export PATH="$LOCAL_BIN_PATH:$PATH"
@@ -158,7 +160,7 @@ for service_file in "${SERVICE_FILES[@]}"; do
 done
 
 # Check for desktop entry file
-DESKTOP_ENTRY_FILE="$TOSHY_CFG_PATH/desktop-files/Toshy_Import_Vars.desktop"
+DESKTOP_ENTRY_FILE="$TOSHY_PROGRAM_FOLDER/desktop-files/Toshy_Import_Vars.desktop"
 if [[ -f "$DESKTOP_ENTRY_FILE" ]]; then
     print_success "Desktop entry file exists: $DESKTOP_ENTRY_FILE"
 else
@@ -522,8 +524,8 @@ exit $EXIT_CODE
 
 # LOCAL_BIN_PATH="$HOME/.local/bin"
 # USER_SYSD_PATH="$HOME/.config/systemd/user"
-# TOSHY_CFG_PATH="$HOME/.config/toshy"
-# SYSD_UNIT_PATH="$TOSHY_CFG_PATH/systemd-user-service-units"
+# TOSHY_PROGRAM_FOLDER="$HOME/.config/toshy"
+# SYSD_UNIT_PATH="$TOSHY_PROGRAM_FOLDER/systemd-user-service-units"
 
 # DELAY=0.5
 
@@ -544,7 +546,7 @@ exit $EXIT_CODE
 # cp -f "$SYSD_UNIT_PATH/toshy-config.service"                "$USER_SYSD_PATH/"
 # cp -f "$SYSD_UNIT_PATH/toshy-session-monitor.service"       "$USER_SYSD_PATH/"
 
-# cp -f "$TOSHY_CFG_PATH/desktop-files/Toshy_Import_Vars.desktop"   "$HOME/.config/autostart/"
+# cp -f "$TOSHY_PROGRAM_FOLDER/desktop-files/Toshy_Import_Vars.desktop"   "$HOME/.config/autostart/"
 
 
 # sleep $DELAY

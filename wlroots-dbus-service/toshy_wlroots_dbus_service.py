@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261224'
+__version__ = '20261225'
 
 # Reference for generating the protocol modules with pywayland scanner:
 # https://github.com/flacjacket/pywayland/issues/8#issuecomment-987040284
@@ -38,7 +38,6 @@ xwaykeyz.lib.logger.VERBOSE = True
 # implements the `wlr_foreign_toplevel_management_unstable_v1` protocol.
 
 # Add paths to avoid errors like ModuleNotFoundError or ImportError
-home_dir            = os.path.expanduser("~")
 parent_folder_path  = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 current_folder_path = os.path.abspath(os.path.dirname(__file__))
 
@@ -53,6 +52,7 @@ prepend_to_pythonpath(parent_folder_path, current_folder_path)
 
 # local imports now that path is prepped
 from toshy_common.env_context import detect_environment
+from toshy_common.toshy_folders import program_folder
 from toshy_common.companion_gate import (gate_companion, too_early_line, quoted,
                                             VERDICT_START, TOO_EARLY_EXIT_STATUS)
 from toshy_common.companion_stop import CompanionStop
@@ -224,7 +224,7 @@ class WaylandClient:
             interface_is_bound = True
             # run the kickstart script here to generate a KWin event (hopefully)
             kickstart_script    = 'toshy-kwin-script-kickstart.sh'
-            kickstart_cmd       = os.path.join(home_dir, '.config', 'toshy', 'scripts', kickstart_script)
+            kickstart_cmd       = os.path.join(program_folder(), 'scripts', kickstart_script)
             if companion_stop.stop_requested() is not None:
                 return      # stopping: launch nothing
             try:

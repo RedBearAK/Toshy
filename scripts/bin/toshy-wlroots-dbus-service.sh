@@ -16,8 +16,6 @@ if [[ -z $USER ]] || [[ -z $HOME ]]; then
     exit 1
 fi
 
-TOSHY_CFG="${HOME}/.config/toshy"
-TOSHY_WLROOTS="${TOSHY_CFG}/wlroots-dbus-service"
 FILE_NAME="toshy_wlroots_dbus_service"
 
 pkill -f "${FILE_NAME}"
@@ -33,4 +31,4 @@ source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 79
 
 # start the script that will create the D-Bus object/interface
 # use "-u" option on Python to enable unbuffered output mode
-exec "${TOSHY_PYTHON}" -u "${TOSHY_WLROOTS}/${FILE_NAME}.py"
+exec "${TOSHY_PYTHON}" -u "${TOSHY_PROGRAM_FOLDER}/wlroots-dbus-service/${FILE_NAME}.py"

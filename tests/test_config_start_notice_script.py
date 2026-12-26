@@ -42,6 +42,8 @@ import sqlite3
 import threading
 import subprocess
 
+from tests.runtime_env_standins import folder_lines
+
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_DIR = os.path.dirname(TESTS_DIR)
 SCRIPT_PATH = os.path.join(REPO_DIR, 'scripts', 'bin', 'toshy-config-start.sh')
@@ -226,7 +228,8 @@ class Home:
                      'toshy-wlroots-dbus-service'):
             write_program(os.path.join(local_bin, name), recorder)
         write_program(os.path.join(scripts, 'toshy-runtime-env.sh'),
-                      RUNTIME_ENV.format(python=python, keymapper_bin=self.keymapper_bin),
+                      folder_lines() + RUNTIME_ENV.format(python=python,
+                                                          keymapper_bin=self.keymapper_bin),
                       executable=False)
         write_program(os.path.join(self.toshy, 'toshy_config.py'), '# stand-in\n', False)
         write_program(os.path.join(self.keymapper_bin, 'xwaykeyz'),

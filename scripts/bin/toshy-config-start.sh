@@ -66,11 +66,11 @@ if command -v xwaykeyz >/dev/null 2>&1; then
     # keeps the shell's '$$') and only reads /proc. Started from a subshell, so it is not a
     # child of the keymapper, with no input; the keymapper's stdout and stderr are not
     # touched, and nothing here waits for it. Missing or failing, it changes nothing.
-    start_notice="$HOME/.config/toshy/scripts/toshy-config-start-notice.py"
+    start_notice="${TOSHY_PROGRAM_FOLDER}/scripts/toshy-config-start-notice.py"
     if [[ -n "${TOSHY_PYTHON:-}" ]] && [[ -f "$start_notice" ]]; then
         ( cd / && exec "${TOSHY_PYTHON}" -I -u "$start_notice" --pid="$$" </dev/null & )
     fi
-    exec xwaykeyz -w -c "$HOME/.config/toshy/toshy_config.py"
+    exec xwaykeyz -w -c "${TOSHY_CONFIG_FOLDER}/toshy_config.py"
 else
     echo -e "The \"xwaykeyz\" command was not found in: \n$PATH."
     echo "Toshy config cannot be loaded until \"xwaykeyz\" is available."

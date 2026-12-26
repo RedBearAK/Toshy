@@ -28,6 +28,8 @@ import subprocess
 
 import pytest
 
+from tests.runtime_env_standins import folder_lines
+
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_DIR = os.path.dirname(TESTS_DIR)
 START_SCRIPTS = {
@@ -99,7 +101,7 @@ def run_start_script(root, script_name, session_type, xhost_kind):
     write_program(os.path.join(home, '.local', 'bin', 'toshy-services-stop'), DOES_NOTHING)
     toshy = os.path.join(home, '.config', 'toshy')
     write_program(os.path.join(toshy, 'scripts', 'toshy-runtime-env.sh'),
-                  RUNTIME_ENV.format(keymapper_bin=keymapper_bin), executable=False)
+                  folder_lines() + RUNTIME_ENV.format(keymapper_bin=keymapper_bin), executable=False)
     write_program(os.path.join(toshy, 'toshy_config.py'), '# stand-in\n', executable=False)
     env = {'PATH': tools, 'HOME': home, 'USER': 'toshytester', 'LANG': 'C.UTF-8',
            'XDG_SESSION_TYPE': session_type, 'DISPLAY': ':7',

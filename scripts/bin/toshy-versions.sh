@@ -6,4 +6,4 @@
 # shellcheck disable=SC1091
 source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 1
 
-"${TOSHY_PYTHON}" "${HOME}/.config/toshy/scripts/toshy_versions.py" "$@"
+"${TOSHY_PYTHON}" "${TOSHY_PROGRAM_FOLDER}/scripts/toshy_versions.py" "$@"

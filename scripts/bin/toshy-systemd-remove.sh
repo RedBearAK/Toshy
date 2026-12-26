@@ -37,8 +37,8 @@ fi
 
 LOCAL_BIN_PATH="$HOME/.local/bin"
 USER_SYSD_PATH="$HOME/.config/systemd/user"
-# TOSHY_CFG_PATH="$HOME/.config/toshy"
-# SYSD_UNIT_PATH="$TOSHY_CFG_PATH/systemd-user-service-units"
+# TOSHY_PROGRAM_FOLDER="$HOME/.config/toshy"
+# SYSD_UNIT_PATH="$TOSHY_PROGRAM_FOLDER/systemd-user-service-units"
 
 export PATH="$LOCAL_BIN_PATH:$PATH"
 
