@@ -7,7 +7,7 @@ domain wrappers over toshy_common.shortcut_detect mechanics.
 """
 __version__ = '20261225'
 
-from toshy_common.logger import error
+from toshy_common.logger import debug, error
 from toshy_common.shortcut_detect import (
     STATUS_DISABLED,
     STATUS_RESOLVED,
@@ -22,12 +22,21 @@ from toshy_common.shortcut_detect.sc_det_gsettings import (
 from toshy_common.shortcut_detect.sc_det_cosmic import read_cosmic_shortcuts
 from toshy_common.shortcut_detect.sc_det_lxqt import read_lxqt_panel_action
 from toshy_common.shortcut_detect.sc_det_spices import read_spices_setting
+from toshy_common.shortcut_detect.sc_det_wm_binds import (
+    read_hyprland_binds,
+    read_i3_binds,
+    read_niri_binds,
+    read_sway_binds,
+    unmatched_result,
+)
 from toshy_common.spotlight_input.spli_defaults import (
+    LAUNCHER_DEFAULTS_DCT,
     SLOT_INPUT_SWITCH_LAST,
     SLOT_INPUT_SWITCH_NEXT,
     SLOT_INPUT_SWITCH_PREV,
     SLOT_LAUNCHER_UI,
 )
+from toshy_common.spotlight_input.spli_launcher_cmds import pick_launcher_bind
 
 
 # KDE: layout switcher + krunner live in kglobalshortcutsrc.
@@ -221,6 +230,34 @@ def read_lxqt() -> dict:
     return {SLOT_LAUNCHER_UI: launcher_result}
 
 
+# Window managers whose users write their own bindings: the binding that
+# runs a known launcher. Without one, unmatched_result() decides between
+# the table default and DISABLED.
+_WM_BIND_READERS_DCT = {
+    'hyprland': read_hyprland_binds,
+    'i3':       read_i3_binds,
+    'niri':     read_niri_binds,
+    'sway':     read_sway_binds,
+}
+
+
+def read_wm_launcher(desktop_env: str) -> dict:
+    binds_lst = _WM_BIND_READERS_DCT[desktop_env]()
+    if binds_lst is None:
+        debug(f"SPOTL: Bindings of '{desktop_env}' could not be read; using the default.", ctx='DT')
+        return {}
+    bind = pick_launcher_bind(binds_lst)
+    if bind is not None:
+        return {SLOT_LAUNCHER_UI: (
+            STATUS_RESOLVED, bind.combo, bind.argument, f'{desktop_env} binding of a launcher')}
+    result = unmatched_result(binds_lst, LAUNCHER_DEFAULTS_DCT.get(desktop_env), 'launcher')
+    if result is None:
+        return {}
+    error(f"SPOTL: The bindings of '{desktop_env}' contain no launcher Toshy knows, and its "
+            'default key is not bound to a command; Cmd+Space has nothing to emit.', ctx='DT')
+    return {SLOT_LAUNCHER_UI: result}
+
+
 READERS_DCT = {
     'kde':      read_kde,
     'plasma':   read_kde,
@@ -228,6 +265,10 @@ READERS_DCT = {
     'cinnamon': lambda ver: read_cinnamon(),
     'cosmic':   lambda ver: read_cosmic(),
     'mate':     lambda ver: read_mate(),
+    'hyprland': lambda ver: read_wm_launcher('hyprland'),
+    'i3':       lambda ver: read_wm_launcher('i3'),
+    'niri':     lambda ver: read_wm_launcher('niri'),
+    'sway':     lambda ver: read_wm_launcher('sway'),
 }
 
 # End of file #

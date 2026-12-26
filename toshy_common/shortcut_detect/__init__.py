@@ -28,6 +28,8 @@ Internal module layout:
     sc_det_gsettings.py    gsettings schema family reader mechanics
     sc_det_xfconf.py       xfconf shortcut XML reader mechanics
     sc_det_lxqt.py         LXQt globalkeyshortcuts.conf reader mechanics
+    sc_det_wm_binds.py     Hyprland, i3, Sway and niri binding readers
+    sc_det_wm_binds_rgx.py  regex patterns for those readers
     sc_det_result.py       SlotResult, status/source constants, tiering
     sc_det_fallback.py     command fallback output callable factory
     sc_det_diag.py         recording API + literal keymap renderer (CLI)

@@ -7,7 +7,7 @@ from the static default tables: what each slot resolves to, and what the
 macOS-shape screenshot inputs then emit.
 
 No live settings are read; a fake replaces the gsettings subprocess
-where a desktop has a reader.
+where a desktop has a reader, and bindings count as unreadable.
 """
 __version__ = '20261225'
 
@@ -36,6 +36,7 @@ from toshy_common.screenshots.sshot_defaults import SLOT_NAMES
 from toshy_common.shortcut_detect import sc_det_gsettings
 from toshy_common.spotlight_input import SLOT_LAUNCHER_UI
 from toshy_common.spotlight_input import resolve_outputs as resolve_launcher
+from toshy_common.spotlight_input import spli_readers
 
 
 def _check(label_str: str, ok: bool) -> bool:
@@ -51,7 +52,12 @@ def _screenshot_combos(desktop_env: str) -> 'list[str | None]':
 
 
 def _launcher_combo(desktop_env: str) -> 'str | None':
-    results_dct = resolve_launcher(EnvironmentContext(DESKTOP_ENV=desktop_env))
+    saved_dct = dict(spli_readers._WM_BIND_READERS_DCT)
+    spli_readers._WM_BIND_READERS_DCT.update({name: lambda: None for name in saved_dct})
+    try:
+        results_dct = resolve_launcher(EnvironmentContext(DESKTOP_ENV=desktop_env))
+    finally:
+        spli_readers._WM_BIND_READERS_DCT.update(saved_dct)
     return results_dct[SLOT_LAUNCHER_UI].combo
 
 
