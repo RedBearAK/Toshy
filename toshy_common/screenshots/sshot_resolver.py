@@ -70,6 +70,7 @@ from toshy_common.screenshots.sshot_readers import (
     read_gnome,
     read_kde,
     read_mate,
+    read_niri,
     read_pantheon,
     read_xfce,
     read_cosmic,
@@ -138,6 +139,8 @@ def _run_reader(desktop_env_str: str, de_maj_ver: 'int | None') -> dict:
         return read_cosmic()
     if desktop_env_str == 'mate':
         return read_mate()
+    if desktop_env_str == 'niri':
+        return read_niri()
     if desktop_env_str == 'pantheon':
         return read_pantheon()
     if desktop_env_str == 'xfce':

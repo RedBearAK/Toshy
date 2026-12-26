@@ -5,7 +5,7 @@ tests/test_wm_binds_readers.py
 Focused tests for reading the launcher from the bindings that Hyprland,
 i3, Sway and niri users write themselves: which commands count as a
 launcher, which binding is picked, and what happens when the bindings
-cannot be read or hold no launcher.
+cannot be read or hold no launcher; and niri's own screenshot actions.
 
 The query tools are replaced by a fake and config files are planted in a
 temporary folder; no compositor is asked. The Hyprland entries follow the
@@ -32,6 +32,7 @@ _fake_logger.VERBOSE = False
 sys.modules['toshy_common.logger'] = _fake_logger
 
 from toshy_common.env_context import EnvironmentContext
+from toshy_common.screenshots import resolve_outputs as resolve_screenshots
 from toshy_common.shortcut_detect import sc_det_wm_binds
 from toshy_common.shortcut_detect.sc_det_result import (
     SOURCE_DEFAULTS_TABLE,
@@ -56,8 +57,9 @@ def _check(label_str: str, ok: bool) -> bool:
     return ok
 
 
-def _launcher(desktop_env: str, replies_dct=None, files_dct=None, signature='test') -> tuple:
-    """Resolve the slot with fake tool replies ({tool and query: parsed
+def _launcher(desktop_env: str, replies_dct=None, files_dct=None, signature='test',
+                resolve_fn=resolve_outputs, slot_name=SLOT_LAUNCHER_UI) -> tuple:
+    """Resolve a slot with fake tool replies ({tool and query: parsed
     JSON}) and files planted under XDG_CONFIG_HOME."""
     names_lst = ['XDG_CONFIG_HOME', 'HYPRLAND_INSTANCE_SIGNATURE', 'NIRI_CONFIG']
     saved_dct = {name: os.environ.pop(name, None) for name in names_lst}
@@ -81,8 +83,7 @@ def _launcher(desktop_env: str, replies_dct=None, files_dct=None, signature='tes
             None if args_lst[0] == 'i3-msg' and '-r' not in args_lst
             else replies_dct.get(f'{args_lst[0]} {args_lst[-1]}'))
         try:
-            result = resolve_outputs(
-                EnvironmentContext(DESKTOP_ENV=desktop_env))[SLOT_LAUNCHER_UI]
+            result = resolve_fn(EnvironmentContext(DESKTOP_ENV=desktop_env))[slot_name]
         finally:
             sc_det_wm_binds._tool_json = saved_tool_json
             for name, value in saved_dct.items():
@@ -278,12 +279,35 @@ def test_niri() -> bool:
     return all_ok
 
 
+def test_niri_screenshots() -> bool:
+    print('\n--- niri screenshot actions ---')
+    config_str = '''binds {
+        Mod+Shift+S { screenshot show-pointer=false; }
+        Mod+S { screenshot; }
+        Ctrl+Print { spawn "my-shot.sh"; }
+        Alt+Print { close-window; }
+    }'''
+    all_ok = True
+    for slot_name, files_dct, expected in (
+            ('area_to_file', {'niri/config.kdl': config_str}, _live('Super-S')),
+            ('interactive_ui', {'niri/config.kdl': config_str}, _live('Super-S')),
+            ('fullscreen_to_clipboard', {'niri/config.kdl': config_str},
+                (STATUS_RESOLVED, 'C-Print', SOURCE_DEFAULTS_TABLE)),
+            ('window_to_file', {'niri/config.kdl': config_str}, _DISABLED),
+            ('area_to_file', {}, (STATUS_RESOLVED, 'Print', SOURCE_DEFAULTS_TABLE))):
+        all_ok &= _check(f'{slot_name}: {expected[1]} ({expected[2]})',
+            _launcher('niri', files_dct=files_dct, resolve_fn=resolve_screenshots,
+                        slot_name=slot_name) == expected)
+    return all_ok
+
+
 def main():
     results_lst = [
         test_launcher_commands(),
         test_hyprland(),
         test_i3_and_sway(),
         test_niri(),
+        test_niri_screenshots(),
     ]
     passed_cnt = sum(1 for result in results_lst if result)
     print(f'\nScore: {passed_cnt}/{len(results_lst)} test groups passed')
