@@ -68,9 +68,10 @@ from toshy_common.keycheck_rgx import (
     _rgx_resolving,
     _rgx_multi_modmap,
 )
+from toshy_common.toshy_folders import config_folder
 
 
-__version__ = '20261224'
+__version__ = '20261225'
 
 
 # ANSI bits (kept minimal; disabled when stdout is not a tty or NO_COLOR set)
@@ -103,7 +104,6 @@ _READY_MARKER = 'Ready to process input.'
 _EXTERNAL_TERM_MARKERS = ('signal TERM received', 'signal INT received')
 
 _LOCAL_BIN = os.path.join(os.path.expanduser('~'), '.local', 'bin')
-_TOSHY_CFG_DIR = os.path.join(os.path.expanduser('~'), '.config', 'toshy')
 
 _COMPANION_DBUS_COMMANDS = [
     'toshy-kwin-dbus-service',
@@ -440,7 +440,7 @@ def spawn_keymapper_child():
         print('  (Is the Toshy venv active? Use the toshy-keycheck launcher.)')
         return None
 
-    config_path = os.path.join(_TOSHY_CFG_DIR, 'toshy_config.py')
+    config_path = os.path.join(config_folder(), 'toshy_config.py')
     if not os.path.exists(config_path):
         print(f"  Error: Toshy config not found at '{config_path}'.")
         return None

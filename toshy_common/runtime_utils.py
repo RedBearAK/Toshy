@@ -1,4 +1,4 @@
-__version__ = '20261220'
+__version__ = '20261225'
 
 import os
 import re
@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from toshy_common.logger import debug, error
 from toshy_common.pythonpath import prepend_to_pythonpath
+from toshy_common.toshy_folders import config_folder, program_folder
 
 
 # If LC_ALL is unset (as observed on NebiOS 10.2), try to fix so
@@ -109,8 +110,10 @@ def sanitize_text(text):
 
 @dataclass
 class ToshyRuntime:
-    """Container for Toshy runtime configuration and paths."""
+    """Container for Toshy runtime configuration and paths. 'config_dir' holds the user's
+    config file and preferences, 'program_dir' Toshy's own files (see 'toshy_folders.py')."""
     config_dir: str
+    program_dir: str
     barebones_config: bool
     home_dir: str
     home_local_bin: str
@@ -127,7 +130,7 @@ def find_toshy_config_dir():
             return config_dir
 
     # 2. Standard user location
-    config_dir = Path.home() / '.config' / 'toshy'
+    config_dir = Path(config_folder())
     if config_dir.exists():
         return config_dir
 
@@ -193,16 +196,16 @@ def is_init_systemd():
         return False
 
 
-def setup_python_paths(toshy_config_dir):
+def setup_python_paths(toshy_program_dir):
     """
     Set up Python import paths for Toshy components.
     
     Args:
-        toshy_config_dir: Path to Toshy configuration directory (str or Path)
+        toshy_program_dir: Path to the folder with Toshy's own files (str or Path)
     """
     # Convert to string if Path object
-    if isinstance(toshy_config_dir, Path):
-        toshy_config_dir = str(toshy_config_dir)
+    if isinstance(toshy_program_dir, Path):
+        toshy_program_dir = str(toshy_program_dir)
     
     # Calculate paths
     home_dir = os.path.expanduser("~")
@@ -214,15 +217,15 @@ def setup_python_paths(toshy_config_dir):
     
     # Update sys.path for imports
     sys.path.insert(0, local_site_packages_dir)
-    sys.path.insert(0, toshy_config_dir)
+    sys.path.insert(0, toshy_program_dir)
     
     # Update PYTHONPATH environment variable
-    prepend_to_pythonpath(toshy_config_dir, local_site_packages_dir)
+    prepend_to_pythonpath(toshy_program_dir, local_site_packages_dir)
     
     # Always update PATH (both apps need CLI tools)
     os.environ['PATH'] = f"{home_local_bin}:{os.environ['PATH']}"
     
-    # debug(f"Python paths configured with Toshy config dir: {toshy_config_dir}")
+    # debug(f"Python paths configured with Toshy program dir: {toshy_program_dir}")
 
 
 def initialize_toshy_runtime():
@@ -238,11 +241,12 @@ def initialize_toshy_runtime():
     if not str(sys.platform) == "linux":
         raise OSError("This app is designed to be run only on Linux")
     
-    # Find Toshy configuration directory
+    # Find Toshy configuration directory, and the folder with Toshy's own files
     toshy_config_dir = find_toshy_config_dir()
+    toshy_program_dir = program_folder(str(toshy_config_dir))
     
     # Set up Python paths
-    setup_python_paths(toshy_config_dir)
+    setup_python_paths(toshy_program_dir)
     
     # Check for barebones config
     barebones_config = check_barebones_config(toshy_config_dir)
@@ -256,6 +260,7 @@ def initialize_toshy_runtime():
     
     return ToshyRuntime(
         config_dir=str(toshy_config_dir),
+        program_dir=toshy_program_dir,
         barebones_config=barebones_config,
         home_dir=home_dir,
         home_local_bin=home_local_bin,

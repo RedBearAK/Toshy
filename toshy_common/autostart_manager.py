@@ -1,4 +1,4 @@
-__version__ = '20261221'
+__version__ = '20261225'
 
 import os
 import shutil
@@ -14,7 +14,7 @@ from toshy_common.runtime_utils import ToshyRuntime
 # The tray icon entry is a copy processed by the desktop apps setup script
 # (the '$HOME' placeholder replaced), so its link target is the processed
 # copy in ~/.local/share/applications. The config autostart entry is static
-# and is linked straight from the Toshy config folder, like the kickstart.
+# and is linked straight from Toshy's program folder, like the kickstart.
 TRAY_ICON_DT_FILE_NAME      = 'Toshy_Tray.desktop'
 CONFIG_AUTOSTART_DT_FILE_NAME = 'Toshy_Config_Autostart.desktop'
 
@@ -75,7 +75,7 @@ def set_config_autostart(enable: bool, runtime: ToshyRuntime):
     """Create or remove the config autostart entry for systems without systemd
     (~/.config/autostart/Toshy_Config_Autostart.desktop), and Toshy's block in the
     antiX desktop-session startup script (~/.desktop-session/startup) when there is one."""
-    target_path = os.path.join(runtime.config_dir, 'desktop-files', CONFIG_AUTOSTART_DT_FILE_NAME)
+    target_path = os.path.join(runtime.program_dir, 'desktop-files', CONFIG_AUTOSTART_DT_FILE_NAME)
     link_path   = os.path.join(runtime.home_dir, '.config', 'autostart',
                                 CONFIG_AUTOSTART_DT_FILE_NAME)
     _set_autostart_link(enable, target_path, link_path, 'Config')

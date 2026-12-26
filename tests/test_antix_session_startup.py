@@ -340,7 +340,8 @@ def test_autostart_switch_adds_and_removes_the_block(tmp_path, monkeypatch):
     from toshy_common import autostart_manager
     home, startup, main_conf = _home(tmp_path, ANTIX_STARTUP)
     monkeypatch.setattr(dss, 'MAIN_CONF_PATH', main_conf)
-    runtime = types.SimpleNamespace(home_dir=home, config_dir=os.path.join(home, '.config', 'toshy'))
+    toshy_dir = os.path.join(home, '.config', 'toshy')
+    runtime = types.SimpleNamespace(home_dir=home, config_dir=toshy_dir, program_dir=toshy_dir)
     autostart_link = os.path.join(home, '.config', 'autostart', 'Toshy_Config_Autostart.desktop')
 
     autostart_manager.set_config_autostart(True, runtime)
