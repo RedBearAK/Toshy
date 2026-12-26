@@ -179,7 +179,7 @@ refuse_unless_repeatable() {
     local config_dir="$TOSHY_CONFIG_FOLDER"
     if [[ -L "$config_dir" ]]; then
         refuse "'${config_dir}' is a symbolic link." \
-            "The installer replaces this folder and cannot do that through a link. Put a" \
+            "The installer does not put Toshy into a folder through a link. Put a" \
             "real folder in its place (a copy of the folder it leads to keeps your" \
             "settings), then run 'toshy-reinstall' again."
     elif [[ ! -f "$config_dir/toshy_config.py" && ! -L "$config_dir/toshy_config.py" ]]; then

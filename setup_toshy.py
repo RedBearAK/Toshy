@@ -278,11 +278,8 @@ class InstallerSettings:
         self.py_interp_path         = shutil.which('python3')
 
         self.toshy_dir_path         = config_folder(home_dir)
-        self.db_file_name           = 'toshy_user_preferences.sqlite'
-        self.db_file_path           = os.path.join(self.toshy_dir_path, self.db_file_name)
         self.backup_succeeded       = None
         self.config_backup_dir_path: 'str | None' = None    # this run's backup folder, if made
-        self.db_copy_made_this_run  = False     # backup_toshy_config() copied the db this run
         self.existing_cfg_data      = None
         self.existing_cfg_slices    = None
         # The existing config file as a symbolic link, if it was one (backup_toshy_config()):
@@ -6763,19 +6760,6 @@ def backup_toshy_config():
         else:
             print(f"No existing config file found at '{cfg_file_path}'.")
 
-        if os.path.isfile(cnfg.db_file_path):
-            db_backup_path = os.path.join(installer_tmp_dir(), cnfg.db_file_name)
-            try:
-                os.unlink(db_backup_path)
-            except (FileNotFoundError, PermissionError, OSError): pass
-            try:
-                shutil.copy(cnfg.db_file_path, db_backup_path)
-                cnfg.db_copy_made_this_run = True
-            except (FileNotFoundError, PermissionError, OSError) as file_err:
-                error(f"Problem copying preferences db file to {installer_tmp_dir()!a}:"
-                        f"\n\t{str(file_err)!a}")
-        else:
-            print(f'No existing preferences db file found in {cnfg.toshy_dir_path}.')
         # Toshy's own link to 'app/scripts' is made again in the backup, below: copytree() would
         # follow it and store that folder a second time. A 'scripts' that leads anywhere else is
         # the user's, and is copied with what it leads to, like every other link to a folder.
@@ -6904,65 +6888,21 @@ def show_linked_cfg_file_reminder(lb):
         print(f'{lb}  >>  {prefix}{notice_line}')
 
 
-def _pasteable_path(path: str) -> str:
-    """The path quoted for a shell, to paste into a command; ascii() when it holds bytes
-    that are not valid UTF-8 (then it cannot be printed as it is)"""
-    quoted = shlex.quote(path)
-    try:
-        quoted.encode('utf-8')
-    except UnicodeEncodeError:
-        return ascii(path)
-    return quoted
+# What the installer put into the config folder itself before Toshy's files went into 'app', in any
+# release since March 2024 and on the main branch between them. 'toshy_tray.py' was always there, and
+# is how that layout is recognised; it is last, so that a removal that was cut short is taken up again.
+older_layout_names = (
+    '__pycache__', 'assets', 'cinnamon-extension', 'cosmic-dbus-service', 'default-toshy-config', 'desktop',
+    'desktop-files', 'kde-kwin-dbus-service', 'kde-kwin-script', 'kwin-dbus-service', 'kwin-script', 'lib',
+    'polo-dbus-service', 'polo-provider', 'pyrightconfig.json', 'ruff.toml',
+    'screenshot_shortcuts_config_example.py', 'systemd-user-service-units', 'toshy_common', 'toshy_gui',
+    'toshy_gui.py', 'toshy_layout_selector.py', 'wlroots-dbus-service', 'wlroots-dev', 'toshy_tray.py',
+)
 
 
-def newest_backup_with(file_name: str) -> 'str | None':
-    """The newest backup folder that holds 'file_name' (the config file or the preferences db;
-    the backup of a run after a failed one can be without them). Backup folders are named
-    'toshy_YYYYMMDD_HHMMSS' (see backup_toshy_config()), so the last name in sorted order is
-    the newest."""
-    backups_base_dir = os.path.join(home_dir, '.config', 'toshy_config_backups')
-    try:
-        names = sorted(os.listdir(backups_base_dir), reverse=True)
-    except OSError:
-        return None
-    for name in names:
-        if re.fullmatch(r'toshy_\d{8}_\d{6}', name) is None:
-            continue
-        backup_dir = os.path.join(backups_base_dir, name)
-        if os.path.isfile(os.path.join(backup_dir, file_name)):
-            return backup_dir
-    return None
-
-
-def show_unrestored_db_copy(db_backup_path: str):
-    """Tell the user about a preferences db copy in the temporary folder that this run did
-    not make (left by an earlier run that did not finish, or could not remove it): it is
-    not restored and is left in place, and here is how to put it back by hand"""
-    db_target_path = os.path.join(cnfg.toshy_dir_path, cnfg.db_file_name)
-    warn(f"A preferences db copy left by an earlier run (one that did not finish, or could "
-            f"not remove the copy) was found at {db_backup_path!a} and was not restored "
-            f"(it is left in place).")
-    backup_dir = newest_backup_with(cnfg.db_file_name)
-    if backup_dir is not None:
-        warn(f"The newest backup folder holding a preferences db file is {backup_dir!a}.")
-    else:
-        backups_base_dir = os.path.join(home_dir, '.config', 'toshy_config_backups')
-        warn(f"Backups of the config folder are kept in {backups_base_dir!a}.")
-    warn(f"To use the copy, stop Toshy and run:\n\t"
-            f"cp -- {_pasteable_path(db_backup_path)} {_pasteable_path(db_target_path)}")
-
-
-def stop_after_failed_copy(what_failed: str, file_err: OSError, unfinished_cfg_path: 'str | None' = None):
+def stop_after_failed_copy(what_failed: str, file_err: OSError):
     """End the installer when Toshy's own files could not be replaced: nothing after that step
-    can work. Says what failed, and how to get the user's old folder back from a backup:
-    a new run takes the config's customizations and the preferences from the config folder,
-    which may be gone or incomplete now. 'unfinished_cfg_path' is the new config file, which this
-    run may have written in part: it is removed, so that no later run takes it for the user's."""
-    if unfinished_cfg_path is not None:
-        try:
-            os.unlink(unfinished_cfg_path)
-        except OSError:
-            pass        # not made yet, or it stays: the message below holds either way
+    can work. The user's files are still in their place."""
     problem_text = str(file_err)
     # copytree() goes on after a failure and lists every file in one error: a full disk gives
     # hundreds. One of them says enough.
@@ -6975,132 +6915,86 @@ def stop_after_failed_copy(what_failed: str, file_err: OSError, unfinished_cfg_p
     print()
     error(f"{what_failed}:\n\t{problem_text!a}")
     error('The installation stops here, and it is not complete.')
-    backup_dir = newest_backup_with('toshy_config.py')
-    if backup_dir is not None:
-        has_db = os.path.isfile(os.path.join(backup_dir, cnfg.db_file_name))
-        folder_text = _pasteable_path(cnfg.toshy_dir_path)
-        error(f"Your config file{' and preferences are' if has_db else ' is'} in the backup folder: "
-                f"{message_path(backup_dir)}")
-        error("When the problem is solved, put that backup back and run the installer again. It "
-                "takes your customizations from there:\n\n"
-                f"    mkdir -p {folder_text} && cp -a {_pasteable_path(backup_dir + '/.')} {folder_text}\n")
-    else:
-        error("No backup holds a 'toshy_config.py'. Run the installer again when the problem is solved.")
+    error(f"Your own files in {message_path(cnfg.toshy_dir_path)} were not changed. Run the installer again "
+            "when the problem is solved.")
     safe_shutdown(1)
 
 
-def show_config_left_in_backup():
-    """Tell the user when the config folder had no config file but an older backup has one: after
-    a run that ended before it could make the new one, or when the folder was removed by hand"""
-    backup_dir = newest_backup_with('toshy_config.py')
-    # In this run's own backup: the file was there, and the backup step told about any problem
-    if backup_dir is None or os.path.realpath(backup_dir) == cnfg.config_backup_dir_path:
-        return
-    new_cfg_path = os.path.join(cnfg.toshy_dir_path, 'toshy_config.py')
-    warn("There was no config file to take customizations from. The newest backup with one is "
-            f"{message_path(backup_dir)}.")
-    warn("To use its customizations, run this command after the installation, and then the "
-            f"installer again:\n\tcp -- {_pasteable_path(os.path.join(backup_dir, 'toshy_config.py'))} "
-            f"{_pasteable_path(new_cfg_path)}")
+def new_config_text(default_cfg_path: str) -> 'tuple[str, list[str]]':
+    """The text for the new config file, a default config with the customizations of the existing
+    one put in, and the names of the customizations that it took"""
+    with open(default_cfg_path, 'r', encoding='UTF-8') as file:
+        default_text = file.read()
+    if cnfg.existing_cfg_slices is None:
+        return default_text, []
+    merged_names = []
+    try:
+        return merge_slices(default_text, cnfg.existing_cfg_slices, merged_names), merged_names
+    except ValueError as value_err:
+        error(f'Problem when merging user customizations with new config file:\n\t{value_err}')
+        return default_text, []
 
 
 def install_toshy_files():
-    """Install Toshy files"""
+    """Install Toshy's own files and the new config file into the config folder. Everything else
+    in that folder stays as it is."""
     print(f'\n\n§  Installing Toshy files...\n{cnfg.separator}')
     if not cnfg.backup_succeeded:
         error(f'Backup of Toshy config folder failed? Bailing out.')
         safe_shutdown(1)
-    if os.path.exists(cnfg.toshy_dir_path):
-        try:
-            shutil.rmtree(cnfg.toshy_dir_path)
-        except OSError as file_err:
-            stop_after_failed_copy('Failed to remove the existing Toshy config folder', file_err)
-    program_dir_path = program_folder(cnfg.toshy_dir_path)
-    new_cfg_file = os.path.join(cnfg.toshy_dir_path, 'toshy_config.py')
+    toshy_dir_path = cnfg.toshy_dir_path
+    # All that is new is written here first, so that a full disk stops the install with the old
+    # version still whole. What is old is then moved in here and what is new moved out, and a service
+    # that starts meanwhile finds the files of one version or none.
+    update_dir_path = os.path.join(toshy_dir_path, '.update-in-progress')
+    new_app_path = os.path.join(update_dir_path, 'app')
     try:
+        if os.path.lexists(update_dir_path):        # left by a run that was cut short
+            shutil.rmtree(update_dir_path)
         # All of 'app' and nothing else goes to the user, with one exception: 'toshy-reinstall'
         # needs 'bootstrap.sh', which is not in 'app' because the public install command downloads
         # it from 'scripts' at the top of the repository.
         # '.#*': the lock Emacs keeps beside an unsaved file, a link that leads nowhere.
-        shutil.copytree(shipped_path(), program_dir_path,
-                        ignore=shutil.ignore_patterns('__pycache__', '.#*'))
+        shutil.copytree(shipped_path(), new_app_path, ignore=shutil.ignore_patterns('__pycache__', '.#*'))
         shutil.copy2(os.path.join(this_file_dir, 'scripts', 'bootstrap.sh'),
-                        os.path.join(program_dir_path, 'scripts', 'bootstrap.sh'))
-        shutil.copy(os.path.join(program_dir_path, 'config-folder-README'),
-                    os.path.join(cnfg.toshy_dir_path, 'README'))
+                        os.path.join(new_app_path, 'scripts', 'bootstrap.sh'))
+        os.symlink(scripts_link_target, os.path.join(update_dir_path, 'scripts'))
+        shutil.copy(os.path.join(new_app_path, 'config-folder-README'), os.path.join(update_dir_path, 'README'))
         barebones_word = '"barebones" ' if cnfg.barebones_config is True else ''
         default_cfg_name = 'toshy_config_barebones.py' if barebones_word else 'toshy_config.py'
-        shutil.copy(os.path.join(program_dir_path, 'default-toshy-config', default_cfg_name), new_cfg_file)
-        print(f'Installed default {barebones_word}Toshy config file.')
+        cfg_text, written_names = new_config_text(
+            os.path.join(new_app_path, 'default-toshy-config', default_cfg_name))
+        write_config_text(os.path.join(update_dir_path, 'toshy_config.py'), cfg_text)
     except OSError as file_err:         # shutil.Error is one, too
-        stop_after_failed_copy('Failed to copy the Toshy files', file_err, new_cfg_file)
-    print(f"Toshy files installed in '{cnfg.toshy_dir_path}'.")
-    if cnfg.existing_cfg_data is None:
-        show_config_left_in_backup()
+        shutil.rmtree(update_dir_path, ignore_errors=True)
+        stop_after_failed_copy('Failed to copy the Toshy files', file_err)
 
-    # Copy the existing user prefs database file back, only when this run made the copy: a
-    # copy left in the temporary folder by an earlier run (one that ended early, or whose
-    # removal below failed) is never restored, so a later fresh install (config folder
-    # removed by hand) does not bring back an old database; such a copy is left in place and
-    # the user is told how to restore it by hand. Once restored (copied, same size), this
-    # run's copy is removed.
-    db_backup_path = os.path.join(installer_tmp_dir(), cnfg.db_file_name)
-    if cnfg.db_copy_made_this_run and os.path.isfile(db_backup_path):
-        restore_problem = None
-        try:
-            shutil.copy(db_backup_path, cnfg.toshy_dir_path)
-            restored_size = os.path.getsize(cnfg.db_file_path)
-            copy_size = os.path.getsize(db_backup_path)
-            if restored_size != copy_size:
-                restore_problem = (f'the restored file has {restored_size} bytes, '
-                                    f'the copy {copy_size}')
-        except (FileExistsError, FileNotFoundError, PermissionError, OSError) as file_err:
-            restore_problem = str(file_err)
-        if restore_problem is None:
-            print('Copied preferences db file from existing config folder.')
-            try:
-                os.unlink(db_backup_path)
-            except OSError as file_err:
-                error(f"Problem removing the preferences db copy {db_backup_path!a} (a later "
-                        f"run will not use it):\n\t{str(file_err)!a}")
-        else:
-            error(f"Could not restore the preferences db file into {cnfg.toshy_dir_path!a}:"
-                    f"\n\t{restore_problem!a}")
-            # This run made the copy, so it also backed up the config folder (a failed
-            # backup ends the run)
-            error(f"The preferences db file is in this run's backup of the config folder: "
-                    f"{cnfg.config_backup_dir_path!a}")
-    elif os.path.isfile(db_backup_path):
-        show_unrestored_db_copy(db_backup_path)
-
-    # Apply user customizations to the new config file.
-    merged_names, written_names = [], []
-    if cnfg.existing_cfg_slices is not None:
-        try:
-            with open(new_cfg_file, 'r', encoding='UTF-8') as file:
-                new_cfg_data = file.read()
-        except (FileNotFoundError, PermissionError, OSError) as file_err:
-            error(f'Problem reading new config file:\n\t{file_err}')
-            safe_shutdown(1)
-        merged_cfg_data = None
-        try:
-            merged_cfg_data = merge_slices(new_cfg_data, cnfg.existing_cfg_slices, merged_names)
-        except ValueError as value_err:
-            error(f'Problem when merging user customizations with new config file:\n\t{value_err}')
-        if merged_cfg_data is not None:
-            try:
-                write_config_text(new_cfg_file, merged_cfg_data)
-            except OSError as file_err:
-                stop_after_failed_copy('Failed to write your customizations into the new config file',
-                                        file_err, new_cfg_file)
-            print(f"Existing user customizations applied to the new config file.")
-            written_names = merged_names
-    # After the last step that can stop above: the command in stop_after_failed_copy() may put back a
-    # backup from before the 'app' folder, and 'cp' does not put its folder 'scripts' over a link.
+    old_names = ['app', 'scripts', '.venv']
+    if os.path.isfile(os.path.join(toshy_dir_path, 'toshy_tray.py')):
+        old_names.extend(older_layout_names)
+    old_names = [name for name in old_names if os.path.lexists(os.path.join(toshy_dir_path, name))]
+    old_dir_path = os.path.join(update_dir_path, 'old')
     try:
-        os.symlink(scripts_link_target, os.path.join(cnfg.toshy_dir_path, 'scripts'))
+        os.mkdir(old_dir_path)
+        for name in old_names:
+            os.rename(os.path.join(toshy_dir_path, name), os.path.join(old_dir_path, name))
+        for name in ('app', 'scripts', 'README', 'toshy_config.py'):    # the config after what it needs
+            os.replace(os.path.join(update_dir_path, name), os.path.join(toshy_dir_path, name))
     except OSError as file_err:
-        stop_after_failed_copy("Failed to make the link 'scripts' in the Toshy config folder", file_err)
+        stop_after_failed_copy('Failed to replace the Toshy files', file_err)
+    shutil.rmtree(update_dir_path, ignore_errors=True)
+    if os.path.lexists(update_dir_path):
+        warn(f'Could not remove the old Toshy files in {message_path(update_dir_path)}. Remove that folder '
+                'before the next update.')
+
+    print(f"Toshy files installed in '{toshy_dir_path}'.")
+    if 'toshy_tray.py' in old_names:
+        removed_text = ', '.join(name for name in old_names if name != '.venv')
+        print("Toshy's own files are in the folder 'app' there now. These from an older version were removed "
+                f"(the backup has them):\n\t{removed_text}")
+    print(f'Installed default {barebones_word}Toshy config file.')
+    if written_names:
+        print(f"Existing user customizations applied to the new config file.")
     cnfg.carried_cfg_names = written_names
     report_carried_bytes(written_names)
     show_task_completed_msg()
@@ -9911,10 +9805,9 @@ def run_user_files_sequence(cnfg: InstallerSettings):
     # install path, meaning the keymapper and all pip dependencies live in a
     # layer this command never updates. Shipping new user files against a stale
     # runtime is a version-coupling trap, so refuse outright.
-    # NOTE: If this gate is ever relaxed, the venv MUST be stashed aside around
-    # backup/install below: install_toshy_files() removes the whole config
-    # folder, and backups deliberately exclude the venv. Without a stash this
-    # command would delete the venv and leave nothing to recreate it.
+    # NOTE: If this gate is ever relaxed, install_toshy_files() MUST leave the venv
+    # alone on this route: it removes it, backups deliberately exclude it, and
+    # this command has nothing to recreate it.
     # The folder itself is checked first, since this gate looks inside it.
     refuse_unless_real_config_folder()
     venv_dir_path = os.path.join(cnfg.toshy_dir_path, '.venv')
@@ -10423,10 +10316,9 @@ def config_folder_state(folder_path):
 
 def refuse_unless_real_config_folder():
     """Gate of "install", "install-user-files" and "nix-install", run before anything is
-    changed: the install removes the config folder and copies a new one in its place
-    (install_toshy_files()), which cannot work through a symbolic link or over a file. Exits
-    with a message when something other than a real folder is at that place; returns when
-    there is a real folder or nothing."""
+    changed: Toshy's own files are not installed through a symbolic link into a folder that is kept
+    elsewhere, and cannot be over a file. Exits with a message when something other than a real
+    folder is at that place; returns when there is a real folder or nothing."""
     folder_path = cnfg.toshy_dir_path
     folder_state, link_target = config_folder_state(folder_path)
     if folder_state in ('absent', 'folder'):
@@ -10452,8 +10344,8 @@ def refuse_unless_real_config_folder():
     else:
         remedy_text = 'Move it away, then run this command again.'
     print(
-        'The installer replaces this folder on every install (after a backup), so it\n'
-        'cannot install through a link or over a file.\n'
+        'The installer puts the Toshy program and its Python environment into this\n'
+        'folder, and cannot install through a link or over a file.\n'
         '\n' + remedy_text + '\n'
         '\n'
         'With a dotfiles manager (Home Manager, stow, chezmoi), keep your own files\n'
@@ -10548,9 +10440,9 @@ def run_nix_install_sequence(cnfg: InstallerSettings):
         error(f"ERROR: Found a Python venv in the Toshy config folder: '{venv_dir_path}'")
         print()
         print(
-            'Installing the user files replaces this folder and does not carry the venv\n'
-            'over. Nothing was changed. Move the venv out of the config folder, then run\n'
-            'this command again:\n'
+            'Installing the user files removes the venv and does not make a new one.\n'
+            'Nothing was changed. Move the venv out of the config folder, then run this\n'
+            'command again:\n'
             f'\n    mv {shlex.quote(venv_dir_path)} {shlex.quote(venv_moved_path)}'
             f"\n    {this_file_word()} nix-install{given_options_text('nix-install')}\n"
         )

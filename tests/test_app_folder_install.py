@@ -10,12 +10,16 @@ stand-ins are those of 'tests/test_login_entries_after_copy.py').
   with the same files as in the repository and 'bootstrap.sh', the link 'scripts -> app/scripts',
   and nothing else. Every address '~/.config/toshy/scripts/...' in the units, login entries and
   scripts leads to a file, and so do the paths that the two README files name.
-- An update from a small older layout, and a second update: the user's customizations and
-  preferences stay, the login entries lead to files, and each backup is complete. Toshy's own link
-  is a link in the backup; any other link to a folder is backed up with what it leads to.
-- The command that the installer prints after a failed copy puts a backup of either layout back,
-  also over files that are there, and an install after it works.
-- A config file that could be written only in part is removed.
+- An update from a small older layout, and a second update: the user's customizations,
+  preferences, other files and the folder itself stay, the login entries lead to files, and each
+  backup is complete. Toshy's own link is a link in the backup; any other link to a folder is
+  backed up with what it leads to.
+- An update from the older layout removes every name that such a version had there, and says so.
+  In a folder of the new layout the same names are the user's.
+- A program that has the preferences open, also in the middle of a write, keeps the same file.
+- The new config file comes after the new program files and after the old venv is gone.
+- A backup of either layout can be put back as the README says, and an install after it works.
+- A config file that could be written only in part is not used. What a killed run left is removed.
 - The default configs find 'toshy_common' in 'app' beside them. A config file from an older version,
   which looks beside itself, finds it through PYTHONPATH.
 """
@@ -35,7 +39,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from tests.shipped_paths import REPO_DIR, SHIPPED_DIR, make_program_dir, program_dir     # noqa: E402
 from tests.test_login_entries_after_copy import (                                           # noqa: E402
-    CONFIG_ENTRY, DB_NAME, KICKSTART_ENTRY, _disk_full_after_some_files, _Update, _with_shutil, _write, installer)
+    CONFIG_ENTRY, DB_NAME, KICKSTART_ENTRY, _everything_in, _Update, _write, installer)
 
 NEW_LAYOUT = {'app', 'scripts', 'README', 'toshy_config.py', DB_NAME}
 USERS_SLICE = "my_terms = ['foot', 'kitty', 'st']"
@@ -71,9 +75,9 @@ def _set_backup_aside(update, name=FIRST_BACKUP):
     return backup_dir
 
 
-def _assert_new_layout(update):
+def _assert_new_layout(update, users_names=()):
     toshy_dir = update.toshy_dir
-    assert set(os.listdir(toshy_dir)) == NEW_LAYOUT, sorted(os.listdir(toshy_dir))
+    assert set(os.listdir(toshy_dir)) == NEW_LAYOUT | set(users_names), sorted(os.listdir(toshy_dir))
     assert os.readlink(os.path.join(toshy_dir, 'scripts')) == 'app/scripts'
     config_text = _read(toshy_dir, 'toshy_config.py')
     assert '# old\n' not in config_text and USERS_SLICE in config_text
@@ -92,9 +96,10 @@ def _older_layout(update):
     os.chmod(os.path.join(toshy_dir, 'scripts/bin/toshy-tray.sh'), 0o755)
     _write(os.path.join(update.root, 'dotfiles', 'snippets', 'terminals.py'), 'names = []\n')
     os.symlink(os.path.join(update.root, 'dotfiles', 'snippets'), os.path.join(toshy_dir, 'my snippets'))
-    before = _tree(toshy_dir)
+    with_venv = _tree(toshy_dir)
+    before = {name: found for name, found in with_venv.items() if not name.startswith('.venv/')}
     assert 'my snippets/terminals.py' in before and len(before) >= 9, sorted(before)
-    _write(os.path.join(toshy_dir, '.venv', 'pyvenv.cfg'), 'home = /usr/bin\n')
+    assert len(before) < len(with_venv), sorted(before)
     return before
 
 
@@ -138,8 +143,14 @@ def test_install_of_this_checkout_holds_these_files():
 def test_update_from_an_older_layout_and_a_second_update():
     with _Update(config_entry_wanted=True) as update:
         old_tree = _older_layout(update)
+        inode = os.stat(update.toshy_dir).st_ino
         assert update.run('install') == 'next step', update.output.getvalue()
-        _assert_new_layout(update)
+        _assert_new_layout(update, ['my notes.txt', 'my snippets'])
+        assert os.stat(update.toshy_dir).st_ino == inode
+        assert _read(update.toshy_dir, 'my notes.txt') == 'mine as well\n'
+        assert os.path.islink(os.path.join(update.toshy_dir, 'my snippets'))
+        # A folder 'app' of the user is only in the backup
+        assert not os.path.lexists(os.path.join(update.toshy_dir, 'app', 'of the user.txt'))
         first_backup = _set_backup_aside(update)
         assert _tree(first_backup) == old_tree
         assert os.path.isdir(os.path.join(first_backup, 'scripts'))
@@ -147,14 +158,19 @@ def test_update_from_an_older_layout_and_a_second_update():
         assert not os.path.lexists(os.path.join(first_backup, '.venv'))
 
         # The new layout with files of the user, one of them inside 'app', and the venv
-        for name in ('my notes.txt', 'app/toshy_common/logger.py', 'old configs/spring/toshy_config.py'):
+        users_files = ('my notes.txt', 'old configs/spring/toshy_config.py', '__pycache__/own_terminals.pyc')
+        for name in users_files + ('app/toshy_common/logger.py',):
             _write(os.path.join(update.toshy_dir, name), f"changed by hand: '{name}'\n")
         os.symlink('old configs', os.path.join(update.toshy_dir, 'link to a folder'))
         before = _tree(update.toshy_dir)
         _write(os.path.join(update.toshy_dir, '.venv', 'pyvenv.cfg'), 'home = /usr/bin\n')
         update.new_run()
         assert update.run('user files') == 'next step', update.output.getvalue()
-        _assert_new_layout(update)
+        _assert_new_layout(update, ['my notes.txt', 'my snippets', 'old configs', '__pycache__', 'link to a folder'])
+        for name in users_files:
+            assert _read(update.toshy_dir, name) == f"changed by hand: '{name}'\n"
+        assert os.stat(update.toshy_dir).st_ino == inode
+        assert not os.path.lexists(os.path.join(update.toshy_dir, 'app', 'toshy_common', 'logger.py'))
         second_backup = installer.cnfg.config_backup_dir_path
         assert _tree(second_backup) == before
         assert not os.path.lexists(os.path.join(second_backup, '.venv'))
@@ -181,45 +197,135 @@ def test_a_scripts_link_of_the_user_is_backed_up_like_any_other(target):
         assert os.readlink(link_path) == 'app/scripts'
 
 
-def _run_printed_command(update):
-    command = re.findall(r'^    (mkdir -p .*)$', update.output.getvalue(), re.MULTILINE)[-1]
-    result = subprocess.run(['sh', '-c', command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            universal_newlines=True, timeout=30)
-    assert (result.returncode, result.stdout) == (0, ''), command
+# Each a file or folder that some release or the main branch had beside the config file: 'lib' and
+# 'toshy_gui.py' until 2025-07, 'desktop' until 2026-12, 'desktop-files' on the main branch after that
+OLDER_NAMES = {
+    '__pycache__/toshy_tray.cpython-312.pyc', 'assets/icon.svg', 'cinnamon-extension/extension.js',
+    'cosmic-dbus-service/service.py', 'default-toshy-config/toshy_config.py', 'desktop/Toshy_Tray.desktop',
+    'desktop-files/Toshy_Tray.desktop', 'kde-kwin-dbus-service/service.py', 'kde-kwin-script/kde6/main.js',
+    'kwin-dbus-service/service.py', 'kwin-script/kde6/main.js', 'lib/env.py', 'polo-dbus-service/service.py',
+    'polo-provider/provider.py', 'pyrightconfig.json', 'ruff.toml', 'screenshot_shortcuts_config_example.py',
+    'scripts/bin/toshy-tray.sh', 'systemd-user-service-units/toshy-config.service', 'toshy_common/logger.py',
+    'toshy_gui/main_gtk4.py', 'toshy_gui.py', 'toshy_layout_selector.py', 'toshy_tray.py',
+    'wlroots-dbus-service/service.py', 'wlroots-dev/notes.txt',
+}
 
 
-@pytest.mark.parametrize('there', ['what the failed copy left', 'a whole install', 'an install without config'])
-def test_backup_of_the_new_layout_can_be_put_back(there):
+def test_every_name_of_an_older_layout_goes_and_the_users_stay():
+    with _Update(config_entry_wanted=True) as update:
+        for name in OLDER_NAMES:
+            _write(os.path.join(update.toshy_dir, name), f"old: '{name}'\n")
+        users = {'my assets/icon.svg', 'own_terminals.py', 'toshy_config.py.old', '.git/HEAD', 'libs/terminals.py'}
+        for name in users:
+            _write(os.path.join(update.toshy_dir, name), f"mine: '{name}'\n")
+        assert update.run('install') == 'next step', update.output.getvalue()
+        _assert_new_layout(update, {name.split('/')[0] for name in users})
+        assert all(_read(update.toshy_dir, name) == f"mine: '{name}'\n" for name in users)
+        backup_dir = installer.cnfg.config_backup_dir_path
+        assert all(os.path.isfile(os.path.join(backup_dir, name)) for name in OLDER_NAMES | users)
+        listed = re.search(r'These from an older version were removed .*:\n\t(.*)\n', update.output.getvalue()).group(1)
+        assert set(listed.split(', ')) == {name.split('/')[0] for name in OLDER_NAMES}
+
+
+def test_the_same_names_in_the_new_layout_are_the_users():
     with _Update(config_entry_wanted=True) as update:
         assert update.run('install') == 'next step', update.output.getvalue()
         _set_backup_aside(update)
-        _write(os.path.join(update.toshy_dir, 'my notes.txt'), 'mine\n')
-        before = _tree(update.toshy_dir)
-        spare = os.path.join(update.root, 'spare')
-        shutil.copytree(update.toshy_dir, spare, symlinks=True)
-
-        update.new_run()
-        assert _with_shutil('copytree', _disk_full_after_some_files, lambda: update.run('install')) == 1
-        assert not os.path.lexists(os.path.join(update.toshy_dir, 'scripts'))
-        if there != 'what the failed copy left':
-            shutil.rmtree(update.toshy_dir)
-            shutil.copytree(spare, update.toshy_dir, symlinks=True)
-            _write(os.path.join(update.toshy_dir, 'app', 'toshy_tray.py'), '# half of it\n')
-        if there == 'an install without config':
-            os.unlink(os.path.join(update.toshy_dir, 'toshy_config.py'))
-        _run_printed_command(update)
-        assert _tree(update.toshy_dir) == before
-        assert os.readlink(os.path.join(update.toshy_dir, 'scripts')) == 'app/scripts'
-
-        _set_backup_aside(update, 'toshy_20240607_080910')
+        users = {name for name in OLDER_NAMES if name.split('/')[0] not in ('scripts', 'toshy_tray.py')}
+        for name in users:
+            _write(os.path.join(update.toshy_dir, name), f"mine: '{name}'\n")
+        printed_before = len(update.output.getvalue())
         update.new_run()
         assert update.run('install') == 'next step', update.output.getvalue()
-        _assert_new_layout(update)
+        _assert_new_layout(update, {name.split('/')[0] for name in users})
+        assert all(_read(update.toshy_dir, name) == f"mine: '{name}'\n" for name in users)
+        assert 'older version were removed' not in update.output.getvalue()[printed_before:]
 
 
-def test_partly_written_config_file_is_removed():
+def test_open_preferences_stay_the_same_file():
     with _Update(config_entry_wanted=True) as update:
-        old_tree = _older_layout(update)
+        db_path = os.path.join(update.toshy_dir, DB_NAME)
+        inode = os.stat(db_path).st_ino
+        insert = 'INSERT INTO config_preferences VALUES (?, ?)'
+        reader = sqlite3.connect(db_path)
+        writer = sqlite3.connect(db_path)
+        try:
+            assert reader.execute('SELECT count(*) FROM config_preferences').fetchone() == (3,)
+            writer.execute(insert, ('capslock_mode', 'cmd'))        # begins a write
+            assert update.run('install') == 'next step', update.output.getvalue()
+            writer.executemany(insert, [('start_splash', 'False'), ('gui_theme_mode', 'dark')])
+            writer.commit()
+            assert reader.execute('SELECT count(*) FROM config_preferences').fetchone() == (6,)
+        finally:
+            reader.close()
+            writer.close()
+        assert os.stat(db_path).st_ino == inode
+        with contextlib.closing(sqlite3.connect(db_path)) as cnxn:
+            assert cnxn.execute('PRAGMA integrity_check').fetchall() == [('ok',)]
+            assert cnxn.execute("SELECT value FROM config_preferences WHERE name = 'gui_theme_mode'").fetchall() == [
+                ('dark',)]
+
+
+def test_new_config_comes_after_what_it_needs(monkeypatch):
+    with _Update(config_entry_wanted=True) as update:
+        toshy_dir, seen = update.toshy_dir, []
+
+        def state():
+            config_text = _read(toshy_dir, 'toshy_config.py')       # there at every moment
+            return ('new' if '# new default' in config_text else 'old',
+                    os.path.isfile(os.path.join(toshy_dir, 'app', 'toshy_tray.py')),
+                    os.path.lexists(os.path.join(toshy_dir, '.venv')))
+
+        def watched(real_call):
+            def call(*args, **kwargs):
+                seen.append(state())
+                result = real_call(*args, **kwargs)
+                seen.append(state())
+                return result
+            return call
+
+        for name in ('rename', 'replace', 'symlink', 'mkdir'):
+            monkeypatch.setattr(os, name, watched(getattr(os, name)))
+        assert update.run('install') == 'next step', update.output.getvalue()
+        monkeypatch.undo()
+        assert seen[0] == ('old', False, True) and seen[-1] == ('new', True, False), seen
+        # New files are never beside the old venv, and the new config is never without the new files
+        assert {row for row in seen if row[0] == 'new'} == {('new', True, False)}, seen
+        assert {row for row in seen if row[1]} == {('old', True, False), ('new', True, False)}, seen
+
+
+@pytest.mark.parametrize('layout', ['older', 'new'])
+def test_a_whole_backup_can_be_put_back(layout):
+    with _Update(config_entry_wanted=True) as update:
+        if layout == 'older':
+            _older_layout(update)
+            users_names = ['my notes.txt', 'my snippets']
+        else:
+            assert update.run('install') == 'next step', update.output.getvalue()
+            _set_backup_aside(update)
+            _write(os.path.join(update.toshy_dir, 'my notes.txt'), 'mine\n')
+            users_names = ['my notes.txt']
+        shutil.rmtree(os.path.join(update.toshy_dir, '.venv'), ignore_errors=True)
+        before = _tree(update.toshy_dir)
+        update.new_run()
+        assert update.run('install') == 'next step', update.output.getvalue()
+        backup_dir = _set_backup_aside(update, 'toshy_20240607_080910')
+
+        # As the README in the folder says
+        assert 'move this folder away first' in _read(SHIPPED_DIR, 'config-folder-README')
+        os.rename(update.toshy_dir, os.path.join(update.root, 'moved away'))
+        subprocess.run(['cp', '-a', backup_dir, update.toshy_dir], check=True, timeout=30)
+        assert _tree(update.toshy_dir) == before
+        assert os.path.islink(os.path.join(update.toshy_dir, 'scripts')) == (layout == 'new')
+        update.new_run()
+        assert update.run('install') == 'next step', update.output.getvalue()
+        _assert_new_layout(update, users_names)
+
+
+def test_partly_written_config_file_is_not_used():
+    with _Update(config_entry_wanted=True) as update:
+        _older_layout(update)
+        before = _everything_in(update.toshy_dir)
 
         def disk_full_after_a_line(file_path, config_text):
             _write(file_path, config_text.splitlines()[0])
@@ -228,19 +334,18 @@ def test_partly_written_config_file_is_removed():
         update.saved['write_config_text'] = installer.write_config_text
         installer.write_config_text = disk_full_after_a_line
         assert update.run('install') == 1, update.output.getvalue()
-        printed = update.output.getvalue()
-        assert 'Failed to write your customizations' in printed and 'No space left on device' in printed, printed
-        assert not os.path.lexists(os.path.join(update.toshy_dir, 'toshy_config.py'))
+        assert 'No space left on device' in update.output.getvalue(), update.output.getvalue()
+        assert _everything_in(update.toshy_dir) == before
 
-        # Its folder 'scripts' goes where the new layout has a link, which is not there yet
-        _run_printed_command(update)
-        restored = _tree(update.toshy_dir)
-        assert {name: restored[name] for name in old_tree} == old_tree
+        # The next run, with what a killed one may leave
+        _write(os.path.join(update.toshy_dir, '.update-in-progress', 'app', 'toshy_tray.py'), '# half of it\n')
+        _write(os.path.join(update.toshy_dir, '.update-in-progress', 'old', '.venv', 'bin', 'python'), '')
         installer.write_config_text = update.saved['write_config_text']
         _set_backup_aside(update)
         update.new_run()
         assert update.run('install') == 'next step', update.output.getvalue()
-        _assert_new_layout(update)
+        _assert_new_layout(update, ['my notes.txt', 'my snippets'])
+        assert '# tray\n' == _read(update.toshy_dir, 'app', 'toshy_tray.py')
 
 
 CHILD_KEYMAPPER = """\
