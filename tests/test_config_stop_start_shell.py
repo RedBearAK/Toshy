@@ -10,7 +10,7 @@ the file are not. The stop script itself runs with a recording 'pkill' first on 
 order and the arguments of its stops are pinned. Nothing outside the scratch folder is
 started, stopped or written; the stand-ins are killed by their own process groups.
 """
-__version__ = '20261224'
+__version__ = '20261226'
 
 import os
 import re
@@ -30,8 +30,6 @@ STOP_SCRIPT_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-config-sto
 # runner's line, 'toshy-config-start-notice', is another stop).
 START_SHELL_LINE = re.compile(r'''^pkill (?:-u "\$UID" )?-f (['"])([^'"]*toshy-config-start'''
                               r'''(?!-notice)[^'"]*)\1$''', re.MULTILINE)
-
-RUNNER_PATTERN = r'/scripts/toshy-config-start-notice\.py --pid=[0-9]+$'
 
 # A start shell stand-in: a bash script that waits, as the real one does before its 'exec'.
 SHELL_WAITER = '#!/usr/bin/env bash\nsleep 30\nexit 0\n'
@@ -201,8 +199,9 @@ def test_the_stop_script_stops_in_order_with_these_arguments(tmp_path):
     with open(log_path, encoding='utf-8') as log_file:
         calls = [json.loads(line) for line in log_file]
     uid = str(os.getuid())
-    assert calls == [
-        ['pkill', '-u', uid, '-f', RUNNER_PATTERN],
+    assert calls[0][:4] == ['pkill', '-u', uid, '-f'], calls
+    assert calls[0][4].endswith(r'scripts/toshy-config-start-notice\.py --pid=[0-9]+$'), calls
+    assert calls[1:] == [
         ['pkill', '-u', uid, '-f', r'^([^ ]*/)?bash ([^ -][^ ]*/)?toshy-config-start(\.sh)?$'],
         ['pkill', '-f', '/bin/keyszer'],
         ['pkill', '-f', '/bin/xwaykeyz'],

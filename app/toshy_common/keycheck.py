@@ -71,7 +71,7 @@ from toshy_common.keycheck_rgx import (
 from toshy_common.toshy_folders import config_folder
 
 
-__version__ = '20261225'
+__version__ = '20261226'
 
 
 # ANSI bits (kept minimal; disabled when stdout is not a tty or NO_COLOR set)
@@ -112,9 +112,9 @@ _COMPANION_DBUS_COMMANDS = [
     'toshy-wlroots-dbus-service',
 ]
 
-# The command line of the config-only start's splash runner, as 'toshy-config-start' starts
-# it: the same 'pkill -f' pattern as there (a test compares them).
-_CONFIG_START_NOTICE_PATTERN = r'/scripts/toshy-config-start-notice\.py --pid=[0-9]+$'
+# The shell scripts' helper that stops an earlier copy of one of Toshy's own programs.
+_STOP_EARLIER_HELPER = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))),
+                                    'scripts', 'toshy-stop-earlier.sh')
 
 _STALE_KEYMAPPER_PATTERNS = [
     'bin/xwaykeyz',
@@ -393,8 +393,8 @@ def stop_toshy_services():
 def kill_stale_keymapper_processes():
     # The start splash of a config-only start, if one still shows, stopped before the
     # keymapper: it would show 'did not start' for the keymapper stopped here.
-    subprocess.run(['pkill', '-u', str(os.getuid()), '-f', _CONFIG_START_NOTICE_PATTERN],
-                   check=False)
+    subprocess.run(['bash', '-c', 'source "$1" && toshy_stop_config_start_splash',
+                    'toshy-keycheck', _STOP_EARLIER_HELPER], check=False)
     for pattern in _STALE_KEYMAPPER_PATTERNS:
         subprocess.run(['pkill', '-f', pattern], check=False)
 

@@ -19,11 +19,12 @@ fi
 
 # The start splash of an earlier config-only start, if one still shows (see below), stopped
 # before the keymapper: it would show 'did not start' for the keymapper stopped here. Matched
-# by the end of its command line ('<python> -I -u <path> --pid=<pid>'), so that a program with
-# the file open is not signalled; not by the interpreter, which an external runtime's wrapper
-# can name otherwise. The same pattern is in 'toshy-config-start-verbose',
-# 'toshy-config-stop', 'tshysvc-config' and 'toshy_common/keycheck.py' (a test compares them).
-pkill -u "$UID" -f '/scripts/toshy-config-start-notice\.py --pid=[0-9]+$'
+# by its whole command line (see the helper), so that a program with the file open is not
+# signalled. 'toshy-config-start-verbose', 'toshy-config-stop', 'tshysvc-config' and
+# 'toshy_common/keycheck.py' stop it in the same way.
+script_path="$(readlink -f -- "${BASH_SOURCE[0]}")"
+# shellcheck disable=SC1091
+source "${script_path%/*}/../toshy-stop-earlier.sh" && toshy_stop_config_start_splash
 
 pkill -f "bin/xwaykeyz"
 pkill -f "bin/keyszer"

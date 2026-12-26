@@ -45,7 +45,7 @@ first on PATH for 'systemctl', 'ps', 'pkill', 'xhost', 'sleep' and the Python ru
 the scratch home for the commands the scripts call. Every stand-in only appends its name and
 arguments to a log in the scratch folder. Nothing outside it is started, stopped or written.
 """
-__version__ = '20261225'
+__version__ = '20261226'
 
 import os
 import sys
@@ -267,8 +267,9 @@ def test_companion_launcher_starts_the_service_right_after_the_stop(tmp_path, de
     assert result.returncode == 0, (result.stdout, result.stderr)
     service_file = f'toshy_{desktop}_dbus_service'
     service_path = os.path.join(scratch.program, f'{desktop}-dbus-service', f'{service_file}.py')
-    assert scratch.calls() == [['pkill', '-f', service_file],
-                               ['python-standin', '-u', service_path]], scratch.calls()
+    stop, start = scratch.calls()
+    assert stop[:4] == ['pkill', '-u', str(os.getuid()), '-f'] and service_file in stop[4], stop
+    assert start == ['python-standin', '-u', service_path], start
 
 
 @pytest.mark.parametrize('look_status', LOOK_STATUSES)

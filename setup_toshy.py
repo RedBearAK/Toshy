@@ -9203,6 +9203,7 @@ def installed_or_shipped_script(installed_path, *shipped_parts):
 
 # The D-Bus services that 'toshy-config-start' starts in the background on systems without
 # systemd ('toshy-config-stop' does not stop them). The KWin one is stopped after the KDE step.
+kwin_dbus_service_script = os.path.join('kwin-dbus-service', 'toshy_kwin_dbus_service.py')
 nonsystemd_dbus_service_scripts = [
     os.path.join('cosmic-dbus-service', 'toshy_cosmic_dbus_service.py'),
     os.path.join('polo-dbus-service', 'toshy_polo_dbus_service.py'),
@@ -9221,21 +9222,27 @@ def regex_literal(text):
 def nonsystemd_dbus_service_pattern(script_path):
     """The 'pkill -f' pattern for a service started from 'script_path': the whole command line
     the launcher ('app/scripts/bin/toshy-*-dbus-service.sh') runs, '"${TOSHY_PYTHON}" -u <script>',
-    where TOSHY_PYTHON is always '<runtime folder>/bin/python'. Anchored at the end, with the
-    interpreter and '-u' before the path, so that another program with that path on its command
-    line (an editor that has the script open) is not signalled."""
-    return '^.*/bin/python -u ' + regex_literal(script_path) + '$'
+    where TOSHY_PYTHON is always '<runtime folder>/bin/python', or that of an older version
+    (without '-u', or a bare 'python3'). Anchored, with the interpreter right before the path, so
+    that another program with that path on its command line (an editor that has the script open)
+    is not signalled. The same rule as in 'app/scripts/toshy-stop-earlier.sh', which the start
+    scripts use; a test compares them. This one stays in Python because the uninstall reports a
+    missing 'pkill' and each failure in its own list of skipped steps."""
+    return '^(.*/bin/)?python3?( -u)? ' + regex_literal(script_path) + '$'
 
 
 def nonsystemd_dbus_service_paths(script_rel_path):
     """The forms in which a service script's path appears on the service's command line: as the
     launcher ('app/scripts/bin/toshy-*-dbus-service.sh') has it, "${TOSHY_PROGRAM_FOLDER}/...", and
-    as the Toshy folder's normalized path, when that differs (a HOME ending in a slash). Each also
-    directly in the config folder: a service that a version from before the 'app' folder started
-    keeps running through an update."""
+    as the Toshy folder's normalized path and through the home's real path, when those differ (a HOME
+    ending in a slash or going through a link). Each also directly in the config folder: a service
+    that a version from before the 'app' folder started keeps running through an update."""
     forms = []
     home_env = os.environ.get('HOME', '')
-    config_paths = [home_env + '/.config/toshy'] if home_env else []
+    homes = [home_env] if home_env else []
+    if os.path.isabs(home_env):
+        homes.append(os.path.realpath(home_env))
+    config_paths = [home + '/.config/toshy' for home in homes]
     config_paths.append(cnfg.toshy_dir_path)
     for config_path in config_paths:
         for folder_path in (program_folder(config_path), config_path):
@@ -9385,7 +9392,9 @@ def uninstall_toshy():
     # kill the KWin D-Bus service script, which also runs outside of KDE where the window manager is
     # 'kwin_wayland' (LXQt). Before the unload below: a running service can load the script again
     if env_ctx.DESKTOP_ENV in ['kde', 'plasma'] or env_ctx.WINDOW_MGR == 'kwin_wayland':
-        cmd_lst = ['pkill', '-u', cnfg.user_name, '-f', 'toshy_kwin_dbus_service']
+        kwin_service_pattern = '|'.join(nonsystemd_dbus_service_pattern(script_path) for script_path
+                                        in nonsystemd_dbus_service_paths(kwin_dbus_service_script))
+        cmd_lst = ['pkill', '-u', str(os.getuid()), '-f', kwin_service_pattern]
         stop_by_pkill(cmd_lst, 'the Toshy KWin D-Bus service script')
 
     if env_ctx.WINDOW_MGR == 'kwin_wayland':
