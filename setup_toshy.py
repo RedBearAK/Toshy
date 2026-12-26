@@ -2185,6 +2185,7 @@ def elevate_privileges():
         if prep_cmd_name is None:
             # Answering "n" leads to the unprivileged install, which these commands do not have.
             print('Try answering "n" to admin question next time.')
+            print('(On a reinstall, "toshy-reinstall --custom" asks it.)')
         safe_shutdown(1)
 
 

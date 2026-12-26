@@ -349,10 +349,13 @@ toshy-reinstall
 On NixOS this advances the pinned `toshy` input to the current tip of the
 branch it tracks, rebuilds the system (rebuilding the runtime), and
 reinstalls the user files from the exact locked revision, keeping both
-layers coupled. Before the user files, it checks that the runtime the link
-leads to was built from that revision (the runtime records it in
-`share/toshy/source-revision`). With Home Manager as a NixOS module the
-rebuild builds that runtime, so the check passes. A runtime that does not
+layers coupled. It asks once before it starts; `toshy-reinstall --quick` skips
+that question. To follow another branch, change the `toshy` input in the flake
+first (the choice between quick and custom on other distros does not apply).
+Before the user files, it checks that the runtime the link leads to was built
+from that revision (the runtime records it in `share/toshy/source-revision`).
+With Home Manager as a NixOS module the rebuild builds that runtime, so the
+check passes. A runtime that does not
 come from the system flake (standalone Home Manager, whose own lock may hold
 another revision) can differ: then the script stops before the user files
 and prints the Home Manager steps and the command that installs the user

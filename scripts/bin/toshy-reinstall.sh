@@ -17,9 +17,13 @@
 # the system (which rebuilds the runtime and moves the runtime link), then
 # reinstalls the user files from a source tree matching the exact locked
 # revision, preserving the runtime/user-files coupling.
+#
+# One question chooses between the quick way (the main branch, no install
+# options) and the custom one (all the questions of the bootstrap, as in a
+# first install). '--quick' and '--custom' choose without it.
 
 # shellcheck disable=SC2034
-SCRIPT_VERSION='20261224'
+SCRIPT_VERSION='20261225'
 
 # Prints "new" when 'nix --version' (given as the argument) is the reference
 # Nix, in the plain form 'nix (Nix) X.Y.Z', at 2.19 or later, where
@@ -106,11 +110,119 @@ else:
     printf '%s\n' "$rev_state"
 }
 
+show_usage() {
+    echo "Usage: toshy-reinstall [--quick | --custom]"
+    echo
+    echo "Downloads Toshy from GitHub and runs the full installer again. The config"
+    echo "folder is backed up, and the marked customizations in the config file are"
+    echo "kept. Without an option it asks you to type 'quick' or 'custom'."
+    echo
+    echo "  --quick      The main branch, no install options, as an admin user"
+    echo "  --custom     Choose the branch and install options"
+    echo "  -h, --help   Show this help"
+    echo
+    echo "The password prompt and the installer's own questions always stay. On NixOS"
+    echo "the branch comes from the system flake, and '--custom' does not apply."
+    echo
+}
+
+# Prints an error (the first argument) and what to do about it (the others, one per line).
+refuse() {
+    echo "ERROR: $1"
+    shift
+    printf '%s\n' "$@"
+    echo "Nothing was changed."
+    echo
+    exit 1
+}
+
+# Succeeds when the install has the keymapper in a working venv but not the 'dbus' module: it
+# was made with '--no-dbus-python'. Without the keymapper nothing follows from a missing 'dbus'
+# (an install that did not finish, or a venv whose Python moved to a new version), and a
+# Python that does not start, or not in time, is no reason either: a reinstall repairs those.
+# It gets one second, and once more four with a line that says so.
+installed_without_dbus() {
+    local venv_python="$HOME/.config/toshy/.venv/bin/python" seconds check_status
+    for seconds in 1 4; do
+        if (( seconds > 1 )); then
+            echo "Waiting up to ${seconds} seconds for '${venv_python}' to name its packages..."
+        fi
+        timeout -k 1 "$seconds" "$venv_python" -I -c '
+import sys
+from importlib.util import find_spec
+sys.exit(3 if find_spec("xwaykeyz") and not find_spec("dbus") else 0)
+' </dev/null &>/dev/null
+        check_status=$?
+        # 124: out of time; 137: also had to be killed
+        (( check_status == 124 || check_status == 137 )) || break
+    done
+    (( check_status == 3 ))
+}
+
+refuse_without_terminal() {
+    if [[ ! -t 0 ]]; then
+        refuse "The input is not a terminal (it is a pipe or a file)." \
+            "The password prompt and the installer's questions need one. Run" \
+            "'toshy-reinstall' directly in a terminal."
+    fi
+}
+
+# For the quick way: stop, before anything else happens, where the usual answers to the
+# questions of the bootstrap do not fit.
+refuse_unless_repeatable() {
+    local config_dir="$HOME/.config/toshy"
+    if [[ -L "$config_dir" ]]; then
+        refuse "'${config_dir}' is a symbolic link." \
+            "The installer replaces this folder and cannot do that through a link. Put a" \
+            "real folder in its place (a copy of the folder it leads to keeps your" \
+            "settings), then run 'toshy-reinstall' again."
+    elif [[ ! -f "$config_dir/toshy_config.py" && ! -L "$config_dir/toshy_config.py" ]]; then
+        # A link counts even when its target is gone: the installer handles that case.
+        refuse "'${config_dir}' has no 'toshy_config.py'." \
+            "There are no customizations to carry over. Put your config file back (any backups" \
+            "are in '$HOME/.config/toshy_config_backups'), or run" \
+            "'toshy-reinstall --custom' to install without them."
+    elif [[ "$os_release_id $os_release_major" != 'centos 7' ]] && installed_without_dbus; then
+        # On CentOS 7 the installer leaves the package out by itself.
+        refuse "This Toshy was installed with '--no-dbus-python'." \
+            "Without that option the installer would try to build the package again, and" \
+            "could fail after the current install is gone. Run 'toshy-reinstall --custom'" \
+            "and enter '--no-dbus-python' where it asks for options (or none, to try it)."
+    fi
+}
+
 echo        # blank line to separate from command
 
+# 'ask' (which way), 'quick' or 'custom'
+reinstall_mode='ask'
+for script_arg in "$@"; do
+    case "$script_arg" in
+        --quick|--custom)
+            if [[ "$reinstall_mode" != 'ask' && "$reinstall_mode" != "${script_arg#--}" ]]; then
+                echo "ERROR: '--quick' and '--custom' cannot be used together." >&2
+                echo >&2
+                show_usage >&2
+                exit 2
+            fi
+            reinstall_mode="${script_arg#--}" ;;
+        -h|--help)
+            show_usage
+            exit 0 ;;
+        *)
+            echo "ERROR: Unknown argument: '${script_arg}'" >&2
+            echo >&2
+            show_usage >&2
+            exit 2 ;;
+    esac
+done
+
 os_release_id=''
+os_release_major=''
 if [[ -r /etc/os-release ]]; then
-    os_release_id="$(. /etc/os-release && echo "${ID:-}")"
+    os_release_id="$(. /etc/os-release && echo "${ID:-} ${VERSION_ID:-}")"
+    os_release_major="${os_release_id#* }"
+    os_release_major="${os_release_major%%.*}"
+    os_release_id="${os_release_id%% *}"
 fi
 
 # The places of the Home Manager runtime link, in the order of
@@ -330,36 +442,63 @@ if [[ "$os_release_id" != "nixos" ]] && [[ -n "$runtime_link" ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# Normal distro path: unchanged behavior, hand off to bootstrap.
+# Normal distro path: hand off to bootstrap.
+# The way is chosen here and not in the bootstrap, which also runs from one-liners on systems
+# without Toshy, where it asks all its questions.
 # ---------------------------------------------------------------------------
 if [[ "$os_release_id" != "nixos" ]]; then
-    echo "This usually works but could potentially break a working Toshy install."
-    echo "Not advised if you don't have some time to revert to a working release."
-    echo
-    read -r -p "Are you sure you want to reinstall Toshy from a GitHub branch? [y/N]: " result
-
-    if [[ "$result" == "y" || "$result" == "Y" ]]; then
-        :   # no-op lets script continue
-    else
-        echo
-        echo "Toshy reinstall canceled."
-        echo
-        exit 0
+    bootstrap_path="$HOME/.config/toshy/scripts/bootstrap.sh"
+    if [[ ! -f "$bootstrap_path" ]]; then
+        refuse "There is no Toshy install here with a '${bootstrap_path}'." \
+            "To install Toshy, use the command on this page:" \
+            "https://github.com/RedBearAK/toshy/wiki/How-to-install-Toshy-with-a-single-command"
     fi
 
-    if [[ -f "$HOME/.config/toshy/scripts/bootstrap.sh" ]]; then
-        exec "$HOME/.config/toshy/scripts/bootstrap.sh"
-    else
-        echo "Bootstrap script missing. Exiting."
+    if [[ "$reinstall_mode" == 'ask' ]]; then
+        refuse_without_terminal
+        echo "This downloads and reinstalls all of Toshy."
+        echo "Your config folder is backed up first."
         echo
-        exit 1
+        echo "  quick     the main branch, no install options"
+        echo "  custom    choose the branch and install options"
+        echo
+        # Whole words only: a single 'q' may be meant to quit. 'read' drops blanks around them.
+        read -r -p "Type 'quick' or 'custom' to reinstall (anything else quits): " answer
+        echo
+        case "${answer,,}" in
+            quick|custom) reinstall_mode="${answer,,}" ;;
+            *)
+                echo "Toshy reinstall canceled. Nothing was changed."
+                echo
+                exit 0 ;;
+        esac
     fi
+
+    if [[ "$reinstall_mode" == 'custom' ]]; then
+        exec "$bootstrap_path"
+    fi
+
+    refuse_without_terminal
+    # 'timeout' runs the check of the venv in a process group of its own, so Ctrl+C reaches only
+    # this script, which without a trap goes on when the check ends.
+    trap 'echo; echo "Toshy reinstall canceled."; echo; exit 130' INT
+    refuse_unless_repeatable
+    trap - INT
+    echo "Reinstalling Toshy: the main branch, no install options. Press Ctrl+C to stop."
+    echo "The config folder is backed up in '$HOME/.config/toshy_config_backups'."
+    exec "$bootstrap_path" --usual-answers
 fi
 
 # ---------------------------------------------------------------------------
 # NixOS path: refresh the flake input, rebuild, reinstall user files from
 # the matching locked revision.
 # ---------------------------------------------------------------------------
+
+if [[ "$reinstall_mode" == 'custom' ]]; then
+    refuse "'--custom' does not apply on NixOS." \
+        "The branch is the one in the 'toshy' input of your system flake; change it there." \
+        "Then run 'toshy-reinstall' to update to it."
+fi
 
 system_flake='/etc/nixos/flake.nix'
 
@@ -397,7 +536,13 @@ echo "This will update the pinned Toshy flake input to the current tip of the"
 echo "branch it tracks, rebuild the system, and reinstall the user files from"
 echo "the matching revision. Admin (sudo) access is required."
 echo
-read -r -p "Refresh the flake-managed Toshy install? [y/N]: " result
+if [[ "$reinstall_mode" == 'quick' ]]; then
+    refuse_without_terminal
+    echo "Going ahead without asking ('--quick'). Press Ctrl+C to stop."
+    result='y'
+else
+    read -r -p "Refresh the flake-managed Toshy install? [y/N]: " result
+fi
 
 if [[ "$result" != "y" && "$result" != "Y" ]]; then
     echo
@@ -410,6 +555,9 @@ echo
 echo "Advancing the 'toshy' flake input to the current branch tip..."
 # --refresh bypasses Nix's fetch cache (roughly a one-hour TTL on branch
 # name resolution), so this always gets the true current branch tip.
+# At Ctrl+C in its password prompt, sudo exits with 1 like any failure, which would lead to
+# the retry below and a second prompt. The trap runs as soon as sudo has ended.
+trap 'echo; echo "Toshy reinstall canceled."; exit 130' INT
 if ! sudo nix "${nix_xf[@]}" flake update toshy --flake /etc/nixos --refresh; then
     # Ask the nix that ran the update (root's PATH may lead to another nix than the
     # user's). '-n': sudo never prompts here; if it would, the version is unknown and the
@@ -426,6 +574,8 @@ if ! sudo nix "${nix_xf[@]}" flake update toshy --flake /etc/nixos --refresh; th
         exit 1
     fi
 fi
+
+trap - INT
 
 host_name="$(hostname 2>/dev/null || cat /proc/sys/kernel/hostname)"
 
