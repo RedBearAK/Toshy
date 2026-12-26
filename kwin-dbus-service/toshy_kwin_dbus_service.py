@@ -101,9 +101,9 @@ else:
 #         f'\n\t{env_ctx.DISTRO_VER       = }'
 #         f'\n\t{env_ctx.VARIANT_ID       = }'
 #         f'\n\t{env_ctx.SESSION_TYPE     = }'
+#         f'\n\t{env_ctx.WINDOW_MGR       = }'
 #         f'\n\t{env_ctx.DESKTOP_ENV      = }'
-#         f'\n\t{env_ctx.DE_MAJ_VER       = }'
-#         f'\n\t{env_ctx.WINDOW_MGR       = }\n', ctx="CG")
+#         f'\n\t{env_ctx.DE_MAJ_VER       = }\n', ctx="CG")
 
 
 # Rename the D-Bus object/path more specifically for Plasma (there are others, like Wlroots)

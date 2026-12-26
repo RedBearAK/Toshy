@@ -562,9 +562,9 @@ def get_environment_info():
         f"\n\t DISTRO_VER       = '{env_ctx.DISTRO_VER}'"
         f"\n\t VARIANT_ID       = '{env_ctx.VARIANT_ID}'"
         f"\n\t SESSION_TYPE     = '{env_ctx.SESSION_TYPE}'"
+        f"\n\t WINDOW_MGR       = '{env_ctx.WINDOW_MGR}'"
         f"\n\t DESKTOP_ENV      = '{env_ctx.DESKTOP_ENV}'"
         f"\n\t DE_MAJ_VER       = '{env_ctx.DE_MAJ_VER}'"
-        f"\n\t WINDOW_MGR       = '{env_ctx.WINDOW_MGR}'"
         '', ctx='EV')
 
     hand_over_to_polo_helper()

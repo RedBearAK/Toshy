@@ -355,9 +355,9 @@ debug(  f'Toshy config sees this environment:'
         f'\n\t{DISTRO_VER       = }'
         f'\n\t{VARIANT_ID       = }'
         f'\n\t{SESSION_TYPE     = }'
+        f'\n\t{WINDOW_MGR       = }'
         f'\n\t{DESKTOP_ENV      = }'
-        f'\n\t{DE_MAJ_VER       = }'
-        f'\n\t{WINDOW_MGR       = }', ctx="CG")
+        f'\n\t{DE_MAJ_VER       = }', ctx="CG")
 
 
 # NOTE: List kind of stabilized, so moved all into keymapper wlroots window context method
@@ -1573,9 +1573,9 @@ def notify_context():
             f"<b> • DISTRO_VER ___________</b> '{esc(DISTRO_VER)}' {nwln_str}"
             f"<b> • VARIANT_ID ___________</b> '{esc(VARIANT_ID)}' {nwln_str}"
             f"<b> • SESSION_TYPE _________</b> '{esc(SESSION_TYPE)}' {nwln_str}"
+            f"<b> • WINDOW_MGR ___________</b> '{esc(WINDOW_MGR)}' {nwln_str}"
             f"<b> • DESKTOP_ENV __________</b> '{esc(DESKTOP_ENV)}' {nwln_str}"
             f"<b> • DE_MAJ_VER ___________</b> '{esc(DE_MAJ_VER)}' {nwln_str}"
-            f"<b> • WINDOW_MGR ___________</b> '{esc(WINDOW_MGR)}' {nwln_str}"
             f"{nwln_str}"
             f"<b>App class groups that match on this window:</b>  {nwln_str}"
             f"<b> • Terminals ____________</b> {ctx_term} {nwln_str}"
