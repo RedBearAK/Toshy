@@ -22,7 +22,7 @@ macOS shortcut reference (verified against Apple support docs, 2026-08):
     Shift+Cmd+5             interactive screenshot/recording toolbar
     + Control (any above)   destination becomes clipboard instead of file
 """
-__version__ = '20260803'
+__version__ = '20261225'
 
 
 
@@ -163,6 +163,27 @@ XFCE_DEFAULTS_DCT = {
     SLOT_FULLSCREEN_TO_FILE:        'Print',
     SLOT_WINDOW_TO_FILE:            'Alt-Print',
     SLOT_AREA_TO_FILE:              'Shift-Print',
+}
+
+# Deepin / DDE
+# Source-verified against linuxdeepin's gsettings schema
+# com.deepin.dde.keybinding.system and the shortcut configs that replace it
+# (org.deepin.dde.keybinding.shortcut.app.*), 2026-12; the keys are the same:
+#   screenshot-fullscreen = ['Print']
+#   screenshot-window     = ['<Alt>Print']
+#   screenshot            = ['<Control><Alt>A']   (area selection + toolbar)
+#   screenshot-delayed    = ['<Control>Print']    (captures after 5 s)
+# There are no clipboard bindings. The tool (deepin-screen-recorder) copies
+# every capture to the clipboard besides saving it, so clipboard slots
+# mirror the file slots; the generic Ctrl+Print would be the delayed shot.
+DEEPIN_DEFAULTS_DCT = {
+    SLOT_INTERACTIVE_UI:            'C-Alt-A',
+    SLOT_FULLSCREEN_TO_FILE:        'Print',
+    SLOT_WINDOW_TO_FILE:            'Alt-Print',
+    SLOT_AREA_TO_FILE:              'C-Alt-A',
+    SLOT_FULLSCREEN_TO_CLIPBOARD:   'Print',
+    SLOT_WINDOW_TO_CLIPBOARD:       'Alt-Print',
+    SLOT_AREA_TO_CLIPBOARD:         'C-Alt-A',
 }
 
 # Command fallbacks: per-DE, per-slot candidate command lines used by the
