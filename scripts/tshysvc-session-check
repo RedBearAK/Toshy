@@ -26,7 +26,7 @@ SCRIPT_VERSION="20261225"
 # no trace of a gamescope session, by the same fast path), 1 when the check cannot tell (logind
 # not answering, a session that has no desktop name or is closing, no Toshy Python runtime, the
 # check failing). It never leaves the marker: the units' own start condition still decides.
-# Why Toshy stops in Game Mode: 'systemd-user-service-units/README_gamescope_sessions.md'.
+# Why Toshy stops in Game Mode: 'docs/gamescope-sessions.md' in the Toshy repository.
 
 REFUSAL_MARKER_NAME='toshy-gamescope-refusal'
 SESSION_DIRS_LIMIT=16
