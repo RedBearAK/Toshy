@@ -732,12 +732,12 @@ To see a unique identifier that can be used to limit a keymap (or modmap) to onl
 toshy-machine-id            (show ID that can be used to limit a keymap/modmap)
 ```
 
-To download Toshy again and run the full installer over an existing install, use `toshy-reinstall`. It asks you to type `quick` or `custom`, and anything else quits. `quick` installs the `main` branch with no install options, also if another branch is installed now. With `custom` you can choose another branch (such as `dev_beta`), use install options, or reinstall as a user without admin rights. The password prompt and any questions from the installer itself still appear.  
+To download Toshy again and run the full installer over an existing install, use `toshy-reinstall`. It asks you to type `standard` or `custom`, and anything else quits. `standard` installs the `main` branch with no install options, also if another branch is installed now. With `custom` you can choose another branch (such as `dev_beta`), use install options, or reinstall as a user without admin rights. The password prompt and any questions from the installer itself still appear.  
 
 ```
-toshy-reinstall             (reinstall from GitHub, choose quick or custom)
-toshy-reinstall --quick     (go straight to the download of the main branch)
-toshy-reinstall --custom    (choose the branch and install options)
+toshy-reinstall               (reinstall from GitHub, choose standard or custom)
+toshy-reinstall --standard    (go straight to the download of the main branch)
+toshy-reinstall --custom      (choose the branch and install options)
 ```
 
 For changing the function keys mode of a keyboard device that uses the `hid_apple` device driver/kernel module, use this command:  

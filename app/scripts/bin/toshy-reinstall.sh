@@ -18,9 +18,9 @@
 # reinstalls the user files from a source tree matching the exact locked
 # revision, preserving the runtime/user-files coupling.
 #
-# One question chooses between the quick way (the main branch, no install
+# One question chooses between the standard way (the main branch, no install
 # options) and the custom one (all the questions of the bootstrap, as in a
-# first install). '--quick' and '--custom' choose without it.
+# first install). '--standard' and '--custom' choose without it.
 
 # shellcheck disable=SC2034
 SCRIPT_VERSION='20261226'
@@ -117,13 +117,13 @@ TOSHY_CONFIG_FOLDER="$HOME/.config/toshy"
 TOSHY_PROGRAM_FOLDER="$TOSHY_CONFIG_FOLDER/app"
 
 show_usage() {
-    echo "Usage: toshy-reinstall [--quick | --custom]"
+    echo "Usage: toshy-reinstall [--standard | --custom]"
     echo
     echo "Downloads Toshy from GitHub and runs the full installer again. The config"
     echo "folder is backed up, and the marked customizations in the config file are"
-    echo "kept. Without an option it asks you to type 'quick' or 'custom'."
+    echo "kept. Without an option it asks you to type 'standard' or 'custom'."
     echo
-    echo "  --quick      The main branch, no install options, as an admin user"
+    echo "  --standard   The main branch, no install options, as an admin user"
     echo "  --custom     Choose the branch and install options"
     echo "  -h, --help   Show this help"
     echo
@@ -173,7 +173,7 @@ refuse_without_terminal() {
     fi
 }
 
-# For the quick way: stop, before anything else happens, where the usual answers to the
+# For the standard way: stop, before anything else happens, where the usual answers to the
 # questions of the bootstrap do not fit.
 refuse_unless_repeatable() {
     local config_dir="$TOSHY_CONFIG_FOLDER"
@@ -199,13 +199,13 @@ refuse_unless_repeatable() {
 
 echo        # blank line to separate from command
 
-# 'ask' (which way), 'quick' or 'custom'
+# 'ask' (which way), 'standard' or 'custom'
 reinstall_mode='ask'
 for script_arg in "$@"; do
     case "$script_arg" in
-        --quick|--custom)
+        --standard|--custom)
             if [[ "$reinstall_mode" != 'ask' && "$reinstall_mode" != "${script_arg#--}" ]]; then
-                echo "ERROR: '--quick' and '--custom' cannot be used together." >&2
+                echo "ERROR: '--standard' and '--custom' cannot be used together." >&2
                 echo >&2
                 show_usage >&2
                 exit 2
@@ -465,14 +465,14 @@ if [[ "$os_release_id" != "nixos" ]]; then
         echo "This downloads and reinstalls all of Toshy."
         echo "Your config folder is backed up first."
         echo
-        echo "  quick     the main branch, no install options"
+        echo "  standard  the main branch, no install options"
         echo "  custom    choose the branch and install options"
         echo
         # Whole words only: a single 'q' may be meant to quit. 'read' drops blanks around them.
-        read -r -p "Type 'quick' or 'custom' to reinstall (anything else quits): " answer
+        read -r -p "Type 'standard' or 'custom' to reinstall (anything else quits): " answer
         echo
         case "${answer,,}" in
-            quick|custom) reinstall_mode="${answer,,}" ;;
+            standard|custom) reinstall_mode="${answer,,}" ;;
             *)
                 echo "Toshy reinstall canceled. Nothing was changed."
                 echo
@@ -542,9 +542,9 @@ echo "This will update the pinned Toshy flake input to the current tip of the"
 echo "branch it tracks, rebuild the system, and reinstall the user files from"
 echo "the matching revision. Admin (sudo) access is required."
 echo
-if [[ "$reinstall_mode" == 'quick' ]]; then
+if [[ "$reinstall_mode" == 'standard' ]]; then
     refuse_without_terminal
-    echo "Going ahead without asking ('--quick'). Press Ctrl+C to stop."
+    echo "Going ahead without asking ('--standard'). Press Ctrl+C to stop."
     result='y'
 else
     read -r -p "Refresh the flake-managed Toshy install? [y/N]: " result
