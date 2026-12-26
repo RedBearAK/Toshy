@@ -6264,6 +6264,21 @@ if DESKTOP_ENV == 'trinity':
         not ctx_app_is_remote
     )
 
+if DESKTOP_ENV == 'ukui':
+    def ukui_search():
+        """Open or close the UKUI search window. Its own shortcut (Super-s) types an 's' on X11."""
+        launch_detached(['gdbus', 'call', '--session', '--dest', 'com.ukui.search.service',
+                            '--object-path', '/',
+                            '--method', 'org.ukui.search.service.mainWindowSwitch'])
+
+    keymap("GenGUI overrides: UKUI desktop", {
+        C("RC-Space"):             [iEF2NT(),ukui_search],          # Open UKUI search (Ubuntu Kylin)
+    }, when = lambda ctx:
+        cnfg.screen_has_focus and
+        ctx_ovl_macos_globals and
+        not ctx_app_is_remote
+    )
+
 if DESKTOP_ENV == 'unity':
     keymap("GenGUI overrides: Unity desktop", {
         C("RC-Space"):             [iEF2NT(),Key.LEFT_META],        # Trinity desktop (Q4OS)
