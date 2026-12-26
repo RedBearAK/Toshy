@@ -236,7 +236,7 @@ INSTALLED_TOP_LEVEL = {
 def test_only_the_listed_names_are_copied_to_the_user():
     copies = []
 
-    def fake_copytree(source, dest, ignore=None):
+    def fake_copytree(source, dest, ignore=None, **_options):
         copies.append((source, ignore))
         raise _CopyReached()
 

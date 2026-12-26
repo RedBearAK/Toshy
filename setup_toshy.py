@@ -6895,10 +6895,11 @@ def _pasteable_path(path: str) -> str:
     return quoted
 
 
-def newest_backup_with_db() -> 'str | None':
-    """The newest backup folder that holds a preferences db file: backup folders are named
-    'toshy_YYYYMMDD_HHMMSS' (see backup_toshy_config()), so the last name in sorted order
-    is the newest"""
+def newest_backup_with(file_name: str) -> 'str | None':
+    """The newest backup folder that holds 'file_name' (the config file or the preferences db;
+    the backup of a run after a failed one can be without them). Backup folders are named
+    'toshy_YYYYMMDD_HHMMSS' (see backup_toshy_config()), so the last name in sorted order is
+    the newest."""
     backups_base_dir = os.path.join(home_dir, '.config', 'toshy_config_backups')
     try:
         names = sorted(os.listdir(backups_base_dir), reverse=True)
@@ -6908,7 +6909,7 @@ def newest_backup_with_db() -> 'str | None':
         if re.fullmatch(r'toshy_\d{8}_\d{6}', name) is None:
             continue
         backup_dir = os.path.join(backups_base_dir, name)
-        if os.path.isfile(os.path.join(backup_dir, cnfg.db_file_name)):
+        if os.path.isfile(os.path.join(backup_dir, file_name)):
             return backup_dir
     return None
 
@@ -6921,7 +6922,7 @@ def show_unrestored_db_copy(db_backup_path: str):
     warn(f"A preferences db copy left by an earlier run (one that did not finish, or could "
             f"not remove the copy) was found at {db_backup_path!a} and was not restored "
             f"(it is left in place).")
-    backup_dir = newest_backup_with_db()
+    backup_dir = newest_backup_with(cnfg.db_file_name)
     if backup_dir is not None:
         warn(f"The newest backup folder holding a preferences db file is {backup_dir!a}.")
     else:
@@ -6933,9 +6934,9 @@ def show_unrestored_db_copy(db_backup_path: str):
 
 def stop_after_failed_copy(what_failed: str, file_err: OSError):
     """End the installer when Toshy's own files could not be replaced: nothing after that step
-    can work. Says what failed, and how to get the user's old folder back from this run's
-    backup: a new run takes the config's customizations and the preferences from the config
-    folder, which may be gone or incomplete now."""
+    can work. Says what failed, and how to get the user's old folder back from a backup:
+    a new run takes the config's customizations and the preferences from the config folder,
+    which may be gone or incomplete now."""
     problem_text = str(file_err)
     # copytree() goes on after a failure and lists every file in one error: a full disk gives
     # hundreds. One of them says enough.
@@ -6948,16 +6949,33 @@ def stop_after_failed_copy(what_failed: str, file_err: OSError):
     print()
     error(f"{what_failed}:\n\t{problem_text!a}")
     error('The installation stops here, and it is not complete.')
-    backup_dir = cnfg.config_backup_dir_path
+    backup_dir = newest_backup_with('toshy_config.py')
     if backup_dir is not None:
+        has_db = os.path.isfile(os.path.join(backup_dir, cnfg.db_file_name))
         folder_text = _pasteable_path(cnfg.toshy_dir_path)
-        error(f"Your config file and preferences are in this run's backup: {message_path(backup_dir)}")
-        error("When the problem is solved, put the backup back and run the installer again. It "
+        error(f"Your config file{' and preferences are' if has_db else ' is'} in the backup folder: "
+                f"{message_path(backup_dir)}")
+        error("When the problem is solved, put that backup back and run the installer again. It "
                 "takes your customizations from there:\n\n"
                 f"    mkdir -p {folder_text} && cp -a {_pasteable_path(backup_dir + '/.')} {folder_text}\n")
     else:
-        error('Run the installer again when the problem is solved.')
+        error("No backup holds a 'toshy_config.py'. Run the installer again when the problem is solved.")
     safe_shutdown(1)
+
+
+def show_config_left_in_backup():
+    """Tell the user when the config folder had no config file but an older backup has one: after
+    a run that ended before it could make the new one, or when the folder was removed by hand"""
+    backup_dir = newest_backup_with('toshy_config.py')
+    # In this run's own backup: the file was there, and the backup step told about any problem
+    if backup_dir is None or os.path.realpath(backup_dir) == cnfg.config_backup_dir_path:
+        return
+    new_cfg_path = os.path.join(cnfg.toshy_dir_path, 'toshy_config.py')
+    warn("There was no config file to take customizations from. The newest backup with one is "
+            f"{message_path(backup_dir)}.")
+    warn("To use its customizations, run this command after the installation, and then the "
+            f"installer again:\n\tcp -- {_pasteable_path(os.path.join(backup_dir, 'toshy_config.py'))} "
+            f"{_pasteable_path(new_cfg_path)}")
 
 
 def install_toshy_files():
@@ -6977,6 +6995,7 @@ def install_toshy_files():
             '.git',
             '.github',
             '.gitignore',
+            '.venv',
             '__pycache__',
             'dev',
             'docs',
@@ -6991,6 +7010,7 @@ def install_toshy_files():
             'pyrightconfig.json',
             'README.md',
             'release-prep-files',
+            'result',               # the link that 'nix build' leaves
             'ruff.toml',
             this_file_name,
             'tests',
@@ -6999,8 +7019,10 @@ def install_toshy_files():
         ]
         # must use list unpacking (*) ignore_patterns() requires individual pattern arguments
         ignore_fn = shutil.ignore_patterns(*patterns_to_ignore)
-        # Copy files recursively from source to destination
-        shutil.copytree(this_file_dir, cnfg.toshy_dir_path, ignore=ignore_fn)
+        # Copy files recursively from source to destination. A link that leads nowhere is not one
+        # of Toshy's files, and no reason to stop.
+        shutil.copytree(this_file_dir, cnfg.toshy_dir_path, ignore=ignore_fn,
+                        ignore_dangling_symlinks=True)
         barebones_word = '"barebones" ' if cnfg.barebones_config is True else ''
         default_cfg_name = 'toshy_config_barebones.py' if barebones_word else 'toshy_config.py'
         shutil.copy(
@@ -7010,6 +7032,8 @@ def install_toshy_files():
     except OSError as file_err:         # shutil.Error is one, too
         stop_after_failed_copy('Failed to copy the Toshy files', file_err)
     print(f"Toshy files installed in '{cnfg.toshy_dir_path}'.")
+    if cnfg.existing_cfg_data is None:
+        show_config_left_in_backup()
 
     # Copy the existing user prefs database file back, only when this run made the copy: a
     # copy left in the temporary folder by an earlier run (one that ended early, or whose
@@ -7937,7 +7961,7 @@ def ensure_XDG_autostart_dir_exists():
         try:
             os.makedirs(autostart_dir_path, exist_ok=True)
         except OSError as file_err:
-            # The callers' own command fails then, and each of them decides what that means
+            # Not a reason to stop the install: a caller's own command fails then and is reported
             error(f"Problem trying to make sure '{autostart_dir_path}' exists.\n\t{file_err}")
 
 
@@ -7986,7 +8010,6 @@ def autostart_systemd_kickstarter():
     try:
         subprocess.run(cmd_lst, check=True)
     except subprocess.CalledProcessError as proc_err:
-        # Not a reason to stop: most of the install is still to come
         error(f'Problem while setting up systemd kickstarter:\n\t{proc_err}')
 
 
@@ -8040,7 +8063,6 @@ def autostart_config_nonsystemd():
             subprocess.run(cmd_lst, check=True)
             print('Toshy config will start at login on systems without systemd.')
         except subprocess.CalledProcessError as proc_err:
-            # Not a reason to stop: most of the install is still to come
             error(f'Problem while setting up config autostart:\n\t{proc_err}')
     else:
         cmd_lst                 = ['rm', '-f', dest_link_file]
@@ -8114,7 +8136,6 @@ def autostart_tray_icon():
             print(f'Toshy tray icon should appear in system tray at each login.')
         except subprocess.CalledProcessError as proc_err:
             error(f'Problem while setting up tray icon autostart:\n\t{proc_err}')
-            safe_shutdown(1)
     else:
         cnfg.autostart_tray_icon = False    # to disable setup from starting the tray icon
         print("Toshy tray icon autostart is disabled by user preference. Skipping.")

@@ -8,10 +8,15 @@ steps; every other step of the sequence is a stand-in.
 - Both install sequences make the two login entries that lead into Toshy's folder before the
   step that follows the copy: an old entry leading to a folder the new version no longer has
   is right again when that step starts. The preference that turns the config entry off counts.
-- An autostart folder that cannot be used does not stop the sequence there.
+- An autostart folder that cannot be used does not stop the sequence there, nor at the tray's
+  entry.
+- A link that leads nowhere, or a leftover '.venv' or 'result', in the checkout is not copied and
+  does not stop the copy.
 - When Toshy's files cannot be removed or copied, the installer says what failed, names the
   backup, gives the command that puts it back, and ends with status 1. After that command a
   second run carries the user's customizations over.
+- After two failed runs the backup named is the one that holds the config file, not the empty one
+  of the second run. A later run that works says where that config file is.
 
 Runnable standalone (accumulates a score in main) and collectable by pytest.
 """
@@ -201,6 +206,32 @@ def test_unusable_autostart_folder_does_not_stop_the_install():
     return True
 
 
+def test_unusable_autostart_folder_does_not_stop_the_tray_step():
+    with _Update(old_install=False) as update:
+        os.rmdir(update.autostart)
+        _write(update.autostart, 'a file in the way\n')
+        with contextlib.redirect_stdout(update.output):
+            installer.autostart_tray_icon()
+        assert 'setting up tray icon autostart' in update.output.getvalue(), update.output.getvalue()
+        assert installer.cnfg.autostart_tray_icon is True       # still started at the end
+    return True
+
+
+def test_strays_in_the_checkout_do_not_stop_the_copy():
+    with _Update() as update:
+        entries_dir = os.path.join(installer.program_folder(update.checkout), 'desktop-files')
+        os.symlink('/nonexistent/editor-lock', os.path.join(update.checkout, '.#toshy_tray.py'))
+        os.symlink('/nonexistent/entry', os.path.join(entries_dir, 'gone.desktop'))
+        _write(os.path.join(update.checkout, '.venv', 'pyvenv.cfg'), 'home = /usr/bin\n')
+        _write(os.path.join(update.checkout, 'result', 'share', 'store.txt'), 'from nix\n')
+        assert update.run('install') == 'next step', update.output.getvalue()
+        assert '(EE)' not in update.output.getvalue(), update.output.getvalue()
+        installed = [name for _folder, folders, files in os.walk(update.toshy_dir) for name in folders + files]
+        assert not {'.#toshy_tray.py', 'gone.desktop', '.venv', 'result'} & set(installed), installed
+        assert {'toshy_tray.py', KICKSTART_ENTRY} <= set(installed), installed
+    return True
+
+
 def _disk_full_after_some_files(source, dest, **kwargs):
     """copytree() on a disk that fills up: it makes the folder and lists what failed"""
     os.makedirs(dest)
@@ -258,7 +289,7 @@ def test_failed_copy_stops_and_names_the_backup():
             assert 'Toshy files installed' not in printed and 'Failed to create backup' not in printed, printed
             backups_dir = os.path.join(update.home, '.config', 'toshy_config_backups')
             backup_dir = os.path.join(backups_dir, os.listdir(backups_dir)[0])
-            assert f"in this run's backup: '{backup_dir}'" in printed, (label, printed)
+            assert f"Your config file and preferences are in the backup folder: '{backup_dir}'" in printed, (label, printed)
 
             # The printed command, then a second run: the customizations and preferences are back
             command = re.search(r'^    (mkdir -p .*)$', printed, re.MULTILINE).group(1)
@@ -273,13 +304,94 @@ def test_failed_copy_stops_and_names_the_backup():
     return True
 
 
+def _run_once_more(update, copy_works):
+    """Another run of the installer: (its status, what it printed). Its own backup is removed
+    after it, as the next run may come within the same second and use the same name."""
+    update.new_run()
+    start = len(update.output.getvalue())
+    if copy_works:
+        status = update.run('install')
+    else:
+        status = _with_shutil('copytree', _disk_full_after_some_files, lambda: update.run('install'))
+    shutil.rmtree(installer.cnfg.config_backup_dir_path)
+    return status, update.output.getvalue()[start:]
+
+
+def test_runs_after_a_failed_one_name_the_backup_with_the_config():
+    with _Update(old_install=False) as update:
+        # What failed runs left: the folder is there, without the user's files
+        os.makedirs(update.toshy_dir)
+        backups_dir = os.path.join(update.home, '.config', 'toshy_config_backups')
+        for name, file_names in (('toshy_20210203_040506', ('toshy_config.py',)),
+                                    ('toshy_20220304_050607', ('toshy_config.py', DB_NAME)),
+                                    ('toshy_20230405_060708', (DB_NAME,)),
+                                    ('toshy_20230405_070809', ()),
+                                    ('toshy_with_my_notes', ('toshy_config.py',))):
+            os.makedirs(os.path.join(backups_dir, name))
+            for file_name in file_names:
+                _write(os.path.join(backups_dir, name, file_name), f'# from {name}\n')
+        with_config = os.path.join(backups_dir, 'toshy_20220304_050607')
+
+        status, printed = _run_once_more(update, copy_works=False)
+        assert status == 1, printed
+        assert f"Your config file and preferences are in the backup folder: '{with_config}'" in printed, printed
+        assert f"cp -a '{with_config}/.' '{update.toshy_dir}'" in printed, printed
+
+        # A run that works, with nothing put back: it says where the customizations are
+        status, printed = _run_once_more(update, copy_works=True)
+        assert status == 'next step' and f"The newest backup with one is '{with_config}'." in printed, printed
+        command = re.search(r'^\t(cp -- .*toshy_config.py.*)$', printed, re.MULTILINE).group(1)
+        subprocess.run(['sh', '-c', command], check=True, timeout=30)
+        with open(os.path.join(update.toshy_dir, 'toshy_config.py'), encoding='utf-8') as file:
+            assert file.read() == '# from toshy_20220304_050607\n'
+
+        # The config file is there now
+        status, printed = _run_once_more(update, copy_works=True)
+        assert status == 'next step' and 'The newest backup with one' not in printed, printed
+
+        # Nor when this run backed one up that it could not read, which the backup step reports
+        update.new_run()
+        installer.cnfg.config_backup_dir_path = os.path.realpath(with_config)
+        shown = io.StringIO()
+        with contextlib.redirect_stdout(shown):
+            installer.show_config_left_in_backup()
+        assert shown.getvalue() == '', shown.getvalue()
+
+        # Without preferences beside it, and without any
+        os.unlink(os.path.join(with_config, DB_NAME))
+        shutil.rmtree(update.toshy_dir)
+        os.makedirs(update.toshy_dir)
+        status, printed = _run_once_more(update, copy_works=False)
+        assert status == 1 and f"Your config file is in the backup folder: '{with_config}'" in printed, printed
+        for name in ('toshy_20210203_040506', 'toshy_20220304_050607'):
+            shutil.rmtree(os.path.join(backups_dir, name))
+        status, printed = _run_once_more(update, copy_works=False)
+        assert status == 1 and "No backup holds a 'toshy_config.py'." in printed, printed
+        assert 'backup folder:' not in printed and 'cp -a' not in printed, printed
+    return True
+
+
+def test_two_failures_in_a_row_name_the_first_backup():
+    with _Update(config_entry_wanted=True) as update:
+        backups_dir = os.path.join(update.home, '.config', 'toshy_config_backups')
+        assert _with_shutil('copytree', _disk_full_after_some_files, lambda: update.run('install')) == 1
+        # Under an earlier time, as the second run may come within the same second
+        first_backup = os.path.join(backups_dir, 'toshy_20240506_070809')
+        os.rename(installer.cnfg.config_backup_dir_path, first_backup)
+        for _attempt in ('second', 'third'):
+            status, printed = _run_once_more(update, copy_works=False)
+            assert status == 1, printed
+            assert f"Your config file and preferences are in the backup folder: '{first_backup}'" in printed, printed
+    return True
+
+
 def test_failed_copy_of_a_first_install_names_no_backup():
     with _Update(old_install=False) as update:
         status = _with_shutil('copytree', _disk_full_after_some_files, lambda: update.run('user files'))
         printed = update.output.getvalue()
         assert status == 1 and 'Failed to copy the Toshy files' in printed, printed
         assert 'Run the installer again when the problem is solved.' in printed, printed
-        assert 'backup:' not in printed and 'mkdir' not in printed and update.entries() == {}, printed
+        assert 'backup folder:' not in printed and 'mkdir' not in printed and update.entries() == {}, printed
     return True
 
 
@@ -287,7 +399,11 @@ def main() -> int:
     test_fns = [
         test_entries_lead_into_the_new_files_before_the_next_step,
         test_unusable_autostart_folder_does_not_stop_the_install,
+        test_unusable_autostart_folder_does_not_stop_the_tray_step,
+        test_strays_in_the_checkout_do_not_stop_the_copy,
         test_failed_copy_stops_and_names_the_backup,
+        test_runs_after_a_failed_one_name_the_backup_with_the_config,
+        test_two_failures_in_a_row_name_the_first_backup,
         test_failed_copy_of_a_first_install_names_no_backup,
     ]
     passed = 0
