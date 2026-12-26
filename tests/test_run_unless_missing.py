@@ -56,6 +56,9 @@ os.environ.update(_saved_environ)
 builtins.print = _saved_print
 sys.path[:] = _saved_sys_path
 sys.prefix = _saved_sys_prefix
+
+from tests.installer_names import whole_installer     # noqa: E402
+installer = whole_installer(installer)
 shutil.rmtree(_import_runtime_dir, ignore_errors=True)
 
 

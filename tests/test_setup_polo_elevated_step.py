@@ -62,6 +62,9 @@ if 'setup_toshy' not in sys.modules:
 else:
     installer = sys.modules['setup_toshy']
 
+from tests.installer_names import whole_installer     # noqa: E402
+installer = whole_installer(installer)
+
 NAME = 'toshy-provider'
 HELPER = 'toshy-window-info'
 # The helper's interpreter in these tests: the real one running them (the uninstall test runs the

@@ -78,6 +78,9 @@ sys.path[:] = _saved_sys_path
 sys.prefix = _saved_sys_prefix
 shutil.rmtree(_import_runtime_dir, ignore_errors=True)
 
+from tests.installer_names import whole_installer     # noqa: E402
+installer = whole_installer(installer)
+
 ENTRY = 'toshy-window-info'
 
 
@@ -400,7 +403,7 @@ def test_helper_live_rule():
     finally:
         fake_helper.kill()
         fake_helper.wait(timeout=10)
-        installer.__dict__.pop('cnfg', None)
+        del installer.cnfg
         os.environ.clear()
         os.environ.update(saved_environ)
         shutil.rmtree(runtime_dir, ignore_errors=True)
@@ -421,14 +424,14 @@ class _StandIn:
 
     def __enter__(self):
         for name, value in self.replacements.items():
-            self.saved[name] = installer.__dict__.get(name, _MISSING)
+            self.saved[name] = getattr(installer, name, _MISSING)
             setattr(installer, name, value)
         return self
 
     def __exit__(self, *exc_info):
         for name, value in self.saved.items():
             if value is _MISSING:
-                installer.__dict__.pop(name, None)
+                delattr(installer, name)
             else:
                 setattr(installer, name, value)
         return False

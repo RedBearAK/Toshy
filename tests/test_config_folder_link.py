@@ -48,8 +48,9 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_runtime_link_state as link_cases
+from tests.installer_names import whole_installer     # noqa: E402
 
-installer = link_cases.installer
+installer = whole_installer(link_cases.installer)
 
 
 class _Reached(Exception):
