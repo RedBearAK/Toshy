@@ -332,15 +332,15 @@ def test_distro_exceptions_ignored_on_wayfire() -> bool:
 def test_other_desktops_ignore_window_mgr_and_distro() -> bool:
     all_ok = True
     with _FakeGsettings({}):
-        plain_result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='sway')))
-        polo_result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='sway',
+        plain_result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='miracle-wm')))
+        polo_result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='miracle-wm',
                                                                    WINDOW_MGR='polo')))
-        mint_result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='sway',
+        mint_result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='miracle-wm',
                                                                    WINDOW_MGR='marco',
                                                                    DISTRO_ID='mint')))
-        ubuntu_result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='sway',
+        ubuntu_result = _launcher(resolve_outputs(EnvironmentContext(DESKTOP_ENV='miracle-wm',
                                                                      DISTRO_ID='ubuntu')))
-    all_ok &= _check('sway launcher unchanged by window_mgr and distro_id (Super-d)',
+    all_ok &= _check('miracle-wm launcher unchanged by window_mgr and distro_id (Super-d)',
         _fields(plain_result) == _fields(polo_result) == _fields(mint_result)
         == _fields(ubuntu_result) and polo_result.combo == 'Super-d')
 

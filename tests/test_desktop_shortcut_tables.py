@@ -7,13 +7,15 @@ from the static default tables: what each slot resolves to, and what the
 macOS-shape screenshot inputs then emit.
 
 No live settings are read; a fake replaces the gsettings subprocess
-where a desktop has a reader.
+where a desktop has a reader, and bindings count as unreadable.
 """
 __version__ = '20261225'
 
 import os
 import sys
 import types
+
+from contextlib import contextmanager
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 
@@ -31,11 +33,12 @@ sys.modules['toshy_common.logger'] = _fake_logger
 
 from toshy_common.env_context import EnvironmentContext
 from toshy_common.screenshots import resolve_outputs as resolve_screenshots
-from toshy_common.screenshots import setup_screenshot_keymaps
+from toshy_common.screenshots import setup_screenshot_keymaps, sshot_readers
 from toshy_common.screenshots.sshot_defaults import SLOT_NAMES
 from toshy_common.shortcut_detect import sc_det_gsettings
 from toshy_common.spotlight_input import SLOT_LAUNCHER_UI
 from toshy_common.spotlight_input import resolve_outputs as resolve_launcher
+from toshy_common.spotlight_input import spli_readers
 
 
 def _check(label_str: str, ok: bool) -> bool:
@@ -43,28 +46,46 @@ def _check(label_str: str, ok: bool) -> bool:
     return ok
 
 
+@contextmanager
+def _unreadable_bindings():
+    """Answer for the binding readers, which would ask the host's compositor."""
+    saved_dct = dict(spli_readers._WM_BIND_READERS_DCT)
+    saved_niri_fn = sshot_readers.read_niri_binds
+    spli_readers._WM_BIND_READERS_DCT.update({name: lambda: None for name in saved_dct})
+    sshot_readers.read_niri_binds = lambda: None
+    try:
+        yield
+    finally:
+        spli_readers._WM_BIND_READERS_DCT.update(saved_dct)
+        sshot_readers.read_niri_binds = saved_niri_fn
+
+
 def _screenshot_combos(desktop_env: str) -> 'list[str | None]':
     """Resolved combos in SLOT_NAMES order: fullscreen, area and window
     (file then clipboard for each), then the interactive UI."""
-    results_dct = resolve_screenshots(EnvironmentContext(DESKTOP_ENV=desktop_env))
+    with _unreadable_bindings():
+        results_dct = resolve_screenshots(EnvironmentContext(DESKTOP_ENV=desktop_env))
     return [results_dct[slot_name].combo for slot_name in SLOT_NAMES]
 
 
 def _launcher_combo(desktop_env: str) -> 'str | None':
-    results_dct = resolve_launcher(EnvironmentContext(DESKTOP_ENV=desktop_env))
+    with _unreadable_bindings():
+        results_dct = resolve_launcher(EnvironmentContext(DESKTOP_ENV=desktop_env))
     return results_dct[SLOT_LAUNCHER_UI].combo
 
 
 def _screenshot_mappings(desktop_env: str) -> dict:
     """Input combo -> output, over all keymaps the builder registers."""
     merged_dct = {}
-    setup_screenshot_keymaps({
+    api_dct = {
         'keymap':       lambda name_str, mappings_dct, when=None: merged_dct.update(mappings_dct),
         'C':            lambda combo_str: combo_str,
         'immediately':  'immediately',
         'sleep':        lambda sec: ('SLEEP', sec),
         'DESKTOP_ENV':  desktop_env,
-    })
+    }
+    with _unreadable_bindings():
+        setup_screenshot_keymaps(api_dct)
     return merged_dct
 
 

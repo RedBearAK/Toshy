@@ -27,6 +27,7 @@ from toshy_common.screenshots.sshot_cmd_rgx import (
     _rgx_sshooter_window,
 )
 from toshy_common.screenshots.sshot_defaults import (
+    NIRI_DEFAULTS_DCT,
     SLOT_AREA_TO_CLIPBOARD,
     SLOT_AREA_TO_FILE,
     SLOT_FULLSCREEN_TO_CLIPBOARD,
@@ -42,6 +43,7 @@ from toshy_common.shortcut_detect import (
     read_kde_component,
     read_merged_accel_commands,
 )
+from toshy_common.shortcut_detect.sc_det_wm_binds import default_taken_result, read_niri_binds
 
 
 ###################################################################################################
@@ -225,6 +227,44 @@ def read_xfce() -> dict:
         results_dct[slot_name] = (STATUS_RESOLVED, combo_str, accel_str, '')
 
     return results_dct
+
+
+# niri: its own actions, from the user's config. The screenshot UI starts
+# with an area selection; every capture goes to a file and the clipboard.
+_NIRI_ACTION_SLOTS_DCT = {
+    'screenshot':           (SLOT_INTERACTIVE_UI, SLOT_AREA_TO_FILE, SLOT_AREA_TO_CLIPBOARD),
+    'screenshot-screen':    (SLOT_FULLSCREEN_TO_FILE, SLOT_FULLSCREEN_TO_CLIPBOARD),
+    'screenshot-window':    (SLOT_WINDOW_TO_FILE, SLOT_WINDOW_TO_CLIPBOARD),
+}
+
+
+def _niri_screenshots() -> dict:
+    binds_lst = read_niri_binds()
+    if binds_lst is None:
+        return {}
+    results_dct = {}
+    for action, slots_tup in _NIRI_ACTION_SLOTS_DCT.items():
+        combos_lst = [bind.combo for bind in binds_lst if bind.action == action]
+        if combos_lst:
+            # Several keys: the one with the fewest parts, then the first.
+            combo_str = min(combos_lst, key=lambda name: name.count('-'))
+            result = (STATUS_RESOLVED, combo_str, combo_str, f'niri action {action}')
+        else:
+            result = default_taken_result(binds_lst, NIRI_DEFAULTS_DCT[slots_tup[0]])
+        if result is not None:
+            results_dct.update({slot_name: result for slot_name in slots_tup})
+    return results_dct
+
+
+def read_niri() -> dict:
+    # Users write this file: no surprise in it may stop the keymapper config.
+    try:
+        return _niri_screenshots()
+    except Exception as read_err:
+        error(f"SSHOT: Reading the bindings of 'niri' failed; using the defaults: {read_err!r}",
+                ctx='DT')
+        return {}
+
 
 # COSMIC: sole screenshot action System(Screenshot) in cosmic-config
 # layered RON files; Print by default. Reader mechanics shared with the

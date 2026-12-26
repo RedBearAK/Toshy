@@ -358,6 +358,8 @@ components = [
     ("  ScDet: COSMIC reader",      _sc_det_module('sc_det_cosmic.py'),       True),
     ("  ScDet: COSMIC regexes",     _sc_det_module('sc_det_cosmic_rgx.py'),   True),
     ("  ScDet: LXQt reader",        _sc_det_module('sc_det_lxqt.py'),         True),
+    ("  ScDet: WM binds reader",    _sc_det_module('sc_det_wm_binds.py'),     True),
+    ("  ScDet: WM binds regexes",   _sc_det_module('sc_det_wm_binds_rgx.py'), True),
     ("  ScDet: xfconf reader",      _sc_det_module('sc_det_xfconf.py'),       True),
     (None, None),                   # Spacing
     ("Spotlight/Input (pkg)",       spotlight_input_pkg_path),
@@ -366,6 +368,7 @@ components = [
     ("  SpIn: __main__",            _spli_module('__main__.py'),              True),
     ("  SpIn: defaults",            _spli_module('spli_defaults.py'),         True),
     ("  SpIn: keymaps",             _spli_module('spli_keymaps.py'),          True),
+    ("  SpIn: launcher commands",   _spli_module('spli_launcher_cmds.py'),    True),
     ("  SpIn: readers",             _spli_module('spli_readers.py'),          True),
     ("  SpIn: resolver",            _spli_module('spli_resolver.py'),         True),
     (None, None),                   # Spacing
