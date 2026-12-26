@@ -36,8 +36,10 @@ fi
 
 LOCAL_BIN_PATH="$HOME/.local/bin"
 USER_SYSD_PATH="$HOME/.config/systemd/user"
-TOSHY_CFG_PATH="$HOME/.config/toshy"
-SYSD_UNIT_PATH="$TOSHY_CFG_PATH/systemd-user-service-units"
+# The same folder as in 'toshy-runtime-env.sh', which this script does not load: that file looks
+# for Toshy's Python, which is not needed here ('tests/test_toshy_folders.py' compares the two)
+TOSHY_PROGRAM_FOLDER="$HOME/.config/toshy"
+SYSD_UNIT_PATH="$TOSHY_PROGRAM_FOLDER/systemd-user-service-units"
 
 DELAY=0.5
 
@@ -62,7 +64,7 @@ cp -f "$SYSD_UNIT_PATH/toshy-start-notice.service"          "$USER_SYSD_PATH/"
 # Not enabled or started here: the units that want it pull it in at their start.
 cp -f "$SYSD_UNIT_PATH/toshy-session-env.service"           "$USER_SYSD_PATH/"
 
-cp -f "$TOSHY_CFG_PATH/desktop-files/Toshy_Import_Vars.desktop"   "$HOME/.config/autostart/"
+cp -f "$TOSHY_PROGRAM_FOLDER/desktop-files/Toshy_Import_Vars.desktop"   "$HOME/.config/autostart/"
 
 # No pauses between the 'systemctl' calls up to the status display: each one returns when its
 # job is done ('daemon-reload' when the manager has reloaded, a plain 'start' when the unit

@@ -25,9 +25,11 @@ if [[ -z ${USER} ]] || [[ -z ${HOME} ]]; then
 fi
 
 # Source locations
-TOSHY_CFG_DIR="${HOME}/.config/toshy"
-DESKTOP_DIR="${TOSHY_CFG_DIR}/desktop-files"
-ASSETS_DIR="${TOSHY_CFG_DIR}/assets"
+# The same folder as in 'toshy-runtime-env.sh', which this script does not load: that file looks
+# for Toshy's Python, which is not needed here ('tests/test_toshy_folders.py' compares the two)
+TOSHY_PROGRAM_FOLDER="${HOME}/.config/toshy"
+DESKTOP_DIR="${TOSHY_PROGRAM_FOLDER}/desktop-files"
+ASSETS_DIR="${TOSHY_PROGRAM_FOLDER}/assets"
 
 # Target locations
 LOCAL_SHARE="${HOME}/.local/share"
@@ -46,7 +48,7 @@ mkdir -p "${LOCAL_SHARE_ICONS}" || exit_w_error "$err_creating_icons_folder"
 # Clean up any existing installations before installing new (possibly changed) files
 removal_script_paths=(
     "./toshy-desktopapps-remove.sh"
-    "${TOSHY_CFG_DIR}/scripts/toshy-desktopapps-remove.sh"
+    "${TOSHY_PROGRAM_FOLDER}/scripts/toshy-desktopapps-remove.sh"
 )
 
 
