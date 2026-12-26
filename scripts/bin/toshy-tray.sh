@@ -27,4 +27,4 @@ source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 1
 # Seems to be unreliable to get program name to become "toshy-tray-app" but
 # it works sometimes.
 # The 'exec' should at least reduce some RAM usage by replacing this shell.
-exec "${TOSHY_PYTHON}" "$HOME/.config/toshy/toshy_tray.py"
+exec "${TOSHY_PYTHON}" "${TOSHY_PROGRAM_FOLDER}/toshy_tray.py"
