@@ -38,7 +38,7 @@ NAMED_BY_HAND = {
 }
 
 # Nor folders with a name that starts with a dot
-NOT_SEARCHED = {'dev', 'docs', 'nix', 'tests', 'vendors', '_archived', '__pycache__'}
+NOT_SEARCHED = {'dev', 'docs', 'nix', 'tests', 'vendors', '__pycache__'}
 
 # In shell scripts, units and desktop entries '.config/toshy/scripts/' is allowed: the units, the
 # commands and older instructions use that address.
