@@ -1,4 +1,6 @@
 # 
+# File names here are relative to the folder 'app' at the top of the repository.
+# 
 # MAINTENANCE NOTE: When adding new systemd services, update both the
 # "enable" and "disable" lists (enable_services() and disable_services())
 # in 'toshy_common/service_manager.py', which the tray indicator app

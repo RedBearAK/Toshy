@@ -95,11 +95,11 @@ For new updates on the performance advancements, check the dedicated [Wiki page]
 # Toshy README
 
 • • • • • • • 
-![Toshy app icon inverse grayscale](./assets/toshy_app_icon_rainbow_inverse_grayscale.svg "Toshy app icon inverse grayscale")
+![Toshy app icon inverse grayscale](./app/assets/toshy_app_icon_rainbow_inverse_grayscale.svg "Toshy app icon inverse grayscale")
 • • • • • • • 
-![Toshy app icon inverted](./assets/toshy_app_icon_rainbow_inverse.svg "Toshy app icon inverse")
+![Toshy app icon inverted](./app/assets/toshy_app_icon_rainbow_inverse.svg "Toshy app icon inverse")
 • • • • • • • 
-![Toshy app icon](./assets/toshy_app_icon_rainbow.svg "Toshy app icon")
+![Toshy app icon](./app/assets/toshy_app_icon_rainbow.svg "Toshy app icon")
 
 
 ## Make your Linux keyboard act like a 'Tosh! <br> (or, What the heck is this?!?)

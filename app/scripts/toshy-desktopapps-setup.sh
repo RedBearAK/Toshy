@@ -27,7 +27,7 @@ fi
 # Source locations
 # The same folder as in 'toshy-runtime-env.sh', which this script does not load: that file looks
 # for Toshy's Python, which is not needed here ('tests/test_toshy_folders.py' compares the two)
-TOSHY_PROGRAM_FOLDER="${HOME}/.config/toshy"
+TOSHY_PROGRAM_FOLDER="${HOME}/.config/toshy/app"
 DESKTOP_DIR="${TOSHY_PROGRAM_FOLDER}/desktop-files"
 ASSETS_DIR="${TOSHY_PROGRAM_FOLDER}/assets"
 

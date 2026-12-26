@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Regenerates the two pywayland protocol module sets of the Polo provider from
-# 'polo-provider/mate-appmenu-v1.xml', with the two pinned pywayland scanners, in a throwaway container:
-#     polo-provider/protocols_scanner_0418/   folder per protocol (loads under pywayland 0.4.14 to 0.4.19)
-#     polo-provider/protocols_scanner_0419/   single file per protocol (needs pywayland >= 0.4.19)
+# 'app/polo-provider/mate-appmenu-v1.xml', with the two pinned pywayland scanners, in a throwaway container:
+#     app/polo-provider/protocols_scanner_0418/   folder per protocol (loads under pywayland 0.4.14 to 0.4.19)
+#     app/polo-provider/protocols_scanner_0419/   single file per protocol (needs pywayland >= 0.4.19)
 # Needs podman and network access (a Python image, Debian packages to build pywayland 0.4.18, PyPI).
 # Environment (all optional):
 #     TOSHY_PODMAN_FLAGS   extra global podman flags, e.g. "--root /some/storage --runroot /run/user/1000/x"
@@ -20,7 +20,7 @@ trap 'fail "command on line $LINENO exited with status $?"' ERR
 
 command -v podman > /dev/null || fail "podman is not installed"
 repo_dir=$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)
-provider_dir="$repo_dir/polo-provider"
+provider_dir="$repo_dir/app/polo-provider"
 xml="$provider_dir/mate-appmenu-v1.xml"
 [ -f "$xml" ] || fail "protocol source '$xml' not found"
 

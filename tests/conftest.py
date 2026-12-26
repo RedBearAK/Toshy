@@ -55,8 +55,8 @@ What the fence does (the mechanics are in 'tests/home_fence.py'):
     the checkout's modules must not hold a protected path. A test that changes one and does
     not put it back fails.
   - The bytecode check. In a run started with PYTHONDONTWRITEBYTECODE=1 (or '-B'), the
-    '__pycache__' folders and '.pyc' files under the checkout's 'tests/', 'toshy_common/',
-    'scripts/', 'default-toshy-config/' and its top '__pycache__' are listed at the start and
+    '__pycache__' folders and '.pyc' files under the checkout's 'tests/', 'app/toshy_common/',
+    'app/scripts/', 'app/default-toshy-config/' and its top '__pycache__' are listed at the start and
     again at the end of the session; any new one fails the run and is named. A child started
     with '-I' ignores PYTHONDONTWRITEBYTECODE, so a test that starts one gives it '-B' too, or
     an import tree in its own scratch folder.

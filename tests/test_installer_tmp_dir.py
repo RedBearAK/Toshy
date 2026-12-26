@@ -38,7 +38,7 @@ import subprocess
 
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from tests.shipped_paths import REPO_DIR, SHIPPED_DIR, make_program_dir, program_dir, shipped_dir_in     # noqa: E402
+from tests.shipped_paths import REPO_DIR, SHIPPED_DIR, make_program_dir, make_shipped_dir, program_dir     # noqa: E402
 
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print
@@ -690,7 +690,7 @@ def test_restored_db_copy_removed():
                 os.mkdir(work_dir, 0o700)
                 installer._installer_tmp_dir = work_dir
                 source_dir = os.path.join(scratch.root, 'source')
-                default_config_dir = os.path.join(shipped_dir_in(source_dir), 'default-toshy-config')
+                default_config_dir = os.path.join(make_shipped_dir(source_dir), 'default-toshy-config')
                 os.makedirs(default_config_dir)
                 with open(os.path.join(default_config_dir, 'toshy_config.py'), 'w') as file:
                     file.write('# default config\n')
@@ -789,7 +789,7 @@ def test_unremovable_db_copy_not_restored_later():
             os.mkdir(work_dir, 0o700)
             installer._installer_tmp_dir = work_dir
             source_dir = os.path.join(scratch.root, 'source')
-            default_config_dir = os.path.join(shipped_dir_in(source_dir), 'default-toshy-config')
+            default_config_dir = os.path.join(make_shipped_dir(source_dir), 'default-toshy-config')
             os.makedirs(default_config_dir)
             with open(os.path.join(default_config_dir, 'toshy_config.py'), 'w') as file:
                 file.write('# default config\n')
@@ -879,7 +879,7 @@ def test_unrestored_db_copy_notice():
                     os.mkdir(work_dir, 0o700)
                 installer._installer_tmp_dir = work_dir
                 source_dir = os.path.join(scratch.root, 'source')
-                default_config_dir = os.path.join(shipped_dir_in(source_dir), 'default-toshy-config')
+                default_config_dir = os.path.join(make_shipped_dir(source_dir), 'default-toshy-config')
                 os.makedirs(default_config_dir)
                 with open(os.path.join(default_config_dir, 'toshy_config.py'), 'w') as file:
                     file.write('# default config\n')

@@ -14,10 +14,10 @@ Tests for the seam between 'setup_toshy.py' and the modules split off from it in
   after a new detection of the environment the new one.
 - A stand-in set by a test reaches the file that reads the name (tests/installer_names.py).
 - The folder is found next to 'setup_toshy.py' from any start folder, and a module of the same
-  name in the start folder is not loaded. This starts a copy of the script's import lines alone,
-  never the installer.
-- install_toshy_files() copies to the user's config folder the top-level names listed in
-  INSTALLED_TOP_LEVEL and no others ('dev', 'docs' and 'toshy_installer' stay out).
+  name in the start folder, or on PYTHONPATH, is not loaded. This starts a copy of the script's
+  import lines alone, never the installer.
+- install_toshy_files() copies the folder 'app' and no other, and its tracked files have the
+  top-level names listed in SHIPPED_NAMES ('tests/shipped_paths.py').
 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (test functions assert, and return True for the standalone score).
@@ -211,6 +211,14 @@ def test_found_from_any_start_folder():
                                     universal_newlines=True, timeout=60)
             assert result.returncode == 0, (script_word, result.stderr)
             assert result.stdout.strip() == os.path.join(checkout, 'toshy_installer', 'polo_helper.py'), result.stdout
+        # Nor from an installed Toshy whose folder is on PYTHONPATH, as in a terminal that was opened
+        # with a Toshy shortcut
+        installed_env = dict(child_env, PYTHONPATH=start_dir)
+        os.unlink(os.path.join(start_dir, 'json.py'))
+        os.unlink(os.path.join(start_dir, 'hashlib.py'))
+        result = subprocess.run([sys.executable, script_path], cwd='/', env=installed_env, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
+        assert result.returncode == 0, result.stderr
         # The decoys do stop a program that looks in the start folder: '-c' does
         control = subprocess.run([sys.executable, '-c', 'import toshy_installer'], cwd=start_dir, env=child_env,
                                     stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
@@ -244,11 +252,6 @@ def test_only_the_listed_names_are_copied_to_the_user():
     assert [os.path.realpath(source) for source, _ignore in copies] == [os.path.realpath(SHIPPED_DIR)], copies
     ignore_fn = copies[0][1]
 
-    # Those that lie in the folder that is copied have to be left out by name
-    kept_out = {'dev', 'docs', 'toshy_installer'}
-    beside_shipped = {name for name in kept_out if os.path.isdir(os.path.join(SHIPPED_DIR, name))}
-    assert set(ignore_fn(SHIPPED_DIR, sorted(beside_shipped))) == beside_shipped
-
     # The tracked files, so that a stray file in the working folder does not count
     if not os.path.exists(os.path.join(REPO_DIR, '.git')) or shutil.which('git') is None:
         print('SKIP: no git checkout, so no list of the repository\'s files')
@@ -259,12 +262,10 @@ def test_only_the_listed_names_are_copied_to_the_user():
         assert listing.returncode == 0, listing.stderr
         return [path.split('/') for path in listing.stdout.split('\0') if path]
 
-    top_level = {parts[0] for parts in tracked_in(REPO_DIR)}
-    assert kept_out <= top_level, sorted(top_level)
-
-    # copytree() asks about the names of each folder it enters: a file is copied when no part of
-    # its path is left out
-    installed = [parts for parts in tracked_in(SHIPPED_DIR) if not ignore_fn(SHIPPED_DIR, parts)]
+    # copytree() asks about the names of each folder it enters: every tracked file is copied
+    installed = tracked_in(SHIPPED_DIR)
+    assert [parts for parts in installed if ignore_fn(SHIPPED_DIR, parts)] == []
+    assert ignore_fn(SHIPPED_DIR, ['__pycache__', 'toshy_common']) == {'__pycache__'}
     installed_top_level = {parts[0] for parts in installed}
     assert installed_top_level == SHIPPED_NAMES, sorted(installed_top_level ^ SHIPPED_NAMES)
     return True

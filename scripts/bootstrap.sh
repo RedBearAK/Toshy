@@ -3,6 +3,9 @@
 # scripts/bootstrap.sh
 # Toshy Installation Bootstrap Script
 # https://github.com/RedBearAK/toshy
+#
+# This file has to stay here, as a real file and not a link: the public install command downloads
+# it from this address. The installer copies it to the user's machine for 'toshy-reinstall'.
 
 # shellcheck disable=SC2034
 VERSION='20261225'

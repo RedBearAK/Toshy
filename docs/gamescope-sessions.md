@@ -11,7 +11,8 @@ The section "How this was measured" at the end says what the virtual machine cou
 show.
 
 [login-and-restart-flow.md](login-and-restart-flow.md) describes an ordinary login and all the parts
-that are named here.
+that are named here. File names are relative to the folder `app` in the repository, and to
+`~/.config/toshy/app` in an installed Toshy.
 
 ## The short version
 

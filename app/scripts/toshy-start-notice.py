@@ -1055,7 +1055,8 @@ class Service:
 
     def __init__(self, environ=None, scripts_dir=None, dmi_root=None):
         self.environ = dict(environ if environ is not None else os.environ)
-        self.scripts_dir = scripts_dir or os.path.dirname(os.path.abspath(__file__))
+        # The real path: 'assets' is beside this folder, not beside a link to it
+        self.scripts_dir = scripts_dir or os.path.dirname(os.path.realpath(__file__))
         self.texts = choose_texts(dmi_root)
         self.state = State()
         self.judge = ReadyJudge('devices')
