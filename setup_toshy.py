@@ -6142,11 +6142,18 @@ def print_desktop_leftovers(config_home, show_text, show_command, list_input_gro
                                     'Walk Through Windows of Current Application Alternative')
     if alt_layout == 'thumbnail_grid' or (alt_shortcut or '').startswith('Alt+`'):
         show_text(f"The task switcher settings in {message_path(kwinrc_path)} (groups 'TabBox' "
-                    f"and 'TabBoxAlternative', and the Highlight Window effect turned off) and "
+                    f"and 'TabBoxAlternative') and "
                     f"the 'Walk Through Windows of Current Application' shortcuts in "
                     f"{message_path(shortcuts_path)}. Change them back in System Settings, "
                     f"under Window Management > Task Switcher and Keyboard > Shortcuts > KWin.",
                     first='  - ')
+
+    # Earlier versions of that script also turned off this effect, which Plasma 6's System Settings does not list
+    effect_key = 'highlightwindowEnabled'
+    if (kde_config_value(kwinrc_path, 'Plugins', effect_key) or '').strip() == 'false':
+        show_text(f"The desktop effect 'Highlight Window', turned off in {message_path(kwinrc_path)}. "
+                    "To have it on again from the next login:", first='  - ')
+        show_command(f'{kwriteconfig_cmd} --file kwinrc --group Plugins --key {effect_key} --delete')
 
     # Plasma's single click setting (apply_tweaks_KDE())
     if (kde_config_value(kdeglobals_path, 'KDE', 'SingleClick') or '').strip() == 'false':

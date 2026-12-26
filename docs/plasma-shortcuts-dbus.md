@@ -503,10 +503,12 @@ gdbus call --session --dest org.kde.KWin --object-path /Effects --method org.kde
 ```
 
 The switcher's own highlighting is already off with `HighlightWindows=false` in the switcher
-groups. The effect is also what the Task Manager's "Highlight windows when hovering over task
-tooltips" option uses (off by default): with the option on and the effect loaded, hovering a
+groups. The effect is also what the Task Manager's "Hide other windows when hovering over
+previews" option uses (off by default): with the option on and the effect loaded, hovering a
 window thumbnail in a task's tooltip hid the other windows; with the effect unloaded it did
-nothing (Fedora 6.8.4). The fixer keeps the `kwinrc` key and does not unload the effect live.
+nothing (Fedora 6.8.4). The fixer therefore leaves the effect alone; earlier versions wrote the
+`kwinrc` key. KWin marks the effect as internal: System Settings on Plasma 6 does not list it, and
+Plasma 5 lists it only with a filter changed. Deleting the key turns it on again on both.
 
 ## The Meta key from Plasma 6.2 on
 

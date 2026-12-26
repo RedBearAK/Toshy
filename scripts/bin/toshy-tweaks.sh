@@ -103,13 +103,12 @@ Task switcher (kwinrc, and the shortcuts of KWin):
     (Alt+Grave and Alt+Shift+Grave move to the "Alternative" shortcuts, and other keys
     set for these four shortcuts are removed)
   - minimized windows come last in both
-  - windows are not highlighted while switching ("Highlight Window" effect off, on
-    Plasma 6 from the next login on)
-  The rest applies at once.
+  - windows are not highlighted while switching
+  This applies at once.
   On Plasma 5 the shortcut service is restarted. This goes with the KWin script
   "Application Switcher", which the Toshy installer offers.
   No undo: the old values are not kept. System Settings can change them, under Task
-  Switcher, Shortcuts and Desktop Effects.
+  Switcher and Shortcuts.
 TEXT
             ;;
         app-windows)
