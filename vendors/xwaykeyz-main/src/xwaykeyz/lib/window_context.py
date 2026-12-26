@@ -651,15 +651,23 @@ class Wl_Wlroots_WindowContext(WindowContextProviderInterface):
             # There's no actual "wlroots" probably, it's generic. Leave at top of list.
             ('wayland', 'wlroots'),
             # Specific DEs/WMs that should work with "wlroots" provider (list may get long):
+            ('wayland', 'cwc'),
+            ('wayland', 'driftwm'),
             ('wayland', 'hypr'),
             ('wayland', 'hyprland'),
+            ('wayland', 'kylin-wlcom'),      # UKUI on Wayland
             ('wayland', 'labwc'),
+            ('wayland', 'mango'),
             ('wayland', 'miracle-wm'),
             ('wayland', 'miriway'),
             ('wayland', 'miriway-shell'),    # actual process name for 'miriway' compositor?
             ('wayland', 'niri'),
+            ('wayland', 'phoc'),             # Phosh
+            ('wayland', 'pinnacle'),
             ('wayland', 'qtile'),
             ('wayland', 'river'),
+            ('wayland', 'scroll'),
+            ('wayland', 'somewm'),
             ('wayland', 'sway'),
             ('wayland', 'treeland'),
             ('wayland', 'wayfire'),

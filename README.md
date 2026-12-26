@@ -526,6 +526,7 @@ You will find these distro groupings in the Wiki article:
     - **Xfce 4.22 or later** - _[via `wlroots` method for `xfwl4`]_
     - **Wayland compositors with `zwlr_foreign_toplevel_manager_v1` interface**
         - See [Wiki article](https://github.com/RedBearAK/toshy/wiki/Wlroots-Based-Wayland-Compositors) for usage of this method with unknown compositors that may be compatible
+        - Added from their source code, not tested: cwc, driftwm, kylin-wlcom (UKUI), mango, phoc (Phosh), pinnacle, scroll, somewm
 
 If you are in an X11/Xorg login session, the desktop environment or window manager doesn't really matter. The keymapper gets the window class/name/title information directly from the X server using functionality available in the `Xlib` Python module.  
 
