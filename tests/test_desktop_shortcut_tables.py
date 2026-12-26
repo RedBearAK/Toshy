@@ -32,6 +32,7 @@ from toshy_common.env_context import EnvironmentContext
 from toshy_common.screenshots import resolve_outputs as resolve_screenshots
 from toshy_common.screenshots import setup_screenshot_keymaps
 from toshy_common.screenshots.sshot_defaults import SLOT_NAMES
+from toshy_common.shortcut_detect import sc_det_gsettings
 from toshy_common.spotlight_input import SLOT_LAUNCHER_UI
 from toshy_common.spotlight_input import resolve_outputs as resolve_launcher
 
@@ -104,11 +105,36 @@ def test_lxqt_screenshots() -> bool:
     return all_ok
 
 
+def test_pantheon_interactive_screenshot() -> bool:
+    print('\n--- Pantheon interactive screenshot key ---')
+    generic_lst = ['Print', 'C-Print', 'Shift-Print', 'Shift-C-Print', 'Alt-Print', 'C-Alt-Print']
+    all_ok = True
+    saved_get = sc_det_gsettings.gsettings_get
+    for label_str, raw_value, expected_combo in (
+            ('default', "['<Super>Print']", 'Super-Print'),
+            ('changed by the user', "['<Control><Super>s', 'Print']", 'C-Super-s'),
+            ('unbound', '@as []', None),
+            ('empty string', "['']", None),
+            ('unknown key name', "['<Super>NoSuchKey']", None),
+            ('key missing (gala 8.0.0)', None, None)):
+        sc_det_gsettings.gsettings_get = lambda schema_str, key_str: (
+            raw_value if (schema_str, key_str) == (
+                'io.elementary.desktop.wm.keybindings', 'interactive-screenshot') else None)
+        try:
+            combos_lst = _screenshot_combos('pantheon')
+        finally:
+            sc_det_gsettings.gsettings_get = saved_get
+        all_ok &= _check(f'{label_str}: {expected_combo}, the other slots unchanged',
+            combos_lst == generic_lst + [expected_combo])
+    return all_ok
+
+
 def main():
     results_lst = [
         test_deepin_screenshots(),
         test_niri_launcher_and_screenshots(),
         test_lxqt_screenshots(),
+        test_pantheon_interactive_screenshot(),
     ]
     passed_cnt = sum(1 for result in results_lst if result)
     print(f'\nScore: {passed_cnt}/{len(results_lst)} test groups passed')
