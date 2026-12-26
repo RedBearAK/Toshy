@@ -33,6 +33,8 @@ copied to a new folder in:
 ~/.config/toshy_config_backups
 
 Other files that you put here are only in that backup after an update.
+To go back to a whole backup, move this folder away first and copy the backup
+folder here in its place, then install Toshy again.
 
 
 To start again with a clean config file:
@@ -47,6 +49,7 @@ cp ~/.config/toshy/app/default-toshy-config/toshy_config_barebones.py ~/.config/
 
 
 If something in 'app' or the 'scripts' link is damaged or gone, install Toshy
-again: run 'toshy-reinstall', or use the command on this page:
+again with the command on this page, or with 'toshy-reinstall' if that is still
+found:
 
 https://github.com/RedBearAK/toshy/wiki/How-to-install-Toshy-with-a-single-command

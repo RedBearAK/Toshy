@@ -7021,7 +7021,9 @@ def install_toshy_files():
         # All of 'app' and nothing else goes to the user, with one exception: 'toshy-reinstall'
         # needs 'bootstrap.sh', which is not in 'app' because the public install command downloads
         # it from 'scripts' at the top of the repository.
-        shutil.copytree(shipped_path(), program_dir_path, ignore=shutil.ignore_patterns('__pycache__'))
+        # '.#*': the lock Emacs keeps beside an unsaved file, a link that leads nowhere.
+        shutil.copytree(shipped_path(), program_dir_path,
+                        ignore=shutil.ignore_patterns('__pycache__', '.#*'))
         shutil.copy2(os.path.join(this_file_dir, 'scripts', 'bootstrap.sh'),
                         os.path.join(program_dir_path, 'scripts', 'bootstrap.sh'))
         shutil.copy(os.path.join(program_dir_path, 'config-folder-README'),

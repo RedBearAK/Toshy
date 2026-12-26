@@ -12,7 +12,7 @@ __version__ = '20261226'
 # 'scripts' in the config folder is a link to the program folder's 'scripts'. The systemd units,
 # the login entries, the commands in '~/.local/bin' and the 'source' lines of the shell scripts
 # use that address, '~/.config/toshy/scripts/...', which older versions of Toshy have as well, so
-# it leads somewhere before, during and after an update or a return to an older version. All other
+# it is right before and after an update or a return to an older version. All other
 # code asks for the folder it means here; 'tests/test_toshy_folders.py' lists the files that still
 # name a folder themselves.
 #

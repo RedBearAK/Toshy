@@ -46,8 +46,8 @@ SHIPPED_DIR = os.path.join(REPO_DIR, 'app')
 SHIPPED_NAMES = {
     'assets', 'cinnamon-extension', 'config-folder-README', 'cosmic-dbus-service',
     'default-toshy-config', 'desktop-files', 'kwin-dbus-service', 'kwin-script',
-    'polo-dbus-service', 'polo-provider', 'scripts', 'systemd-user-service-units', 'toshy_common', 'toshy_gui', 'toshy_tray.py',
-    'wlroots-dbus-service',
+    'polo-dbus-service', 'polo-provider', 'scripts', 'systemd-user-service-units', 'toshy_common',
+    'toshy_gui', 'toshy_tray.py', 'wlroots-dbus-service',
 }
 
 IMPORT_DIRS = list(dict.fromkeys([SHIPPED_DIR, REPO_DIR]))

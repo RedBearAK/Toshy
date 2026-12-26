@@ -210,7 +210,8 @@ icons_dir = os.path.join(home_dir, '.local', 'share', 'icons')
 # get the path of this file (not the main module loading it)
 config_globals = inspect.stack()[1][0].f_globals
 current_folder_path = os.path.dirname(os.path.abspath(config_globals["__config__"]))
-# Modules of your own can be beside this file. Toshy's own, looked at first, are in 'app' there.
+# Toshy's own modules are in 'app' beside this file, and are looked at first. A module of your own can
+# be beside this file too, but an update leaves it only in the backup: copy it back after the update.
 sys.path.insert(0, current_folder_path)
 sys.path.insert(0, os.path.join(current_folder_path, 'app'))
 

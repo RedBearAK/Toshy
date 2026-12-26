@@ -217,17 +217,18 @@ def test_unusable_autostart_folder_does_not_stop_the_tray_step():
     return True
 
 
-def test_strays_beside_the_app_folder_do_not_matter():
+def test_strays_in_the_checkout_do_not_matter():
     with _Update() as update:
         shipped = shipped_dir_in(update.checkout)
         os.symlink('/nonexistent/editor-lock', os.path.join(update.checkout, '.#setup_toshy.py'))
+        os.symlink('user@nowhere.1234', os.path.join(shipped, '.#toshy_tray.py'))
         os.symlink('toshy_tray.py', os.path.join(shipped, 'tray-by-another-name.py'))
         _write(os.path.join(update.checkout, '.venv', 'pyvenv.cfg'), 'home = /usr/bin\n')
         _write(os.path.join(update.checkout, 'result', 'share', 'store.txt'), 'from nix\n')
         assert update.run('install') == 'next step', update.output.getvalue()
         assert '(EE)' not in update.output.getvalue(), update.output.getvalue()
         installed = [name for _folder, folders, files in os.walk(update.toshy_dir) for name in folders + files]
-        assert not {'.#setup_toshy.py', '.venv', 'result', 'store.txt'} & set(installed), installed
+        assert not {'.#setup_toshy.py', '.#toshy_tray.py', '.venv', 'result', 'store.txt'} & set(installed), installed
         assert {'toshy_tray.py', KICKSTART_ENTRY} <= set(installed), installed
         with open(os.path.join(program_dir(update.toshy_dir), 'tray-by-another-name.py'), encoding='utf-8') as file:
             assert file.read() == '# tray\n'
@@ -404,7 +405,7 @@ def main() -> int:
         test_entries_lead_into_the_new_files_before_the_next_step,
         test_unusable_autostart_folder_does_not_stop_the_install,
         test_unusable_autostart_folder_does_not_stop_the_tray_step,
-        test_strays_beside_the_app_folder_do_not_matter,
+        test_strays_in_the_checkout_do_not_matter,
         test_failed_copy_stops_and_names_the_backup,
         test_runs_after_a_failed_one_name_the_backup_with_the_config,
         test_two_failures_in_a_row_name_the_first_backup,

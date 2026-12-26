@@ -14,8 +14,8 @@ Tests for the seam between 'setup_toshy.py' and the modules split off from it in
   after a new detection of the environment the new one.
 - A stand-in set by a test reaches the file that reads the name (tests/installer_names.py).
 - The folder is found next to 'setup_toshy.py' from any start folder, and a module of the same
-  name in the start folder, or on PYTHONPATH, is not loaded. This starts a copy of the script's import lines alone,
-  never the installer.
+  name in the start folder, or on PYTHONPATH, is not loaded. This starts a copy of the script's
+  import lines alone, never the installer.
 - install_toshy_files() copies the folder 'app' and no other, and its tracked files have the
   top-level names listed in SHIPPED_NAMES ('tests/shipped_paths.py').
 
