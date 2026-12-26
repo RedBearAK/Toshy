@@ -289,8 +289,8 @@ class ToolsPanel(Gtk.Box):
             help_text = (
                 "Opens the Toshy configuration folder in your default file manager.\n\n"
                 "User config file to edit is:\n\n  ~/.config/toshy/toshy_config.py\n\n"
-                "DO NOT edit the files in the `default-toshy-config` folder. "
-                "Those are clean copies of the originals."
+                "DO NOT edit the files in the `app` folder. "
+                "They are replaced at every update."
             )
 
             help_button = Gtk.Button(label="?")

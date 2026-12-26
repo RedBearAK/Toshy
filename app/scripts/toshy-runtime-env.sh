@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Repo location: toshy/scripts/toshy-runtime-env.sh
+# Repo location: toshy/app/scripts/toshy-runtime-env.sh
 
 # Sourced-only helper that resolves the location of the Toshy Python
 # runtime and prepares the calling script's environment to use it.
@@ -40,7 +40,7 @@
 # Deliberately not named SCRIPT_VERSION: this file is sourced, and
 # assigning SCRIPT_VERSION here would clobber the caller's variable.
 # shellcheck disable=SC2034
-TOSHY_RUNTIME_ENV_VERSION='20261225'
+TOSHY_RUNTIME_ENV_VERSION='20261226'
 
 
 # Guard: this file must be sourced, not executed.
@@ -51,13 +51,14 @@ fi
 
 
 # Toshy's two folders. Their one definition for the shell scripts, as
-# toshy_common/toshy_folders.py is for the Python code; the two must agree. They are one
-# folder now, but a script names the one it means: TOSHY_PROGRAM_FOLDER for anything that
-# comes from the repository, TOSHY_CONFIG_FOLDER for what belongs to the user. Not exported,
-# and not named TOSHY_CONFIG_DIR, which is an override that the Python code reads from the
+# toshy_common/toshy_folders.py is for the Python code; the two must agree. A script names
+# the one it means: TOSHY_PROGRAM_FOLDER for anything that comes from the repository,
+# TOSHY_CONFIG_FOLDER for what belongs to the user. (This file itself is loaded through the
+# link 'scripts' in the config folder; toshy_folders.py says why.) Not exported, and not
+# named TOSHY_CONFIG_DIR, which is an override that the Python code reads from the
 # environment.
 TOSHY_CONFIG_FOLDER="${HOME}/.config/toshy"
-TOSHY_PROGRAM_FOLDER="${TOSHY_CONFIG_FOLDER}"
+TOSHY_PROGRAM_FOLDER="${TOSHY_CONFIG_FOLDER}/app"
 
 # Put the given folders first on PYTHONPATH and export it, with no empty element.
 # Python reads an empty element (a leading, trailing or doubled ':') as the current

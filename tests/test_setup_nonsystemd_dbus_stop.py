@@ -45,7 +45,8 @@ def test_stop_nonsystemd_dbus_services():
     """Uninstall without systemd stops this user's cosmic, Polo and wlroots D-Bus services, each
     by its whole command line, '<runtime>/bin/python -u <script>' with the script path written
     literally, in the form the launcher puts on the command line ("${HOME}/.config/toshy/...",
-    also with a HOME ending in a slash) and in the Toshy folder's normalized form; an editor or
+    also with a HOME ending in a slash) and in the Toshy folder's normalized form, each also where
+    versions from before the 'app' folder had the script, directly in the config folder; an editor or
     another program with that path on its command line is not matched; 'no process' (status 1)
     is quiet, another status is reported, and a missing 'pkill' is reported once by
     run_unless_missing() as a skipped step naming the services (in skipped_tasks_lst, so the
@@ -88,15 +89,18 @@ def test_stop_nonsystemd_dbus_services():
             os.environ['HOME'] = saved_home
     uid_str = str(os.getuid())
 
-    def pattern(prefix, name):
-        script_path = f'{program_dir(prefix + "/.config/toshy")}/{name}-dbus-service/toshy_{name}_dbus_service.py'
-        return '^.*/bin/python -u ' + installer.regex_literal(script_path) + '$'
+    def patterns(prefix, name):
+        config_dir = prefix + '/.config/toshy'
+        return ['^.*/bin/python -u ' + installer.regex_literal(
+                    f'{folder}/{name}-dbus-service/toshy_{name}_dbus_service.py') + '$'
+                for folder in (program_dir(config_dir), config_dir)]
 
     names = ['cosmic', 'polo', 'wlroots']
     plain_commands, plain_messages, plain_skipped = results['plain']
     assert plain_skipped == [], plain_skipped
-    assert [cmd[:4] for cmd in plain_commands] == [['pkill', '-u', uid_str, '-f']] * 3, plain_commands
-    assert [cmd[4] for cmd in plain_commands] == [pattern(home, name) for name in names], plain_commands
+    assert [cmd[:4] for cmd in plain_commands] == [['pkill', '-u', uid_str, '-f']] * 6, plain_commands
+    assert [cmd[4] for cmd in plain_commands] == [
+        form for name in names for form in patterns(home, name)], plain_commands
     status_text = plain_messages.text()
     assert f"Stopped the D-Bus service '{program_dir(home + '/.config/toshy')}/cosmic-dbus-service" in status_text
     assert 'polo-dbus-service' not in status_text, status_text
@@ -104,15 +108,15 @@ def test_stop_nonsystemd_dbus_services():
 
     slash_commands, slash_messages, _skipped = results['slash']
     assert [cmd[4] for cmd in slash_commands] == [
-        form for name in names for form in (pattern(home + '/', name), pattern(home, name))], slash_commands
+        form for name in names for form in patterns(home + '/', name) + patterns(home, name)], slash_commands
     script = program_dir(home + '//.config/toshy') + '/polo-dbus-service/toshy_polo_dbus_service.py'
     launched = f'{home}/.local/state/toshy/runtime/bin/python -u {script}'
-    assert re.search(slash_commands[2][4], launched), slash_commands[2]
+    assert re.search(slash_commands[4][4], launched), slash_commands[4]
     # Other programs with the script on their command line are not matched
     for decoy in [f'vim {script}', f'less -u {script}', f'{home}/.local/state/toshy/runtime/bin/python {script}',
                   f'{home}/.local/state/toshy/runtime/bin/python -u {script}.orig',
                   f'{home}/.local/state/toshy/runtime/bin/python -u {script} --other']:
-        assert not re.search(slash_commands[2][4], decoy), decoy
+        assert not re.search(slash_commands[4][4], decoy), decoy
     assert slash_messages.text().count('Stopped the D-Bus service') == 1, slash_messages.text()
 
     missing_commands, missing_messages, missing_skipped = results['missing']

@@ -10,8 +10,8 @@ steps; every other step of the sequence is a stand-in.
   is right again when that step starts. The preference that turns the config entry off counts.
 - An autostart folder that cannot be used does not stop the sequence there, nor at the tray's
   entry.
-- A link that leads nowhere, or a leftover '.venv' or 'result', in the checkout is not copied and
-  does not stop the copy.
+- What lies beside 'app' in the checkout (a leftover '.venv' or 'result', a link that leads nowhere)
+  is not copied and does not stop the copy. A link to a file inside 'app' is copied as that file.
 - When Toshy's files cannot be removed or copied, the installer says what failed, names the
   backup, gives the command that puts it back, and ends with status 1. After that command a
   second run carries the user's customizations over.
@@ -35,7 +35,7 @@ import contextlib
 import subprocess
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from tests.shipped_paths import program_dir, shipped_dir_in     # noqa: E402
+from tests.shipped_paths import make_shipped_dir, program_dir, shipped_dir_in     # noqa: E402
 sys.dont_write_bytecode = True
 
 _saved_environ = dict(os.environ)
@@ -91,7 +91,7 @@ class _Update:
         self.output = io.StringIO()
         self.saved = {}
         os.makedirs(self.autostart)
-        shipped = shipped_dir_in(self.checkout)
+        shipped = make_shipped_dir(self.checkout)
         for entry in (KICKSTART_ENTRY, CONFIG_ENTRY):
             _write(os.path.join(shipped, 'desktop-files', entry), '[Desktop Entry]\n')
         for cfg_name in ('toshy_config.py', 'toshy_config_barebones.py'):
@@ -217,18 +217,20 @@ def test_unusable_autostart_folder_does_not_stop_the_tray_step():
     return True
 
 
-def test_strays_in_the_checkout_do_not_stop_the_copy():
+def test_strays_beside_the_app_folder_do_not_matter():
     with _Update() as update:
         shipped = shipped_dir_in(update.checkout)
-        os.symlink('/nonexistent/editor-lock', os.path.join(shipped, '.#toshy_tray.py'))
-        os.symlink('/nonexistent/entry', os.path.join(shipped, 'desktop-files', 'gone.desktop'))
+        os.symlink('/nonexistent/editor-lock', os.path.join(update.checkout, '.#setup_toshy.py'))
+        os.symlink('toshy_tray.py', os.path.join(shipped, 'tray-by-another-name.py'))
         _write(os.path.join(update.checkout, '.venv', 'pyvenv.cfg'), 'home = /usr/bin\n')
         _write(os.path.join(update.checkout, 'result', 'share', 'store.txt'), 'from nix\n')
         assert update.run('install') == 'next step', update.output.getvalue()
         assert '(EE)' not in update.output.getvalue(), update.output.getvalue()
         installed = [name for _folder, folders, files in os.walk(update.toshy_dir) for name in folders + files]
-        assert not {'.#toshy_tray.py', 'gone.desktop', '.venv', 'result'} & set(installed), installed
+        assert not {'.#setup_toshy.py', '.venv', 'result', 'store.txt'} & set(installed), installed
         assert {'toshy_tray.py', KICKSTART_ENTRY} <= set(installed), installed
+        with open(os.path.join(program_dir(update.toshy_dir), 'tray-by-another-name.py'), encoding='utf-8') as file:
+            assert file.read() == '# tray\n'
     return True
 
 
@@ -250,7 +252,8 @@ def _copy_makes_nothing(source, dest, **kwargs):
 
 
 def _no_config_in_the_checkout(source, dest, **kwargs):
-    os.makedirs(dest)
+    os.makedirs(os.path.join(dest, 'scripts'))
+    _write(os.path.join(dest, 'config-folder-README'), 'what is yours\n')
 
 
 def _with_shutil(name, stand_in, action):
@@ -401,7 +404,7 @@ def main() -> int:
         test_entries_lead_into_the_new_files_before_the_next_step,
         test_unusable_autostart_folder_does_not_stop_the_install,
         test_unusable_autostart_folder_does_not_stop_the_tray_step,
-        test_strays_in_the_checkout_do_not_stop_the_copy,
+        test_strays_beside_the_app_folder_do_not_matter,
         test_failed_copy_stops_and_names_the_backup,
         test_runs_after_a_failed_one_name_the_backup_with_the_config,
         test_two_failures_in_a_row_name_the_first_backup,

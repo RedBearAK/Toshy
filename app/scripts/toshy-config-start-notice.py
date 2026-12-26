@@ -421,7 +421,8 @@ def main(argv=None, proc_dir=None, dmi_root=None):
     if parsed is None:
         log_line('usage: toshy-config-start-notice.py --pid=PID [--limit=SECONDS]')
         return 2
-    scripts_dir = os.path.dirname(os.path.abspath(__file__))
+    # The real path: 'assets' is beside this folder, not beside a link to it
+    scripts_dir = os.path.dirname(os.path.realpath(__file__))
     notice = load_notice(scripts_dir)
     if notice is None:
         return 1

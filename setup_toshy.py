@@ -34,7 +34,10 @@ from subprocess import DEVNULL, PIPE
 # So we will have to remove many or most of them to retain 3.8-3.15+ compatibility.
 # from typing import Dict, List, Tuple, Optional
 
-# local imports
+# local imports. 'toshy_common' is in 'app', the folder that is copied to the user. First on the
+# module path: an installed Toshy's folder can be on PYTHONPATH (in a terminal that was opened with
+# a Toshy shortcut), and its 'toshy_common' is that of another version.
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), 'app'))
 from toshy_common.stdio_fence import harden_stdio
 harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
 from toshy_common import logger
@@ -2218,7 +2221,7 @@ distro_groups_map = {
         'altlinux',
     ],
 
-    # When adding an ID here, add it to ARCH_DISTRO_IDS in 'toshy_common/env_context.py'
+    # When adding an ID here, add it to ARCH_DISTRO_IDS in 'app/toshy_common/env_context.py'
     # too, which gives these distros the version 'arch_btw' when they report none.
     'arch-based': [
         'arch',
@@ -2421,7 +2424,7 @@ pkg_groups_map = {
     # dependency, but headless/minimal installs will not have it, so it must
     # be listed here for the group management logic to work everywhere.
     # NOTE: 'bash' is also not in the busybox base install, and everything in
-    # 'scripts/bin/' legitimately assumes bash post-install. Nothing that runs
+    # 'app/scripts/bin/' legitimately assumes bash post-install. Nothing that runs
     # BEFORE this package list installs may invoke bash (see the POSIX-sh
     # 'scripts/bootstrap.sh' and the no-op ticket in elevate_privileges()).
     'alpine-based': [
@@ -3035,8 +3038,8 @@ pip_pkgs   = [
     "python-xlib==0.31",        # Python interface to X11 library for X11 session support
 
     # NOTE: Capped at the newest tested release. The 0.4.19 scanner changed its output format, and
-    # the generated protocol modules Toshy ships ('wlroots-dbus-service/protocols',
-    # 'cosmic-dbus-service/protocols', 'polo-provider/protocols_scanner_*') are tied to the
+    # the generated protocol modules Toshy ships ('app/wlroots-dbus-service/protocols',
+    # 'app/cosmic-dbus-service/protocols', 'app/polo-provider/protocols_scanner_*') are tied to the
     # library version.
     # Raise the cap only after testing a new release with the shipped modules. No lower bound on
     # purpose: old interpreters must still be able to install whatever release they can get.
@@ -6073,7 +6076,7 @@ def print_uninstall_leftovers():
                             list_input_group=not on_nixos)
 
 
-# The markers of the block the terminal commands step ('scripts/toshy-bincommands-setup.sh')
+# The markers of the block the terminal commands step ('app/scripts/toshy-bincommands-setup.sh')
 # writes into the shell files, and the files it writes it into.
 path_block_start_line       = '# >>> Toshy: add ~/.local/bin to PATH >>>'
 path_block_end_line         = '# <<< Toshy: add ~/.local/bin to PATH <<<'
@@ -6137,7 +6140,7 @@ def print_desktop_leftovers(config_home, show_text, show_command, list_input_gro
             show_command(f'{kwriteconfig_cmd} --file kwinrc --group Plugins --key '
                             f'{switcher_key} --delete')
 
-    # The task switcher settings and shortcuts ('scripts/plasma-task-switcher-fixer.sh'); the
+    # The task switcher settings and shortcuts ('app/scripts/plasma-task-switcher-fixer.sh'); the
     # uninstall deletes only '[TabBox] ApplicationsMode'
     alt_layout = kde_config_value(kwinrc_path, 'TabBoxAlternative', 'LayoutName')
     alt_shortcut = kde_config_value(shortcuts_path, 'kwin',
@@ -6711,6 +6714,12 @@ def merge_slices(data: str, slices, used_names=None) -> str:
     return "".join(data_slices)
 
 
+# Where the link 'scripts' in the config folder leads: relative, so that it is also right in a copied
+# or moved home. The systemd units, login entries, terminal commands and shell scripts use the
+# address '~/.config/toshy/scripts/...' ('app/toshy_common/toshy_folders.py' says why).
+scripts_link_target = os.path.join('app', 'scripts')
+
+
 def backup_toshy_config():
     """Backup existing Toshy config folder"""
     print(f'\n\n§  Backing up existing Toshy config folder...\n{cnfg.separator}')
@@ -6767,13 +6776,24 @@ def backup_toshy_config():
                         f"\n\t{str(file_err)!a}")
         else:
             print(f'No existing preferences db file found in {cnfg.toshy_dir_path}.')
+        # Toshy's own link to 'app/scripts' is made again in the backup, below: copytree() would
+        # follow it and store that folder a second time. A 'scripts' that leads anywhere else is
+        # the user's, and is copied with what it leads to, like every other link to a folder.
+        scripts_link_path = os.path.join(cnfg.toshy_dir_path, 'scripts')
+        has_scripts_link = (os.path.islink(scripts_link_path) and
+                            os.readlink(scripts_link_path) == scripts_link_target)
         try:
             # Define the ignore function
-            def ignore_venv(dirname, filenames):
-                return ['.venv'] if '.venv' in filenames else []
+            def ignore_in_backup(dirname, filenames):
+                ignored_names = ['.venv'] if '.venv' in filenames else []
+                if has_scripts_link and dirname == cnfg.toshy_dir_path:
+                    ignored_names.append('scripts')
+                return ignored_names
             # Copy files recursively from source to destination
-            shutil.copytree(cnfg.toshy_dir_path, toshy_cfg_bkup_timestamp_dir, ignore=ignore_venv,
+            shutil.copytree(cnfg.toshy_dir_path, toshy_cfg_bkup_timestamp_dir, ignore=ignore_in_backup,
                             copy_function=copy_for_backup)
+            if has_scripts_link:
+                os.symlink(scripts_link_target, os.path.join(toshy_cfg_bkup_timestamp_dir, 'scripts'))
         except shutil.Error as copy_error:
             print(f"Failed to copy directory: {copy_error}")
             safe_shutdown(1)
@@ -6932,11 +6952,17 @@ def show_unrestored_db_copy(db_backup_path: str):
             f"cp -- {_pasteable_path(db_backup_path)} {_pasteable_path(db_target_path)}")
 
 
-def stop_after_failed_copy(what_failed: str, file_err: OSError):
+def stop_after_failed_copy(what_failed: str, file_err: OSError, unfinished_cfg_path: 'str | None' = None):
     """End the installer when Toshy's own files could not be replaced: nothing after that step
     can work. Says what failed, and how to get the user's old folder back from a backup:
     a new run takes the config's customizations and the preferences from the config folder,
-    which may be gone or incomplete now."""
+    which may be gone or incomplete now. 'unfinished_cfg_path' is the new config file, which this
+    run may have written in part: it is removed, so that no later run takes it for the user's."""
+    if unfinished_cfg_path is not None:
+        try:
+            os.unlink(unfinished_cfg_path)
+        except OSError:
+            pass        # not made yet, or it stays: the message below holds either way
     problem_text = str(file_err)
     # copytree() goes on after a failure and lists every file in one error: a full disk gives
     # hundreds. One of them says enough.
@@ -6984,53 +7010,28 @@ def install_toshy_files():
     if not cnfg.backup_succeeded:
         error(f'Backup of Toshy config folder failed? Bailing out.')
         safe_shutdown(1)
-    keymapper_tmp_dir           = os.path.basename(cnfg.keymapper_tmp_path)
     if os.path.exists(cnfg.toshy_dir_path):
         try:
             shutil.rmtree(cnfg.toshy_dir_path)
         except OSError as file_err:
             stop_after_failed_copy('Failed to remove the existing Toshy config folder', file_err)
+    program_dir_path = program_folder(cnfg.toshy_dir_path)
+    new_cfg_file = os.path.join(cnfg.toshy_dir_path, 'toshy_config.py')
     try:
-        patterns_to_ignore = [
-            '.git',
-            '.github',
-            '.gitignore',
-            '.venv',
-            '__pycache__',
-            'dev',
-            'docs',
-            'flake.lock',
-            'flake.nix',
-            'nix',
-            keymapper_tmp_dir,
-            'kwin-application-switcher',
-            'LICENSE',
-            'packages.json',
-            'prep_centos_before_setup.sh',
-            'pyrightconfig.json',
-            'README.md',
-            'release-prep-files',
-            'result',               # the link that 'nix build' leaves
-            'ruff.toml',
-            this_file_name,
-            'tests',
-            'toshy_installer',
-            'vendors',
-        ]
-        # must use list unpacking (*) ignore_patterns() requires individual pattern arguments
-        ignore_fn = shutil.ignore_patterns(*patterns_to_ignore)
-        # Copy files recursively from source to destination. A link that leads nowhere is not one
-        # of Toshy's files, and no reason to stop.
-        shutil.copytree(this_file_dir, cnfg.toshy_dir_path, ignore=ignore_fn,
-                        ignore_dangling_symlinks=True)
+        # All of 'app' and nothing else goes to the user, with one exception: 'toshy-reinstall'
+        # needs 'bootstrap.sh', which is not in 'app' because the public install command downloads
+        # it from 'scripts' at the top of the repository.
+        shutil.copytree(shipped_path(), program_dir_path, ignore=shutil.ignore_patterns('__pycache__'))
+        shutil.copy2(os.path.join(this_file_dir, 'scripts', 'bootstrap.sh'),
+                        os.path.join(program_dir_path, 'scripts', 'bootstrap.sh'))
+        shutil.copy(os.path.join(program_dir_path, 'config-folder-README'),
+                    os.path.join(cnfg.toshy_dir_path, 'README'))
         barebones_word = '"barebones" ' if cnfg.barebones_config is True else ''
         default_cfg_name = 'toshy_config_barebones.py' if barebones_word else 'toshy_config.py'
-        shutil.copy(
-            os.path.join(program_folder(cnfg.toshy_dir_path), 'default-toshy-config', default_cfg_name),
-            os.path.join(cnfg.toshy_dir_path, 'toshy_config.py'))
+        shutil.copy(os.path.join(program_dir_path, 'default-toshy-config', default_cfg_name), new_cfg_file)
         print(f'Installed default {barebones_word}Toshy config file.')
     except OSError as file_err:         # shutil.Error is one, too
-        stop_after_failed_copy('Failed to copy the Toshy files', file_err)
+        stop_after_failed_copy('Failed to copy the Toshy files', file_err, new_cfg_file)
     print(f"Toshy files installed in '{cnfg.toshy_dir_path}'.")
     if cnfg.existing_cfg_data is None:
         show_config_left_in_backup()
@@ -7071,7 +7072,6 @@ def install_toshy_files():
         show_unrestored_db_copy(db_backup_path)
 
     # Apply user customizations to the new config file.
-    new_cfg_file = os.path.join(cnfg.toshy_dir_path, 'toshy_config.py')
     merged_names, written_names = [], []
     if cnfg.existing_cfg_slices is not None:
         try:
@@ -7088,11 +7088,17 @@ def install_toshy_files():
         if merged_cfg_data is not None:
             try:
                 write_config_text(new_cfg_file, merged_cfg_data)
-            except (FileNotFoundError, PermissionError, OSError) as file_err:
-                error(f'Problem writing to new config file:\n\t{file_err}')
-                safe_shutdown(1)
+            except OSError as file_err:
+                stop_after_failed_copy('Failed to write your customizations into the new config file',
+                                        file_err, new_cfg_file)
             print(f"Existing user customizations applied to the new config file.")
             written_names = merged_names
+    # After the last step that can stop above: the command in stop_after_failed_copy() may put back a
+    # backup from before the 'app' folder, and 'cp' does not put its folder 'scripts' over a link.
+    try:
+        os.symlink(scripts_link_target, os.path.join(cnfg.toshy_dir_path, 'scripts'))
+    except OSError as file_err:
+        stop_after_failed_copy("Failed to make the link 'scripts' in the Toshy config folder", file_err)
     cnfg.carried_cfg_names = written_names
     report_carried_bytes(written_names)
     show_task_completed_msg()
@@ -8564,7 +8570,7 @@ def install_app_switcher_kwin_script():
 # up to Plasma/6.1) and a tap of Meta opening the launcher is an ordinary global shortcut of
 # plasmashell: 'activate application launcher', default keys Meta and Alt+F1 (seen on Plasma
 # 6.6.6 and 6.8.4). There the 'kwinrc' '[ModifierOnlyShortcuts] Meta=' key does nothing.
-# A key is four integers, one per chord ('scripts/plasma-shortcut-keys.sh'); Meta alone is
+# A key is four integers, one per chord ('app/scripts/plasma-shortcut-keys.sh'); Meta alone is
 # Qt::Key_Meta (0x01000022 = 16777250) with no modifier bit and no further chords.
 PLASMA_LAUNCHER_COMPONENT   = 'plasmashell'
 PLASMA_LAUNCHER_ACTION      = 'activate application launcher'
@@ -8573,7 +8579,7 @@ QT_KEY_META_ALONE           = '16777250,0,0,0'
 
 def run_plasma_shortcut_keys(mode: 'str', component: 'str', action: 'str',
                                 keys_lst: 'list[str]' = None):
-    """Run 'scripts/plasma-shortcut-keys.sh' (the helper the task switcher fixer uses too):
+    """Run 'app/scripts/plasma-shortcut-keys.sh' (the helper the task switcher fixer uses too):
     'get', 'get-default' or 'set' the keys of a Plasma global shortcut through the shortcut
     service on D-Bus. Returns (exit status, keys, messages): keys is the list the helper
     printed (one 'a,b,c,d' text per key; for 'set', the keys read back), messages its
@@ -9165,7 +9171,7 @@ def unload_kwin_script_by_path():
     """Have the running KWin drop the Toshy KWin script. The KWin D-Bus service loads it by its
     path, on any desktop where KWin runs the Wayland session, so removing the installed script
     does not end it: it would run on, reporting to nobody, until the next login. The names are
-    the two in 'kwin-dbus-service/toshy_kwin_script_loader.py'. Runs after the service was
+    the two in 'app/kwin-dbus-service/toshy_kwin_script_loader.py'. Runs after the service was
     stopped, which would otherwise load the script again after a restart of KWin."""
     for kwin_script_name in ('toshy-dbus-notifyactivewindow',
                                 'toshy-dbus-notifyactivewindow-by-path'):
@@ -9212,7 +9218,7 @@ def regex_literal(text):
 
 def nonsystemd_dbus_service_pattern(script_path):
     """The 'pkill -f' pattern for a service started from 'script_path': the whole command line
-    the launcher ('scripts/bin/toshy-*-dbus-service.sh') runs, '"${TOSHY_PYTHON}" -u <script>',
+    the launcher ('app/scripts/bin/toshy-*-dbus-service.sh') runs, '"${TOSHY_PYTHON}" -u <script>',
     where TOSHY_PYTHON is always '<runtime folder>/bin/python'. Anchored at the end, with the
     interpreter and '-u' before the path, so that another program with that path on its command
     line (an editor that has the script open) is not signalled."""
@@ -9221,16 +9227,19 @@ def nonsystemd_dbus_service_pattern(script_path):
 
 def nonsystemd_dbus_service_paths(script_rel_path):
     """The forms in which a service script's path appears on the service's command line: as the
-    launcher ('scripts/bin/toshy-*-dbus-service.sh') has it, "${TOSHY_PROGRAM_FOLDER}/...", and
-    as the Toshy folder's normalized path, when that differs (a HOME ending in a slash)."""
+    launcher ('app/scripts/bin/toshy-*-dbus-service.sh') has it, "${TOSHY_PROGRAM_FOLDER}/...", and
+    as the Toshy folder's normalized path, when that differs (a HOME ending in a slash). Each also
+    directly in the config folder: a service that a version from before the 'app' folder started
+    keeps running through an update."""
     forms = []
     home_env = os.environ.get('HOME', '')
-    if home_env:
-        launcher_folder = program_folder(home_env + '/.config/toshy')
-        forms.append(launcher_folder + '/' + script_rel_path.replace(os.sep, '/'))
-    normalized = os.path.join(program_folder(cnfg.toshy_dir_path), script_rel_path)
-    if normalized not in forms:
-        forms.append(normalized)
+    config_paths = [home_env + '/.config/toshy'] if home_env else []
+    config_paths.append(cnfg.toshy_dir_path)
+    for config_path in config_paths:
+        for folder_path in (program_folder(config_path), config_path):
+            form = folder_path + '/' + script_rel_path.replace(os.sep, '/')
+            if form not in forms:
+                forms.append(form)
     return forms
 
 
@@ -10147,7 +10156,7 @@ def runtime_link_kind(link_path):
 
 
 def runtime_link_places():
-    """The places where the launcher seam ('scripts/toshy-runtime-env.sh') looks for the Home
+    """The places where the launcher seam ('app/scripts/toshy-runtime-env.sh') looks for the Home
     Manager runtime link, in order: '$XDG_STATE_HOME/toshy/runtime' when XDG_STATE_HOME is
     set to an absolute path other than '~/.local/state', then '~/.local/state/toshy/runtime',
     where the Home Manager module writes the link. A relative or empty XDG_STATE_HOME is
@@ -10163,9 +10172,10 @@ def runtime_link_places():
 
 
 def shipped_path(*parts):
-    """Path of a file or folder in this checkout that the installer copies to the user's machine.
-    Everything else here (the installer's own files, 'vendors', 'nix') is in 'this_file_dir'."""
-    return os.path.join(this_file_dir, *parts)
+    """Path of a file or folder in 'app' in this checkout, which the installer copies to the user's
+    machine as a whole (install_toshy_files()); without 'parts', of 'app' itself. Everything else
+    here (the installer's own files, 'vendors', 'nix') is in 'this_file_dir'."""
+    return os.path.join(this_file_dir, 'app', *parts)
 
 
 def message_path(path_text):
@@ -10189,7 +10199,7 @@ def runtime_link_places_text():
 
 def runtime_link_state():
     """The Home Manager runtime link, tested as the launcher seam tests it
-    ('scripts/toshy-runtime-env.sh'): the first place of runtime_link_places() where anything
+    ('app/scripts/toshy-runtime-env.sh'): the first place of runtime_link_places() where anything
     exists, even a dangling link, is the link; it is valid when '<link>/bin/python' is
     executable. Returns (link_path, state) with state 'absent', 'broken' or 'valid'; when
     absent, link_path is the first place looked at."""
