@@ -36,7 +36,7 @@ cases put printing error() and warn() in place while they run.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261225'
+__version__ = '20261226'
 
 import ast
 import io
@@ -432,7 +432,6 @@ def _run_backup_and_install(scratch):
         installer._installer_tmp_dir = tmp_dir
         installer.cnfg = installer.InstallerSettings()
         installer.cnfg.toshy_dir_path = scratch.toshy_dir
-        installer.cnfg.db_file_path = os.path.join(scratch.toshy_dir, installer.cnfg.db_file_name)
         installer.error = lambda *args, **kwargs: print('(EE)', *args)
         installer.warn = lambda *args, **kwargs: print('(WW)', *args)
         sys.stdout = out_stream

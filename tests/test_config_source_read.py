@@ -32,7 +32,7 @@ environment, print(), sys.path and sys.prefix around the import.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261213'
+__version__ = '20261226'
 
 import io
 import os
@@ -101,7 +101,7 @@ def _run_row(config_bytes=None, config_kind='file'):
     a folder, a dangling link, or a file of mode 000 ('no-mode'); then merge and write the new config as install_toshy_files()
     does. Returns a dict of what happened."""
     scratch_path = tempfile.mkdtemp(prefix='toshy-cfg-read-test-')
-    saved = (installer.home_dir, installer.cnfg.toshy_dir_path, installer.cnfg.db_file_path,
+    saved = (installer.home_dir, installer.cnfg.toshy_dir_path,
              installer.cnfg.existing_cfg_data, installer.cnfg.existing_cfg_slices,
              installer.cnfg.barebones_config, installer.cnfg.backup_succeeded,
              installer.error, installer.warn)
@@ -122,7 +122,6 @@ def _run_row(config_bytes=None, config_kind='file'):
                 os.chmod(config_path, 0)
         installer.home_dir = home_path
         installer.cnfg.toshy_dir_path = toshy_dir
-        installer.cnfg.db_file_path = os.path.join(toshy_dir, 'no-such-prefs.sqlite')
         installer.cnfg.existing_cfg_data = None
         installer.cnfg.existing_cfg_slices = None
         installer.cnfg.barebones_config = False
@@ -163,7 +162,7 @@ def _run_row(config_bytes=None, config_kind='file'):
     finally:
         if config_kind == 'no-mode':
             os.chmod(config_path, 0o644)
-        (installer.home_dir, installer.cnfg.toshy_dir_path, installer.cnfg.db_file_path,
+        (installer.home_dir, installer.cnfg.toshy_dir_path,
          installer.cnfg.existing_cfg_data, installer.cnfg.existing_cfg_slices,
          installer.cnfg.barebones_config, installer.cnfg.backup_succeeded,
          installer.error, installer.warn) = saved
