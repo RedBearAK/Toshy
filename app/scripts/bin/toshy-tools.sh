@@ -41,7 +41,7 @@ if ! script_path="$(readlink -f -- "${BASH_SOURCE[0]}")" || [[ "${script_path}" 
     exit 1
 fi
 script_dir="${script_path%/*}"
-# shellcheck source=scripts/toshy-command-menu.sh
+# shellcheck source=app/scripts/toshy-command-menu.sh
 source "${script_dir}/../toshy-command-menu.sh" || exit 1
 
 command_name="toshy-tools"

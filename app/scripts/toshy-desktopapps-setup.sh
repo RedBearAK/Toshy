@@ -27,7 +27,7 @@ fi
 # Source locations
 # The same folder as in 'toshy-runtime-env.sh', which this script does not load: that file looks
 # for Toshy's Python, which is not needed here ('tests/test_toshy_folders.py' compares the two)
-TOSHY_PROGRAM_FOLDER="${HOME}/.config/toshy"
+TOSHY_PROGRAM_FOLDER="${HOME}/.config/toshy/app"
 DESKTOP_DIR="${TOSHY_PROGRAM_FOLDER}/desktop-files"
 ASSETS_DIR="${TOSHY_PROGRAM_FOLDER}/assets"
 
@@ -109,6 +109,12 @@ for file in "${icon_files[@]}"; do
     cp -f "${ASSETS_DIR}/${file}" "${LOCAL_SHARE_ICONS}/" || exit_w_error "$err_copying_icon_file"
 
 done
+
+# Programs look at the time of the theme's top folder to learn of new icons (and whether an
+# 'icon-theme.cache' there is out of date). Copying files further down does not change it.
+touch "${LOCAL_SHARE}/icons/hicolor" || \
+    echo "Warning: Could not update the icon folder's time. The icons may show up only later."
+
 
 
 echo -e "\nFinished installing Toshy Preferences and Tray Icon app launchers:"

@@ -77,7 +77,7 @@ echo "     the URL can read it, and these services come and go)."
 read -r -p "Send the log? [h/y/N]: " response
 
 # The share helper lives in the same source tree this script runs from.
-share_script="$(dirname "$0")/../scripts/bin/toshy-share.sh"
+share_script="$(dirname "$0")/../app/scripts/bin/toshy-share.sh"
 
 case "$response" in
     h|H)
