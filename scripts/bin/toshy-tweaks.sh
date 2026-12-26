@@ -42,6 +42,7 @@ source "${script_dir}/../toshy-command-menu.sh" || exit 1
 
 command_name="toshy-tweaks"
 entry_word="tweak"
+other_command="toshy-tools"
 list_title="Toshy tweaks: each shows what it changes and asks before it runs"
 run_help="run one tweak, after the same question"
 

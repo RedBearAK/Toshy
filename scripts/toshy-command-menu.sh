@@ -13,6 +13,7 @@
 #   entry_word      what an entry is called: 'tool', 'tweak'
 #   list_title      heading of the list
 #   run_help        help text for running one entry by name
+#   other_command   the command that 't' in the menu changes to; its file is in 'script_dir'
 #
 # A row of the table is
 #   name | file, relative to 'script_dir' | what it does, in plain words
@@ -62,6 +63,17 @@ print_help() {
     print_list
 }
 
+# check_file <what it is> <path>: returns 127 or 126, after saying why, when it cannot be run
+check_file() {
+    if [[ ! -f "$2" ]]; then
+        echo "ERROR: The file of $1 is missing: '$2'" >&2
+        return 127
+    elif [[ ! -x "$2" ]]; then
+        echo "ERROR: The file of $1 is not executable: '$2'" >&2
+        return 126
+    fi
+}
+
 # Sets 'tool_name' and 'tool_path' from a number of the list or a name, with or without
 # 'toshy-' in front. Returns the exit status for an entry that cannot be run, after saying why.
 find_tool() {
@@ -78,13 +90,8 @@ find_tool() {
     if [[ -z "${tool_path}" ]]; then
         echo "There is no ${entry_word} '${wanted}'. '${command_name} --list' shows them all." >&2
         return 2
-    elif [[ ! -f "${tool_path}" ]]; then
-        echo "ERROR: The file of this ${entry_word} is missing: '${tool_path}'" >&2
-        return 127
-    elif [[ ! -x "${tool_path}" ]]; then
-        echo "ERROR: The file of this ${entry_word} is not executable: '${tool_path}'" >&2
-        return 126
     fi
+    check_file "this ${entry_word}" "${tool_path}"
 }
 
 # find_and_prepare <number or name> [arguments]: sets 'run_command', ready to be run
@@ -103,14 +110,20 @@ leave_menu() {
 }
 
 run_menu() {
-    local choice status tty_state
+    local choice status tty_state other_path="${script_dir}/${other_command}.sh"
+    local question="Number or name of a ${entry_word}, 't' for ${other_command}, or 'q' to quit: "
     while true; do
         trap 'leave_menu 130' INT
         print_list
         # Asked again without the list after a wrong or empty answer
         while true; do
-            read -r -p "Number or name of a ${entry_word}, or 'q' to quit: " choice || leave_menu
+            read -r -p "${question}" choice || leave_menu
             [[ "${choice}" == [qQ] ]] && exit 0
+            if [[ "${choice}" == [tT] ]]; then
+                # In place of this menu, so going back and forth does not stack them up
+                check_file "'${other_command}'" "${other_path}" && exec "${other_path}"
+                continue
+            fi
             [[ -n "${choice}" ]] && find_and_prepare "${choice}" && break
         done
 

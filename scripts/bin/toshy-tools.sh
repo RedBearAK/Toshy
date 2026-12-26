@@ -46,6 +46,7 @@ source "${script_dir}/../toshy-command-menu.sh" || exit 1
 
 command_name="toshy-tools"
 entry_word="tool"
+other_command="toshy-tweaks"
 list_title="Toshy checks and reports"
 run_help="run one tool; the exit status is the tool's"
 

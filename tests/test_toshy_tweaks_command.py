@@ -192,6 +192,34 @@ def test_menu_asks_before_it_runs():
     return True
 
 
+def test_menus_change_to_each_other():
+    with _Scratch() as scratch:
+        tools_path = os.path.join(scratch.scripts_dir, 'bin', 'toshy-tools.sh')
+        menu = tools_test._Menu(scratch)
+        try:
+            menu.expect(tools_test.PROMPT)
+            menu.send('t\n')                        # missing: named, and asked again
+            assert f"missing: '{tools_path}'" in menu.expect(tools_test.PROMPT)
+            shutil.copy(tools_test.SCRIPT_PATH, tools_path)
+            os.chmod(tools_path, 0o644)
+            menu.send('t\n')
+            assert f"not executable: '{tools_path}'" in menu.expect(tools_test.PROMPT)
+            os.chmod(tools_path, 0o755)
+            for typed, title in (('t', 'Toshy checks and reports'), ('T', 'Toshy tweaks'),
+                                 ('t', 'Toshy checks and reports')):
+                menu.send(f'{typed}\n')
+                assert title in menu.expect(tools_test.PROMPT), typed
+                # The same process: the menus do not stack up
+                with open(f'/proc/{menu.pid}/cmdline', 'r', encoding='utf-8') as cmdline_file:
+                    running = 'toshy-tools.sh' if 'checks' in title else 'toshy-tweaks.sh'
+                    assert running in cmdline_file.read(), typed
+            menu.send('\x03')
+            assert menu.exit_status() == 130
+        finally:
+            menu.close()
+    return True
+
+
 def test_fixer_main_from_any_folder_and_with_failures():
     def run_main() -> 'subprocess.CompletedProcess':
         return subprocess.run([*scratch.env_words, link_path], cwd=scratch.start_dir, timeout=20,
@@ -223,6 +251,7 @@ def main() -> int:
         test_tweaks_that_need_a_value,
         test_plasma_tweaks_are_refused_elsewhere,
         test_menu_asks_before_it_runs,
+        test_menus_change_to_each_other,
         test_fixer_main_from_any_folder_and_with_failures,
     ]
     passed_cnt = 0
