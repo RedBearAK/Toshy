@@ -5,15 +5,14 @@ tests/test_versions_script_listing.py
 Checks that 'scripts/toshy_versions.py' (the 'toshy-versions' command) lists the module
 'toshy_common/cosmic_xkb_config.py' with the version the module carries.
 
-The script runs as a child of the test's Python with HOME pointed at a scratch folder that
-holds a small installed Toshy folder: 'toshy_common' with the modules the script imports
-('__init__.py', 'stdio_fence.py') and the module it should list. Everything else of the
-install is missing there, which the script reports per line and which the test ignores.
+The script runs as a child of the test's Python and reads the modules of the checkout it is in.
+HOME points at an empty scratch folder: there is no config file, which the script reports in its
+line for it and which the test ignores.
 
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261223'
+__version__ = '20261226'
 
 import os
 import re
@@ -23,10 +22,9 @@ import tempfile
 import subprocess
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from tests.shipped_paths import SHIPPED_DIR, program_dir     # noqa: E402
+from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
 
 VERSIONS_SCRIPT = os.path.join(SHIPPED_DIR, 'scripts', 'toshy_versions.py')
-COPIED_MODULES = ['__init__.py', 'stdio_fence.py', 'cosmic_xkb_config.py']
 
 
 def _module_version(module_name):
@@ -40,14 +38,11 @@ def _module_version(module_name):
 
 
 def _run_versions_script(args):
-    """Run the script against a scratch install; returns (exit status, stdout, stderr)."""
+    """Run the script with an empty scratch home; returns (exit status, stdout, stderr)."""
     scratch_dir = tempfile.mkdtemp(prefix='toshy-versions-listing-')
     try:
         home_dir = os.path.join(scratch_dir, 'home')
-        common_dir = os.path.join(program_dir(os.path.join(home_dir, '.config', 'toshy')), 'toshy_common')
-        os.makedirs(common_dir)
-        for module_name in COPIED_MODULES:
-            shutil.copy(os.path.join(SHIPPED_DIR, 'toshy_common', module_name), common_dir)
+        os.mkdir(home_dir)
         child_env = dict(os.environ)
         child_env['HOME'] = home_dir
         child_env.pop('TOSHY_RUNTIME_DIR', None)

@@ -43,6 +43,10 @@ ALLOWED = {
     ('test_gamescope_start_look.py', "'scripts' joined to config_dir"): 'the address that stays valid',
     ('test_launcher_start_folder.py', "'.config/toshy/toshy_tray.py' in a string"):
         'a sample line for a pattern, not a path that is used',
+    ('test_program_finds_its_place.py', "'scripts' joined to toshy_dir"):
+        'its own layout, in which the program folder never is the config folder: the link in that folder',
+    ('test_program_finds_its_place.py', "'toshy_common' joined to toshy_dir"):
+        'the same layout: a decoy where the program must not look',
     ('test_kwin_load_by_path.py', "'kwin-dbus-service' joined to toshy_dir"):
         'in a child script, which gets SHIPPED_DIR as that argument',
 }

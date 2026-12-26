@@ -24,12 +24,10 @@ import subprocess
 
 import pytest
 
-REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, REPO_DIR)
-
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from tests.shipped_paths import SHIPPED_DIR, make_program_dir     # noqa: E402
 from toshy_common.toshy_folders import config_folder, program_folder     # noqa: E402
 
-SHIPPED_DIR = program_folder(REPO_DIR)      # the repository has the layout of an install
 NOTICE_SCRIPTS = ('toshy-start-splash.py', 'toshy-start-notice.py', 'toshy-config-start-notice.py')
 KEYMAPPER_LAUNCHERS = ('scripts/tshysvc-config', 'scripts/bin/toshy-config-start.sh',
                        'scripts/bin/toshy-config-start-verbose.sh')
@@ -91,12 +89,10 @@ def test_notice_scripts_find_toshy_common_through_a_link(linked_install, script_
 def test_keymapper_gets_the_program_folder_on_pythonpath(tmp_path, launcher):
     home = tmp_path / 'home'
     toshy_dir = config_folder(str(home))
-    program_dir = program_folder(toshy_dir)
+    program_dir = make_program_dir(toshy_dir)
     for folder in ('scripts', 'toshy_common'):
         shutil.copytree(os.path.join(SHIPPED_DIR, folder), os.path.join(program_dir, folder),
-                        ignore=shutil.ignore_patterns('__pycache__'))
-    if not os.path.exists(os.path.join(toshy_dir, 'scripts')):
-        os.symlink(os.path.join(program_dir, 'scripts'), os.path.join(toshy_dir, 'scripts'))
+                        ignore=shutil.ignore_patterns('__pycache__'), dirs_exist_ok=True)
     _write(tmp_path / 'home/.config/toshy/toshy_config.py',
            "import os, toshy_common.toshy_folders as found\nprint('config found', found.__file__)\n"
            "print('PYTHONPATH', os.environ['PYTHONPATH'])\n")
@@ -126,10 +122,12 @@ def test_keymapper_gets_the_program_folder_on_pythonpath(tmp_path, launcher):
 
 
 @pytest.mark.parametrize('config_name', ('toshy_config.py', 'toshy_config_barebones.py'))
-def test_icon_files_of_the_default_configs_exist(config_name):
+def test_icon_files_of_the_default_configs_exist(tmp_path, config_name):
+    toshy_dir = config_folder(str(tmp_path / 'home'))
+    shutil.copytree(os.path.join(SHIPPED_DIR, 'assets'), os.path.join(make_program_dir(toshy_dir), 'assets'))
     with open(os.path.join(SHIPPED_DIR, 'default-toshy-config', config_name), encoding='utf-8') as config_file:
         lines = re.findall(r'^(?:assets_path|icon_file_\w+) *= .*\n', config_file.read(), re.MULTILINE)
-    names = {'os': os, 'program_folder': program_folder, 'current_folder_path': REPO_DIR}
+    names = {'os': os, 'program_folder': program_folder, 'current_folder_path': toshy_dir}
     exec(''.join(lines), names)
     for icon_name, file_name in (('icon_file_active', 'toshy_app_icon_rainbow.svg'),
                                  ('icon_file_grayscale', 'toshy_app_icon_rainbow_inverse_grayscale.svg'),

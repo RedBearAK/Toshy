@@ -38,7 +38,7 @@ import subprocess
 
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from tests.shipped_paths import REPO_DIR, SHIPPED_DIR, make_program_dir, shipped_dir_in     # noqa: E402
+from tests.shipped_paths import REPO_DIR, SHIPPED_DIR, make_program_dir, program_dir, shipped_dir_in     # noqa: E402
 
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print
@@ -714,10 +714,12 @@ def test_restored_db_copy_removed():
                 saved_copy = installer.shutil.copy
                 saved_copytree = installer.shutil.copytree
 
-                def copytree_and_block_the_db(*args, **kwargs):
-                    # a folder at the db's name in the new config folder makes the copy fail
-                    result = saved_copytree(*args, **kwargs)
-                    os.makedirs(os.path.join(toshy_dir, db_name))
+                def copytree_and_block_the_db(source, destination, *args, **kwargs):
+                    # A folder at the db's name in the new config folder makes the restore fail.
+                    # copytree() calls itself for each subfolder: only the outer call adds it.
+                    result = saved_copytree(source, destination, *args, **kwargs)
+                    if destination == program_dir(toshy_dir):
+                        os.makedirs(os.path.join(toshy_dir, db_name))
                     return result
 
                 def copy_cut_short(source, destination):
