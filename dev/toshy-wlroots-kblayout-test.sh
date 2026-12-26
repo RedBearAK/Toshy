@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 
-# scripts/toshy-layout-switch-test.sh
+# dev/toshy-wlroots-kblayout-test.sh
 #
 # Drives keyboard-layout changes through both switch mechanisms on Sway OR
 # Hyprland so you can watch what "toshy-kblayout-check" detects. Run the check

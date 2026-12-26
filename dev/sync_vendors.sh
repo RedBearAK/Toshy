@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Toshy/scripts/sync_vendors.sh   (adjust path to wherever this lives in the repo)
+# Toshy/dev/sync_vendors.sh
 #
 # One-way vendoring of external repos into Toshy's `vendors/` folder.
 #

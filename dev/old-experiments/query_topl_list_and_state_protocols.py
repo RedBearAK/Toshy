@@ -21,9 +21,14 @@
 # git+https://github.com/flacjacket/pywayland@db8fb1c3a29761a014cfbb57f84025ddf3882c3c
 
 
+import os
 import sys
 import signal
 import traceback
+
+# The 'protocols' modules are those of the wlroots service
+repo_root_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
+sys.path.insert(0, os.path.join(repo_root_path, 'wlroots-dbus-service'))
 
 
 # "List" protocol

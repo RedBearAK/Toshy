@@ -6943,6 +6943,7 @@ def install_toshy_files():
             '.gitignore',
             '__pycache__',
             'CONTRIBUTING.md',
+            'dev',
             'docs',
             'DO_NOT_USE_requirements.txt',
             'flake.lock',
@@ -6956,9 +6957,7 @@ def install_toshy_files():
             'pyrightconfig.json',
             'README.md',
             'requirements.txt',
-            'reset_dev_beta.sh',
             'ruff.toml',
-            'sync_vendors.sh',
             this_file_name,
             'tests',
             'toshy_installer',
@@ -8458,7 +8457,7 @@ def install_app_switcher_kwin_script():
 
     print(f'Installing "Application Switcher" KWin script...')
 
-    # Vendored copy is the default source. Synced by 'scripts/sync_vendors.sh'
+    # Vendored copy is the default source. Synced by 'dev/sync_vendors.sh'
     # from the 'main' branch of the repo below.
     switcher_dir_name   = 'kwin-application-switcher'
     vendored_dir_path   = os.path.join(this_file_dir, 'vendors', switcher_dir_name)

@@ -44,7 +44,7 @@ accept subscripts, and falls back to the other set. Each folder's `GENERATED_BY`
 that wrote it. Do not edit the generated files. To regenerate them after a change to the XML:
 
 ```
-scripts/dev/regen-polo-protocols.sh
+dev/protocols/regen-polo-protocols.sh
 ```
 
 It runs both pinned scanners in a throwaway Python container (podman, network access) and replaces the two
