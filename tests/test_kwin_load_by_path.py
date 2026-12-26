@@ -392,6 +392,7 @@ def test_script_unloaded_while_its_report_is_awaited(bench):
     kwin = bench.kwin(window=False)
     service = bench.start_service(SHORT_TICKS)
     service.wait_for('waiting for its first report')
+    kwin.wait_for('"ran"')      # else the first script can still find the window
     kwin.do('set', package='disabled', window=True)
     kwin.do('start')
     service.wait_for(reported_as(SECOND_NAME))
