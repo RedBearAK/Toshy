@@ -116,6 +116,15 @@ else:
 TOSHY_CONFIG_FOLDER="$HOME/.config/toshy"
 TOSHY_PROGRAM_FOLDER="$TOSHY_CONFIG_FOLDER/app"
 
+# An install replaces Toshy's folder, and a terminal that was in it is then in a deleted folder,
+# where every program started below would complain. (Bash itself has done so before this line.)
+if ! pwd -P >/dev/null 2>&1; then
+    echo "The folder this terminal was in has been deleted or replaced. This does no harm here."
+    echo "(To end such messages in this terminal, use 'cd'.)"
+    echo
+    cd "$HOME" 2>/dev/null || cd /
+fi
+
 show_usage() {
     echo "Usage: toshy-reinstall [--standard | --custom]"
     echo

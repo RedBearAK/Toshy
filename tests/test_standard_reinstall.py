@@ -109,9 +109,20 @@ class Scene:
     def __exit__(self, *_exc_info):
         shutil.rmtree(self.path, ignore_errors=True)
 
-    def run(self, script, *args, answers='', terminal=True, interrupt_at=None):
+    def run(self, script, *args, answers='', terminal=True, interrupt_at=None,
+            in_deleted_folder=False):
         """Run a script copy. Returns (exit status, output). With 'interrupt_at', Ctrl+C is
-        typed once that text is in the output."""
+        typed once that text is in the output. 'in_deleted_folder': as from a terminal whose folder
+        was replaced."""
+        start_folder = os.path.join(self.path, 'start-folder')
+        os.makedirs(start_folder, exist_ok=True)
+
+        def prepare_child():
+            if terminal:
+                fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+            if in_deleted_folder:
+                os.rmdir(start_folder)
+
         shell = 'bash' if script == self.reinstall else '/bin/sh'
         env = {'PATH': f'{self.stand_in_bin}:/usr/bin:/bin', 'HOME': self.home,
                 'USER': 'deckhand', 'LC_ALL': 'C', 'TERM': 'dumb'}
@@ -122,8 +133,8 @@ class Scene:
             os.write(master_fd, answers.encode())
             process = subprocess.Popen(
                 [shell, script, *args], stdin=slave_fd if terminal else subprocess.DEVNULL,
-                stdout=write_fd, stderr=write_fd, env=env, cwd=self.path, start_new_session=True,
-                preexec_fn=(lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0)) if terminal else None)
+                stdout=write_fd, stderr=write_fd, env=env, cwd=start_folder, start_new_session=True,
+                preexec_fn=prepare_child)
             os.close(write_fd)
             write_fd = None
             try:
@@ -192,6 +203,23 @@ def test_other_branch_with_custom():
         assert scene.calls() == [f"curl {MAIN_URL.replace('/main', '/dev_beta')}",
                                     'setup install --skip-native --admin-capable yes',
                                     'answer reply'], output
+    return True
+
+
+def test_terminal_in_a_deleted_folder():
+    """As after an install, for a terminal that was in Toshy's folder: one line of bash's own, then
+    an explanation, and no further complaint from what the script starts."""
+    for args, answers in (((), 'standard\nreply\n'), (('--custom',), USUAL_ANSWERS + 'reply\n'),
+                            (('--standard',), 'reply\n')):
+        with Scene() as scene:
+            status, output = scene.run(scene.reinstall, *args, answers=answers, in_deleted_folder=True)
+            assert status == 0, (args, output)
+            assert scene.calls()[-1] == 'answer reply', (args, output)
+            assert output.count('has been deleted or replaced') == 1, (args, output)
+            assert 'getcwd' not in output.split('has been deleted or replaced')[1], (args, output)
+    with Scene() as scene:
+        status, output = scene.run(scene.reinstall, answers='standard\nreply\n')
+        assert 'deleted or replaced' not in output and 'getcwd' not in output, output
     return True
 
 
@@ -439,6 +467,7 @@ def main():
     tests = [
         test_all_ways_lead_to_the_same_install,
         test_other_branch_with_custom,
+        test_terminal_in_a_deleted_folder,
         test_words_that_are_no_option_are_asked_again,
         test_other_answers_cancel,
         test_refusals_advise,
