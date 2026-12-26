@@ -118,9 +118,11 @@ TEXT
             cat <<'TEXT'
 Function keys of keyboards that use the 'hid_apple' driver:
   - sets whether the top row acts as function keys or as media keys (you pick the mode)
-  - if you want it to last, writes '/etc/modprobe.d/hid_apple.conf' and rebuilds the
-    boot image (initramfs); otherwise it lasts until a restart
-  To undo it, run it again and pick the mode shown as current now.
+  - if you want it to last, writes '/etc/modprobe.d/hid_apple.conf' (and, where dracut
+    is used, '/etc/dracut.conf.d/hid_apple.conf') and rebuilds the boot image
+    (initramfs); otherwise it lasts until a restart
+  To undo it, run it again and pick the mode shown as current now. If you made the new
+  mode last, make that one last too; the files stay.
 TEXT
             ;;
         touchbar)
@@ -137,7 +139,8 @@ Startup chime of an Intel Mac:
     where it stays after restarts and for every installed system
   - values: a volume such as 50%, 'mute', 'unmute', or 'reset' (deletes the variable, so
     the Mac uses its default); 'info' only shows the current volume
-  To undo it, run it again with the previous volume, which it shows when it is done.
+  To undo it, run it again with the previous volume, which it shows when it is done, or
+  with 'reset' if it was not set.
 TEXT
             ;;
         *)
