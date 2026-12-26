@@ -129,12 +129,19 @@ def test_pantheon_interactive_screenshot() -> bool:
     return all_ok
 
 
+def test_tiling_window_manager_launchers() -> bool:
+    print('\n--- i3 and qtile launchers ---')
+    return _check('i3 is Super-d, qtile is Super-r',
+        (_launcher_combo('i3'), _launcher_combo('qtile')) == ('Super-d', 'Super-r'))
+
+
 def main():
     results_lst = [
         test_deepin_screenshots(),
         test_niri_launcher_and_screenshots(),
         test_lxqt_screenshots(),
         test_pantheon_interactive_screenshot(),
+        test_tiling_window_manager_launchers(),
     ]
     passed_cnt = sum(1 for result in results_lst if result)
     print(f'\nScore: {passed_cnt}/{len(results_lst)} test groups passed')

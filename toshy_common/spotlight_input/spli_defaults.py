@@ -45,9 +45,11 @@ LAUNCHER_DEFAULTS_DCT = {
     'sway':         'Super-d',
     'lxqt':         'Alt-F1',           # panel menu default (lxqt-panel, 2026-12)
     'hyprland':     'Super-d',
+    'i3':           'Super-d',          # dmenu (config wizard's default modifier, 2026-12)
     'miracle-wm':   'Super-d',
     'niri':         'Super-d',          # fuzzel (default-config.kdl, 2026-12)
     'pantheon':     'Alt-F2',
+    'qtile':        'Super-r',          # command prompt (default config, 2026-12)
     'enlightenment': 'C-Alt-Space',
 }
 
