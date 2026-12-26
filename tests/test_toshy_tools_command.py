@@ -106,6 +106,8 @@ class _Menu:
         return before + text
 
     def send(self, text: str):
+        if text == '\x03':
+            time.sleep(0.1)     # bash notes a Ctrl+C only once it waits for input, just after the prompt
         os.write(self.terminal, text.encode())
 
     def exit_status(self) -> int:
