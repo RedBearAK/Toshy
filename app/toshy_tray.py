@@ -98,15 +98,15 @@ from gi.repository import Gtk, GLib
 
 # assets_path         = os.path.join(current_folder_path, 'assets')
 # icon_file_active    = os.path.join(assets_path, "toshy_app_icon_rainbow.svg")
-# icon_file_grayscale = os.path.join(assets_path, "toshy_app_icon_rainbow_inverse_grayscale.svg")
-# icon_file_inverse   = os.path.join(assets_path, "toshy_app_icon_rainbow_inverse.svg")
+# icon_file_grayscale = os.path.join(assets_path, "toshy_tray_undefined_color.svg")
+# icon_file_inverse   = os.path.join(assets_path, "toshy_tray_inactive_color.svg")
 
 # Fix for Solus Budgie failing to show proper icons when using full path. Use base file name string.
 # Icon files will all be copied into the local-share-icons location to make this work. 
 # These are for notifications. The tray icon's own names come from 'toshy_common/tray_icons.py'.
 icon_file_active                = "toshy_app_icon_rainbow"
-icon_file_grayscale             = "toshy_app_icon_rainbow_inverse_grayscale"
-icon_file_inverse               = "toshy_app_icon_rainbow_inverse"
+icon_file_grayscale             = "toshy_tray_undefined_color"
+icon_file_inverse               = "toshy_tray_inactive_color"
 
 
 # Detect the environment at module load time

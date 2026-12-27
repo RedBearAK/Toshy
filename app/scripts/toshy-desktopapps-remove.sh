@@ -39,9 +39,12 @@ desktop_files=(
 
 # Icon files to remove
 icon_files=(
-    "toshy_app_icon_rainbow_inverse_grayscale.svg"
-    "toshy_app_icon_rainbow_inverse.svg"
+    "toshy_app_icon_rainbow_inverse_grayscale.svg"  # Old name, remove if present
+    "toshy_app_icon_rainbow_inverse.svg"            # Old name, remove if present
     "toshy_app_icon_rainbow.svg"
+    "toshy_tray_active_color.svg"
+    "toshy_tray_inactive_color.svg"
+    "toshy_tray_undefined_color.svg"
     "toshy_tray_active_grayscale.svg"
     "toshy_tray_inactive_grayscale.svg"
     "toshy_tray_undefined_grayscale.svg"

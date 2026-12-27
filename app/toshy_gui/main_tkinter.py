@@ -17,8 +17,8 @@ from toshy_common.stdio_fence import harden_stdio
 harden_stdio()      # first, before any output: no message can raise UnicodeEncodeError
 
 ICON_ACTIVE     = 'toshy_app_icon_rainbow'
-ICON_INVERSE    = 'toshy_app_icon_rainbow_inverse'
-ICON_GRAYSCALE  = 'toshy_app_icon_rainbow_inverse_grayscale'
+ICON_INVERSE    = 'toshy_tray_inactive_color'
+ICON_GRAYSCALE  = 'toshy_tray_undefined_color'
 
 # What the user services need to know about the session
 SESSION_ENV_VARS = (

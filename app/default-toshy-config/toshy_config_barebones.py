@@ -166,8 +166,8 @@ start_kblayout_correction()
 
 assets_path         = os.path.join(program_folder(current_folder_path), 'assets')
 icon_file_active    = os.path.join(assets_path, "toshy_app_icon_rainbow.svg")
-icon_file_grayscale = os.path.join(assets_path, "toshy_app_icon_rainbow_inverse_grayscale.svg")
-icon_file_inverse   = os.path.join(assets_path, "toshy_app_icon_rainbow_inverse.svg")
+icon_file_grayscale = os.path.join(assets_path, "toshy_tray_undefined_color.svg")
+icon_file_inverse   = os.path.join(assets_path, "toshy_tray_inactive_color.svg")
 
 # Toshy config file
 TOSHY_PART      = 'config-barebones'   # CUSTOMIZE TO SPECIFIC TOSHY COMPONENT! (gui, tray, config)

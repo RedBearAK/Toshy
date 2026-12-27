@@ -47,6 +47,8 @@ ASSETS_DIR = os.path.join(SHIPPED_DIR, 'assets')
 TRAY_PATH = os.path.join(SHIPPED_DIR, 'toshy_tray.py')
 APP_PATH = os.path.join(SHIPPED_DIR, 'toshy_gui', 'main_gtk4.py')
 PANEL_PATH = os.path.join(SHIPPED_DIR, 'toshy_gui', 'gui', 'bottom_panel_gtk4.py')
+APP_ICON = 'toshy_app_icon_rainbow'
+OLD_NAMES = ('toshy_app_icon_rainbow_inverse', 'toshy_app_icon_rainbow_inverse_grayscale')
 COLOR = tray_icons.TRAY_ICON_NAMES['color']
 GRAYSCALE = tray_icons.TRAY_ICON_NAMES['grayscale']
 SYMBOLIC = tray_icons.TRAY_ICON_NAMES['symbolic']
@@ -651,7 +653,7 @@ def test_start_of_the_tray():
 
 
 def test_notifications_keep_the_color_icons():
-    """The names given to notifications are plain color names, assigned once."""
+    """The names given to notifications are plain names, assigned once: the app's icon and two color ones."""
     with open(TRAY_PATH, encoding='utf-8') as tray_file:
         tree = ast.parse(tray_file.read(), TRAY_PATH)
     values = {}
@@ -659,7 +661,7 @@ def test_notifications_keep_the_color_icons():
         if isinstance(node, ast.Assign) and node.targets[0].__class__ is ast.Name \
                 and node.targets[0].id.startswith('icon_file_'):
             values.setdefault(node.targets[0].id, []).append(ast.literal_eval(node.value))
-    assert values == {'icon_file_active': [COLOR['active']], 'icon_file_inverse': [COLOR['inactive']],
+    assert values == {'icon_file_active': [APP_ICON], 'icon_file_inverse': [COLOR['inactive']],
                       'icon_file_grayscale': [COLOR['undefined']]}
 
 
@@ -738,13 +740,16 @@ def test_preferences_app_gives_the_panel_its_desktop():
 # -------- The icon files -----------------------------------------------------
 
 def test_scripts_install_and_remove_the_icons():
-    wanted = {f'{name}.svg' for name in ALL_NAMES}
+    wanted = {f'{name}.svg' for name in ALL_NAMES + [APP_ICON]}
     with tempfile.TemporaryDirectory(prefix='toshy-tray-icons-') as home:
         program = make_program_dir(os.path.join(home, '.config', 'toshy'))
         for name in ('assets', 'desktop-files', 'scripts'):
             shutil.copytree(os.path.join(SHIPPED_DIR, name), os.path.join(program, name), dirs_exist_ok=True)
         icons_dir = os.path.join(home, '.local', 'share', 'icons', 'hicolor', 'scalable', 'apps')
+        os.makedirs(icons_dir)
         for script, expected in (('setup', wanted), ('remove', set())):
+            for name in OLD_NAMES:      # left by an earlier version
+                open(os.path.join(icons_dir, f'{name}.svg'), 'w').close()
             run = subprocess.run(['bash', os.path.join(program, 'scripts', f'toshy-desktopapps-{script}.sh')],
                                  env={'HOME': home, 'USER': 'someone', 'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'},
                                  cwd=home, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
@@ -791,6 +796,14 @@ def test_color_and_grayscale_icons_are_opaque():
             assert stops and all(set(stop.attrib) == {'offset', 'stop-color'} for stop in stops), name
             colors = [stop.get('stop-color') for stop in stops]
         assert all(HEX_COLOR_RGX.match(color) for color in colors), (name, colors)
+
+
+def test_active_color_icon_is_the_app_icon():
+    pictures = []
+    for name in (APP_ICON, COLOR['active']):
+        with open(os.path.join(ASSETS_DIR, f'{name}.svg'), 'rb') as svg_file:
+            pictures.append(svg_file.read())
+    assert pictures[0] == pictures[1]
 
 
 def test_png_copies_are_the_same_picture():
