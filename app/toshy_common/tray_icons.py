@@ -71,7 +71,7 @@ NO_SYMBOLIC_ICON_DESKTOPS = (
     'lxde',         # lxpanel paints symbolic icons black, and each new one on top of the last
 )
 
-# Desktops where a new set is shown at once, without the steps through the icons of both sets.
+# Desktops where a new set is shown at once, without the steps through the icons of all sets.
 NO_ICON_STEPS_DESKTOPS = (
     'lxqt',         # the symbolic icons can hardly be seen on a dark panel, nor can their steps
 )
