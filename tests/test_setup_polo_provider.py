@@ -940,7 +940,7 @@ _USER_FILES_STEPS = ['backup_toshy_config', 'install_toshy_files', 'install_bin_
                      'install_desktop_apps', 'setup_kwin_dbus_script',
                      'cleanup_legacy_kwin_dbus_autostart', 'setup_systemd_services',
                      'autostart_systemd_kickstarter', 'autostart_config_nonsystemd',
-                     'autostart_tray_icon']
+                     'autostart_tray_icon', 'reload_running_tray_icon']
 
 # The answer to the Polo question: (cnfg.polo_window_info_wanted, cnfg.unprivileged_user)
 # 'no-admin' as check_polo_window_info() leaves it; 'no-admin-yes' with a 'yes' set over it

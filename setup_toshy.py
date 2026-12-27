@@ -308,6 +308,7 @@ class InstallerSettings:
         self.user_name              = pwd.getpwuid(os.getuid()).pw_name
 
         self.autostart_tray_icon    = True
+        self.tray_reloaded          = False     # a running tray icon was replaced during the install
         self.unprivileged_user      = False
         self.admin_capable_answer   = None      # 'y'/'n' from CLI latch or early question
 
@@ -8107,6 +8108,45 @@ def autostart_tray_icon():
     show_task_completed_msg()
 
 
+def start_tray_icon():
+    """Start the installed tray icon app, which ends one that is already running. True when it
+    was launched."""
+    tray_icon_cmd = [os.path.join(home_dir, '.local', 'bin', 'toshy-tray')]
+    try:
+        # In a session of its own, so that Ctrl+C in the installer or closing the terminal does not
+        # end it. Its output is suppressed because it might confuse the user.
+        subprocess.Popen(tray_icon_cmd, close_fds=True, stdout=DEVNULL, stderr=DEVNULL,
+                            start_new_session=True)
+    except OSError as os_err:
+        error(f'Problem while starting the tray icon:\n\t{os_err}')
+        return False
+    return True
+
+
+def tray_icon_is_running():
+    """Whether this user has a tray icon app running, from this version or an older one. Matched by
+    its whole command line, as the D-Bus services are, so an editor with the file open is not taken
+    for it. False when that cannot be found out."""
+    for script_path in nonsystemd_dbus_service_paths('toshy_tray.py'):
+        cmd_lst = ['pgrep', '-u', str(os.getuid()), '-f', nonsystemd_dbus_service_pattern(script_path)]
+        try:
+            if subprocess.run(cmd_lst, stdout=DEVNULL, stderr=DEVNULL).returncode == 0:
+                return True
+        except OSError:
+            return False
+    return False
+
+
+def reload_running_tray_icon():
+    """During an update, replace a running tray icon as soon as all it needs is installed (its
+    files, Python packages, terminal command and icons) and autostart_tray_icon() has read the
+    user's preference. The end of the install then leaves it alone. Without a running one, or
+    with autostart disabled, nothing happens here."""
+    if cnfg.autostart_tray_icon and tray_icon_is_running() and start_tray_icon():
+        cnfg.tray_reloaded = True
+        print('Restarting the tray icon that is running, with the updated files.')
+
+
 
 ###################################################################################################
 ##  TWEAKS UTILITY FUNCTIONS - START
@@ -9549,8 +9589,9 @@ def finish_install_with_reboot_check():
     run set up the systemd services, check that Toshy works in this session; then decide
     whether the reasons recorded in this run (and a marker from an earlier one) still need a
     reboot or a new login, and show the closing message with a line for each reason, what the
-    check found when it failed, and the tray icon started when no banner is due. Shared by
-    "install" and "nix-install"."""
+    check found when it failed, and the tray icon started when no banner is due (unless a
+    running one was already replaced during the install). Shared by "install" and
+    "nix-install"."""
 
     if reboot_marker_present():
         add_reboot_reason('marker')
@@ -9610,13 +9651,10 @@ def finish_install_with_reboot_check():
         print()
     else:
 
-        # Do not (re)start the tray icon here unless user preference allows it
-        if cnfg.autostart_tray_icon:
-            # Try to start the tray icon immediately, if reboot is not indicated
-            tray_icon_cmd = [os.path.join(home_dir, '.local', 'bin', 'toshy-tray')]
-            # Try to launch the tray icon in a separate process not linked to current shell
-            # Also, suppress output that might confuse the user
-            subprocess.Popen(tray_icon_cmd, close_fds=True, stdout=DEVNULL, stderr=DEVNULL)
+        # Start the tray icon immediately, if reboot is not indicated. Not when user preference
+        # is against it, nor when reload_running_tray_icon() already did.
+        if cnfg.autostart_tray_icon and not cnfg.tray_reloaded:
+            start_tray_icon()
 
         lb = cnfg.sep_char * 2      # shorter variable name for left border chars
 
@@ -9795,6 +9833,10 @@ def run_install_sequence(cnfg: InstallerSettings):
         install_bin_commands()
         install_desktop_apps()
 
+        # As early as possible: a tray icon that is running still has the old version's menu
+        autostart_tray_icon()
+        reload_running_tray_icon()
+
         # The KWin D-Bus service loads the shipped script by path; the installed copy is what its
         # fallback (the script setup) works with
         if env_ctx.DESKTOP_ENV in ['kde', 'plasma']:
@@ -9805,7 +9847,6 @@ def run_install_sequence(cnfg: InstallerSettings):
 
         setup_systemd_services()
 
-        autostart_tray_icon()
         apply_desktop_tweaks()
 
         # Removed the GNOME extensions checks, which happen earlier/elsewhere now.
@@ -9846,6 +9887,10 @@ def install_user_files_steps():
     install_bin_commands()
     install_desktop_apps()
 
+    # As in run_install_sequence()
+    autostart_tray_icon()
+    reload_running_tray_icon()
+
     # The KWin D-Bus service loads the shipped script by path; the installed copy is what its
     # fallback (the script setup) works with
     if env_ctx.DESKTOP_ENV in ['kde', 'plasma']:
@@ -9860,7 +9905,6 @@ def install_user_files_steps():
     # root-owned files under '/usr/local'. The tweaks step still sets this user's entries for an
     # installed helper from its status.
 
-    autostart_tray_icon()
     apply_desktop_tweaks(polo_install_offered=False)
 
 
@@ -9963,14 +10007,10 @@ def run_user_files_sequence(cnfg: InstallerSettings):
 
     input_group_warned = warn_if_missing_input_group()
 
-    tray_restarted = False
-    if not input_group_warned and cnfg.autostart_tray_icon:
-        # Replace any running tray instance with the freshly installed one. The
-        # tray app itself terminates a pre-existing instance on startup (via
-        # ProcessManager), so launching it is the whole "restart" mechanism.
-        tray_icon_cmd = [os.path.join(home_dir, '.local', 'bin', 'toshy-tray')]
-        subprocess.Popen(tray_icon_cmd, close_fds=True, stdout=DEVNULL, stderr=DEVNULL)
-        tray_restarted = True
+    # A tray icon that was running has already been replaced (reload_running_tray_icon())
+    tray_restarted = cnfg.tray_reloaded
+    if not tray_restarted and not input_group_warned and cnfg.autostart_tray_icon:
+        tray_restarted = start_tray_icon()
 
     lb = cnfg.sep_char * 2      # shorter variable name for left border chars
 
