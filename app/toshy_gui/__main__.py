@@ -7,7 +7,7 @@ Usage:
     python -m toshy_gui --gtk4    # Run GTK-4 version
     python -m toshy_gui --tk      # Run tkinter version
 
-Without the toolkit that is needed, it says what is missing and ends with status 1.
+Without '--gtk4': if the toolkit that is needed is missing, it says so and ends with status 1.
 """
 
 import os
@@ -88,7 +88,8 @@ def main():
             exit_without_toolkit(
                 "The tkinter version of the Toshy Preferences app cannot open, because Python's "
                 f"tkinter is missing: {missing_part}\n"
-                "Install your distro's tkinter package for Python, then start the app again.")
+                "Install your distro's tkinter package for Python, then start the app again.\n"
+                "Until then, 'toshy-terminal-menu' has most of Toshy's settings, in the terminal.")
         debug("Launching tkinter version...")
         from .main_tkinter import main as tkinter_main
         tkinter_main()
@@ -102,7 +103,8 @@ def main():
                     "Python's tkinter, and neither can be used here.\n"
                     f"GTK 4 or libadwaita: {missing_part}\n"
                     f"tkinter: {missing_tk_part}\n"
-                    "Install your distro's packages for one of them, then start the app again.")
+                    "Install your distro's packages for one of them, then start the app again.\n"
+                    "Until then, 'toshy-terminal-menu' has most of Toshy's settings, in the terminal.")
             print(f"The GTK-4 version of the preferences app cannot run here: {missing_part}\n"
                     "Opening the tkinter version instead.", file=sys.stderr)
             restart_with_tkinter(args.verbose)
