@@ -720,6 +720,7 @@ transmissionStr                 = toRgxStr(transmissions)
 # different WM_NAME than client windows. See `remotes_lod` below.)
 remotes = [
     "Anydesk",
+    "com.freerdp.client.sdl.*",         # FreeRDP's SDL client, 3.16 and later
     "com.moonlight_stream.Moonlight",
     "Gnome-boxes",
     "gnome-connections",
@@ -832,7 +833,6 @@ browsers_chrome = [
     "org.deepin.browser",
     "org.kde.falkon",
     ".*ungoogled_chromium",
-    "thorium",
     "thorium-browser",
     "Vivaldi.*",
 ]
