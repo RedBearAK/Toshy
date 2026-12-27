@@ -237,7 +237,7 @@ flowchart TD
 | `toshy-services-start` | Starts the companions, the config service and the monitor, after one look at the session |
 | `toshy-services-restart` | The same, after stopping everything but the start notice |
 | `toshy-services-stop` | Stops everything, the monitor first, so that it cannot start something again |
-| `toshy-services-status` | Shows every unit, and first what the gate waits for, if it does |
+| `toshy-services-status` | Shows every unit, and first what the gate or the KWin companion waits for, if one does |
 | `toshy-services-log` | Follows the log of the Toshy units |
 | `toshy-config-start` | Stops the services and runs the keymapper without systemd |
 | `toshy-debug` | Stops the services and runs the keymapper in the terminal with all its messages. Run `toshy-services-start` afterwards. |
@@ -379,6 +379,7 @@ Begin with `toshy-services-status`, then `toshy-services-log`.
 | What you see | Look at | What it means |
 |---|---|---|
 | `WAITING` below the heading of the status | The rest of that line | The gate is waiting. The line names the values the desktop has not handed over. See [a compositor started from a text console](#a-compositor-started-from-a-text-console). |
+| `WAITING: Toshy's KWin script has not reported a window` | `toshy-services-log`: the lines of `toshy-kwin-dbus` | The KWin companion runs, but knows no window, so keys are not remapped. Shown from 30 seconds after the companion's start. Focus another window; if the line stays, `toshy-services-restart` loads the KWin script again. |
 | Config service active, keys not remapped | `toshy-services-log`: `CTX_WAIT: Waiting for` | The companion does not answer. Look at that companion's own lines and status. |
 | A companion is `inactive` | Its log | Normal, if it is for another desktop. |
 | A companion is `failed` | Its log: `Too early to start` | 25 starts were not enough. `toshy-services-restart` clears the limit. |
