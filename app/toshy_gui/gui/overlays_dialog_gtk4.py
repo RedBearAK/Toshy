@@ -12,20 +12,18 @@ Invoked from the main window via a button. Modal — blocks the main
 window only, not other applications.
 """
 
-__version__ = '20260503'
+__version__ = '20261226'
 
 import gi
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, GLib
 
+from toshy_common import control_texts
 from toshy_common.logger import debug
 from toshy_common.monitoring import SettingsMonitor
 from toshy_common.overlay_context import (
     OverlayFlag,
     OVL_METADATA,
-    OVL_PRESET_FULL,
-    OVL_PRESET_MINIMAL,
-    OVL_PRESET_NONE,
     get_flag_parent,
 )
 
@@ -136,7 +134,7 @@ class OverlaysDialog(Gtk.Window):
         main_box.append(heading)
 
         subheading = Gtk.Label(
-            label="Toggle which groups of Mac-style remaps are active."
+            label=control_texts.OVERLAYS_SUBHEADING
         )
         subheading.set_halign(Gtk.Align.START)
         subheading.add_css_class("overlays-dialog-subheading")
@@ -165,7 +163,7 @@ class OverlaysDialog(Gtk.Window):
             # separation from built-ins
             if is_user_flag and not first_user_flag_seen:
                 first_user_flag_seen = True
-                user_header = Gtk.Label(label="User Flags")
+                user_header = Gtk.Label(label=control_texts.OVERLAYS_USER_FLAGS_HEADING)
                 user_header.set_halign(Gtk.Align.START)
                 user_header.add_css_class("overlay-section-header")
                 switches_box.append(user_header)
@@ -187,22 +185,11 @@ class OverlaysDialog(Gtk.Window):
         container = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         container.set_halign(Gtk.Align.CENTER)
 
-        full_btn = Gtk.Button(label="All On")
-        full_btn.set_tooltip_text("Enable all built-in overlays")
-        full_btn.connect('clicked', self.on_preset_clicked, OVL_PRESET_FULL)
-        container.append(full_btn)
-
-        minimal_btn = Gtk.Button(label="Minimal")
-        minimal_btn.set_tooltip_text(
-            "Enable only Terminal Ergonomics; disable everything else"
-        )
-        minimal_btn.connect('clicked', self.on_preset_clicked, OVL_PRESET_MINIMAL)
-        container.append(minimal_btn)
-
-        none_btn = Gtk.Button(label="All Off")
-        none_btn.set_tooltip_text("Disable all overlays")
-        none_btn.connect('clicked', self.on_preset_clicked, OVL_PRESET_NONE)
-        container.append(none_btn)
+        for preset_text, preset_mask in control_texts.OVERLAY_PRESETS:
+            preset_btn = Gtk.Button(label=preset_text.label)
+            preset_btn.set_tooltip_text(preset_text.tooltip)
+            preset_btn.connect('clicked', self.on_preset_clicked, preset_mask)
+            container.append(preset_btn)
 
         return container
 

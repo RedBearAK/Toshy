@@ -11,7 +11,7 @@ from toshy_common.logger import debug, error
 from toshy_common.notification_manager import NotificationManager
 from toshy_common.proc_launcher import launch_detached
 from toshy_common.service_manager import ServiceManager
-from toshy_common import autostart_manager
+from toshy_common import autostart_manager, control_texts
 from toshy_common.settings_class import Settings
 from toshy_common.runtime_utils import ToshyRuntime
 
@@ -199,7 +199,7 @@ class ToolsPanel(Gtk.Box):
         # Header with help button
         header_container = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
 
-        header_label = Gtk.Label(label="Autostart Settings")
+        header_label = Gtk.Label(label=control_texts.AUTOSTART_SETTINGS.label)
         header_label.add_css_class("control-group-header")
         header_container.append(header_label)
 
@@ -210,24 +210,12 @@ class ToolsPanel(Gtk.Box):
 
         # Help button
         if self.parent_window:
-            help_title = "Autostart Settings"
-            help_text = (
-                "Control what starts automatically when you log in, and what Toshy\n"
-                "shows when it starts:\n\n"
-                "• Autostart Toshy: \n"
-                "    Start Toshy in the background at login. On systemd systems this\n"
-                "    enables the Toshy user services. On other init systems it adds\n"
-                "    an autostart entry that starts the config process (config-only mode).\n\n"
-                "• Autoload Tray Icon: \n"
-                "    Show Toshy indicator app in your system tray\n\n"
-                "• Start Splash: \n"
-                "    Show a splash window when Toshy starts, until the keymapper\n"
-                "    is ready (with the services, and with the config-only start)"
-            )
+            help_title = control_texts.AUTOSTART_SETTINGS.help_title
+            help_text = control_texts.AUTOSTART_SETTINGS.help_text
 
             help_button = Gtk.Button(label="?")
             help_button.set_size_request(HELP_BUTTON_SIZE, HELP_BUTTON_SIZE)
-            help_button.set_tooltip_text("Show help for autostart settings")
+            help_button.set_tooltip_text(control_texts.AUTOSTART_SETTINGS.tooltip)
             help_button.add_css_class("tools-help-button")
             help_button.connect('clicked', lambda btn: self.show_help_dialog(help_title, help_text))
             header_container.append(help_button)
@@ -240,30 +228,28 @@ class ToolsPanel(Gtk.Box):
 
         # "Autostart Toshy" checkbox: systemd user services on systemd, otherwise the
         # config autostart entry (same as the tray icon menu item)
-        self.autostart_services_checkbox = Gtk.CheckButton(label="Autostart Toshy")
+        self.autostart_services_checkbox = Gtk.CheckButton(label=control_texts.AUTOSTART_TOSHY.label)
         self.autostart_services_checkbox.set_active(self.get_autostart_toshy_state())
         self.autostart_services_checkbox.connect('toggled', self.on_autostart_services_toggled)
 
         if self.runtime.is_systemd:
             self.autostart_services_checkbox.set_tooltip_text(
-                "Enable/disable Toshy services to start automatically at login")
+                control_texts.AUTOSTART_TOSHY.tooltip)
         else:
             self.autostart_services_checkbox.set_tooltip_text(
-                "Start the Toshy config process automatically at login (no systemd)")
+                control_texts.AUTOSTART_TOSHY_NO_SYSTEMD_TOOLTIP)
 
         checkboxes_container.append(self.autostart_services_checkbox)        
         # Tray icon autostart checkbox  
-        self.autoload_tray_checkbox = Gtk.CheckButton(label="Autoload Tray Icon")
+        self.autoload_tray_checkbox = Gtk.CheckButton(label=control_texts.AUTOLOAD_TRAY_ICON.label)
         initial_tray = getattr(self.cnfg, 'autoload_tray_icon', True)
         self.autoload_tray_checkbox.set_active(initial_tray)
         self.autoload_tray_checkbox.connect('toggled', self.on_autoload_tray_toggled)
         checkboxes_container.append(self.autoload_tray_checkbox)
         # Start splash checkbox (the window shown while the keymapper starts)
-        self.start_splash_checkbox = Gtk.CheckButton(label="Start Splash")
+        self.start_splash_checkbox = Gtk.CheckButton(label=control_texts.START_SPLASH.label)
         self.start_splash_checkbox.set_active(getattr(self.cnfg, 'start_splash', True))
-        # Shown by the config service with systemd and by the config-only start without it.
-        self.start_splash_checkbox.set_tooltip_text(
-            "Show a splash window when Toshy starts")
+        self.start_splash_checkbox.set_tooltip_text(control_texts.START_SPLASH.tooltip)
         self.start_splash_checkbox.connect('toggled', self.on_start_splash_toggled)
         checkboxes_container.append(self.start_splash_checkbox)
 
@@ -275,23 +261,18 @@ class ToolsPanel(Gtk.Box):
         """Create the open config folder button"""
         container = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
 
-        button = Gtk.Button(label="Open Config Folder")
+        button = Gtk.Button(label=control_texts.CONFIG_FOLDER.label)
         button.add_css_class("action-button")
         button.set_hexpand(True)  # Make button expand to fill available space
         button.set_valign(Gtk.Align.CENTER)  # Center vertically in container
-        button.set_tooltip_text("Open the Toshy configuration folder in your file manager")
+        button.set_tooltip_text(control_texts.CONFIG_FOLDER.tooltip)
         button.connect('clicked', self.on_open_config_folder)
         container.append(button)
 
         # Add help button
         if self.parent_window:
-            help_title = "Open Config Folder"
-            help_text = (
-                "Opens the Toshy configuration folder in your default file manager.\n\n"
-                "User config file to edit is:\n\n  ~/.config/toshy/toshy_config.py\n\n"
-                "DO NOT edit the files in the `app` folder. "
-                "They are replaced at every update."
-            )
+            help_title = control_texts.CONFIG_FOLDER.help_title
+            help_text = control_texts.CONFIG_FOLDER.help_text
 
             help_button = Gtk.Button(label="?")
             help_button.set_size_request(HELP_BUTTON_SIZE, HELP_BUTTON_SIZE)
@@ -307,32 +288,25 @@ class ToolsPanel(Gtk.Box):
         """Create the show services log button"""
         container = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
 
-        button = Gtk.Button(label="Show Services Log")
+        button = Gtk.Button(label=control_texts.SERVICES_LOG.label)
         button.add_css_class("action-button")
         button.set_hexpand(True)  # Make button expand to fill available space
         button.set_valign(Gtk.Align.CENTER)  # Center vertically in container
-        button.set_tooltip_text("Open the Toshy systemd services log in a terminal")
+        button.set_tooltip_text(control_texts.SERVICES_LOG.tooltip)
         button.connect('clicked', self.on_show_services_log)
 
         # Disable button if not using systemd
         if not self.runtime.is_systemd:
             button.set_sensitive(False)
-            button.set_tooltip_text("Services log not available (systemd not detected)")
+            button.set_tooltip_text(control_texts.SERVICES_LOG_NEEDS_SYSTEMD_TOOLTIP)
             debug("Services log button disabled - systemd not available")
 
         container.append(button)
 
         # Add help button
         if self.parent_window:
-            help_title = "Show Services Log"
-            help_text = (
-                "Opens the Toshy systemd services log in a terminal window.\n\n"
-                "The log shows real-time information like:\n"
-                "• Service start/stop events\n"
-                "• Window context provider errors\n"
-                "• Service/permission errors\n\n"
-                "Note: This feature REQUIRES systemd."
-            )
+            help_title = control_texts.SERVICES_LOG.help_title
+            help_text = control_texts.SERVICES_LOG.help_text
 
             help_button = Gtk.Button(label="?")
             help_button.set_size_request(HELP_BUTTON_SIZE, HELP_BUTTON_SIZE)
@@ -359,15 +333,10 @@ class ToolsPanel(Gtk.Box):
 
         # Add help button
         if self.parent_window:
-            help_title = "Toggle Overlays"
+            help_title = control_texts.OVERLAYS_HELP_TITLE
             help_text = (
                 "Opens a dialog for toggling groups of macOS-style remaps on or off.\n\n"
-                "Use this to:\n"
-                "• Disable Mac-style shortcuts in specific app categories\n"
-                "  (browsers, file managers, VSCode, etc.)\n"
-                "• Switch to a minimal configuration with only terminal handling\n"
-                "• Enable user-defined custom overlays\n\n"
-                "Changes apply immediately and persist across restarts."
+                + control_texts.OVERLAYS_HELP_TEXT
             )
 
             help_button = Gtk.Button(label="?")

@@ -2,6 +2,7 @@ import gi
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, GLib
 
+from toshy_common import control_texts
 from toshy_common.logger import debug
 from toshy_common.runtime_utils import ToshyRuntime
 from toshy_common.service_manager import ServiceManager
@@ -82,7 +83,7 @@ class ServicePanel(Gtk.Box):
         header_box.set_halign(Gtk.Align.CENTER)
         debug("Created header_box")
         
-        status_header = Gtk.Label(label="Toshy Services Status")
+        status_header = Gtk.Label(label=control_texts.SERVICES_STATUS.label)
         status_header.set_halign(Gtk.Align.CENTER)
         status_header.add_css_class("heading")
         header_box.append(status_header)
@@ -94,24 +95,11 @@ class ServicePanel(Gtk.Box):
             # Create a simple, always-visible help button for now
             help_button = Gtk.Button(label="?")
             help_button.set_size_request(HELP_BUTTON_SIZE, HELP_BUTTON_SIZE)
-            help_button.set_tooltip_text("Show help for service status")
+            help_button.set_tooltip_text(control_texts.SERVICES_STATUS.tooltip)
             help_button.add_css_class("service-help-button")
             
-            # Help content stored locally with the control
-            help_title = "Toshy Services Status"
-            help_text = (
-                'Shows the current status of Toshy services:\n\n'
-                '• Toshy Config: The main keymapping service that handles keyboard shortcuts\n'
-                '• Session Monitor: Stops keymapper if user session becomes inactive (to support '
-                'a multi-user environment). Handles "switch user" scenario, login screen, '
-                'and screensaver/lock screen.\n\n'
-                'When Toshy is working properly in its automatic mode on a distro that uses '
-                'systemd as the init system, both services should show a status of "Active". '
-                'An error in determining the service states will show as "Unknown", and if '
-                'the services are stopped the statuses will be "Inactive". If the "Config-Only" '
-                'option is used to run just the keymapper process manually, the service status '
-                'will show as "Inactive".'
-            )
+            help_title = control_texts.SERVICES_STATUS.help_title
+            help_text = control_texts.SERVICES_STATUS.help_text
             
             # Connect to help dialog
             help_button.connect('clicked', lambda btn: self.show_help_dialog(help_title, help_text))
@@ -189,35 +177,35 @@ class ServicePanel(Gtk.Box):
         debug("Creating service control buttons")
         
         # Full services restart button
-        start_button = Gtk.Button(label="Re/Start Toshy Services")
+        start_button = Gtk.Button(label=control_texts.SERVICES_START.label)
         start_button.set_size_request(btn_size_x, btn_size_y)
         start_button.set_hexpand(False)
         start_button.set_vexpand(False)
         start_button.add_css_class("suggested-action")
-        start_button.set_tooltip_text("Start or restart both config and session monitor services")
+        start_button.set_tooltip_text(control_texts.SERVICES_START.tooltip)
         start_button.connect('clicked', self.on_start_services)
         
         # Disable button if not using systemd
         if not self.runtime.is_systemd:
             start_button.set_sensitive(False)
-            start_button.set_tooltip_text("Service controls not available (systemd not detected)")
+            start_button.set_tooltip_text(control_texts.SERVICES_NEED_SYSTEMD_TOOLTIP)
             debug("Re/Start Services button disabled - systemd not available")
 
         service_frame.append(start_button)
         
         # Full services stop button
-        stop_button = Gtk.Button(label="Stop Toshy Services")
+        stop_button = Gtk.Button(label=control_texts.SERVICES_STOP.label)
         stop_button.set_size_request(btn_size_x, btn_size_y)
         stop_button.set_hexpand(False)
         stop_button.set_vexpand(False)
         stop_button.add_css_class("destructive-action")
-        stop_button.set_tooltip_text("Stop both config and session monitor services")
+        stop_button.set_tooltip_text(control_texts.SERVICES_STOP.tooltip)
         stop_button.connect('clicked', self.on_stop_services)
 
         # Disable button if not using systemd
         if not self.runtime.is_systemd:
             stop_button.set_sensitive(False)
-            stop_button.set_tooltip_text("Service controls not available (systemd not detected)")
+            stop_button.set_tooltip_text(control_texts.SERVICES_NEED_SYSTEMD_TOOLTIP)
             debug("Stop Services button disabled - systemd not available")
 
         service_frame.append(stop_button)
@@ -231,22 +219,22 @@ class ServicePanel(Gtk.Box):
         debug("Creating config-only control buttons")
         
         # Config-only restart button
-        config_start_button = Gtk.Button(label="Re/Start Config-Only")
+        config_start_button = Gtk.Button(label=control_texts.CONFIG_ONLY_START.label)
         config_start_button.set_size_request(btn_size_x, btn_size_y)
         config_start_button.set_hexpand(False)
         config_start_button.set_vexpand(False)
         config_start_button.add_css_class("suggested-action")
-        config_start_button.set_tooltip_text("Start only the config service (for testing)")
+        config_start_button.set_tooltip_text(control_texts.CONFIG_ONLY_START.tooltip)
         config_start_button.connect('clicked', self.on_start_config_only)
         config_frame.append(config_start_button)
         
         # Config-only stop button
-        config_stop_button = Gtk.Button(label="Stop Config-Only")
+        config_stop_button = Gtk.Button(label=control_texts.CONFIG_ONLY_STOP.label)
         config_stop_button.set_size_request(btn_size_x, btn_size_y)
         config_stop_button.set_hexpand(False)
         config_stop_button.set_vexpand(False)
         config_stop_button.add_css_class("destructive-action")
-        config_stop_button.set_tooltip_text("Stop only the config service")
+        config_stop_button.set_tooltip_text(control_texts.CONFIG_ONLY_STOP.tooltip)
         config_stop_button.connect('clicked', self.on_stop_config_only)
         config_frame.append(config_stop_button)
         

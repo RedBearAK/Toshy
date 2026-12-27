@@ -39,6 +39,20 @@ TRAY_ICON_SET_LABELS = {
     'symbolic':     'Symbolic',
 }
 
+TRAY_ICON_SET_HELP_TITLE = 'Tray Icon Set'
+
+TRAY_ICON_SET_HELP_TEXT = (
+    'Choose how the Toshy icon in the system tray should look:\n\n'
+    '• Auto: Symbolic on desktops known to have trouble with the color icons, '
+    'color on all others\n'
+    '• Color: Always use the color icons\n'
+    '• Grayscale: Gray icons with fixed colors, for panels that show the '
+    'symbolic ones badly\n'
+    "• Symbolic: Single-color icons that follow the panel's theme "
+    '(LXDE cannot show them and uses the color icons)\n\n'
+    'The choice is remembered for each desktop environment. '
+    'Other Toshy icons are not affected.')
+
 # Icon names (without '.svg') of each set, by the state of the Toshy services. The tray icon is
 # always set by name, never by path: COSMIC draws a color icon given as a path as a solid block.
 TRAY_ICON_NAMES = {

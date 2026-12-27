@@ -16,7 +16,7 @@ The start notice's preference 'start_splash' (default on):
     widgets and the real Settings class; that real GTK widgets are built and shown is not
     exercised here.
 """
-__version__ = '20261223'
+__version__ = '20261226'
 
 import os
 import ast
@@ -30,6 +30,7 @@ from tests.shipped_paths import SHIPPED_DIR, TESTS_DIR     # noqa: E402
 if TESTS_DIR not in sys.path:
     sys.path.insert(0, TESTS_DIR)
 
+from toshy_common import control_texts                                # noqa: E402
 from toshy_common.settings_class import Settings                      # noqa: E402
 from toshy_common.terminal_menu import tmenu_model                     # noqa: E402
 import start_notice_scenes as scenes                                 # noqa: E402
@@ -252,7 +253,8 @@ def test_preferences_app_handler_toggles():
         assert _stored(cnfg.prefs_db_file_path) == 'True'
     with open(panel_path, encoding='utf-8') as panel_file:
         panel_text = panel_file.read()
-    assert 'Gtk.CheckButton(label="Start Splash")' in panel_text
+    assert 'Gtk.CheckButton(label=control_texts.START_SPLASH.label)' in panel_text
+    assert control_texts.START_SPLASH.label == 'Start Splash'
 
 
 def test_preferences_app_offers_the_switch_without_systemd():
@@ -267,7 +269,8 @@ def test_preferences_app_offers_the_switch_without_systemd():
         for is_systemd in (False, True):
             gtk = _stand_in_gtk()
             create = _function(panel_path, 'create_autostart_controls', 'ToolsPanel',
-                               namespace={'Gtk': gtk, 'HELP_BUTTON_SIZE': 20})
+                               namespace={'Gtk': gtk, 'HELP_BUTTON_SIZE': 20,
+                                          'control_texts': control_texts})
             panel = types.SimpleNamespace(
                 cnfg=cnfg, parent_window='a window',
                 runtime=types.SimpleNamespace(is_systemd=is_systemd),
