@@ -128,7 +128,7 @@ def show_cinnamon_wayland_warning():
         "<b>Alternatives:</b>\n"
         "• Use the Toshy Preferences app instead (has all the same options)\n"
         "• Restart the tray icon via app menu: \"Toshy Tray Icon\"\n"
-        "• From terminal: <tt>nohup toshy-tray &amp;</tt> (allows closing terminal)"
+        "• From terminal: <tt>toshy-tray</tt> (the terminal can then be closed)"
     )
 
     cmd_lst = [

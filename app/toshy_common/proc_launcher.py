@@ -17,7 +17,7 @@ has no business writing to the caller's terminal (e.g., a launched GUI
 app scribbling its debug output into the terminal menu's screen). Callers
 that genuinely want to see the child's output must pass stdout/stderr
 explicitly. To see a launched app's own output, run it directly in a
-dedicated terminal instead (e.g., 'toshy-gui', 'toshy-tray').
+dedicated terminal instead (e.g., 'toshy-gui --foreground').
 
 Exceptions raised inside the launcher thread are routed through the
 xwaykeyz logger so they integrate with the rest of the verbose/journal
