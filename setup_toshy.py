@@ -2452,16 +2452,19 @@ pkg_groups_map = {
     ],
 
     # Names checked against the ALT p11 package index. 'libwayland-client-devel' pulls in
-    # 'wayland-devel' (the scanner). ALT ships Python's 'sqlite3' module separately.
+    # 'wayland-devel' (the scanner). ALT ships Python's 'sqlite3' module separately, and the
+    # GTK-4 and libadwaita typelibs (preferences app) in the '-gir' packages.
     'alt-based': [
         'evtest',
         'gcc',
         'git',
         'gobject-introspection-devel',
+        'libadwaita-gir',
         'libappindicator-gtk3',
         'libcairo-devel',
         'libcairo-gobject-devel',
         'libdbus-devel',
+        'libgtk4-gir',
         'libinput-tools',
         'libnotify',
         'libsystemd-devel',
@@ -2656,7 +2659,9 @@ pkg_groups_map = {
         'python311-tk',
         'systemd-devel',
         'tk',
+        'typelib-1_0-Adw-1',
         'typelib-1_0-AyatanaAppIndicator3-0_1',
+        'typelib-1_0-Gtk-4_0',
         'unzip',
         'wayland-devel',
         'wayland-protocols-devel',
@@ -2671,8 +2676,10 @@ pkg_groups_map = {
         'git',
         'gobject-introspection-devel',
         'libappindicator-gtk3',
+        'lib64adwaita-gir1',
         'lib64ayatanaappindicator3-gir0.1',
         'lib64cairo-gir1.0',
+        'lib64gtk-gir4.0',
         'libinput-tools',
         'libnotify',
         'libxkbcommon-devel',
@@ -2739,7 +2746,9 @@ pkg_groups_map = {
         # 'python3-tk',
         'systemd-devel',
         'tk',
+        'typelib-1_0-Adw-1',
         'typelib-1_0-AyatanaAppIndicator3-0_1',
+        'typelib-1_0-Gtk-4_0',
         'unzip',
         'wayland-devel',
         'wayland-protocols-devel',
@@ -2791,6 +2800,8 @@ pkg_groups_map = {
     # NOTE: Do not add 'gnome-shell-extension-appindicator' to Fedora/RHELs.
     #       This will install extension but requires logging out of GNOME to activate.
     #       Also, installing DE-specific packages is probably a bad idea.
+    # NOTE: 'gtk4' and 'libadwaita' (preferences app) come with 'zenity' on RHEL 10. The RHEL 9
+    #       quirks handler adds them if available. RHEL 8 and CentOS 7 do not have them.
     'rhel-based': [
         'cairo-devel',
         'cairo-gobject-devel',
@@ -2867,7 +2878,9 @@ pkg_groups_map = {
         'python3-tk',
         'systemd-devel',
         'tk',
+        'typelib-1_0-Adw-1',
         'typelib-1_0-AyatanaAppIndicator3-0_1',
+        'typelib-1_0-Gtk-4_0',
         'unzip',
         'wayland-devel',
         'wayland-protocols-devel',
@@ -3938,6 +3951,17 @@ class DistroQuirksHandler:
                     safe_shutdown(1)
             else:
                 print("EPEL repository is already enabled.")
+
+            # For the GTK-4 preferences app. The older 'zenity' in RHEL 9 does not pull these
+            # in, and RHEL 9.0 to 9.3 have no 'libadwaita', so ask 'dnf' about each one.
+            print("Checking availability of GTK4 GUI support packages...")
+            for pkg in ['gtk4', 'libadwaita']:
+                cmd_lst = [cnfg.priv_elev_cmd, 'dnf', '-q', '-y', 'list', pkg]
+                if subprocess.run(cmd_lst, stdout=DEVNULL, stderr=DEVNULL).returncode == 0:
+                    print(f"  Found and adding: '{pkg}'")
+                    cnfg.pkgs_for_distro.append(pkg)
+                else:
+                    print(f"  Not available (skipping): '{pkg}'")
 
             # Get a much newer Python version than the default 3.9 currently on
             # CentOS Stream 9, RHEL 9 and clones
