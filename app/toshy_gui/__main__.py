@@ -6,6 +6,8 @@ Usage:
     python -m toshy_gui           # Run GTK-4 version (default), or tkinter if GTK-4 is missing
     python -m toshy_gui --gtk4    # Run GTK-4 version
     python -m toshy_gui --tk      # Run tkinter version
+
+Without the toolkit that is needed, it says what is missing and ends with status 1.
 """
 
 import os
@@ -26,6 +28,29 @@ def missing_gtk4_part():
     except (ImportError, ValueError) as missing_err:
         return str(missing_err)
     return None
+
+
+def missing_tkinter_part():
+    """The same for the tkinter version. Its theme ('sv_ttk') and Pillow are not asked about: it
+    also opens without them."""
+    try:
+        import tkinter      # noqa: F401 (and with it '_tkinter' and the Tk libraries)
+    except ImportError as missing_err:
+        return str(missing_err)
+    return None
+
+
+def exit_without_toolkit(message):
+    """Say why the app cannot open, in the terminal and as a notification (the app is mostly
+    started from a menu or the tray icon, where nobody sees the terminal output), and end."""
+    print(message, file=sys.stderr, flush=True)
+    from toshy_common.notification_manager import NotificationManager
+    try:
+        ntfy = NotificationManager('toshy_app_icon_rainbow', title='Toshy Alert (GUI)')
+        ntfy.send_notification(message, urgency='critical')
+    except OSError as ntfy_err:
+        print(f"Could not show this as a notification: {ntfy_err}", file=sys.stderr)
+    sys.exit(1)
 
 
 def restart_with_tkinter(verbose):
@@ -58,12 +83,26 @@ def main():
         from .main_gtk4 import main as gtk4_main
         gtk4_main()
     elif args.tk:
+        missing_part = missing_tkinter_part()
+        if missing_part is not None:
+            exit_without_toolkit(
+                "The tkinter version of the Toshy Preferences app cannot open, because Python's "
+                f"tkinter is missing: {missing_part}\n"
+                "Install your distro's tkinter package for Python, then start the app again.")
         debug("Launching tkinter version...")
         from .main_tkinter import main as tkinter_main
         tkinter_main()
     else:
         missing_part = missing_gtk4_part()
         if missing_part is not None:
+            missing_tk_part = missing_tkinter_part()
+            if missing_tk_part is not None:
+                exit_without_toolkit(
+                    "The Toshy Preferences app cannot open. It needs GTK 4 with libadwaita, or "
+                    "Python's tkinter, and neither can be used here.\n"
+                    f"GTK 4 or libadwaita: {missing_part}\n"
+                    f"tkinter: {missing_tk_part}\n"
+                    "Install your distro's packages for one of them, then start the app again.")
             print(f"The GTK-4 version of the preferences app cannot run here: {missing_part}\n"
                     "Opening the tkinter version instead.", file=sys.stderr)
             restart_with_tkinter(args.verbose)
