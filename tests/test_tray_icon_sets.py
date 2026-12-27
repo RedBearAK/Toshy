@@ -13,7 +13,7 @@ The tray icon's icon sets and their preference, which is stored for each desktop
     from the source and run, with its main(), against stand-in widgets, a stand-in main loop
     queue and the real Settings class. A change of the set, made in the menu or by another program, shows the icon
     of the current state in the new set.
-  - Where animations are on, a new set is shown in steps through both sets.
+  - Where animations are on, a new set is shown in steps through all sets.
   - The preferences app's dropdown handlers, taken from the source in the same way.
   - The icon files: each name has a file, the setup script installs all of them and the removal
     script removes them, and each parses and has no filters. The color
@@ -442,8 +442,11 @@ def test_set_chosen_in_the_menu():
 
 
 def _steps(old, new):
-    return [old[state] for state in ('active', 'inactive', 'undefined')] + [
-        new[state] for state in ('undefined', 'inactive', 'active')]
+    """The old set, the one that is neither, the new one"""
+    other, = [icon_set for icon_set in (COLOR, GRAYSCALE, SYMBOLIC) if icon_set not in (old, new)]
+    return [old['active'], old['inactive'], old['undefined'],
+            other['undefined'], other['inactive'], other['active'],
+            new['active'], new['inactive'], new['undefined']]
 
 
 def test_new_set_is_shown_in_steps():
@@ -476,14 +479,26 @@ def test_steps_between_all_pairs_of_sets():
                 _steps(names[old], names[new]) + [names[new]['active']]), (old, new)
 
 
+def test_steps_leave_out_a_set_that_cannot_be_shown():
+    with tempfile.TemporaryDirectory() as folder:
+        tray = _Tray(folder, desktop='lxde', animations=True)
+        tray.services('Active', 'Inactive')
+        tray.indicator.shown.clear()
+        tray.another_program_sets('grayscale')
+        tray.run_timeouts()
+        assert [icon for icon, _text in tray.indicator.shown] == [
+            COLOR['active'], COLOR['inactive'], COLOR['undefined'],
+            GRAYSCALE['undefined'], GRAYSCALE['inactive'], GRAYSCALE['active'], GRAYSCALE['undefined']]
+
+
 def test_third_set_chosen_during_the_steps():
     with tempfile.TemporaryDirectory() as folder:
         tray = _Tray(folder, animations=True)
         tray.services('Active', 'Active')
         tray.items['symbolic'].set_active(True)
-        for _count in range(4):
+        for _count in range(8):
             tray.tick()
-        assert tray.indicator.icon == SYMBOLIC['undefined']
+        assert tray.indicator.icon == SYMBOLIC['inactive']
         tray.items['grayscale'].set_active(True)
         assert len(tray.timeouts) == 1, 'the first steps are cancelled'
         tray.indicator.shown.clear()

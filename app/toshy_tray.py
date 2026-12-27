@@ -259,9 +259,9 @@ def show_next_icon_step():
 
 
 def start_icon_steps(new_set):
-    """A flourish for a new icon set: through the icons of the set shown so far, then those of
-    the new one, to the state's icon. Not on the desktops in NO_ICON_STEPS_DESKTOPS, nor when the
-    desktop's animations are switched off."""
+    """A flourish for a new icon set: through the icons of the set shown so far, of those that
+    were not chosen, and of the new one, to the state's icon. Not on the desktops in
+    NO_ICON_STEPS_DESKTOPS, nor when the desktop's animations are switched off."""
     global tray_icon_steps, tray_icon_steps_timer
     old_set = tray_icon_set_shown
     gtk_settings = Gtk.Settings.get_default()
@@ -272,8 +272,13 @@ def start_icon_steps(new_set):
     if tray_icon_steps_timer is not None:
         GLib.source_remove(tray_icon_steps_timer)
         tray_icon_steps_timer = None
-    tray_icon_steps = [TRAY_ICON_NAMES[old_set][state] for state in ('active', 'inactive', 'undefined')]
-    tray_icon_steps += [TRAY_ICON_NAMES[new_set][state] for state in ('undefined', 'inactive', 'active')]
+    other_sets = [icon_set for icon_set in TRAY_ICON_NAMES if icon_set not in (old_set, new_set)
+                    and resolve_icon_set(icon_set, env_ctx.DESKTOP_ENV) == icon_set]
+    states = ['active', 'inactive', 'undefined']
+    tray_icon_steps = []
+    for icon_set in [old_set, *other_sets, new_set]:
+        tray_icon_steps += [TRAY_ICON_NAMES[icon_set][state] for state in states]
+        states.reverse()    # so that the next set starts with the same symbol
     tray_icon_steps_timer = GLib.timeout_add(TRAY_ICON_STEP_MS, show_next_icon_step)
 
 
