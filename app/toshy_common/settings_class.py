@@ -35,25 +35,15 @@ Interacting with it:
   - `watch_shared_devices()` (server side only) tracks KVM / screen-sharing
     focus and is independent of the preference storage described above.
 
-Adding a new preference attribute means updating four places, all keyed by the
-same setting-name string:
-  1. `__init__` — declare the attribute with its default value, in the
-     "settings defaults" block.
-  2. `_config_preference_rows` — add a `(name, str(value))` row to the
-     `settings` list so it is written to the DB. Store enums/ints as a plain
-     string (see the `overlay_mask` `int()` wrapper for the pattern).
-  3. `_load_values` — add an `elif row[0] == 'name'` branch to read it back.
-     Use `setting_value` for booleans, `row[1]` for plain strings, or a custom
-     conversion for anything else (see `overlay_mask`).
-  4. `__str__` — add a line to the settings dump so the value appears in debug
-     output.
+Adding a new preference means adding one entry to the `PREFERENCES` table below: its name (of
+the attribute and of the row in the database), its default, and how the stored text becomes the
+value. The table is used for the defaults, for loading, for saving and for the debug output.
 
-The tray icon set does not follow the pattern either: it is stored for each desktop, in rows
-named `tray_icon_set_<desktop>`, and used through `get_tray_icon_set` and `set_tray_icon_set`.
-All rows are loaded and saved, so a program need not know which desktop it runs on.
-
-The `mru_layouts` table is handled separately (`_save_mru_layouts` plus its own
-query in `_load_values`) and does not follow the four-step pattern above.
+Two things are not in the table:
+  - The tray icon set, which is stored for each desktop, in rows named `tray_icon_set_<desktop>`,
+    and used through `get_tray_icon_set` and `set_tray_icon_set`. All rows are loaded and saved,
+    so a program need not know which desktop it runs on.
+  - The most recently used layout, which has a table of its own in the database, `mru_layouts`.
 """
 
 __version__ = '20261226'
@@ -68,12 +58,19 @@ import traceback
 
 import xwaykeyz.lib.logger
 
+from collections import namedtuple
 from watchdog.events import FileSystemEvent, FileSystemEventHandler
 from watchdog.observers import Observer
 
 from xwaykeyz.lib.logger import debug, error, warn
 
 from toshy_common.modifier_modes import CAPSLOCK_MODES, CAPSLOCK_MODE_DEFAULT
+from toshy_common.preference_items import (
+    KBTYPES,
+    KBTYPE_DEFAULT,
+    OPTSPEC_LAYOUTS,
+    OPTSPEC_LAYOUT_DEFAULT,
+)
 from toshy_common.shared_device_context import SharedDeviceContext
 from toshy_common.tray_icons import TRAY_ICON_SETS, TRAY_ICON_SET_DEFAULT
 from toshy_common.overlay_context import (
@@ -84,10 +81,90 @@ from toshy_common.overlay_context import (
     apply_dependencies,
 )
 
+GUI_THEME_MODES             = ('auto', 'light', 'dark')
 # The tray icon set is stored in one row for each desktop: this prefix and 'env_ctx.DESKTOP_ENV'
 TRAY_ICON_SET_ROW_PREFIX    = 'tray_icon_set_'
 # Stands for a desktop that is not known, the same name as in EnvironmentInfo
 NO_DESKTOP_ENV              = 'none_detected'
+
+
+# -------- The table of preferences -------------------------------------------
+
+# The database holds only text. 'from_text' makes the value from it, and raises ValueError when
+# the text is of no use: that is reported, and the default is used. 'to_text' is the way back.
+Preference = namedtuple('Preference', 'name default from_text to_text', defaults=(str,))
+
+
+def yes_no(text):
+    return text.lower() == 'true'
+
+
+def one_of(allowed_values):
+    """For a preference with a fixed list of values. (One that takes any text would use 'str'.)"""
+    def from_text(text):
+        if text not in allowed_values:
+            raise ValueError(text)
+        return text
+    return from_text
+
+
+def overlay_mask_from_text(text):
+    return apply_dependencies(OverlayFlag(int(text)))
+
+
+def overlay_mask_to_text(mask):
+    return str(int(mask))       # the plain number, not the names of the flags
+
+
+PREFERENCES = (
+    #          name                             default                 from_text (to_text)
+    Preference('autoload_tray_icon',            True,                   yes_no),
+    # Start the config process at login on systems without systemd (XDG autostart entry)
+    Preference('autostart_config_nonsystemd',   True,                   yes_no),
+    Preference('start_splash',                  True,                   yes_no),
+    Preference('gui_dark_theme',                True,                   yes_no),    # Older tkinter GUI
+    Preference('gui_theme_mode',                'auto',                 one_of(GUI_THEME_MODES)),    # Newer GTK-4 GUI
+    Preference('override_kbtype',               KBTYPE_DEFAULT,         one_of(KBTYPES)),
+
+    # Overlay system: bitmask of OverlayFlag values controlling which groups of keymaps and
+    # modmaps are active. See toshy_common/overlay_context.py.
+    Preference('overlay_mask',                  DEFAULT_OVERLAY_MASK,   overlay_mask_from_text, overlay_mask_to_text),
+
+    # Disabled by default for performance, and international keyboard users
+    Preference('optspec_layout',                OPTSPEC_LAYOUT_DEFAULT, one_of(OPTSPEC_LAYOUTS)),
+
+    Preference('forced_numpad',                 True,                   yes_no),
+    Preference('altgr_on_menu_key',             True,                   yes_no),
+    Preference('media_arrows_fix',              False,                  yes_no),
+    Preference('multi_lang',                    False,                  yes_no),
+    Preference('capslock_mode',                 CAPSLOCK_MODE_DEFAULT,  one_of(CAPSLOCK_MODES)),
+    Preference('Enter2Ent_Cmd',                 False,                  yes_no),
+
+    # Super tap passthrough
+    Preference('l_cmd_is_sup_and_cmd',          False,                  yes_no),
+    Preference('l_opt_is_sup_and_opt',          False,                  yes_no),
+
+    Preference('ST3_in_VSCode',                 False,                  yes_no),
+
+    # Swap Cmd+Space (Spotlight/launcher) with Ctrl+Space (input switch).
+    # Historical provenance: before Mac OS X 10.4 Tiger (2005) claimed
+    # Cmd+Space for Spotlight, Cmd+Space was the input source switch;
+    # Tiger upgraders with the Input Menu enabled even kept Cmd+Space
+    # for input switching, with Spotlight remapped to Ctrl+Space. This
+    # toggle restores that arrangement for long-time multilingual Mac
+    # users. Consumed by keymap conditions for live switching.
+    Preference('swap_spotlight_and_input',      False,                  yes_no),
+)
+
+
+def value_from_row(preference, text):
+    """The value of a preference from its text in the database, or its default"""
+    try:
+        return preference.from_text(text)
+    except (ValueError, TypeError, AttributeError):     # the last two when the row holds no text at all
+        error(f"Unknown {preference.name} '{text}' in prefs DB, "
+                f"using default '{preference.to_text(preference.default)}'")
+        return preference.default
 
 
 class Settings:
@@ -116,46 +193,13 @@ class Settings:
         self._values_lock           = threading.Lock()
         self._values_version        = 0         # goes up with each: what a load has read may be out of date
 
-        # settings defaults
-        self.autoload_tray_icon     = True                      # Default: True
-        # Start the config process at login on systems without systemd (XDG autostart entry)
-        self.autostart_config_nonsystemd = True                 # Default: True
-        self.start_splash           = True                      # Default: True
-        self.gui_dark_theme         = True                      # Default: True     # Older tkinter GUI
-        self.gui_theme_mode         = 'auto'                    # Default: True     # Newer GTK-4 GUI
+        for preference in PREFERENCES:
+            self._set_preference(preference.name, preference.default)
+
         # Icon set of the tray icon for each desktop (see get_tray_icon_set). Never changed in place,
         # always replaced, so that comparisons with an earlier value see the change.
         self.tray_icon_sets         = {}                        # Default: {} (all 'auto')
-        self.override_kbtype        = 'Auto-Adapt'              # Default: 'Auto-Adapt'
-
-        # Overlay system — bitmask of OverlayFlag values controlling which
-        # groups of keymaps and modmaps are active. See toshy_common/overlay_context.py.
-        self._overlay_mask          = DEFAULT_OVERLAY_MASK
-
-        ###  Disable optspec_layout by default for performance, and international keyboard users
-        self.optspec_layout         = 'Disabled'                # Default: 'Disabled'
         self.mru_layout             = ('us', 'default')         # Default: ('us', 'default')
-
-        self.forced_numpad          = True                      # Default: True
-        self.altgr_on_menu_key      = True                      # Default: True
-        self.media_arrows_fix       = False                     # Default: False
-        self.multi_lang             = False                     # Default: False
-        self.capslock_mode          = CAPSLOCK_MODE_DEFAULT     # Default: 'caps_is_caps'
-        self.Enter2Ent_Cmd          = False                     # Default: False
-        self.ST3_in_VSCode          = False                     # Default: False
-
-        # Swap Cmd+Space (Spotlight/launcher) with Ctrl+Space (input switch).
-        # Historical provenance: before Mac OS X 10.4 Tiger (2005) claimed
-        # Cmd+Space for Spotlight, Cmd+Space was the input source switch;
-        # Tiger upgraders with the Input Menu enabled even kept Cmd+Space
-        # for input switching, with Spotlight remapped to Ctrl+Space. This
-        # toggle restores that arrangement for long-time multilingual Mac
-        # users. Consumed by keymap conditions for live switching.
-        self.swap_spotlight_and_input = False                   # Default: False
-
-        # Super tap passthrough
-        self.l_cmd_is_sup_and_cmd   = False                     # Default: False
-        self.l_opt_is_sup_and_opt   = False                     # Default: False
 
         # Shared device context
         self.screen_has_focus       = True  # True if focus is on the screen, False otherwise
@@ -165,6 +209,13 @@ class Settings:
         self.ensure_database_setup()
         # Load user's custom settings from database (defaults will be saved if no DB)
         self.load_settings()
+
+    def _set_preference(self, name, value):
+        """Take over a default or a stored value."""
+        # Not through the 'overlay_mask' setter. That is for a switch in this program, where a parent
+        # flag that goes on brings its child along; here it would change the choice that another
+        # program has stored.
+        setattr(self, '_overlay_mask' if name == 'overlay_mask' else name, value)
 
     @property
     def overlay_mask(self):
@@ -351,32 +402,12 @@ class Settings:
 
     def _config_preference_rows(self) -> 'dict[str, str]':
         """The current preferences as rows of the database: the text to store for each name."""
-        settings = [
-            ('autoload_tray_icon',          str(self.autoload_tray_icon)),
-            ('autostart_config_nonsystemd', str(self.autostart_config_nonsystemd)),
-            ('start_splash',                str(self.start_splash)),
-            ('gui_dark_theme',              str(self.gui_dark_theme)),
-            ('gui_theme_mode',              str(self.gui_theme_mode)),
-            ('override_kbtype',             str(self.override_kbtype)),
-            # int() wrapper on overlay_mask makes sure we store simple number string from enum
-            ('overlay_mask',                str(int(self.overlay_mask))),
-            ('optspec_layout',              str(self.optspec_layout)),
-            ('forced_numpad',               str(self.forced_numpad)),
-            ('altgr_on_menu_key',           str(self.altgr_on_menu_key)),
-            ('media_arrows_fix',            str(self.media_arrows_fix)),
-            ('multi_lang',                  str(self.multi_lang)),
-            ('capslock_mode',               str(self.capslock_mode)),
-            ('Enter2Ent_Cmd',               str(self.Enter2Ent_Cmd)),
-            ('l_cmd_is_sup_and_cmd',        str(self.l_cmd_is_sup_and_cmd)),
-            ('l_opt_is_sup_and_opt',        str(self.l_opt_is_sup_and_opt)),
-            ('ST3_in_VSCode',               str(self.ST3_in_VSCode)),
-            ('swap_spotlight_and_input',    str(self.swap_spotlight_and_input))
-        ]
+        rows = {preference.name: preference.to_text(getattr(self, preference.name))
+                    for preference in PREFERENCES}
         # One row for each desktop, those of the other desktops too
-        settings += [(f'{TRAY_ICON_SET_ROW_PREFIX}{desktop}', icon_set)
-                        for desktop, icon_set in self.tray_icon_sets.items()]
-
-        return dict(settings)
+        for desktop, icon_set in self.tray_icon_sets.items():
+            rows[f'{TRAY_ICON_SET_ROW_PREFIX}{desktop}'] = icon_set
+        return rows
 
     def _save_config_preferences(self, db_cursor: sqlite3.Cursor, rows: 'dict[str, str]'):
         sql_query = "INSERT OR REPLACE INTO config_preferences (name, value) VALUES (?, ?)"
@@ -427,7 +458,7 @@ class Settings:
 
             db_cursor.execute("SELECT * FROM config_preferences")
 
-            rows_prefs = db_cursor.fetchall()
+            stored_rows = dict(db_cursor.fetchall())
 
             db_cursor.execute('''
                 SELECT layout_code, variant_code from mru_layouts 
@@ -441,59 +472,16 @@ class Settings:
             if version != self._values_version:
                 return False
 
+            for preference in PREFERENCES:
+                if preference.name in stored_rows:
+                    self._set_preference(preference.name,
+                                            value_from_row(preference, stored_rows[preference.name]))
+
             tray_icon_sets = {}
-            for row in rows_prefs:
-                # Convert the string value to a Python boolean correctly
-                setting_value       = row[1].lower() == 'true'
-
-                if True is False: pass  # dummy first `if` line so other rows line up (readability)
-                elif row[0] == 'autoload_tray_icon'     : self.autoload_tray_icon   = setting_value
-                elif row[0] == 'autostart_config_nonsystemd': self.autostart_config_nonsystemd = setting_value
-                elif row[0] == 'start_splash'           : self.start_splash         = setting_value
-                elif row[0] == 'gui_dark_theme'         : self.gui_dark_theme       = setting_value
-
-                elif row[0] == 'gui_theme_mode'         : self.gui_theme_mode       = row[1]
-
-                # Validated like 'capslock_mode' below
-                elif row[0].startswith(TRAY_ICON_SET_ROW_PREFIX):
-                    icon_set = row[1]
-                    if icon_set not in TRAY_ICON_SETS:
-                        error(f"Unknown {row[0]} '{icon_set}' in prefs DB, "
-                                f"using default '{TRAY_ICON_SET_DEFAULT}'")
-                        icon_set = TRAY_ICON_SET_DEFAULT
-                    tray_icon_sets[row[0][len(TRAY_ICON_SET_ROW_PREFIX):]] = icon_set
-
-                elif row[0] == 'override_kbtype'        : self.override_kbtype      = row[1]
-
-                elif row[0] == 'optspec_layout'         : self.optspec_layout       = row[1]
-
-                # Not through the 'overlay_mask' setter. That is for a switch in this program, where
-                # a parent flag that goes on brings its child along; here it would change the choice
-                # that another program has stored.
-                elif row[0] == 'overlay_mask'           :
-                    self._overlay_mask  = apply_dependencies(OverlayFlag(int(row[1])))
-
-                elif row[0] == 'forced_numpad'          : self.forced_numpad        = setting_value
-                elif row[0] == 'altgr_on_menu_key'      : self.altgr_on_menu_key    = setting_value
-                elif row[0] == 'media_arrows_fix'       : self.media_arrows_fix     = setting_value
-                elif row[0] == 'multi_lang'             : self.multi_lang           = setting_value
-
-                # String-valued mode setting; validate against the canonical tuple so a
-                # corrupted or hand-edited DB row degrades loudly to the default.
-                elif row[0] == 'capslock_mode':
-                    if row[1] in CAPSLOCK_MODES:
-                        self.capslock_mode = row[1]
-                    else:
-                        error(f"Unknown capslock_mode '{row[1]}' in prefs DB, "
-                                f"using default '{CAPSLOCK_MODE_DEFAULT}'")
-                        self.capslock_mode = CAPSLOCK_MODE_DEFAULT
-
-                elif row[0] == 'Enter2Ent_Cmd'          : self.Enter2Ent_Cmd        = setting_value
-                elif row[0] == 'l_cmd_is_sup_and_cmd'   : self.l_cmd_is_sup_and_cmd = setting_value
-                elif row[0] == 'l_opt_is_sup_and_opt'   : self.l_opt_is_sup_and_opt = setting_value
-                elif row[0] == 'ST3_in_VSCode'          : self.ST3_in_VSCode        = setting_value
-                elif row[0] == 'swap_spotlight_and_input': self.swap_spotlight_and_input = setting_value
-
+            for name, text in stored_rows.items():
+                if name.startswith(TRAY_ICON_SET_ROW_PREFIX):
+                    preference = Preference(name, TRAY_ICON_SET_DEFAULT, one_of(TRAY_ICON_SETS))
+                    tray_icon_sets[name[len(TRAY_ICON_SET_ROW_PREFIX):]] = value_from_row(preference, text)
             self.tray_icon_sets = tray_icon_sets
 
             if row_mru_layout:
@@ -504,7 +492,7 @@ class Settings:
 
             # Last, so that a save that looks meanwhile for what has changed does not take an old value
             # for a change. As the text that was read: an unusable value is replaced by the next save.
-            self._stored_rows       = dict(rows_prefs)
+            self._stored_rows       = stored_rows
             self._stored_mru_layout = row_mru_layout
             self._values_version    += 1
 
@@ -612,6 +600,13 @@ class Settings:
             if self.shared_device_context and self.shared_device_context.active_monitors
             else "None"
         )
+        preference_lines = []
+        for preference in PREFERENCES:
+            value           = getattr(self, preference.name)
+            shown_value     = f"'{value}'" if isinstance(value, str) else f"{value}"
+            preference_lines.append(f"{preference.name:<27} = {shown_value}")
+        preferences_str     = '\n        '.join(preference_lines)
+
         mask_active         = active_flags(self.overlay_mask)
         mask_names_str      = ', '.join(f.name for f in mask_active) if mask_active else '(none)'
         
@@ -630,37 +625,17 @@ class Settings:
 
         return f"""Current settings:
         ------------------------------------------------------------------------------
-        calling_module          = '{self.calling_module}'
-        prefs_db_file_path      = '{self.prefs_db_file_path}'
+        calling_module              = '{self.calling_module}'
+        prefs_db_file_path          = '{self.prefs_db_file_path}'
         ------------------------------------------------------------------------------
-        autoload_tray_icon      = {self.autoload_tray_icon}
-        autostart_config_nonsystemd = {self.autostart_config_nonsystemd}
-        start_splash            = {self.start_splash}
-        gui_dark_theme          = {self.gui_dark_theme}
-        gui_theme_mode          = '{self.gui_theme_mode}'
-        tray_icon_sets          = {self.tray_icon_sets}
+        {preferences_str}
         ------------------------------------------------------------------------------
-        override_kbtype         = '{self.override_kbtype}'
+        active_overlays             = {active_overlays_str}
+        tray_icon_sets              = {self.tray_icon_sets}
+        mru_layout                  = {self.mru_layout}
         ------------------------------------------------------------------------------
-        overlay_mask            = {self.overlay_mask}
-        active_overlays         = {active_overlays_str}
-        ------------------------------------------------------------------------------
-        optspec_layout          = '{self.optspec_layout}'
-        mru_layout              = {self.mru_layout}
-        ------------------------------------------------------------------------------
-        forced_numpad           = {self.forced_numpad}
-        altgr_on_menu_key       = {self.altgr_on_menu_key}
-        media_arrows_fix        = {self.media_arrows_fix}
-        multi_lang              = {self.multi_lang}
-        capslock_mode           = '{self.capslock_mode}'
-        Enter2Ent_Cmd           = {self.Enter2Ent_Cmd}
-        l_cmd_is_sup_and_cmd    = {self.l_cmd_is_sup_and_cmd}
-        l_opt_is_sup_and_opt    = {self.l_opt_is_sup_and_opt}
-        ST3_in_VSCode           = {self.ST3_in_VSCode}
-        swap_spotlight_and_input = {self.swap_spotlight_and_input}
-        ------------------------------------------------------------------------------
-        screen_has_focus        = {self.screen_has_focus}
-        active_monitors         = {active_monitors}
+        screen_has_focus            = {self.screen_has_focus}
+        active_monitors             = {active_monitors}
         ------------------------------------------------------------------------------
         """
 

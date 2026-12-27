@@ -59,7 +59,7 @@ def test_settings_default_store_and_old_database():
         cnfg.save_settings()
         assert _stored(cnfg.prefs_db_file_path) == 'False'
         assert _settings(folder).start_splash is False
-        assert 'start_splash            = False' in str(_settings(folder))
+        assert 'start_splash = False' in ' '.join(str(_settings(folder)).split())
     # A database written before the setting existed: other rows, none for it.
     with tempfile.TemporaryDirectory() as folder:
         db_path = os.path.join(folder, 'toshy_user_preferences.sqlite')
