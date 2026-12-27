@@ -243,8 +243,9 @@ def test_config_start_runs_its_sequence_without_a_pause(tmp_path, script_name,
     foreground = [call for call in calls if call[0] not in COMPANION_COMMANDS]
     assert foreground[0] == ['toshy-services-stop'], calls
     stops = [call[-1] for call in named(foreground, 'pkill')]
-    assert stops[1:] == ['bin/xwaykeyz', 'bin/keyszer', 'bin/xkeysnail'], calls
+    assert stops[2:] == ['bin/xwaykeyz', 'bin/keyszer', 'bin/xkeysnail'], calls
     assert 'toshy-config-start-notice' in stops[0], calls
+    assert 'toshy-session-monitor-no-systemd' in stops[1], calls
     config_path = os.path.join(scratch.toshy, 'toshy_config.py')
     assert foreground[-1] == ['xwaykeyz'] + keymapper_args + [config_path], calls
     assert sorted(call[0] for call in calls if call[0] in COMPANION_COMMANDS) == \

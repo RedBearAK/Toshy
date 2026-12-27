@@ -140,6 +140,8 @@ fi
 # 'toshy_common/keycheck.py' stop it in the same way.
 # shellcheck disable=SC1091
 source "${script_path%/*}/../toshy-stop-earlier.sh" && toshy_stop_config_start_splash
+# The session monitor of an earlier start, stopped before its keymapper: each start brings its own
+toshy_stop_session_monitor
 
 # Stopped only here, right before the new keymapper: of two starts at nearly the same moment,
 # the later one stops the keymapper of the other.
@@ -157,6 +159,13 @@ if command -v xwaykeyz >/dev/null 2>&1; then
     start_notice="${TOSHY_PROGRAM_FOLDER}/scripts/toshy-config-start-notice.py"
     if [[ -n "${TOSHY_PYTHON:-}" ]] && [[ -f "$start_notice" ]]; then
         ( cd / && exec "${TOSHY_PYTHON}" -I -u "$start_notice" --pid="$$" </dev/null & )
+    fi
+    # Without systemd, the session monitor ends the keymapper at the logout. Started like the
+    # splash, for the same process id; missing or failing, it changes nothing either.
+    session_monitor="${TOSHY_PROGRAM_FOLDER}/scripts/toshy-session-monitor-no-systemd.py"
+    if [[ -n "${TOSHY_PYTHON:-}" ]] && [[ -f "$session_monitor" ]] \
+            && [[ -r /proc/1/comm ]] && [[ "$(< /proc/1/comm)" != 'systemd' ]]; then
+        ( cd / && exec "${TOSHY_PYTHON}" -I -u "$session_monitor" --pid="$$" </dev/null & )
     fi
     # '--flush': each message is in the log at once (start_in_background() looks for one)
     exec xwaykeyz --flush -w -c "${TOSHY_CONFIG_FOLDER}/toshy_config.py"

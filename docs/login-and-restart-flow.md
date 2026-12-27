@@ -379,20 +379,29 @@ desktop session, and there the login kickstart starts it. The details are in
 
 ### No systemd
 
-There is no gate, no monitor and no automatic restart. The desktop runs
+There is no gate and no automatic restart. The desktop runs
 `toshy-idempotent-autostart` (on antiX, a block in `~/.desktop-session/startup` does), and that
 runs `toshy-config-start` unless the keymapper is running already in this session (one from
 another session of the same user, normally left over from a logout, is replaced). This starts the four companions in the
 background and becomes the keymapper. Typed in a terminal, or run by `toshy-config-restart`
 (also from the tray icon), it runs itself again in a session of its own, waits until the keymapper
 is ready, and ends. The messages of such a start are in `~/.local/state/toshy/config-start.log`. A
-small program shows the same splash. Nothing stops the keymapper when another user takes the screen.
+small program shows the same splash.
+
+A session monitor of its own (`scripts/toshy-session-monitor-no-systemd.py`) is started with each
+keymapper. It finds the process of the display server (the X server or the Wayland compositor) and
+waits. When that process ends, the user has logged out: the monitor stops the keymapper, which would
+otherwise keep the keyboard at the login screen and in the next user's session, and then ends. A
+screen lock does not end the display server. What the monitor does and why is in
+`~/.local/state/toshy/session-monitor.log`. If it cannot tell which process the display server is, it
+says so there and leaves the keymapper alone. `toshy-debug` runs without it, as it ends with its
+terminal.
 
 ### Uninstall
 
-The uninstaller stops the keymapper, then the services with the monitor first, disables and
-removes the units, and has the user manager reload. It then removes the autostart entries. A gate
-that is still waiting ends cleanly.
+The uninstaller stops the keymapper (without systemd, its session monitor first), then the services
+with the monitor first, disables and removes the units, and has the user manager reload. It then
+removes the autostart entries. A gate that is still waiting ends cleanly.
 
 ## How to find out why it did not start
 
