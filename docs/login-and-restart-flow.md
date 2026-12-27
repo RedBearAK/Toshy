@@ -393,7 +393,8 @@ keymapper, and waits for one of these:
 
 - **A logout.** The process of the display server (the X server or the Wayland compositor) ends. The
   monitor stops the keymapper, which would otherwise keep the keyboard at the login screen and in
-  the next user's session, and then ends too.
+  the next user's session, and then ends too. XDM normally keeps its X server for the next login, so
+  a logout there is not noticed.
 - **Another session in front.** Each session, login screen and text console is on a virtual terminal
   of its own, and the kernel says which one is shown. After a second of another one, the monitor
   stops the keymapper. When its own session has been back for two seconds, it runs

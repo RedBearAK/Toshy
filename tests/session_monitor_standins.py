@@ -103,8 +103,8 @@ class Session:
         return self.launch([sys.executable, path, '-w', '-c', 'toshy_config.py', *words], 'ready')
 
     def monitor(self, keymapper, *more_words):
-        return self.launch([sys.executable, '-I', '-c', DRIVER, MONITOR_PATH, json.dumps(self.changes),
-                            f'--pid={keymapper.pid}', *more_words])
+        return self.launch([sys.executable, '-I', '-B', '-c', DRIVER, MONITOR_PATH,
+                            json.dumps(self.changes), f'--pid={keymapper.pid}', *more_words])
 
     def show_screen(self, name):
         self.write('active-screen', name + '\n')

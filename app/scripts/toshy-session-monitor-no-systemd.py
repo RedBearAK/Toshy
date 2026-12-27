@@ -72,7 +72,8 @@ LOOK_AGAIN_SECS     = 30        # the longest wait without a look, should an eve
 CONNECT_SECS        = 5         # the most the display server gets to accept a connection
 IDENTITY_LOOKS      = 20
 # The keymapper's process is the start script until it becomes the keymapper
-KEYMAPPER_NAMES     = {'toshy-config-start', 'toshy-config-start.sh', 'xwaykeyz'}
+KEYMAPPER_NAMES     = {'toshy-config-start', 'toshy-config-start.sh', 'xwaykeyz',
+                       '.xwaykeyz-wrapped', 'xwaykeyz-wrapped'}     # the last two: from Nix
 LOG_BYTES_MAX       = 200_000   # a longer log is put aside as '.old' at the next start
 
 # The tests point these elsewhere
