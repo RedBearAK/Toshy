@@ -93,7 +93,8 @@ class ServiceMonitor:
     
     Watches the status of Toshy config and session monitor services and calls
     a callback when status changes. The callback receives the current status
-    of both services.
+    of both services. It is called with an unchanged status too, when the services
+    were enabled or disabled, for programs that show their autostart state.
     """
     
     def __init__(self, on_status_changed_callback):
@@ -101,7 +102,7 @@ class ServiceMonitor:
         Initialize the service monitor.
         
         Args:
-            on_status_changed_callback: Function to call when service status changes.
+            on_status_changed_callback: Function to call when service status or autostart changes.
                                         Called with (config_status, session_monitor_status)
         """
         self.on_status_changed = on_status_changed_callback
@@ -122,7 +123,7 @@ class ServiceMonitor:
 
         config_status = self.svc_status_glyph_unknown
         session_monitor_status = self.svc_status_glyph_unknown
-        last_status_tuple = (None, None)
+        last_status_tuple = None
 
         # Try D-Bus approach first
         use_dbus = False
@@ -186,6 +187,26 @@ class ServiceMonitor:
             sessmon_state = _get_state(self.toshy_svc_sessmon)
             return (config_state, sessmon_state)
 
+        def are_enabled_via_dbus():
+            """Whether both services start at login. False when one is not installed, as in the
+            middle of an update."""
+            try:
+                return all(str(systemd1_mgr_iface.GetUnitFileState(service_name)) == 'enabled'
+                            for service_name in (self.toshy_svc_config, self.toshy_svc_sessmon))
+            except dbus.exceptions.DBusException:
+                return False
+
+        def are_enabled_via_shell_cmd():
+            """The same via systemctl subprocess, which prints one line for each service."""
+            try:
+                result = subprocess.run(
+                    ['systemctl', '--user', 'is-enabled', self.toshy_svc_config, self.toshy_svc_sessmon],
+                    capture_output=True, text=True, timeout=5
+                )
+                return result.stdout.split() == ['enabled', 'enabled']
+            except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
+                return False
+
         time.sleep(0.6)  # Initial delay before starting monitoring
 
         while not self.stop_monitoring:
@@ -235,10 +256,14 @@ class ServiceMonitor:
             else:
                 session_monitor_status = self.svc_status_glyph_unknown
 
-            # Notify callback if status changed
+            current_status_tuple += (
+                are_enabled_via_dbus() if use_dbus else are_enabled_via_shell_cmd(),)
+
+            # Notify callback if status or autostart changed
             if current_status_tuple != last_status_tuple:
                 debug(f"Service status changed: "
-                        f"Config={config_status}, SessionMonitor={session_monitor_status}")
+                        f"Config={config_status}, SessionMonitor={session_monitor_status}, "
+                        f"Autostart={current_status_tuple[-1]}")
                 self.on_status_changed(config_status, session_monitor_status)
 
             last_status_tuple = current_status_tuple

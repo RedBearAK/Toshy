@@ -61,6 +61,8 @@ runtime = initialize_toshy_runtime()
 
 import toshy_common.terminal_utils as term_utils
 
+from toshy_common import logger
+
 from toshy_common.env_context import detect_environment
 from toshy_common.monitoring import ServiceMonitor, SettingsMonitor
 from toshy_common.proc_launcher import launch_detached
@@ -78,6 +80,8 @@ from toshy_common.terminal_menu.tmenu_model import (
     detect_gui_display,
 )
 from toshy_common.terminal_menu.tmenu_render import MIN_ROWS, render_frame
+
+logger.VERBOSE      = False     # debug lines would land on the menu's screen
 
 
 __version__ = '20261213'
@@ -146,6 +150,8 @@ class TerminalMenuApp:
         self.wake_main_loop()
 
     def on_service_status_changed(self, config_status, sessmon_status):
+        if (config_status, sessmon_status) == (self.config_status, self.sessmon_status):
+            return      # only the autostart state changed, which the menu does not show
         self.config_status  = config_status
         self.sessmon_status = sessmon_status
         self.wake_main_loop()
