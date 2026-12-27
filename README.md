@@ -784,17 +784,17 @@ Both of these apps will show the current status of the `systemd` services, and a
 If the desktop apps aren't working for some reason, it may be useful to try to launch them from a terminal and see if they have any error output:  
 
 ```
-# Run the newer GTK-4 version (opens the Tkinter version if GTK-4 or libadwaita is missing)
+# Run the GTK-4 version (opens the Tkinter version if GTK-4 or libadwaita is missing)
 toshy-gui
 
-# Run the older Tkinter version
+# Run the Tkinter version
 toshy-gui --tk
 
 # Tray icon indicator app
 toshy-tray
 ```
 
-The GUI Preferences app started as a Tkinter app but has now been converted to GTK-4 in 25.07.1 or later, with some extra features to more closely match the tray indicator app menu.  Really only useful for those who can't use `AppIndicator` apps for some reason.  
+The GUI Preferences app has a GTK-4 version and a Tkinter version, for distros without GTK-4 or libadwaita. Both offer the same options as the tray indicator app menu, so the app is mostly useful for those who can't use `AppIndicator` apps for some reason.  
 
 ◊  
 
