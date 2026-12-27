@@ -170,7 +170,7 @@ class ToshyPreferencesWindow(Gtk.ApplicationWindow):
         self.tools_panel = ToolsPanel(self.cnfg, self.ntfy, env_ctx.DESKTOP_ENV, runtime, self.service_manager, self)
 
         # After creating settings panel, create bottom panel
-        self.bottom_panel = BottomPanel(self.cnfg, self)
+        self.bottom_panel = BottomPanel(self.cnfg, env_ctx.DESKTOP_ENV, self)
 
     def setup_ui(self):
         """Set up the user interface"""
@@ -283,6 +283,7 @@ class ToshyPreferencesApp(Adw.Application):
             GLib.idle_add(self.window.settings_panel.load_settings)
             GLib.idle_add(self.window.tools_panel.load_settings)
             GLib.idle_add(self.window.bottom_panel.update_theme)
+            GLib.idle_add(self.window.bottom_panel.update_tray_icon_set)
 
         def on_service_status_changed(config_status, session_status):
             """Callback for when service status changes"""

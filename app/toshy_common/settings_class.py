@@ -42,11 +42,15 @@ same setting-name string:
   4. `__str__` — add a line to the settings dump so the value appears in debug
      output.
 
+The tray icon set does not follow the pattern either: it is stored for each desktop, in rows
+named `tray_icon_set_<desktop>`, and used through `get_tray_icon_set` and `set_tray_icon_set`.
+All rows are loaded and saved, so a program need not know which desktop it runs on.
+
 The `mru_layouts` table is handled separately (`_save_mru_layouts` plus its own
 query in `load_settings`) and does not follow the four-step pattern above.
 """
 
-__version__ = '20261222'
+__version__ = '20261226'
 
 import os
 import time
@@ -64,12 +68,18 @@ from xwaykeyz.lib.logger import debug, error, warn
 
 from toshy_common.modifier_modes import CAPSLOCK_MODES, CAPSLOCK_MODE_DEFAULT
 from toshy_common.shared_device_context import SharedDeviceContext
+from toshy_common.tray_icons import TRAY_ICON_SETS, TRAY_ICON_SET_DEFAULT
 from toshy_common.overlay_context import (
     OverlayFlag,
     DEFAULT_OVERLAY_MASK,
     OVL_DEPENDENCIES,
     active_flags,
 )
+
+# The tray icon set is stored in one row for each desktop: this prefix and 'env_ctx.DESKTOP_ENV'
+TRAY_ICON_SET_ROW_PREFIX    = 'tray_icon_set_'
+# Stands for a desktop that is not known, the same name as in EnvironmentInfo
+NO_DESKTOP_ENV              = 'none_detected'
 
 
 class Settings:
@@ -93,6 +103,9 @@ class Settings:
         self.start_splash           = True                      # Default: True
         self.gui_dark_theme         = True                      # Default: True     # Older tkinter GUI
         self.gui_theme_mode         = 'auto'                    # Default: True     # Newer GTK-4 GUI
+        # Icon set of the tray icon for each desktop (see get_tray_icon_set). Never changed in place,
+        # always replaced, so that comparisons with an earlier value see the change.
+        self.tray_icon_sets         = {}                        # Default: {} (all 'auto')
         self.override_kbtype        = 'Auto-Adapt'              # Default: 'Auto-Adapt'
 
         # Overlay system — bitmask of OverlayFlag values controlling which
@@ -164,6 +177,18 @@ class Settings:
                 new_mask &= ~child          # parent off, child must be off too
 
         self._overlay_mask = new_mask
+
+    def get_tray_icon_set(self, desktop_env: 'str | None') -> 'str':
+        """The tray icon set chosen on a desktop (a value of 'env_ctx.DESKTOP_ENV'), one of
+        TRAY_ICON_SETS in toshy_common/tray_icons.py"""
+        return self.tray_icon_sets.get(desktop_env or NO_DESKTOP_ENV, TRAY_ICON_SET_DEFAULT)
+
+    def set_tray_icon_set(self, desktop_env: 'str | None', icon_set: 'str'):
+        """Choose the tray icon set for one desktop. Stored by save_settings()."""
+        if icon_set not in TRAY_ICON_SETS:
+            error(f"Unknown tray icon set '{icon_set}' ignored")
+            return
+        self.tray_icon_sets = {**self.tray_icon_sets, desktop_env or NO_DESKTOP_ENV: icon_set}
 
     def ensure_database_setup(self):
         # This will create the database file if it doesn't exist yet
@@ -308,6 +333,9 @@ class Settings:
             ('ST3_in_VSCode',               str(self.ST3_in_VSCode)),
             ('swap_spotlight_and_input',    str(self.swap_spotlight_and_input))
         ]
+        # One row for each desktop, those of the other desktops too
+        settings += [(f'{TRAY_ICON_SET_ROW_PREFIX}{desktop}', icon_set)
+                        for desktop, icon_set in self.tray_icon_sets.items()]
 
         for setting_name, setting_value in settings:
             db_cursor.execute(sql_query, (setting_name, setting_value))
@@ -336,6 +364,7 @@ class Settings:
             db_cursor.execute("SELECT * FROM config_preferences")
 
             rows_prefs = db_cursor.fetchall()
+            tray_icon_sets = {}
             for row in rows_prefs:
                 # Convert the string value to a Python boolean correctly
                 setting_value       = row[1].lower() == 'true'
@@ -347,6 +376,16 @@ class Settings:
                 elif row[0] == 'gui_dark_theme'         : self.gui_dark_theme       = setting_value
 
                 elif row[0] == 'gui_theme_mode'         : self.gui_theme_mode       = row[1]
+
+                # Validated like 'capslock_mode' below
+                elif row[0].startswith(TRAY_ICON_SET_ROW_PREFIX):
+                    icon_set = row[1]
+                    if icon_set not in TRAY_ICON_SETS:
+                        error(f"Unknown {row[0]} '{icon_set}' in prefs DB, "
+                                f"using default '{TRAY_ICON_SET_DEFAULT}'")
+                        icon_set = TRAY_ICON_SET_DEFAULT
+                    tray_icon_sets[row[0][len(TRAY_ICON_SET_ROW_PREFIX):]] = icon_set
+
                 elif row[0] == 'override_kbtype'        : self.override_kbtype      = row[1]
 
                 elif row[0] == 'optspec_layout'         : self.optspec_layout       = row[1]
@@ -374,6 +413,8 @@ class Settings:
                 elif row[0] == 'l_opt_is_sup_and_opt'   : self.l_opt_is_sup_and_opt = setting_value
                 elif row[0] == 'ST3_in_VSCode'          : self.ST3_in_VSCode        = setting_value
                 elif row[0] == 'swap_spotlight_and_input': self.swap_spotlight_and_input = setting_value
+
+            self.tray_icon_sets = tray_icon_sets
 
             db_cursor.execute('''
                 SELECT layout_code, variant_code from mru_layouts 
@@ -509,6 +550,7 @@ class Settings:
         start_splash            = {self.start_splash}
         gui_dark_theme          = {self.gui_dark_theme}
         gui_theme_mode          = '{self.gui_theme_mode}'
+        tray_icon_sets          = {self.tray_icon_sets}
         ------------------------------------------------------------------------------
         override_kbtype         = '{self.override_kbtype}'
         ------------------------------------------------------------------------------

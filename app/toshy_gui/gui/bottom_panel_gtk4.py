@@ -3,6 +3,7 @@ gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, GLib
 
 from toshy_common.logger import debug
+from toshy_common.tray_icons import TRAY_ICON_SETS, TRAY_ICON_SET_LABELS
 
 from toshy_gui.gui.app_css import BOTTOM_HELP_BTN_SIZE as HELP_BUTTON_SIZE
 
@@ -11,10 +12,10 @@ class BottomPanel(Gtk.Box):
     """
     Bottom panel for GTK-4 Toshy Preferences.
     
-    Contains version info on the left and theme control on the right.
+    Contains version info on the left, tray icon and theme controls on the right.
     """
     
-    def __init__(self, cnfg, parent_window=None):
+    def __init__(self, cnfg, desktop_env, parent_window=None):
         debug("=== BottomPanel.__init__ called ===")
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
         
@@ -22,6 +23,7 @@ class BottomPanel(Gtk.Box):
         # self.add_css_class("debug-border")
         
         self.cnfg = cnfg  # Settings object
+        self.desktop_env = desktop_env  # The tray icon set is stored for each desktop
         self.parent_window = parent_window  # For help dialogs
         
         debug(f"BottomPanel initialized with parent_window: {parent_window is not None}")
@@ -52,16 +54,24 @@ class BottomPanel(Gtk.Box):
         info_box.set_valign(Gtk.Align.END)
         self.append(info_box)
         
-        # Spacer to push theme control to the right
+        # Spacer to push the controls to the right
         spacer = Gtk.Box()
         spacer.set_hexpand(True)
         self.append(spacer)
         
-        # Right side - Theme control
+        # Right side - Tray icon control, with the theme control below it
+        controls_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        controls_box.set_valign(Gtk.Align.END)
+        self.append(controls_box)
+
+        tray_icon_control = self.create_tray_icon_control()
+        tray_icon_control.set_halign(Gtk.Align.END)
+        controls_box.append(tray_icon_control)
+
         theme_control = self.create_theme_control()
         theme_control.set_halign(Gtk.Align.END)
         theme_control.set_valign(Gtk.Align.END)
-        self.append(theme_control)
+        controls_box.append(theme_control)
         
         debug("=== BottomPanel.setup_ui completed ===")
         
@@ -94,6 +104,72 @@ class BottomPanel(Gtk.Box):
         debug("Info section created")
         return info_box
         
+    def create_tray_icon_control(self):
+        """Create the control for the tray icon's icon set (same as the tray menu's submenu)"""
+        container = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+
+        tray_icon_label = Gtk.Label(label="Tray Icon Set:")
+        tray_icon_label.add_css_class("control-label")
+        container.append(tray_icon_label)
+
+        self.tray_icon_dropdown = Gtk.DropDown()
+        self.tray_icon_dropdown.set_size_request(150, -1)   # Same width as the theme dropdown
+        string_list = Gtk.StringList()
+        for icon_set in TRAY_ICON_SETS:
+            string_list.append(TRAY_ICON_SET_LABELS.get(icon_set, icon_set))
+        self.tray_icon_dropdown.set_model(string_list)
+        self.update_tray_icon_set()
+        self.tray_icon_dropdown.connect('notify::selected', self.on_tray_icon_set_changed)
+        container.append(self.tray_icon_dropdown)
+
+        if self.parent_window:
+            help_button = Gtk.Button(label="?")
+            help_button.set_size_request(HELP_BUTTON_SIZE, HELP_BUTTON_SIZE)
+            help_button.set_valign(Gtk.Align.END)
+            help_button.set_tooltip_text("Show help for the tray icon set")
+            help_button.add_css_class("bottom-help-button")
+
+            help_title = "Tray Icon Set"
+            help_text = (
+                "Choose how the Toshy icon in the system tray should look:\n\n"
+                "• Auto: Symbolic on desktops known to have trouble with the color icons, "
+                "color on all others\n"
+                "• Color: Always use the color icons\n"
+                "• Grayscale: Gray icons with fixed colors, for panels that show the "
+                "symbolic ones badly\n"
+                "• Symbolic: Single-color icons that follow the panel's theme "
+                "(LXDE cannot show them and uses the color icons)\n\n"
+                "The choice is remembered for each desktop environment. "
+                "Other Toshy icons are not affected."
+            )
+
+            help_button.connect('clicked', lambda btn: self.show_help_dialog(help_title, help_text))
+            container.append(help_button)
+
+        return container
+
+    def on_tray_icon_set_changed(self, dropdown, pspec):
+        """Handle tray icon dropdown selection change"""
+        selected_index = dropdown.get_selected()
+        if not 0 <= selected_index < len(TRAY_ICON_SETS):
+            return      # nothing selected
+        new_icon_set = TRAY_ICON_SETS[selected_index]
+
+        # No-change guard: see on_theme_changed.
+        if self.cnfg.get_tray_icon_set(self.desktop_env) == new_icon_set:
+            return
+
+        debug(f"Tray icon set changed to: '{new_icon_set}'")
+        self.cnfg.set_tray_icon_set(self.desktop_env, new_icon_set)
+        self.cnfg.save_settings()
+
+    def update_tray_icon_set(self):
+        """Update tray icon dropdown from the setting (at creation, and on external changes)"""
+        target_index = TRAY_ICON_SETS.index(self.cnfg.get_tray_icon_set(self.desktop_env))
+        # Only update if different to avoid triggering callbacks
+        if self.tray_icon_dropdown.get_selected() != target_index:
+            self.tray_icon_dropdown.set_selected(target_index)
+
     def create_theme_control(self):
         """Create the theme selection control (Auto/Light/Dark)"""
         debug("Creating theme control...")

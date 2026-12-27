@@ -562,6 +562,7 @@ In the tray icon menu, you'll find a number of useful functions:
 - Item to open the GUI app
 - Item to open the Toshy config folder
 - Item to show the services log (journal)
+- Tray Icon Set submenu
 - Items to disable or remove the tray icon
 
 ### Why there are separate items for "Services" and "Config-Only"
@@ -595,6 +596,10 @@ And what each of these preferences do:
 `Forced Numpad` - Enabled by default, this causes a PC keyboard's numeric keypad to simulate how a full-sized Apple keyboard behaves in macOS, where the keypad always acts like a numeric keypad. If you need the navigation functions, this can be disabled from the tray icon menu or GUI app, or with Option+NumLock (Fn+Clear also works on an Apple keyboard). The "Clear" key on an Apple keyboard is actually a NumLock key.  
 
 `Media Arrows Fix` - If you have a laptop like mine where they put "media" functions (PlayPause/Stop/Rew/Fwd) on the arrow/cursor keys (when holding the `Fn` key), this preference option will "fix" them by letting the arrow keys behave like the arrow keys on a MacBook instead. They will be PgUp/PgDn/Home/End when holding the `Fn` key, and as long as the `Fn` key is included you can use them in keyboard shortcuts like `Fn+Shift+PgDn` (to select a page of text below the cursor, for example).  
+
+### Tray Icon Set submenu
+
+The tray icon has three sets of icons. `Color` and `Grayscale` have fixed colors, and `Symbolic` icons have a single color that follows the theme of the panel. If your panel shows the symbolic icons badly, try `Grayscale`. `Auto` (default) uses the symbolic icons on COSMIC and the color icons on other desktops. LXDE cannot show the symbolic icons, so it uses the color icons if `Symbolic` is chosen. The choice is remembered for each desktop environment, and is also in the GTK4 preferences app. It only affects the tray icon.  
 
 ### OptSpec Layout submenu
 

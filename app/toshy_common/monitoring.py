@@ -41,9 +41,9 @@ class SettingsMonitor:
                             if not callable(getattr(self.settings_obj, attr)) and 
                             not attr.startswith("__")]
         
-        # Filter out attributes that are not strings, booleans, or integers
+        # Filter out attributes that are not strings, booleans, integers or dictionaries
         filtered_attributes = [attr for attr in all_attributes 
-                                if isinstance(getattr(self.settings_obj, attr), (str, bool, int))]
+                                if isinstance(getattr(self.settings_obj, attr), (str, bool, int, dict))]
         
         # Create a list of tuples with attribute name and value pairs
         settings_list = [(attr, getattr(self.settings_obj, attr)) for attr in filtered_attributes]

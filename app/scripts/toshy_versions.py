@@ -104,6 +104,8 @@ shared_device_path      = os.path.join(toshy_dir_path,
                             'toshy_common', 'shared_device_context.py')
 terminal_utils_path     = os.path.join(toshy_dir_path,
                             'toshy_common', 'terminal_utils.py')
+tray_icons_path         = os.path.join(toshy_dir_path,
+                            'toshy_common', 'tray_icons.py')
 wl_string_decoding_path = os.path.join(toshy_dir_path,
                             'toshy_common', 'wayland_string_decoding.py')
 xkb_check_path          = os.path.join(toshy_dir_path,
@@ -225,6 +227,7 @@ components = [
     ("Settings Manager",            settings_mgr_path),
     ("Shared Device Context",       shared_device_path),
     ("Terminal Utils",              terminal_utils_path),
+    ("Tray Icons",                  tray_icons_path),
     ("Wayland String Decoding",     wl_string_decoding_path),
     ("XKB Options Check",           xkb_check_path),
     (None, None),                   # Spacing
