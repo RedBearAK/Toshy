@@ -421,10 +421,12 @@ def test_check_of_a_portal_that_does_not_tell_its_version(home, checked):
     assert (status, verdict) == (0, CAN) and home.run('on').returncode == 0
 
 
-def test_check_over_ssh_asks_the_user_manager_for_the_session(home, checked):
+def test_over_ssh_the_user_manager_is_asked_for_the_session(home, checked):
     assert checked(XDG_SESSION_TYPE='tty')[:1] == (0,)
     home.set(environment='XDG_SESSION_TYPE=x11\n')
     assert checked(XDG_SESSION_TYPE='tty')[1]['Wayland session'] == 'no (this is an X11 session)'
+    result = home.run('on', XDG_SESSION_TYPE='tty')
+    assert result.returncode == 1 and 'X11 session' in result.stdout and home.files() == []
     home.set(environment='LANG=C\n')
     status, rows, verdict = checked(XDG_SESSION_TYPE='')
     assert rows['Wayland session'].startswith('not known') and verdict.startswith('It is not known')

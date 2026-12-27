@@ -50,7 +50,7 @@ def remote_control(settings: 'PortalSettings') -> 'str':
 def main() -> 'int':
     settings = PortalSettings(os.environ, os.path.join(os.environ.get('XDG_RUNTIME_DIR', ''), OWN_NAME))
     home = os.environ.get('HOME') or os.path.expanduser('~')
-    answer = remote_control(settings).replace(settings.config_home, '~/.config').replace(home, '~')
+    answer = remote_control(settings).replace(home, '~')
     lines = [f'remote-control: {answer}']
     if settings.user_file_problem():
         lines.append('own-settings: no')

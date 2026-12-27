@@ -723,7 +723,7 @@ toshy-remote-keys status    (show how it stands)
 toshy-remote-keys check     (look whether it can work on this system)
 ```
 
-Not every desktop has what this needs. `toshy-remote-keys check` lists what is there and what is missing, and changes nothing. Its output holds no names or folders of yours, so it can be pasted into a report.  
+Not every desktop has what this needs. `toshy-remote-keys check` lists what is there and what is missing, and changes nothing. Its output leaves out your user name, computer name and home folder, so that it can be pasted into a report.  
 
 On the Linux computer that receives the keys:  
 

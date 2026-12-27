@@ -2,9 +2,10 @@
 
 
 # Turn the remapping of keys from remote control programs (Deskflow, Input Leap and others)
-# on or off, show how it stands, or check whether it can work here. Such programs send their keys through the desktop portal
-# straight to the desktop, where Toshy does not see them; the remote keys helper puts them on a
-# virtual keyboard instead. For Wayland sessions with systemd. Off unless the user turns it on.
+# on or off, show how it stands, or check whether it can work here. Such programs send their keys
+# through the desktop portal straight to the desktop, where Toshy does not see them; the remote
+# keys helper puts them on a virtual keyboard instead. For Wayland sessions with systemd. Off
+# unless the user turns it on.
 #
 # It is on when the helper's unit is in the user's systemd folder. No Python is needed here, so
 # that turning it off works also when Toshy's Python does not.
@@ -265,7 +266,8 @@ show_status() {
     show_last_message
     echo "To have the portal look for it again:  systemctl --user restart $PORTAL_UNIT"
     if [[ ! -e "$SYSTEM_PORTAL_FILE" ]]; then
-        echo "If that does not help: older portals (before version $OLDEST_PORTAL_WITHOUT_SUDO) look only in a system folder."
+        echo "If that does not help: older portals (before version $OLDEST_PORTAL_WITHOUT_SUDO)" \
+                "look only in a system folder."
         echo "Put the helper's file there and start the portal again:"
         echo "    sudo install -m 644 '$SHIPPED_PORTAL_FILE' '$SYSTEM_PORTAL_FILE'"
     fi
