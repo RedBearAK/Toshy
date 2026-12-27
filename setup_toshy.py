@@ -9546,6 +9546,7 @@ def finish_install_with_reboot_check():
         print()     # Blank line to separate from the check's output.
         print("Verified in this session: the input devices are usable now, and the Toshy")
         print(f"config service ('{config_service_name}') is running.")
+        show_task_completed_msg()
         # The device permissions are fine now: their reasons and the marker go. The re-login
         # reasons ('path', 'cinnamon') are left and shown as notes; the check says nothing
         # about them.

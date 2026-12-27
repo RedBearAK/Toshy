@@ -62,6 +62,7 @@ PERMISSIONS_LINE = 'ALERT: Permissions changed. You MUST reboot for Toshy to wor
 NOTICE_FIRST = "NOTE: The touchpad's disable-while-typing fix for Toshy's virtual"
 NOTICE_SECOND = 'keyboard takes effect after you log out and back in once (or reboot).'
 WORKS_NOW = 'Keyboard remapping works now.'
+COMPLETED_LINE = '>> Task completed successfully <<'
 VERIFIED_LINE = 'Verified in this session: the input devices are usable now, and the Toshy'
 NO_REBOOT_LINE = 'Rebooting should not be necessary.'
 FAILED_LINE_START = 'Not confirmed in this session: '
@@ -398,6 +399,7 @@ def _assert_reboot_kept(closing, label):
     assert 'remove' not in closing.marker_calls, f'{label}: marker removed'
     assert 'create' in closing.marker_calls, f'{label}: marker not written'
     assert VERIFIED_LINE not in closing.output_text, f'{label}: {closing.output_text!r}'
+    assert COMPLETED_LINE not in closing.output_text, f'{label}: {closing.output_text!r}'
     assert closing.count_of(FAILED_LINE_START) == 1, f'{label}: {closing.output_text!r}'
     assert closing.count_of(WARNING_LINE) == 0, f'{label}: {closing.output_text!r}'
 
@@ -534,6 +536,8 @@ def test_check_runs_without_a_reason():
             in closing.output_text), closing.output_text
     assert closing.index_of('Checking that Toshy works in this session') < (
         closing.index_of(VERIFIED_LINE)), closing.output_text
+    assert closing.index_of(VERIFIED_LINE) < closing.index_of(COMPLETED_LINE), (
+        closing.output_text)
     return True
 
 
@@ -698,6 +702,7 @@ def test_no_reason_failed_check_warns():
         assert closing.count_of(NO_REBOOT_LINE) == 0, f'{label}: {closing.output_text!r}'
         assert closing.count_of(WORKS_NOW) == 0, f'{label}: {closing.output_text!r}'
         assert VERIFIED_LINE not in closing.output_text, f'{label}: {closing.output_text!r}'
+        assert COMPLETED_LINE not in closing.output_text, f'{label}: {closing.output_text!r}'
         assert closing.count_of('ALERT:') == 0, f'{label}: {closing.output_text!r}'
         assert closing.marker_calls == [], f'{label}: {closing.marker_calls!r}'
         assert closing.tray_started(), f'{label}: tray not started'
