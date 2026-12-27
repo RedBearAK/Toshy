@@ -97,6 +97,13 @@ case "$#:${1:-}" in
     *)                  show_usage >&2; exit 2 ;;
 esac
 
+# Set by the session monitor of systems without systemd when it starts the keymapper again after
+# another user's turn at the screen: this session's virtual terminal. There is no splash then,
+# and no program started below inherits it.
+session_return="${TOSHY_SESSION_RETURN:-}"
+unset TOSHY_SESSION_RETURN
+[[ "$session_return" =~ ^tty[0-9]+$ ]] || session_return=''
+
 "$HOME/.local/bin/toshy-services-stop"
 
 ############################  COMPANION D-BUS SERVICES  #####################################
@@ -140,6 +147,8 @@ fi
 # 'toshy_common/keycheck.py' stop it in the same way.
 # shellcheck disable=SC1091
 source "${script_path%/*}/../toshy-stop-earlier.sh" && toshy_stop_config_start_splash
+# The session monitor of an earlier start, stopped before its keymapper: each start brings its own
+toshy_stop_session_monitor
 
 # Stopped only here, right before the new keymapper: of two starts at nearly the same moment,
 # the later one stops the keymapper of the other.
@@ -155,8 +164,17 @@ if command -v xwaykeyz >/dev/null 2>&1; then
     # child of the keymapper, with no input; the keymapper's stdout and stderr are not
     # touched, and nothing here waits for it. Missing or failing, it changes nothing.
     start_notice="${TOSHY_PROGRAM_FOLDER}/scripts/toshy-config-start-notice.py"
-    if [[ -n "${TOSHY_PYTHON:-}" ]] && [[ -f "$start_notice" ]]; then
+    if [[ -n "${TOSHY_PYTHON:-}" ]] && [[ -f "$start_notice" ]] && [[ -z "$session_return" ]]; then
         ( cd / && exec "${TOSHY_PYTHON}" -I -u "$start_notice" --pid="$$" </dev/null & )
+    fi
+    # Without systemd, the session monitor ends the keymapper at the logout, and stops it while
+    # another session is in front. Started like the splash, for the same process id; missing or
+    # failing, it changes nothing either.
+    session_monitor="${TOSHY_PROGRAM_FOLDER}/scripts/toshy-session-monitor-no-systemd.py"
+    if [[ -n "${TOSHY_PYTHON:-}" ]] && [[ -f "$session_monitor" ]] \
+            && [[ -r /proc/1/comm ]] && [[ "$(< /proc/1/comm)" != 'systemd' ]]; then
+        ( cd / && exec "${TOSHY_PYTHON}" -I -u "$session_monitor" --pid="$$" \
+                    ${session_return:+--screen="$session_return"} </dev/null & )
     fi
     # '--flush': each message is in the log at once (start_in_background() looks for one)
     exec xwaykeyz --flush -w -c "${TOSHY_CONFIG_FOLDER}/toshy_config.py"

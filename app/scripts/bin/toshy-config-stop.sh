@@ -22,6 +22,8 @@ echo "Stopping Toshy manual config script..."
 script_path="$(readlink -f -- "${BASH_SOURCE[0]}")"
 # shellcheck disable=SC1091
 source "${script_path%/*}/../toshy-stop-earlier.sh" && toshy_stop_config_start_splash
+# The session monitor, so that nothing starts the keymapper again after this stop
+toshy_stop_session_monitor
 
 # A 'toshy-config-start' shell that has not yet become the keymapper ('exec'),
 # stopped before the keymapper so that it cannot start a new one after this stop. Matched by

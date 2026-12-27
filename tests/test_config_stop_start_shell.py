@@ -183,8 +183,8 @@ def test_the_pattern_finds_a_start_shell_by_a_bin_bash_shebang(tmp_path):
 
 
 def test_the_stop_script_stops_in_order_with_these_arguments(tmp_path):
-    """The splash runner first, then the start shell (by this user's processes and the
-    pattern above), then the keymappers as before."""
+    """The splash runner first, then the session monitor, then the start shell (by this user's
+    processes and the pattern above), then the keymappers as before."""
     root = str(tmp_path)
     recorder_bin = os.path.join(root, 'recorder-bin')
     log_path = os.path.join(root, 'calls.log')
@@ -203,7 +203,9 @@ def test_the_stop_script_stops_in_order_with_these_arguments(tmp_path):
     uid = str(os.getuid())
     assert calls[0][:4] == ['pkill', '-u', uid, '-f'], calls
     assert calls[0][4].endswith(r'scripts/toshy-config-start-notice\.py --pid=[0-9]+$'), calls
-    assert calls[1:] == [
+    assert calls[1][:4] == ['pkill', '-u', uid, '-f'], calls
+    assert r'scripts/toshy-session-monitor-no-systemd\.py --pid=[0-9]+' in calls[1][4], calls
+    assert calls[2:] == [
         ['pkill', '-u', uid, '-f', start_shell_pattern()],
         ['pkill', '-f', '/bin/keyszer'],
         ['pkill', '-f', '/bin/xwaykeyz'],

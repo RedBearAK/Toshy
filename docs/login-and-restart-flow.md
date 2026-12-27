@@ -359,7 +359,7 @@ the monitor does not rely on it.
 ### Switching users
 
 The monitor stops Toshy while another user has the screen, and starts it again when you come
-back.
+back. Without systemd [another monitor](#no-systemd) does the same.
 
 ### A wrong or late environment
 
@@ -379,20 +379,41 @@ desktop session, and there the login kickstart starts it. The details are in
 
 ### No systemd
 
-There is no gate, no monitor and no automatic restart. The desktop runs
+There is no gate and no automatic restart. The desktop runs
 `toshy-idempotent-autostart` (on antiX, a block in `~/.desktop-session/startup` does), and that
 runs `toshy-config-start` unless the keymapper is running already in this session (one from
 another session of the same user, normally left over from a logout, is replaced). This starts the four companions in the
 background and becomes the keymapper. Typed in a terminal, or run by `toshy-config-restart`
 (also from the tray icon), it runs itself again in a session of its own, waits until the keymapper
 is ready, and ends. The messages of such a start are in `~/.local/state/toshy/config-start.log`. A
-small program shows the same splash. Nothing stops the keymapper when another user takes the screen.
+small program shows the same splash.
+
+A session monitor of its own (`scripts/toshy-session-monitor-no-systemd.py`) is started with each
+keymapper, and waits for one of these:
+
+- **A logout.** The process of the display server (the X server or the Wayland compositor) ends. The
+  monitor stops the keymapper, which would otherwise keep the keyboard at the login screen and in
+  the next user's session, and then ends too. XDM normally keeps its X server for the next login, so
+  a logout there is not noticed.
+- **Another session in front.** Each session, login screen and text console is on a virtual terminal
+  of its own, and the kernel says which one is shown. After a second of another one, the monitor
+  stops the keymapper. When its own session has been back for two seconds, it runs
+  `toshy-config-start` again, without the splash.
+- **The keymapper ends.** You stopped it or started it again: the monitor ends. It never starts a
+  keymapper that it did not stop, and `toshy-config-stop` during another user's turn keeps it off.
+
+A screen lock changes nothing, unless the lock is a login screen on another virtual terminal. What
+the monitor does and why is in `~/.local/state/toshy/session-monitor.log`, and
+`toshy-services-status` says whether it runs. If it cannot tell for certain which process the display
+server is, it says so in the log and leaves the keymapper alone; if only the virtual terminal is
+uncertain, it watches for a logout alone. `toshy-debug` runs without the monitor: it ends with its
+terminal, but keeps the keyboard while another user has the screen.
 
 ### Uninstall
 
-The uninstaller stops the keymapper, then the services with the monitor first, disables and
-removes the units, and has the user manager reload. It then removes the autostart entries. A gate
-that is still waiting ends cleanly.
+The uninstaller stops the keymapper (without systemd, its session monitor first), then the services
+with the monitor first, disables and removes the units, and has the user manager reload. It then
+removes the autostart entries. A gate that is still waiting ends cleanly.
 
 ## How to find out why it did not start
 
@@ -411,6 +432,7 @@ Begin with `toshy-services-status`, then `toshy-services-log`.
 | `Waiting for 'xset -q'` in the log | The `DISPLAY` value in that line | The X server does not answer there. |
 | Everything but the monitor is `inactive` | `toshy-services-log`: `SESSMON_SVC: Stopping` | The monitor stopped Toshy; the line says why. |
 | The same, in or after Game Mode | What `toshy-services-start` says | Toshy does not run in Game Mode and starts at the next desktop login. |
+| Without systemd: no remapping after another user's turn, or it stops unexpectedly | `~/.local/state/toshy/session-monitor.log` | The [session monitor](#no-systemd) names each stop and start and the reason. |
 | It works only after a second start | `toshy-services-log`: `Toshy start canary`; for the login kickstart's own line see [there](#the-login-kickstart) | One of the older workarounds below had to act. |
 
 To see what the gate sees, without waiting:

@@ -22,6 +22,8 @@ fi
 script_path="$(readlink -f -- "${BASH_SOURCE[0]}")"
 # shellcheck disable=SC1091
 source "${script_path%/*}/../toshy-stop-earlier.sh" && toshy_stop_config_start_splash
+# The session monitor of an earlier start. This start has none: it ends with its terminal.
+toshy_stop_session_monitor
 
 pkill -f "bin/xwaykeyz"
 pkill -f "bin/keyszer"
