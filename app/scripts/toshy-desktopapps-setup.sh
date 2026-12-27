@@ -80,6 +80,12 @@ icon_files=(
     "toshy_app_icon_rainbow_inverse_grayscale.svg"
     "toshy_app_icon_rainbow_inverse.svg"
     "toshy_app_icon_rainbow.svg"
+    "toshy_tray_active_grayscale.svg"
+    "toshy_tray_inactive_grayscale.svg"
+    "toshy_tray_undefined_grayscale.svg"
+    "toshy_tray_active-symbolic.svg"
+    "toshy_tray_inactive-symbolic.svg"
+    "toshy_tray_undefined-symbolic.svg"
 )
 
 

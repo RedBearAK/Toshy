@@ -61,6 +61,9 @@ from toshy_common.logger import *
 from toshy_common.env_context import detect_environment
 from toshy_common.settings_class import Settings
 from toshy_common.modifier_modes import CAPSLOCK_MODES, CAPSLOCK_MODE_LABELS
+from toshy_common.tray_icons import (
+    NO_ICON_STEPS_DESKTOPS, NO_SYMBOLIC_ICON_DESKTOPS, TRAY_ICON_NAMES, TRAY_ICON_SETS,
+    TRAY_ICON_SET_LABELS, resolve_icon_set, tray_icon_name)
 from toshy_common.process_manager import ProcessManager
 from toshy_common.service_manager import ServiceManager
 from toshy_common import autostart_manager
@@ -101,6 +104,7 @@ from gi.repository import Gtk, GLib
 
 # Fix for Solus Budgie failing to show proper icons when using full path. Use base file name string.
 # Icon files will all be copied into the local-share-icons location to make this work. 
+# These are for notifications. The tray icon's own names come from 'toshy_common/tray_icons.py'.
 icon_file_active                = "toshy_app_icon_rainbow"
 icon_file_grayscale             = "toshy_app_icon_rainbow_inverse_grayscale"
 icon_file_inverse               = "toshy_app_icon_rainbow_inverse"
@@ -169,12 +173,6 @@ if (env_ctx.DESKTOP_ENV == 'cinnamon' and env_ctx.SESSION_TYPE == 'wayland'
     show_cinnamon_wayland_warning()
 
 
-# COSMIC: Desktop environment messes with tray icon, so use 'grayscale' icon for all states
-if env_ctx.DESKTOP_ENV == 'cosmic':
-    icon_file_active    = icon_file_grayscale
-    icon_file_inverse   = icon_file_grayscale
-
-
 loop = None
 
 # Settings class object setup
@@ -199,9 +197,22 @@ user_sysctl     = f'{sysctl_cmd} --user'
 main_menu = Gtk.Menu()
 # Add menu items here using Gtk.MenuItem and Gtk.ImageMenuItem
 
+# Only systemd can tell the tray how the Toshy services are doing
+tray_gets_status = bool(runtime.is_systemd and shutil.which('systemctl'))
+tray_icon_state  = 'undefined'      # until the first report from the service monitor
+
+# The set the icon is made with below, and the set asked for last
+tray_icon_set_shown     = resolve_icon_set(cnfg.get_tray_icon_set(env_ctx.DESKTOP_ENV), env_ctx.DESKTOP_ENV)
+tray_icon_set_wanted    = tray_icon_set_shown
+# The steps through the icons when the set changes (see start_icon_steps())
+TRAY_ICON_STEP_MS       = 200
+tray_icon_steps         = []        # icon names still to show
+tray_icon_steps_timer   = None      # GLib source ID while the steps run
+
 tray_indicator = AppIndicator3.Indicator.new(
     "Toshy Tray Icon Undefined",
-    icon_name=icon_file_grayscale,
+    icon_name=tray_icon_name(
+        cnfg.get_tray_icon_set(env_ctx.DESKTOP_ENV), env_ctx.DESKTOP_ENV, tray_gets_status, tray_icon_state),
     category=AppIndicator3.IndicatorCategory.APPLICATION_STATUS)
 # A panel that started before the icon folder was made (first install) may not find the icons by
 # name until the next login (LXQt). Same folder as in 'toshy-desktopapps-setup.sh'.
@@ -210,6 +221,75 @@ tray_indicator.set_icon_theme_path(
 tray_indicator.set_status(AppIndicator3.IndicatorStatus.ACTIVE)
 tray_indicator.set_menu(main_menu)
 tray_indicator.set_title("Toshy Status Indicator") # try to set what might show in tooltip
+
+
+def tray_icon_description():
+    """The icon's text for screen readers"""
+    if tray_gets_status:
+        return f'Toshy Tray Icon {tray_icon_state.capitalize()}'
+    return 'Toshy Tray Icon'
+
+
+def show_state_icon():
+    """Show the icon for the services' state in the chosen icon set, and end any steps"""
+    global tray_icon_set_shown, tray_icon_set_wanted, tray_icon_steps_timer
+    if tray_icon_steps_timer is not None:
+        GLib.source_remove(tray_icon_steps_timer)
+        tray_icon_steps_timer = None
+    preference = cnfg.get_tray_icon_set(env_ctx.DESKTOP_ENV)
+    tray_icon_set_shown = tray_icon_set_wanted = resolve_icon_set(preference, env_ctx.DESKTOP_ENV)
+    tray_indicator.set_icon_full(
+        tray_icon_name(preference, env_ctx.DESKTOP_ENV, tray_gets_status, tray_icon_state),
+        tray_icon_description())
+
+
+def show_next_icon_step():
+    """Timeout callback: the next icon of the steps, or the state's icon after the last one"""
+    global tray_icon_steps_timer
+    try:
+        if tray_icon_steps:
+            # The text stays the state's, so a screen reader does not hear of every step
+            tray_indicator.set_icon_full(tray_icon_steps.pop(0), tray_icon_description())
+            return True
+    except Exception as step_err:
+        error(f'Problem in the steps through the tray icons: {step_err}')
+    tray_icon_steps_timer = None    # returning False ends it
+    show_state_icon()
+    return False
+
+
+def start_icon_steps(new_set):
+    """A flourish for a new icon set: through the icons of the set shown so far, then those of
+    the new one, to the state's icon. Not on the desktops in NO_ICON_STEPS_DESKTOPS, nor when the
+    desktop's animations are switched off."""
+    global tray_icon_steps, tray_icon_steps_timer
+    old_set = tray_icon_set_shown
+    gtk_settings = Gtk.Settings.get_default()
+    if new_set == old_set or env_ctx.DESKTOP_ENV in NO_ICON_STEPS_DESKTOPS or not gtk_settings \
+            or not gtk_settings.get_property('gtk-enable-animations'):
+        show_state_icon()
+        return
+    if tray_icon_steps_timer is not None:
+        GLib.source_remove(tray_icon_steps_timer)
+        tray_icon_steps_timer = None
+    tray_icon_steps = [TRAY_ICON_NAMES[old_set][state] for state in ('active', 'inactive', 'undefined')]
+    tray_icon_steps += [TRAY_ICON_NAMES[new_set][state] for state in ('undefined', 'inactive', 'active')]
+    tray_icon_steps_timer = GLib.timeout_add(TRAY_ICON_STEP_MS, show_next_icon_step)
+
+
+def update_tray_icon(new_state=None, at_startup=False):
+    """Follow a change of the services' state ('new_state') or of the icon set (without it).
+    Main thread only: use GLib.idle_add()."""
+    global tray_icon_state, tray_icon_set_wanted
+    if new_state is not None:
+        tray_icon_state = new_state
+    icon_set = resolve_icon_set(cnfg.get_tray_icon_set(env_ctx.DESKTOP_ENV), env_ctx.DESKTOP_ENV)
+    if icon_set != tray_icon_set_wanted and not at_startup:
+        tray_icon_set_wanted = icon_set
+        start_icon_steps(icon_set)
+    elif tray_icon_steps_timer is None:
+        show_state_icon()
+    return False    # Don't repeat (GLib.idle_add)
 
 
 # -------- MENU ACTION FUNCTIONS ----------------------------------------------
@@ -810,6 +890,54 @@ autostart_submenu.append(start_splash_item)
 autostart_submenu_item.set_submenu(autostart_submenu)
 main_menu.append(autostart_submenu_item)
 
+###############################################################
+# Tray Icon Set submenu (also with the barebones config: only the tray itself uses it)
+
+def load_tray_icon_set_submenu_settings():
+    cnfg.load_settings()
+    active_item = tray_icon_set_items_dct.get(cnfg.get_tray_icon_set(env_ctx.DESKTOP_ENV))
+    if active_item:
+        set_item_active_thread_safe(active_item, True)
+
+
+def save_tray_icon_set_setting(menu_item, icon_set):
+    if not menu_item.get_active():
+        return
+
+    # No-change guard: programmatic updates (startup load, settings monitor
+    # echoes) re-fire 'toggled' after cnfg already holds the value.
+    if cnfg.get_tray_icon_set(env_ctx.DESKTOP_ENV) == icon_set:
+        return
+
+    cnfg.set_tray_icon_set(env_ctx.DESKTOP_ENV, icon_set)
+    cnfg.save_settings()
+    load_tray_icon_set_submenu_settings()
+    update_tray_icon()
+
+
+tray_icon_set_submenu = Gtk.Menu()
+tray_icon_set_submenu_item = Gtk.MenuItem(label='Tray Icon Set')
+tray_icon_set_submenu_item.set_submenu(tray_icon_set_submenu)
+main_menu.append(tray_icon_set_submenu_item)
+
+tray_icon_set_items_dct = {}
+group_tray_icon_set = None
+for _icon_set in TRAY_ICON_SETS:
+    _icon_set_label = TRAY_ICON_SET_LABELS.get(_icon_set, _icon_set)
+    _icon_set_item = Gtk.RadioMenuItem.new_with_label(group_tray_icon_set, _icon_set_label)
+    _icon_set_item.connect('toggled', save_tray_icon_set_setting, _icon_set)
+    tray_icon_set_submenu.append(_icon_set_item)
+    tray_icon_set_items_dct[_icon_set] = _icon_set_item
+    if group_tray_icon_set is None:
+        group_tray_icon_set = _icon_set_item.get_group()
+
+# Can still be the stored choice, made in the preferences app, and is then shown as such
+if env_ctx.DESKTOP_ENV in NO_SYMBOLIC_ICON_DESKTOPS:
+    tray_icon_set_items_dct['symbolic'].set_sensitive(False)
+
+# End of Tray Icon Set submenu
+###############################################################
+
 remove_tray_icon_item = Gtk.MenuItem(label="Remove Icon from Tray")
 remove_tray_icon_item.connect("activate", fn_remove_tray_icon)
 main_menu.append(remove_tray_icon_item)
@@ -826,12 +954,10 @@ def main():
 
     global loop
 
-    # On distros known to not use 'systemd', use 'inverse' icon (except on COSMIC)
-    if env_ctx.DESKTOP_ENV != 'cosmic' and not runtime.is_systemd:
-        tray_indicator.set_icon_full(icon_file_inverse, "Toshy Tray Icon Inactive")
-
     def on_settings_changed():
         """Callback for when settings change - update GTK UI."""
+        GLib.idle_add(load_tray_icon_set_submenu_settings)
+        GLib.idle_add(update_tray_icon)
         if not runtime.barebones_config:
             GLib.idle_add(load_prefs_submenu_settings)
             GLib.idle_add(load_capslock_mode_submenu_settings)
@@ -847,11 +973,11 @@ def main():
         """Callback for when service status changes - update tray icon and labels."""
         # Update tray icon based on status
         if config_status == 'Active' and session_monitor_status == 'Active':
-            GLib.idle_add(tray_indicator.set_icon_full, icon_file_active, "Toshy Tray Icon Active")
+            GLib.idle_add(update_tray_icon, 'active')
         elif config_status == 'Inactive' and session_monitor_status == 'Inactive':
-            GLib.idle_add(tray_indicator.set_icon_full, icon_file_inverse, "Toshy Tray Icon Inactive") 
+            GLib.idle_add(update_tray_icon, 'inactive')
         else:
-            GLib.idle_add(tray_indicator.set_icon_full, icon_file_grayscale, "Toshy Tray Icon Undefined")
+            GLib.idle_add(update_tray_icon, 'undefined')
         
         # Update menu labels
         config_label = f'       Config: {config_status}'
@@ -862,7 +988,7 @@ def main():
     settings_monitor = SettingsMonitor(cnfg, on_settings_changed)
     service_monitor = ServiceMonitor(on_service_status_changed)
 
-    if shutil.which('systemctl') and runtime.is_systemd:
+    if tray_gets_status:
         # Help out the config file user service - only import existing env vars
         env_vars_to_check = [
             "KDE_SESSION_VERSION",
@@ -884,6 +1010,10 @@ def main():
         service_monitor.start_monitoring()
 
     settings_monitor.start_monitoring()
+
+    # The icon set may have been changed since the indicator was made
+    load_tray_icon_set_submenu_settings()
+    update_tray_icon(at_startup=True)
 
     if not runtime.barebones_config:
         # load the settings for the preferences submenu toggle items

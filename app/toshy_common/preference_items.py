@@ -29,10 +29,12 @@ load. CAPSLOCK_MODE_GROUP below only wraps those constants so that UIs can
 iterate all three choice groups uniformly; it does not copy them.
 
 Overlay flags are deliberately absent: toshy_common/overlay_context.py
-already provides OVL_METADATA for exactly this purpose.
+already provides OVL_METADATA for exactly this purpose. The tray icon set
+is absent too: it is stored for each desktop, and its values and labels are
+in toshy_common/tray_icons.py.
 """
 
-__version__ = '20260804'
+__version__ = '20261226'
 
 from dataclasses import dataclass, field
 

@@ -9470,6 +9470,8 @@ def toshy_pieces_in_home():
                 os.path.join(local_share, 'icons', 'toshy_app_icon_*.svg'),
                 os.path.join(local_share, 'icons', 'hicolor', 'scalable', 'apps',
                                 'toshy_app_icon_*.svg'),
+                os.path.join(local_share, 'icons', 'hicolor', 'scalable', 'apps',
+                                'toshy_tray_*.svg'),
                 os.path.join(home_dir, '.config', 'systemd', 'user', 'toshy-*.service'),
                 os.path.join(local_share, 'kwin', 'scripts', 'toshy-dbus-notifyactivewindow')]
     found = []

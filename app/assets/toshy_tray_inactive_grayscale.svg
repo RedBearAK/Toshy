@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="150" height="150" viewBox="0 0 150 150">
+  <!-- Black on a light gray rounded square, and the Command symbol, turned to a diamond while Toshy is inactive -->
+  <rect x="3" y="3" width="144" height="144" rx="23" fill="#d8d8d8" stroke="#606060" stroke-width="6"/>
+  <path d="M15.4-32.5V32.5a17.1 17.1 0 1 0 17.1-17.1H-32.5a17.1 17.1 0 1 0 17.1 17.1V-32.5a17.1 17.1 0 1 0-17.1 17.1H32.5a17.1 17.1 0 1 0-17.1-17.1z"
+        transform="translate(75 75) rotate(45) scale(.9)" fill="none" stroke="#000" stroke-width="14.5"/>
+</svg>

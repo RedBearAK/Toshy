@@ -371,6 +371,11 @@ def test_the_scan_sees_a_dangling_command_link_and_the_startup_block():
             with open(startup, 'a') as startup_file:
                 startup_file.write('# >>> Toshy autostart (added by the Toshy installer)\n')
             assert installer.toshy_pieces_in_home() == [startup]
+            tray_icon = os.path.join(system.home, '.local', 'share', 'icons', 'hicolor', 'scalable', 'apps',
+                                     'toshy_tray_active-symbolic.svg')
+            os.makedirs(os.path.dirname(tray_icon))
+            open(tray_icon, 'w').close()
+            assert installer.toshy_pieces_in_home() == [tray_icon, startup]
     finally:
         system.close()
 
