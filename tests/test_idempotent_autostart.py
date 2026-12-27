@@ -9,7 +9,7 @@ the test's own processes, and a recording 'toshy-config-start'. The environments
 real ones of those processes.
 
   - A keymapper of this login session is left alone, and so is one that cannot be told apart.
-  - One from an earlier session of the same user is replaced by a new start.
+  - One from another session of the same user is replaced by a new start.
   - With systemd nothing is started or looked at.
 """
 __version__ = '20261226'
@@ -25,7 +25,7 @@ from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
 
 SCRIPT_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-idempotent-autostart.sh')
 RUNNING = 'already running'
-LEFT_OVER = 'left over from an earlier login session'
+LEFT_OVER = 'belongs to another login session'
 NONE_FOUND = 'No Toshy keymapper process found'
 
 BUS, SESSION = 'DBUS_SESSION_BUS_ADDRESS', 'XDG_SESSION_ID'

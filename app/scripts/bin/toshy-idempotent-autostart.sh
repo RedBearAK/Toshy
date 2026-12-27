@@ -8,7 +8,7 @@
 # systemd user services own startup there, whether enabled or not), and
 # nothing when the keymapper is already running in this login session.
 # Otherwise it hands off to 'toshy-config-start', which does the actual
-# (re)start and replaces a keymapper left over from an earlier session.
+# (re)start and replaces a keymapper of another session, normally one that has ended.
 
 # Check if the script is being run as root
 if [[ $EUID -eq 0 ]]; then
@@ -60,7 +60,7 @@ for keymapper_pid in $(pgrep -u "$USER" -f "/bin/xwaykeyz"); do
         echo "Toshy keymapper process is already running. Nothing to do."
         exit 0
     fi
-    found_text="The Toshy keymapper process is left over from an earlier login session."
+    found_text="The Toshy keymapper process belongs to another login session."
 done
 
 echo "$found_text Starting Toshy config..."

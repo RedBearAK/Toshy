@@ -363,8 +363,8 @@ desktop session, and there the login kickstart starts it. The details are in
 
 There is no gate, no monitor and no automatic restart. The desktop runs
 `toshy-idempotent-autostart` (on antiX, a block in `~/.desktop-session/startup` does), and that
-runs `toshy-config-start` unless the keymapper is running already in this session (one left
-over from an earlier session of the same user is replaced). This starts the four companions in the
+runs `toshy-config-start` unless the keymapper is running already in this session (one from
+another session of the same user, normally left over from a logout, is replaced). This starts the four companions in the
 background and becomes the keymapper. Typed in a terminal, or run by `toshy-config-restart`
 (also from the tray icon), it runs itself again in a session of its own, waits until the keymapper
 is ready, and ends. The messages of such a start are in `~/.local/state/toshy/config-start.log`. A
