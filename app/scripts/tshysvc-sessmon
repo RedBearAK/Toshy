@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # -*- mode: sh -*-
 # vim: set ft=sh:
-SCRIPT_VERSION="20261225"
+SCRIPT_VERSION="20261227"
 echo "Toshy Session Monitor Service Version: $SCRIPT_VERSION"
 
 
@@ -141,6 +141,47 @@ check_session_change() {
             fi
             ;;
     esac
+}
+
+# What counts is this user's session at a seat (the screen and keyboards of this machine). An ssh
+# login or a remote desktop (xrdp, VNC) has no seat, and logind calls a session without a seat
+# "Active" at all times. It shows such a login as the user's session when the desktop session has
+# ended, and sometimes while one at the machine is still running. So when the session shown has
+# no seat, look for one that has. Status 0: its id is in SEATED_SESSION and its 'Active' in
+# SEATED_IS_ACTIVE (the active one if there are several). Status 1: there is none; one that is
+# 'closing' (logged out, but a program of it lives on) does not count. Status 2: that could not
+# be read. A session that ends between the list and the question about it is passed over: that
+# happens right after a logout, and must not look like an answer that could not be read.
+# "None" means a logout only when this monitor has seen a session at a seat before (SEAT_SEEN).
+# Until then a login without a seat counts as active, as logind says: a desktop without a seat,
+# started over ssh and used through virtual keyboards, works with Toshy. 'toshy-services-restart'
+# starts a new monitor, so it brings Toshy back for such a desktop after a logout at the machine.
+SEAT_SEEN='false'
+SEATED_SESSION=''
+SEATED_IS_ACTIVE=''
+find_seated_session() {
+    local session_ids session_id props ids_now
+    SEATED_SESSION=''
+    SEATED_IS_ACTIVE=''
+    session_ids="$(loginctl show-user "$USER" -p Sessions --value 2>/dev/null)" || return 2
+    [[ -n "$session_ids" ]] || return 2
+    for session_id in $session_ids; do
+        if ! props="$(loginctl show-session "$session_id" -p Seat -p State -p Active 2>/dev/null)"; then
+            ids_now="$(loginctl show-user "$USER" -p Sessions --value 2>/dev/null)"
+            [[ -n "$ids_now" && " $ids_now " != *" $session_id "* ]] || return 2
+            continue
+        fi
+        props=$'\n'"$props"$'\n'
+        [[ "$props" == *$'\nSeat='* ]] || return 2
+        [[ "$props" == *$'\nSeat=\n'* || "$props" == *$'\nState=closing\n'* ]] && continue
+        SEATED_SESSION="$session_id"
+        SEATED_IS_ACTIVE='no'
+        if [[ "$props" == *$'\nActive=yes\n'* ]]; then
+            SEATED_IS_ACTIVE='yes'
+            return 0
+        fi
+    done
+    [[ -n "$SEATED_SESSION" ]]
 }
 
 # give the session info and config service a bit of time to stabilize
@@ -337,8 +378,32 @@ while true; do
 
     if [[ -n "$SESSION_ID" ]]; then
         # check the loginctl show-session metadata to see if it's "Active" (yes/no)
-        SESSION_IS_ACTIVE="$(loginctl show-session "$SESSION_ID" -p Active --value 2>/dev/null || echo "no")"
-        
+        # and whether it has a seat
+        SESSION_PROPS=$'\n'"$(loginctl show-session "$SESSION_ID" -p Active -p Seat 2>/dev/null)"$'\n'
+        SESSION_IS_ACTIVE="no"
+        INACTIVE_REASON="session is inactive"
+        [[ "$SESSION_PROPS" == *$'\nActive=yes\n'* ]] && SESSION_IS_ACTIVE="yes"
+
+        if [[ "$SESSION_PROPS" == *$'\nSeat=\n'* ]]; then
+            find_seated_session
+            case $? in
+                0)
+                    SEAT_SEEN='true'
+                    SESSION_ID="$SEATED_SESSION"
+                    SESSION_IS_ACTIVE="$SEATED_IS_ACTIVE"
+                    ;;
+                1)
+                    if [[ "$SEAT_SEEN" == "true" ]]; then
+                        SESSION_IS_ACTIVE="no"
+                        INACTIVE_REASON="only a login without a seat is left (ssh or a remote desktop)."
+                        INACTIVE_REASON+=" If that one needs Toshy, run 'toshy-services-restart' in it."
+                    fi
+                    ;;
+            esac
+        elif [[ "$SESSION_PROPS" == *$'\nSeat='* ]]; then
+            SEAT_SEEN='true'
+        fi
+
         if [[ "$SESSION_IS_ACTIVE" == "yes" ]]; then
             check_session_change "$SESSION_ID" "$CFG_SERVICE_STATUS"
             # Session is active, start services if they were stopped by us
@@ -348,7 +413,7 @@ while true; do
         else
             # Session exists but is not active
             if [[ "$CFG_SERVICE_STATUS" == "active" ]]; then
-                stop_toshy_services "session is inactive"
+                stop_toshy_services "$INACTIVE_REASON"
             fi
         fi
     else

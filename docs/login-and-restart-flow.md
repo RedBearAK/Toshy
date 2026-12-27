@@ -194,10 +194,19 @@ flowchart TD
   session (a look every 2 seconds, every 5 after two minutes), and then looks every 2 seconds.
 - **It stops** the config service, the companions, the start notice and the gate when
   - no login session of the user is left,
+  - the user has logged out at the machine, and only logins without a seat are left, which have no
+    part in its screen and keyboards (ssh, or a remote desktop such as xrdp or VNC),
   - the session is not the active one (another user has the screen), or
   - the display session has become a gamescope session.
 - **It starts them again** when a session is active, if it was the one that stopped them. It
   does not start a config service that you stopped by hand or that had failed.
+- **Which session it looks at:** the one that `loginctl session-status` shows. If that one has no
+  seat, logind calls it active at all times, so the monitor looks for a session of the user that
+  has a seat and goes by that one. If the user's sessions cannot be read, nothing is stopped for that reason.
+- **A desktop without a seat**, for example one started over ssh and used through virtual keyboards,
+  keeps Toshy as long as the monitor has not seen the user log in at the machine. After a login and
+  logout there, Toshy stays off for it, also with linger. `toshy-services-restart` brings it back,
+  because it starts a new monitor; `toshy-services-start` does not.
 - **Restarts:** always, after 5 seconds. It never stops itself. Without `loginctl` or `systemctl`
   it cannot work and exits with status 1 each time.
 - **What it leaves:** the marker `toshy-service-sessmon.start` after its first start.
@@ -341,6 +350,7 @@ may not run autostart entries, so do not count on the login kickstart there.
 With linger (`loginctl enable-linger`) the user manager starts at boot; an ssh login starts it
 too. The services are started then, before there is a desktop. The gate waits as long as it
 takes, and at the graphical login it opens and Toshy starts as usual. The user notices nothing.
+Ssh logins that are open beside the desktop change nothing either.
 
 ### Logging out and in again
 
@@ -350,6 +360,8 @@ takes, and at the graphical login it opens and Toshy starts as usual. The user n
 - **With linger** the user manager lives on. The monitor stops the services at the logout, waits
   for the next login and starts them again. The gate, stopped with them, looks at the new
   session, which may be another desktop.
+- **With an ssh login or a remote desktop still open** the user manager lives on as well. The
+  monitor stops the services at the logout, as with linger, and starts them at the next login.
 
 If you had stopped the services by hand, the monitor is stopped as well. With linger, the login
 kickstart then restarts them at the next login, if the desktop runs the autostart entry again.
