@@ -65,6 +65,9 @@ rm -f "${LOCAL_BIN}/toshy-config-start-verbose"
 rm -f "${LOCAL_BIN}/toshy-config-verbose-start"
 
 
+# The log of 'toshy-config-start', which is not in Toshy's own folder
+rm -f "${HOME}/.local/state/toshy/config-start.log"
+
 echo ""
 echo "Finished removing Toshy terminal commands:"
 echo ""

@@ -239,7 +239,8 @@ flowchart TD
 | `toshy-services-stop` | Stops everything, the monitor first, so that it cannot start something again |
 | `toshy-services-status` | Shows every unit, and first what the gate waits for, if it does |
 | `toshy-services-log` | Follows the log of the Toshy units |
-| `toshy-config-start` | Stops the services and runs the keymapper without systemd |
+| `toshy-config-start` | Stops the services and runs the keymapper without systemd. From a terminal, it runs in the background and the terminal can be closed. |
+| `toshy-config-restart` | The same, always in the background |
 | `toshy-debug` | Stops the services and runs the keymapper in the terminal with all its messages. Run `toshy-services-start` afterwards. |
 
 The look before a start or restart takes at most about 10 seconds. Ctrl+C during it leaves the
@@ -363,8 +364,10 @@ desktop session, and there the login kickstart starts it. The details are in
 There is no gate, no monitor and no automatic restart. The desktop runs
 `toshy-idempotent-autostart` (on antiX, a block in `~/.desktop-session/startup` does), and that
 runs `toshy-config-start` unless the keymapper is running already. This starts the four companions
-in the background and becomes the keymapper. A small program shows the same splash. Nothing stops
-the keymapper when another user takes the screen.
+in the background and becomes the keymapper. Typed in a terminal, or run by `toshy-config-restart`
+(also from the tray icon), it runs itself again in a session of its own, waits until the keymapper
+is ready, and ends. The messages of such a start are in `~/.local/state/toshy/config-start.log`. A
+small program shows the same splash. Nothing stops the keymapper when another user takes the screen.
 
 ### Uninstall
 
