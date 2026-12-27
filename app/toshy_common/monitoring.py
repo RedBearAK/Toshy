@@ -1,4 +1,4 @@
-__version__ = "20260311"
+__version__ = "20261226"
 
 import time
 import threading
@@ -152,25 +152,23 @@ class ServiceMonitor:
         config_unit_path        = None
         sessmon_unit_path       = None
 
+        def get_unit_state_via_dbus(unit_path):
+            """The ActiveState of a unit, or 'not-found' for a service that is not installed
+            (systemd calls that 'inactive' too)."""
+            props_iface = dbus.Interface(
+                session_bus.get_object('org.freedesktop.systemd1', unit_path),
+                'org.freedesktop.DBus.Properties')
+            unit_iface_name = 'org.freedesktop.systemd1.Unit'
+            active_state = str(props_iface.Get(unit_iface_name, 'ActiveState'))
+            if active_state == 'inactive' and \
+                    str(props_iface.Get(unit_iface_name, 'LoadState')) == 'not-found':
+                return 'not-found'
+            return active_state
+
         def get_service_states_via_dbus():
             """Get current service states via D-Bus."""
-            nonlocal config_unit_path, sessmon_unit_path
-
-            config_obj = session_bus.get_object(
-                'org.freedesktop.systemd1', config_unit_path)
-            config_iface = dbus.Interface(
-                config_obj, 'org.freedesktop.DBus.Properties')
-            config_state = str(config_iface.Get(
-                'org.freedesktop.systemd1.Unit', 'ActiveState'))
-
-            sessmon_obj = session_bus.get_object(
-                'org.freedesktop.systemd1', sessmon_unit_path)
-            sessmon_iface = dbus.Interface(
-                sessmon_obj, 'org.freedesktop.DBus.Properties')
-            sessmon_state = str(sessmon_iface.Get(
-                'org.freedesktop.systemd1.Unit', 'ActiveState'))
-
-            return (config_state, sessmon_state)
+            return (get_unit_state_via_dbus(config_unit_path),
+                    get_unit_state_via_dbus(sessmon_unit_path))
 
         def get_service_states_via_shell_cmd():
             """Get current service states via systemctl subprocess."""
@@ -195,10 +193,12 @@ class ServiceMonitor:
             if use_dbus:
                 # D-Bus path: get unit paths if we don't have them
                 if not config_unit_path or not sessmon_unit_path:
+                    # LoadUnit, not GetUnit, which fails for a unit that is not in memory: a
+                    # service that is stopped and disabled would never get a status.
                     try:
-                        config_unit_path = systemd1_mgr_iface.GetUnit(
+                        config_unit_path = systemd1_mgr_iface.LoadUnit(
                             self.toshy_svc_config)
-                        sessmon_unit_path = systemd1_mgr_iface.GetUnit(
+                        sessmon_unit_path = systemd1_mgr_iface.LoadUnit(
                             self.toshy_svc_sessmon)
                     except dbus.exceptions.DBusException as dbus_err:
                         debug(f'DBusException trying to get unit paths: {dbus_err}')
