@@ -137,4 +137,18 @@ def test_a_switch_is_counted_when_it_ends(panel):
     assert counts == [0] and panel.autostart_switches == 1 and panel.switched == []
     assert panel.autostart_services_checkbox.active is False
 
+
+def test_a_changed_setting_asks_systemd_nothing(panel):
+    """The stored preference is shown without systemd; with it the service monitor's report is"""
+    update = _functions(PANEL_PATH, ('_update_controls',), {'debug': lambda *args: None})['_update_controls']
+    panel.units['enabled'] = AssertionError('systemctl was run')
+    update(panel)
+    assert panel.autostart_services_checkbox.active is False
+    panel.runtime.is_systemd = False
+    for stored in (True, False, False, True):
+        panel.cnfg = types.SimpleNamespace(autostart_config_nonsystemd=stored)
+        update(panel)
+        assert panel.autostart_services_checkbox.active is stored
+    assert panel.switched == []
+
 # End of file #

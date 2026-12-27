@@ -536,8 +536,9 @@ class ToolsPanel(Gtk.Box):
     def _update_controls(self):
         debug("Loading tools settings...")
 
-        # Update autostart checkboxes
-        if hasattr(self, 'autostart_services_checkbox'):
+        # Update autostart checkboxes. With systemd "Autostart Toshy" is no stored setting: the
+        # service monitor reports each change (see read_autostart_services_state).
+        if hasattr(self, 'autostart_services_checkbox') and not self.runtime.is_systemd:
             self.show_autostart_toshy(self.get_autostart_toshy_state())
 
         if hasattr(self, 'autoload_tray_checkbox'):
