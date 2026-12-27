@@ -779,7 +779,7 @@ Both of these apps will show the current status of the `systemd` services, and a
 If the desktop apps aren't working for some reason, it may be useful to try to launch them from a terminal and see if they have any error output:  
 
 ```
-# Run the newer GTK-4 version
+# Run the newer GTK-4 version (opens the Tkinter version if GTK-4 or libadwaita is missing)
 toshy-gui
 
 # Run the older Tkinter version
