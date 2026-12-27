@@ -4129,6 +4129,8 @@ keymap("OptSpecialChars - US", {
 ### any "general" shortcuts like Cmd+Z/X/C/V that may be defined below this section.
 ### Changes made between the "slice" marks will be retained by the Toshy installer
 ### if you reinstall and it finds matching start/end markers for each section.
+### Ready-made keymaps for more apps, to paste between the marks:
+### https://github.com/RedBearAK/toshy/tree/main/docs/app-keymaps
 
 ###################################################################################################
 ###  SLICE_MARK_START: user_apps  ###  EDITS OUTSIDE THESE MARKS WILL BE LOST ON UPGRADE
