@@ -36,10 +36,10 @@ class SettingsMonitor:
 
     def _get_settings_list(self):
         """Get all settings as a list of tuples for comparison."""
-        # Get all attributes from the object
+        # Get all attributes from the object, but not its internal ones ('_'), which change at each load
         all_attributes = [attr for attr in dir(self.settings_obj) 
                             if not callable(getattr(self.settings_obj, attr)) and 
-                            not attr.startswith("__")]
+                            not attr.startswith("_")]
         
         # Filter out attributes that are not strings, booleans, integers or dictionaries
         filtered_attributes = [attr for attr in all_attributes 
