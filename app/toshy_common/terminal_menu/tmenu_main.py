@@ -88,8 +88,8 @@ __version__ = '20261226'
 
 # Icon base names, matching the tray app (files live in local-share-icons).
 _ICON_ACTIVE        = 'toshy_app_icon_rainbow'
-_ICON_INVERSE       = 'toshy_app_icon_rainbow_inverse'
-_ICON_GRAYSCALE     = 'toshy_app_icon_rainbow_inverse_grayscale'
+_ICON_INVERSE       = 'toshy_tray_inactive_color'
+_ICON_GRAYSCALE     = 'toshy_tray_undefined_color'
 
 _ACTION_LABELS_DCT = {
     'restart_services':     'starting Toshy services',

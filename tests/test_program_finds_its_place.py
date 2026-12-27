@@ -144,8 +144,8 @@ def test_icon_files_of_the_default_configs_exist(tmp_path, config_name):
     names = {'os': os, 'program_folder': program_folder, 'current_folder_path': toshy_dir}
     exec(''.join(lines), names)
     for icon_name, file_name in (('icon_file_active', 'toshy_app_icon_rainbow.svg'),
-                                 ('icon_file_grayscale', 'toshy_app_icon_rainbow_inverse_grayscale.svg'),
-                                 ('icon_file_inverse', 'toshy_app_icon_rainbow_inverse.svg')):
+                                 ('icon_file_grayscale', 'toshy_tray_undefined_color.svg'),
+                                 ('icon_file_inverse', 'toshy_tray_inactive_color.svg')):
         assert os.path.basename(names[icon_name]) == file_name
         assert os.path.isfile(names[icon_name]), names[icon_name]
 

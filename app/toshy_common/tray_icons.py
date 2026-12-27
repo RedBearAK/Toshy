@@ -55,11 +55,13 @@ TRAY_ICON_SET_HELP_TEXT = (
 
 # Icon names (without '.svg') of each set, by the state of the Toshy services. The tray icon is
 # always set by name, never by path: COSMIC draws a color icon given as a path as a solid block.
+# A changed drawing needs a new name: a running Plasma panel keeps the picture it has loaded for
+# a name, and shows the old one until the next login.
 TRAY_ICON_NAMES = {
     'color': {
-        'active':       'toshy_app_icon_rainbow',
-        'inactive':     'toshy_app_icon_rainbow_inverse',
-        'undefined':    'toshy_app_icon_rainbow_inverse_grayscale',
+        'active':       'toshy_tray_active_color',
+        'inactive':     'toshy_tray_inactive_color',
+        'undefined':    'toshy_tray_undefined_color',
     },
     'grayscale': {
         'active':       'toshy_tray_active_grayscale',

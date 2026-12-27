@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="150" height="150" viewBox="0 0 150 150">
+  <!-- Six stripes in a rounded square, and the Command symbol with a thin outline, turned slightly on purpose -->
+  <linearGradient id="stripes" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="150">
+    <stop offset="0" stop-color="#61bb46"/>
+    <stop offset=".16667" stop-color="#61bb46"/>
+    <stop offset=".16667" stop-color="#fdb827"/>
+    <stop offset=".33333" stop-color="#fdb827"/>
+    <stop offset=".33333" stop-color="#f5821f"/>
+    <stop offset=".5" stop-color="#f5821f"/>
+    <stop offset=".5" stop-color="#e03a3e"/>
+    <stop offset=".66667" stop-color="#e03a3e"/>
+    <stop offset=".66667" stop-color="#963d97"/>
+    <stop offset=".83333" stop-color="#963d97"/>
+    <stop offset=".83333" stop-color="#009ddc"/>
+    <stop offset="1" stop-color="#009ddc"/>
+  </linearGradient>
+  <rect width="150" height="150" rx="25" fill="url(#stripes)" stroke="#000"/>
+  <path d="M15.4-32.5V32.5a17.1 17.1 0 1 0 17.1-17.1H-32.5a17.1 17.1 0 1 0 17.1 17.1V-32.5a17.1 17.1 0 1 0-17.1 17.1H32.5a17.1 17.1 0 1 0-17.1-17.1z"
+        transform="translate(75 75) rotate(7.56)" fill="none" stroke="#444" stroke-width="18.8"/>
+  <path d="M15.4-32.5V32.5a17.1 17.1 0 1 0 17.1-17.1H-32.5a17.1 17.1 0 1 0 17.1 17.1V-32.5a17.1 17.1 0 1 0-17.1 17.1H32.5a17.1 17.1 0 1 0-17.1-17.1z"
+        transform="translate(75 75) rotate(7.56)" fill="none" stroke="#fff" stroke-width="10.8"/>
+</svg>
