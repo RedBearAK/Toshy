@@ -190,6 +190,8 @@ NOT_FENCED = {
         'a stand-alone converter run by hand, outside Toshy\'s package path; it prints its own argument',
     'remotekeys/remotekeys.py':
         'imports nothing of Toshy; it prints to stderr only, where Python escapes what cannot be encoded',
+    'remotekeys/portal_check.py':
+        'imports nothing of Toshy; it writes bytes, encoded with an escape for what cannot be',
 }
 # Output before the fence that is allowed: the keymapper loads the config, and the config can import
 # 'toshy_common' only after it has put its own folder on sys.path. The keymapper's own fence is a separate

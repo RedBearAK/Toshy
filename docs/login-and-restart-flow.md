@@ -242,7 +242,7 @@ flowchart TD
 | `toshy-config-start` | Stops the services and runs the keymapper without systemd. From a terminal, it runs in the background and the terminal can be closed. |
 | `toshy-config-restart` | The same, always in the background |
 | `toshy-debug` | Stops the services and runs the keymapper in the terminal with all its messages. Run `toshy-services-start` afterwards. |
-| `toshy-remote-keys on`, `off`, `status` | Turns the remote keys helper on or off, or shows how it stands |
+| `toshy-remote-keys on`, `off`, `status`, `check` | Turns the remote keys helper on or off, shows how it stands, or looks whether it can work here (changes nothing) |
 
 The look before a start or restart takes at most about 10 seconds. Ctrl+C during it leaves the
 services as they were.

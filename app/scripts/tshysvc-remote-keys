@@ -6,6 +6,7 @@ echo "Toshy Remote Keys Service Version: $SCRIPT_VERSION"
 
 
 # The start of the remote keys helper ('toshy-remote-keys.service', 'remotekeys/remotekeys.py').
+# With the word 'check', of the program that only looks whether the helper could work here.
 
 # Resolve the Toshy Python runtime (venv or external). With no usable runtime the helper says
 # why. Exit 79 is the status for that in all these scripts.
@@ -14,4 +15,8 @@ source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 79
 
 # Started by path with '-I': no file in the current folder and no PYTHON* variable applies.
 cd / || exit 79
+if [[ "${1:-}" == 'check' ]]; then
+    # '-B': a look leaves no file behind
+    exec "${TOSHY_PYTHON}" -I -B "${TOSHY_PROGRAM_FOLDER}/remotekeys/portal_check.py"
+fi
 exec "${TOSHY_PYTHON}" -I -u "${TOSHY_PROGRAM_FOLDER}/remotekeys/remotekeys.py"

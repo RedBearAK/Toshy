@@ -720,7 +720,10 @@ Programs that share a keyboard from another computer (Deskflow, Input Leap) send
 toshy-remote-keys on        (remap the keys of remote control programs)
 toshy-remote-keys off       (leave their keys to the desktop)
 toshy-remote-keys status    (show how it stands)
+toshy-remote-keys check     (look whether it can work on this system)
 ```
+
+Not every desktop has what this needs. `toshy-remote-keys check` lists what is there and what is missing, and changes nothing. Its output leaves out your user name, computer name and home folder, so that it can be pasted into a report.  
 
 On the Linux computer that receives the keys:  
 

@@ -92,6 +92,16 @@ sys.exit(remotekeys.main(Recorder))
 '''
 
 
+CHECK_CODE = '''
+import sys
+sys.path.insert(0, sys.argv.pop(1))
+import remotekeys
+remotekeys.BACK_END_LIMIT_MS = 1500
+import portal_check
+sys.exit(portal_check.main())
+'''
+
+
 def wait_for(condition, what, limit=8.0):
     """Turn the loop until condition() is true and give its value."""
     context, deadline = GLib.MainContext.default(), time.monotonic() + limit
@@ -248,6 +258,18 @@ class Bench:
                  self.program_folder, self.keys_path], env=self.environ, stdout=log_file, stderr=log_file)
         if ready:
             wait_for(lambda: 'READY=1' in self.states(), 'READY=1')
+
+    def check(self, **environ):
+        """The lines of 'portal_check.py'. Nothing may be there afterwards that was not before."""
+        def everything():
+            return sorted(os.path.join(parent, name) for top in (self.runtime, self.home, self.data)
+                          for parent, folders, names in os.walk(top) for name in folders + names)
+        before = everything()
+        check = subprocess.Popen([sys.executable, '-I', '-B', '-c', CHECK_CODE, self.program_folder],
+                                 env=dict(self.environ, **environ), stdout=subprocess.PIPE, text=True)
+        wait_for(lambda: check.poll() is not None, 'the check to end')
+        assert check.returncode == 0 and everything() == before
+        return check.communicate()[0].splitlines()
 
     def end_helper(self, number=signal.SIGTERM):
         self.helper.send_signal(number)
@@ -803,6 +825,39 @@ def scenario_no_remote_control_here(bench):
     assert bench.helper_status() == 1
     bench.status_is('Not possible here: remote control is switched off')
     assert 'READY=1' not in bench.states()              # systemd counts it as a failed start
+
+
+def scenario_check_says_what_the_program_would_find(bench):
+    assert bench.check() == ['remote-control: yes (STANDIN)']
+    assert not os.path.exists(bench.own)
+    bench.start_helper()                                # and while it runs, with its links there
+    bench.start_portal()
+    assert bench.check() == ['remote-control: yes (STANDIN)']
+    assert bench.is_attached() and bench.helper.poll() is None and bench.end_helper() == 0
+    users = os.path.join(bench.home, '.config/xdg-desktop-portal/trial-portals.conf')
+    os.unlink(users)
+    bench.put(users, '[preferred]\ndefault=standin\n')
+    assert bench.check() == ['remote-control: yes (STANDIN)', 'own-settings: no']
+    bench.put(users, f'[preferred]\n{REMOTE}=none\n')
+    assert bench.check()[0] == \
+        "remote-control: no (remote control is switched off in '~/.config/xdg-desktop-portal/trial-portals.conf')"
+    os.unlink(users)
+    assert bench.check(XDG_CURRENT_DESKTOP='Plain:Odd') \
+        == ['remote-control: no (this desktop has no remote control through the desktop portal)'], bench.check()
+
+
+def scenario_check_of_back_ends_that_do_not_help(bench):
+    bench.desktop.bus.unregister_object(bench.desktop.number)
+    assert bench.check() == ["remote-control: no (the desktop's back end 'standin' does not offer it)"]
+    bench.desktop.registered.clear()
+    bench.desktop.register(DESKTOP_PATH, REMOTE_XML.replace('<property name="version" type="u" access="read"/>', ''))
+    assert bench.check() == ["remote-control: no (the desktop's back end 'standin' has no remote control)"]
+    bench.start_helper(ready=False)                     # which comes to the same
+    assert bench.helper_status() == 1
+    bench.status_is("Not possible here: the desktop's back end 'standin' has no remote control")
+    bench.desktop.bus.close_sync(None)
+    assert bench.check() == ["remote-control: not known (the desktop's back end 'standin' does not answer)"]
+    assert bench.check(DBUS_SESSION_BUS_ADDRESS='unix:path=/nowhere') == ['remote-control: not known (no session bus)']
 
 
 def scenario_back_end_that_is_not_ready_yet(bench):

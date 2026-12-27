@@ -2,9 +2,10 @@
 
 
 # Turn the remapping of keys from remote control programs (Deskflow, Input Leap and others)
-# on or off, or show how it stands. Such programs send their keys through the desktop portal
-# straight to the desktop, where Toshy does not see them; the remote keys helper puts them on a
-# virtual keyboard instead. For Wayland sessions with systemd. Off unless the user turns it on.
+# on or off, show how it stands, or check whether it can work here. Such programs send their keys
+# through the desktop portal straight to the desktop, where Toshy does not see them; the remote
+# keys helper puts them on a virtual keyboard instead. For Wayland sessions with systemd. Off
+# unless the user turns it on.
 #
 # It is on when the helper's unit is in the user's systemd folder. No Python is needed here, so
 # that turning it off works also when Toshy's Python does not.
@@ -13,7 +14,8 @@
 #   refresh         by the systemd setup scripts, so that an upgrade renews the unit files
 #   after-stop      by 'toshy-remote-keys.service', each time the helper has ended
 #
-# Exit status: 0 done ('status': it is on and in order, or off), 1 a problem, 2 wrong usage
+# Exit status: 0 done ('status': it is on and in order, or off; 'check': it can work here),
+# 1 a problem ('check': it cannot, or that is not known), 2 wrong usage
 
 # shellcheck disable=SC2034
 VERSION='20261227'
@@ -47,19 +49,33 @@ SYSTEM_PORTAL_FILE='/usr/share/xdg-desktop-portal/portals/remotekeys.portal'
 RUNTIME_FOLDER="${XDG_RUNTIME_DIR:-/run/user/$EUID}/remotekeys"
 ATTACHED_MARKER="$RUNTIME_FOLDER/portal-attached"
 
+HELPER_START="$TOSHY_PROGRAM_FOLDER/scripts/tshysvc-remote-keys"
+UINPUT_DEVICE='/dev/uinput'
+# Portals before the first know no settings file that could name the helper; those before the second
+# look for the file with the helper's bus name only in a system folder.
+OLDEST_PORTAL='1.17'
+OLDEST_PORTAL_WITHOUT_SUDO='1.20.1'
+
 PORTAL_START_LIMIT=30       # seconds
 ATTACH_LIMIT=5              # seconds
+PORTAL_VERSION_LIMIT=5      # seconds
+HELPER_ANSWER_LIMIT=15      # seconds; the desktop's back end has 8 of them
 
 
 usage() {
-    echo "Usage: toshy-remote-keys on|off|status"
+    echo "Usage: toshy-remote-keys on|off|status|check"
     echo "  on       Toshy remaps the keys of remote control programs (Wayland)"
     echo "  off      their keys go straight to the desktop, as without Toshy"
     echo "  status   show how it stands"
+    echo "  check    look whether it can work on this system (changes nothing)"
+}
+
+there_are_user_services() {
+    command -v systemctl >/dev/null 2>&1 && systemctl --user list-unit-files &>/dev/null
 }
 
 need_user_services() {
-    if ! command -v systemctl >/dev/null 2>&1 || ! systemctl --user list-unit-files &>/dev/null; then
+    if ! there_are_user_services; then
         echo "This needs systemd user services, which are not available here."
         exit 1
     fi
@@ -71,20 +87,35 @@ unit_value() { systemctl --user show --property="$1" --value "$UNIT" 2>/dev/null
 
 portal_is_active() { systemctl --user --quiet is-active "$PORTAL_UNIT"; }
 
-# Portals before version 1.17 know no settings file that could name the helper. False when the
-# version cannot be found out.
-portal_is_too_old() {
-    local program version major minor
+# --- What it needs. 'on' and 'check' both ask here.
+
+# 'wayland', 'x11' or something else. Over ssh the terminal does not know; the user manager does.
+session_type() {
+    case "${XDG_SESSION_TYPE:-}" in
+        wayland | x11) echo "$XDG_SESSION_TYPE" ;;
+        *) systemctl --user show-environment 2>/dev/null | sed -n 's/^XDG_SESSION_TYPE=//p' ;;
+    esac
+}
+
+desktop_is_known_to_systemd() { systemctl --user --quiet is-active graphical-session.target; }
+
+# Nothing when it cannot be found out
+portal_version() {
+    local program version
     program="$(systemctl --user show --property=ExecStart --value "$PORTAL_UNIT" 2>/dev/null)"
     program="${program#*path=}"
     program="${program%% ;*}"
-    [[ -x "$program" ]] || return 1
-    version="$(timeout 5 "$program" --version 2>/dev/null)"     # 'xdg-desktop-portal 1.16.0'
-    [[ "$version" =~ ([0-9]+)\.([0-9]+) ]] || return 1
-    major="${BASH_REMATCH[1]}" minor="${BASH_REMATCH[2]}"
-    (( major < 1 || (major == 1 && minor < 17) )) || return 1
-    echo "The desktop portal here is version $major.$minor. This needs version 1.17 or later."
+    [[ -x "$program" ]] || return 0
+    version="$(timeout "$PORTAL_VERSION_LIMIT" "$program" --version 2>/dev/null)"     # 'xdg-desktop-portal 1.16.0'
+    [[ "$version" =~ [0-9]+(\.[0-9]+)+ ]] && echo "${BASH_REMATCH[0]}"
 }
+
+# Is version $1 before version $2? Not when it is not known.
+version_is_before() {
+    [[ -n "$1" && "$1" != "$2" && "$(printf '%s\n' "$1" "$2" | sort -V | head -n 1)" == "$1" ]]
+}
+
+# ---
 
 copy_units() {
     mkdir -p "$USER_SYSD_PATH" "$PORTAL_DROP_IN_FOLDER" \
@@ -155,17 +186,20 @@ take_away() {
 }
 
 turn_on() {
-    if [[ "${XDG_SESSION_TYPE:-}" == 'x11' ]]; then
+    local version
+    if [[ "$(session_type)" == 'x11' ]]; then
         echo "This is an X11 session, where the remote keys helper cannot help. Nothing was changed."
         echo "Turn it on in a Wayland session."
         return 1
     fi
-    if ! systemctl --user --quiet is-active graphical-session.target; then
+    if ! desktop_is_known_to_systemd; then
         echo "This desktop does not tell systemd that it runs ('graphical-session.target' is not active)."
         echo "The remote keys helper cannot work without that. Nothing was changed."
         return 1
     fi
-    if portal_is_too_old; then
+    version="$(portal_version)"
+    if version_is_before "$version" "$OLDEST_PORTAL"; then
+        echo "The desktop portal here is version $version. This needs version $OLDEST_PORTAL or later."
         echo "It is not possible on this system. Nothing was changed."
         return 1
     fi
@@ -232,11 +266,133 @@ show_status() {
     show_last_message
     echo "To have the portal look for it again:  systemctl --user restart $PORTAL_UNIT"
     if [[ ! -e "$SYSTEM_PORTAL_FILE" ]]; then
-        echo "If that does not help: older portals (before version 1.20.1) look only in a system folder."
+        echo "If that does not help: older portals (before version $OLDEST_PORTAL_WITHOUT_SUDO)" \
+                "look only in a system folder."
         echo "Put the helper's file there and start the portal again:"
         echo "    sudo install -m 644 '$SHIPPED_PORTAL_FILE' '$SYSTEM_PORTAL_FILE'"
     fi
     return 1
+}
+
+
+# The helper's own answers about the portal. With the settings folders and the desktop's name as the
+# user manager has them, since the helper is started by it; those of this terminal may differ.
+ask_helper() {
+    local -a names=(XDG_CURRENT_DESKTOP XDG_CONFIG_HOME XDG_CONFIG_DIRS XDG_DATA_HOME XDG_DATA_DIRS) values
+    mapfile -t values < <(systemctl --user show-environment 2>/dev/null \
+        | grep -E "^($(IFS='|'; echo "${names[*]}"))=")
+    env "${names[@]/#/--unset=}" "${values[@]}" timeout "$HELPER_ANSWER_LIMIT" "$HELPER_START" check 2>/dev/null
+}
+
+# Distro and desktop with their versions, as Toshy sees them
+system_name() {
+    local found value words=''
+    found="$(PYTHONDONTWRITEBYTECODE=1 timeout "$HELPER_ANSWER_LIMIT" \
+        "$TOSHY_PROGRAM_FOLDER/scripts/bin/toshy-env.sh" 2>/dev/null)"
+    for value in DISTRO_NAME DISTRO_VER DESKTOP_ENV DE_MAJ_VER; do
+        value="$(sed -n "s/^[[:space:]]*${value}[[:space:]]*= '\(.*\)'.*/\1/p" <<< "$found")"
+        case "$value" in
+            '' | None | none_detected | no_logic_* | *_check_err | arch_btw) ;;     # it was not found
+            *) words+="${words:+ }$value" ;;
+        esac
+    done
+    echo "${words:-not known}"
+}
+
+# Can the helper work here? Changes nothing. For reports of testers too, so nothing private: no
+# name of the user or the computer, and no path in the home folder.
+check_system() {
+    local wayland systemd version portal remote keyboard sudo answers own_settings='' answer status=0
+
+    echo "Looking at the versions here, and asking the desktop about remote control" \
+            "(for up to $(( PORTAL_VERSION_LIMIT + 2 * HELPER_ANSWER_LIMIT )) s) ..."
+    echo
+
+    case "$(session_type)" in
+        wayland) wayland='yes' ;;
+        x11) wayland='no (this is an X11 session)' ;;
+        *) wayland='not known (no desktop session found)' ;;
+    esac
+
+    if ! there_are_user_services; then
+        systemd='no (no systemd user services)'
+    elif ! desktop_is_known_to_systemd; then
+        systemd="no ('graphical-session.target' is not active)"
+    else
+        systemd='yes'
+    fi
+
+    version="$(portal_version)"
+    portal="${version:-not known}"
+    if version_is_before "$version" "$OLDEST_PORTAL"; then
+        portal="no ($version is too old, $OLDEST_PORTAL or later is needed)"
+    fi
+
+    # Only with the desktop there: the question may start its back end
+    if [[ "$systemd" != 'yes' ]]; then
+        remote='not known (no desktop to ask)'
+    else
+        answers="$(ask_helper)" || status=$?
+        remote="$(sed -n 's/^remote-control: //p' <<< "$answers")"
+        own_settings="$(sed -n 's/^own-settings: //p' <<< "$answers")"
+        if [[ -z "$remote" ]]; then
+            case "$status" in
+                79) remote="not known (Toshy's Python does not start)" ;;
+                124) remote="not known (no answer within $HELPER_ANSWER_LIMIT s)" ;;
+                *) remote='not known (the question failed)' ;;
+            esac
+        fi
+    fi
+
+    if [[ -w "$UINPUT_DEVICE" ]]; then
+        keyboard='yes'
+    elif [[ -e "$UINPUT_DEVICE" ]]; then
+        keyboard="no (no write access to '$UINPUT_DEVICE')"
+    else
+        keyboard="no (there is no '$UINPUT_DEVICE')"
+    fi
+
+    if [[ -e "$SYSTEM_PORTAL_FILE" ]]; then
+        sudo='no (the file is there already)'
+    elif [[ -z "$version" ]]; then
+        sudo='not known'
+    elif version_is_before "$version" "$OLDEST_PORTAL_WITHOUT_SUDO"; then
+        sudo="yes (portals before $OLDEST_PORTAL_WITHOUT_SUDO look only in a system folder)"
+    else
+        sudo='no'
+    fi
+
+    printf '%-32s%s\n' \
+        'Distro and desktop:' "$(system_name)" \
+        'Wayland session:' "$wayland" \
+        'systemd user session:' "$systemd" \
+        'Desktop portal version:' "$portal" \
+        'Remote control in the portal:' "$remote" \
+        'Virtual keyboard possible:' "$keyboard" \
+        "Extra 'sudo' step needed:" "$sudo"
+    [[ -z "$own_settings" ]] \
+        || printf '%-32s%s\n' 'Your own portal settings file:' 'needs one more line'
+    echo
+
+    # A portal version that is not known keeps 'on' from nothing either
+    status=0
+    for answer in "$wayland" "$systemd" "$portal" "$remote" "$keyboard"; do
+        [[ "$answer" != no\ * ]] || status=1
+    done
+    if [[ "$status" -ne 0 ]]; then
+        echo "This system cannot use the remote keys helper as it is."
+    elif [[ "$wayland$remote" == *'not known'* ]]; then
+        echo "It is not known whether this system can use the remote keys helper."
+        status=1
+    elif [[ "$sudo" == yes* || -n "$own_settings" ]]; then
+        echo "This system can use the remote keys helper, after a step that 'toshy-remote-keys on' shows."
+    else
+        echo "This system can use the remote keys helper."
+    fi
+    if is_on; then
+        echo "It is turned on already. How it stands:  toshy-remote-keys status"
+    fi
+    return "$status"
 }
 
 
@@ -248,7 +404,10 @@ fi
 case "$1" in
     on)
         need_user_services
-        turn_on
+        if ! turn_on; then
+            is_on || echo "To see what this system has and what is missing:  toshy-remote-keys check"
+            exit 1
+        fi
         ;;
     off)
         need_user_services
@@ -262,6 +421,9 @@ case "$1" in
     status)
         need_user_services
         show_status
+        ;;
+    check)
+        check_system
         ;;
     refresh)
         need_user_services
