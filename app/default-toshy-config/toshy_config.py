@@ -575,6 +575,7 @@ terminals = [
     "alacritty",
     # "com.mitchellh.ghostty",          # Replaced with double-wildcard ghostty pattern
     "com.gexperts.Tilix",               # Tilix builds after 1.9.6 (app ID as class)
+    "com.github.amezin.ddterm",         # ddterm, drop-down terminal (GNOME Shell extension)
     "com.lassevestergaard.termy",       # Termy
     "com.raggesilver.BlackBox",
     "com.system76.CosmicTerm",
@@ -617,6 +618,7 @@ terminals = [
     "org.gnome.Terminal",
     "org.kde.konsole",
     "org.kde.kwi",                      # KDE's Kwi terminal (Wayland)
+    "org.kde.qmlkonsole",               # KDE's mobile Konsole
     "org.kde.yakuake",
     "org.wezfurlong.wezterm",
     # "page.codeberg.dnkl.foot",        # Replaced with double-wildcard foot pattern
@@ -636,6 +638,7 @@ terminals = [
     "tilda",
     "tilix",
     "urxvt",
+    "uxterm",                           # xterm started by its 'uxterm' script
     ".*velocitty.*",                    # Linux Mint's terminal, app class 'org.x.velocitty'
     "Wave",
     "wezterm",
@@ -659,12 +662,27 @@ term_sigint_preventer_lst = [
 term_sigint_preventer_Str       = toRgxStr(term_sigint_preventer_lst)
 
 vscodes = [
+    "antigravity-ide",                  # Antigravity IDE, VSCode variant with A.I.
     "code",
+    "code_code",                        # VS Code Snap
+    "code - insiders",                  # VS Code Insiders
+    "code-insiders",
+    "code-insiders_code-insiders",      # VS Code Insiders Snap
     "code - oss",
     "code-oss",
+    "codium",                           # VSCodium Flatpak
+    "codium-insiders",                  # VSCodium Insiders
+    "codium_codium",                    # VSCodium Snap
     "com.microsoft.VSCode",
+    "com.microsoft.VSCodeInsiders",     # VS Code Insiders deb/rpm
+    "com.visualstudio.code",            # VS Code Flatpak
+    "com.visualstudio.code.insiders",   # VS Code Insiders Flatpak
+    "com.visualstudio.CodeOSS",         # VSCodium deb/rpm, other open source builds
     "cursor",           # New VSCode variant with A.I.
+    "kiro",                             # Kiro, VSCode variant with A.I.
     "vscodium",
+    "vscodium - insiders",
+    "windsurf",                         # Windsurf, VSCode variant with A.I.
 ]
 vscodes                         = [x.casefold() for x in vscodes]
 vscodeStr                       = toRgxStr(vscodes)
@@ -702,18 +720,35 @@ transmissionStr                 = toRgxStr(transmissions)
 # different WM_NAME than client windows. See `remotes_lod` below.)
 remotes = [
     "Anydesk",
+    "com.freerdp.client.sdl.*",         # FreeRDP's SDL client, 3.16 and later
+    "com.moonlight_stream.Moonlight",
     "Gnome-boxes",
     "gnome-connections",
+    "Horizon-client",                   # Omnissa Horizon
+    "krdc",                             # KRDC (X11)
+    "looking-glass-client",
     "org.gnome.Boxes",
+    "org.gnome.Connections",            # GNOME Connections (its app ID is its class, X11 and Wayland)
+    "org.kde.krdc",                     # KRDC (Wayland)
     "org.remmina.Remmina",
     "Nxplayer.bin",
+    "parsecd",                          # Parsec
     "remmina",
+    "remote-viewer",                    # virt-viewer package
+    "rustdesk",
     "qemu-system-.*",
     "qemu",
+    "sdl-freerdp",
     "Spicy",
+    "TeamViewer",
+    "TigerVNC Viewer",
+    "virt-viewer",
     "Virt-manager",
     "VirtualBox",
     "VirtualBox Machine",
+    "VirtualBoxVM",                     # VirtualBox VM window (Wayland)
+    "vncviewer",                        # TigerVNC
+    "wlfreerdp",
     "xfreerdp",
     "Wfica",
 ]
@@ -765,6 +800,8 @@ vscodes_and_remotes_lod = [
 # Brave has more than one app class string
 browsers_brave = [
     "Brave-browser.*",          # Catches "brave-browser-beta", "brave-browser-nightly"
+    "brave",                            # Snap
+    "brave-origin.*",                   # Brave Origin, all channels
     "com.brave.Browser.*",      # Flatpak app ID
 ]
 browsers_brave          = [x.casefold() for x in browsers_brave]
@@ -773,26 +810,43 @@ browsers_braveStr       = "|".join('^'+x+'$' for x in browsers_brave)
 browsers_chrome = [
     # unpack Brave list into this Chrome-based browser list
     *browsers_brave,
+    "com.google.Chrome",                # Flatpak app ID, in case it is used
+    "com.google.ChromeDev",
+    "com.microsoft.Edge",               # Flatpak app ID, in case it is used
+    "com.microsoft.EdgeDev",
+    "com.opera.Opera",                  # Flatpak app ID, in case it is used
+    "com.opera.opera-gx",
     "Chromium",
     "Chromium-browser",
     "Falkon",
     "Google-chrome",
+    "Google-chrome-beta",
+    "Google-chrome-canary",
+    "Google-chrome-unstable",           # Dev channel
+    "helium",
     "Io.github.ungoogled_software.ungoogled_chromium",
     "microsoft-edge",
+    "microsoft-edge-beta",
     "microsoft-edge-dev",
+    "org.chromium.Chromium",            # Flatpak app ID
+    "Opera",
     "org.deepin.browser",
     "org.kde.falkon",
     ".*ungoogled_chromium",
+    "thorium-browser",
     "Vivaldi.*",
 ]
 browsers_chrome         = [x.casefold() for x in browsers_chrome]
 browsers_chromeStr      = "|".join('^'+x+'$' for x in browsers_chrome)
 
 browsers_firefox = [
+    "app.zen_browser.zen",              # Zen Flatpak app ID
     "firedragon",               # Garuda Firefox fork
     "Firefox",
     "firefox_.*",   # Catch "firefox_firefox" (WTF?), seen on Ubuntu Cinnamon 25.10 in X11 session
     "firefox-esr",
+    "firefox-beta",
+    "firefox-dev",                      # Firefox Developer Edition, Mozilla's builds
     "Firefox Developer Edition",
     "firefoxdeveloperedition",
     "firefox-nightly.*",
@@ -800,7 +854,10 @@ browsers_firefox = [
     "LibreWolf",
     "Mullvad Browser",
     "Navigator",
+    "one.ablaze.floorp",                # Floorp Flatpak app ID
+    "org.garudalinux.firedragon.*",     # FireDragon, all editions
     "org.mozilla.firefox",
+    "Tor Browser",
     "Waterfox",
     "zen-browser",
     "zen",
@@ -901,7 +958,7 @@ dialogs_Escape_lod = [
     {clas: "^org.gnome.Software$", not_name: "^Software$"},
     {clas: transmissionStr, not_name: "^Transmission$"},
     {clas: "^xfce4-terminal$", name: "^Terminal Preferences$"},
-    {clas: "^zenity$|^qarma$"}
+    {clas: "^zenity$|^org.gnome.Zenity$|^qarma$"}
 ]
 
 ### dialogs_CloseWin_lod = send these windows the "Close window" combo for Cmd+W
@@ -912,7 +969,7 @@ dialogs_CloseWin_lod = [
     {clas: "^Gnome-control-center$", not_name: "^Settings$"},
     {clas: "^gnome-terminal.*$", name: "^Preferences.*$"},
     {clas: "^gnome-terminal-pref.*$", name: "^Preferences.*$"},
-    {clas: "^org.kde.kate$", name: "^Configure.*Kate$"},
+    {clas: "^kate$|^org.kde.kate$", name: "^Configure.*Kate$"},
     {clas: "^pcloud$"},
     {clas: "^systemsettings$", name: "^Download New.*System Settings$"},
     {clas: "^Totem$", not_name: "^Videos$"},
@@ -4302,7 +4359,7 @@ keymap("JDownloader", {
     hmp_is_jdownloader(ctx) )
 
 
-hmp_is_totem                    = matchProps(clas="^totem$")
+hmp_is_totem                    = matchProps(clas="^totem$|^org.gnome.Totem$")
 keymap("Totem video player", {
     C("RC-dot"):                C("C-q"),                       # Stop (quit player, there is no "Stop" function)
 }, when = lambda ctx:
@@ -5250,7 +5307,7 @@ keymap("Sublime Text", {
     ctx_ovl_macos_globals and
     hmp_is_sublime_text(ctx) )
 
-hmp_is_kate                     = matchProps(clas="^org.kde.kate$")
+hmp_is_kate                     = matchProps(clas="^kate$|^org.kde.kate$")
 keymap("Kate Advanced Text Editor", {
     C("RC-Comma"):              C("Shift-C-Comma"),             # Open settings/preferences
     C("RC-g"):                  C("F3"),                        # Find next
