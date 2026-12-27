@@ -456,27 +456,30 @@ if not runtime.barebones_config:
         set_item_active_thread_safe(swap_spotlight_item, cnfg.swap_spotlight_and_input)
 
     def save_prefs_settings(widget):
-        new_values_dct = {
-            'forced_numpad':        forced_numpad_item.get_active(),
-            'altgr_on_menu_key':    altgr_on_menu_key_item.get_active(),
-            'media_arrows_fix':     media_arrows_fix_item.get_active(),
-            'multi_lang':           multi_lang_item.get_active(),
-            'ST3_in_VSCode':        ST3_in_VSCode_item.get_active(),
-            'Enter2Ent_Cmd':        Enter2Ent_Cmd_item.get_active(),
-            'l_cmd_is_sup_and_cmd': l_cmd_is_sup_and_cmd_item.get_active(),
-            'l_opt_is_sup_and_opt': l_opt_is_sup_and_opt_item.get_active(),
-            'swap_spotlight_and_input': swap_spotlight_item.get_active(),
+        items_dct = {
+            'forced_numpad':        forced_numpad_item,
+            'altgr_on_menu_key':    altgr_on_menu_key_item,
+            'media_arrows_fix':     media_arrows_fix_item,
+            'multi_lang':           multi_lang_item,
+            'ST3_in_VSCode':        ST3_in_VSCode_item,
+            'Enter2Ent_Cmd':        Enter2Ent_Cmd_item,
+            'l_cmd_is_sup_and_cmd': l_cmd_is_sup_and_cmd_item,
+            'l_opt_is_sup_and_opt': l_opt_is_sup_and_opt_item,
+            'swap_spotlight_and_input': swap_spotlight_item,
         }
 
+        # Only the item that was switched: another one may not show a change by another program yet
+        key     = next(key for key, item in items_dct.items() if item is widget)
+        value   = widget.get_active()
+
         # No-change guard: programmatic updates (settings monitor echoes)
-        # re-fire 'toggled' after cnfg already holds the values; saving
+        # re-fire 'toggled' after cnfg already holds the value; saving
         # again would rewrite the DB and double the settings emission in
         # the config's verbose log.
-        if all(getattr(cnfg, key) == value for key, value in new_values_dct.items()):
+        if getattr(cnfg, key) == value:
             return
 
-        for key, value in new_values_dct.items():
-            setattr(cnfg, key, value)
+        setattr(cnfg, key, value)
 
         cnfg.save_settings()
         GLib.idle_add(load_prefs_submenu_settings)  # Queue the update to run in GTK's main loop

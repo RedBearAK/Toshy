@@ -147,8 +147,8 @@ class PreferencesWindow:
                             daemon=True).start()
 
     def change(self, get_value, set_value, new_value, on_saved=None):
-        """Save the user's new value of one preference. All preferences are stored together, so
-        they are read again first: a change by another program a moment ago is not undone."""
+        """Save the user's new value of one preference. The stored values are read again first, since
+        another program may have changed this one a moment ago (the overlays are one value)."""
         saved = False
         try:
             self.cnfg.load_settings()

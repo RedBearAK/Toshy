@@ -18,7 +18,9 @@ Interacting with it:
   - Read and write preferences as plain attributes (e.g. `cnfg.forced_numpad`,
     `cnfg.mru_layout = ('us', 'default')`).
   - Call `cnfg.save_settings()` to write the current attribute values back to
-    the database.
+    the database. Only what this program has changed is written: each instance
+    remembers the stored values as it last read or wrote them, so a program
+    whose copy is out of date does not undo what another has just stored.
   - Call `cnfg.watch_database()` once to start a watchdog observer on the DB
     file. When any process writes the DB, `on_database_modified` fires and
     `_safe_reload` re-reads the values into this instance, so edits apply live
@@ -33,10 +35,10 @@ Adding a new preference attribute means updating four places, all keyed by the
 same setting-name string:
   1. `__init__` — declare the attribute with its default value, in the
      "settings defaults" block.
-  2. `_save_config_preferences` — add a `(name, str(value))` row to the
+  2. `_config_preference_rows` — add a `(name, str(value))` row to the
      `settings` list so it is written to the DB. Store enums/ints as a plain
      string (see the `overlay_mask` `int()` wrapper for the pattern).
-  3. `load_settings` — add an `elif row[0] == 'name'` branch to read it back.
+  3. `_load_values` — add an `elif row[0] == 'name'` branch to read it back.
      Use `setting_value` for booleans, `row[1]` for plain strings, or a custom
      conversion for anything else (see `overlay_mask`).
   4. `__str__` — add a line to the settings dump so the value appears in debug
@@ -47,7 +49,7 @@ named `tray_icon_set_<desktop>`, and used through `get_tray_icon_set` and `set_t
 All rows are loaded and saved, so a program need not know which desktop it runs on.
 
 The `mru_layouts` table is handled separately (`_save_mru_layouts` plus its own
-query in `load_settings`) and does not follow the four-step pattern above.
+query in `_load_values`) and does not follow the four-step pattern above.
 """
 
 __version__ = '20261226'
@@ -57,6 +59,7 @@ import time
 import inspect
 import sqlite3
 import textwrap
+import threading
 import traceback
 
 import xwaykeyz.lib.logger
@@ -96,6 +99,16 @@ class Settings:
         calling_file_path           = calling_frame.filename
         calling_module              = os.path.split(calling_file_path)[1]
         self.calling_module         = calling_module
+
+        # What the database holds, as last read or written here: the text of each preference row, and
+        # the layout. Always replaced, never changed in place.
+        self._stored_rows           = {}
+        self._stored_mru_layout     = None
+        # Loads (observer thread) and saves (the program's own) must not mix. A save holds the lock
+        # until it is done. A load holds it only to take over the values, never while it waits for
+        # the database, so it cannot delay a save.
+        self._values_lock           = threading.Lock()
+        self._values_version        = 0         # goes up with each: what a load has read may be out of date
 
         # settings defaults
         self.autoload_tray_icon     = True                      # Default: True
@@ -224,7 +237,7 @@ class Settings:
 
             if table_is_empty("config_preferences"):
                 # Save the default values, only if the table is empty
-                self._save_config_preferences(db_cursor)
+                self._save_config_preferences(db_cursor, self._config_preference_rows())
 
             # Create the table for Most Recently Used Layouts if it does not exist
             if not table_exists("mru_layouts"):
@@ -253,7 +266,7 @@ class Settings:
 
             if table_is_empty("mru_layouts"):
                 # Save the default values, only if the table is empty
-                self._save_mru_layouts(db_cursor)
+                self._save_mru_layouts(db_cursor, self.mru_layout)
 
     def watch_database(self):
         # initialize observer to watch for database changes
@@ -313,8 +326,8 @@ class Settings:
                       f'alive:\n{traceback.format_exc()}')
                 return
 
-    def _save_config_preferences(self, db_cursor: sqlite3.Cursor):
-        sql_query = "INSERT OR REPLACE INTO config_preferences (name, value) VALUES (?, ?)"
+    def _config_preference_rows(self) -> 'dict[str, str]':
+        """The current preferences as rows of the database: the text to store for each name."""
         settings = [
             ('autoload_tray_icon',          str(self.autoload_tray_icon)),
             ('autostart_config_nonsystemd', str(self.autostart_config_nonsystemd)),
@@ -340,26 +353,50 @@ class Settings:
         settings += [(f'{TRAY_ICON_SET_ROW_PREFIX}{desktop}', icon_set)
                         for desktop, icon_set in self.tray_icon_sets.items()]
 
-        for setting_name, setting_value in settings:
+        return dict(settings)
+
+    def _save_config_preferences(self, db_cursor: sqlite3.Cursor, rows: 'dict[str, str]'):
+        sql_query = "INSERT OR REPLACE INTO config_preferences (name, value) VALUES (?, ?)"
+        for setting_name, setting_value in rows.items():
             db_cursor.execute(sql_query, (setting_name, setting_value))
 
-    def _save_mru_layouts(self, db_cursor: sqlite3.Cursor):
+    def _save_mru_layouts(self, db_cursor: sqlite3.Cursor, mru_layout: 'tuple[str, str]'):
         sql_query = '''
             INSERT INTO mru_layouts
             (layout_code, variant_code)
             VALUES (?, ?)
         '''
-        # self.mru_layout is a tuple, taking care of both fields being inserted
-        db_cursor.execute(sql_query, self.mru_layout)
+        # mru_layout is a tuple, taking care of both fields being inserted
+        db_cursor.execute(sql_query, mru_layout)
 
     def save_settings(self):
-        with sqlite3.connect(self.prefs_db_file_path) as db_connection:
-            db_cursor = db_connection.cursor()
-            self._save_config_preferences(db_cursor)
-            self._save_mru_layouts(db_cursor)
-            debug("Settings saved in database using Settings class method.")
+        """Store what has changed here since the values were last read or written: rows that
+        differ, and rows that the database did not have. The other rows are left alone."""
+        # First of all, before any wait for the database, in which a reload by the observer thread
+        # could put back the old value of what the caller has just set
+        stored_rows     = self._stored_rows
+        changed_rows    = { name: value for name, value in self._config_preference_rows().items()
+                            if stored_rows.get(name) != value }
+        mru_layout      = self.mru_layout
+        layout_changed  = mru_layout != self._stored_mru_layout
 
-    def load_settings(self):
+        with self._values_lock:
+            with sqlite3.connect(self.prefs_db_file_path) as db_connection:
+                db_cursor = db_connection.cursor()
+                self._save_config_preferences(db_cursor, changed_rows)
+                if layout_changed:
+                    self._save_mru_layouts(db_cursor, mru_layout)
+
+            # Only now, after the commit: what failed to be saved is still a change
+            self._stored_rows = {**self._stored_rows, **changed_rows}
+            self._stored_mru_layout = mru_layout
+            self._values_version += 1
+        debug("Settings saved in database using Settings class method.")
+
+    def _load_values(self) -> 'bool':
+        """Read the database and take over its values. False when another thread of this program has
+        saved or loaded meanwhile: what was read may be older than that, and must be read again."""
+        version = self._values_version
 
         with sqlite3.connect(self.prefs_db_file_path) as db_connection:
             db_cursor = db_connection.cursor()
@@ -367,6 +404,19 @@ class Settings:
             db_cursor.execute("SELECT * FROM config_preferences")
 
             rows_prefs = db_cursor.fetchall()
+
+            db_cursor.execute('''
+                SELECT layout_code, variant_code from mru_layouts 
+                ORDER BY timestamp DESC 
+                LIMIT 1;
+                ''')
+
+            row_mru_layout = db_cursor.fetchone()     # redundant limit since query limited to one row
+
+        with self._values_lock:
+            if version != self._values_version:
+                return False
+
             tray_icon_sets = {}
             for row in rows_prefs:
                 # Convert the string value to a Python boolean correctly
@@ -422,18 +472,24 @@ class Settings:
 
             self.tray_icon_sets = tray_icon_sets
 
-            db_cursor.execute('''
-                SELECT layout_code, variant_code from mru_layouts 
-                ORDER BY timestamp DESC 
-                LIMIT 1;
-                ''')
-
-            row_mru_layout = db_cursor.fetchone()     # redundant limit since query limited to one row
             if row_mru_layout:
                 # Convert MRU Layouts record columns back to a Python tuple
                 self.mru_layout     = (row_mru_layout[0], row_mru_layout[1])
             else:
                 self.mru_layout     = ('us', 'default')
+
+            # Last, so that a save that looks meanwhile for what has changed does not take an old value
+            # for a change. As the text that was read: an unusable value is replaced by the next save.
+            self._stored_rows       = dict(rows_prefs)
+            self._stored_mru_layout = row_mru_layout
+            self._values_version    += 1
+
+        return True
+
+    def load_settings(self):
+
+        while not self._load_values():
+            pass
 
         # Compare the current settings with the last settings, and 
         # update last_settings if they are different
