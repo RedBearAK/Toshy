@@ -14,9 +14,10 @@ that only records. The terminal then ends in one of several ways.
   - The exit status and the text say whether the keymapper got ready.
   - The log is replaced at each start, and is where XDG_STATE_HOME says.
 """
-__version__ = '20261227'
+__version__ = '20261226'
 
 import os
+import re
 import pty
 import sys
 import time
@@ -52,12 +53,14 @@ class Terminal:
     def type(self, text):
         os.write(self.master, text.encode())
 
-    def wait_for(self, text, limit=30):
+    def wait_for(self, pattern, limit=30):
+        """The match of the regular expression 'pattern' in what the terminal shows"""
         deadline = time.monotonic() + limit
-        while text not in self.shown:
-            assert time.monotonic() < deadline, f'no {text!r} in {limit} s: {self.shown}'
+        while not re.search(pattern, self.shown):
+            assert time.monotonic() < deadline, f'no {pattern!r} in {limit} s: {self.shown}'
             if select.select([self.master], [], [], 0.1)[0]:
                 self.shown += os.read(self.master, 65536).decode('utf-8', 'replace')
+        return re.search(pattern, self.shown)
 
     def close(self):
         """What a terminal program does when its window or tab is closed"""
@@ -90,10 +93,8 @@ class Scene(Home):
     def run(self, command):
         """Type it, wait for its end, and return (exit status, what the terminal showed)"""
         self.terminal.type(f'{command}; echo "status=$?="\n')
-        self.terminal.wait_for('status=$?=')
-        self.terminal.wait_for('\nstatus=')
-        self.terminal.wait_for('=', limit=5)
-        status = self.terminal.shown.rpartition('\nstatus=')[2].split('=')[0]
+        # The echoed command line has '$?' where the output has digits
+        status = self.terminal.wait_for('status=([0-9]+)=').group(1)
         shown, self.terminal.shown = self.terminal.shown.replace('\r', ''), ''
         return int(status), shown
 

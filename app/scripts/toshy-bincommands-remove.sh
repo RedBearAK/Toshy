@@ -66,7 +66,10 @@ rm -f "${LOCAL_BIN}/toshy-config-verbose-start"
 
 
 # The log of 'toshy-config-start', which is not in Toshy's own folder
-rm -f "${HOME}/.local/state/toshy/config-start.log"
+STATE_DIR="${HOME}/.local/state/toshy"
+[[ "${XDG_STATE_HOME:-}" == /* ]] && STATE_DIR="${XDG_STATE_HOME}/toshy"
+rm -f "${STATE_DIR}/config-start.log"
+rmdir "${STATE_DIR}" 2>/dev/null
 
 echo ""
 echo "Finished removing Toshy terminal commands:"

@@ -21,8 +21,8 @@ No session-long process, no systemd, no restart loop handling: one start, one ou
 The keymapper does not depend on this program. It is neither the keymapper's parent nor its
 child (started from a subshell, it belongs to init or the session's subreaper), it has no
 input (/dev/null), and all it does to the keymapper is read files under /proc. The keymapper's
-stdout and stderr stay what the caller of 'toshy-config-start' gave it (a terminal, /dev/null
-from the tray, the session's log at a login); this program inherits copies of them and writes
+stdout and stderr stay what 'toshy-config-start' has (its own log for a start from a terminal
+or the tray, the session's log at a login, a terminal with '--foreground'); this program inherits copies of them and writes
 its own log lines there, never reads them, and the keymapper never waits on it. A caller that
 reads that output to its end (a pipe) also waits for this program to end, which is at most
 its limit and the outcome's show time later. When this program, the window program, the
