@@ -9214,8 +9214,8 @@ def unload_kwin_script_by_path():
 def installed_or_shipped_script(installed_path, *shipped_parts):
     """Path of a script the uninstall runs: the installed copy, or, when that copy (or the
     config folder it points into) is gone, the copy shipped beside this installer. The
-    scripts used this way (the two stop scripts and the three removal scripts) work from
-    $HOME alone, so either copy does the same job."""
+    scripts used this way (the two stop scripts, the three removal scripts and the remote keys
+    command) work from $HOME alone, so either copy does the same job."""
     if os.path.exists(installed_path):
         return installed_path
     return shipped_path(*shipped_parts)
@@ -9369,6 +9369,11 @@ def uninstall_toshy():
                                     os.path.join(home_local_bin, 'toshy-services-stop'),
                                     'scripts', 'bin', 'toshy-services-stop.sh')
         run_unless_missing(subprocess.run, [toshy_svcs_stop_cmd], 'stopping the Toshy services')
+        # turn the remote keys helper off, which also gives the desktop portal back
+        remote_keys_cmd = installed_or_shipped_script(
+            os.path.join(program_folder(cnfg.toshy_dir_path), 'scripts', 'bin', 'toshy-remote-keys.sh'),
+            'scripts', 'bin', 'toshy-remote-keys.sh')
+        run_unless_missing(subprocess.run, [remote_keys_cmd, 'off'], 'turning the remote keys helper off')
         # run the systemd-remove script
         sysd_rm_cmd = installed_or_shipped_script(
             os.path.join(program_folder(cnfg.toshy_dir_path), 'scripts', 'bin', 'toshy-systemd-remove.sh'),

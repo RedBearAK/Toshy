@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# -*- mode: sh -*-
+# vim: set ft=sh:
+SCRIPT_VERSION="20261227"
+echo "Toshy Remote Keys Service Version: $SCRIPT_VERSION"
+
+
+# The start of the remote keys helper ('toshy-remote-keys.service', 'remotekeys/remotekeys.py').
+
+# Resolve the Toshy Python runtime (venv or external). With no usable runtime the helper says
+# why. Exit 79 is the status for that in all these scripts.
+# shellcheck disable=SC1091
+source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 79
+
+# Started by path with '-I': no file in the current folder and no PYTHON* variable applies.
+cd / || exit 79
+exec "${TOSHY_PYTHON}" -I -u "${TOSHY_PROGRAM_FOLDER}/remotekeys/remotekeys.py"

@@ -23,7 +23,8 @@ from toshy_common.toshy_folders import config_folder, program_folder
 
 # They set TOSHY_PROGRAM_FOLDER themselves, as they do not need Toshy's Python.
 SETUP_SCRIPTS = ('scripts/bin/toshy-systemd-setup.sh', 'scripts/bin/toshy-systemd-setup-debug.sh',
-                 'scripts/toshy-desktopapps-setup.sh', 'scripts/bin/toshy-reinstall.sh')
+                 'scripts/toshy-desktopapps-setup.sh', 'scripts/bin/toshy-reinstall.sh',
+                 'scripts/bin/toshy-remote-keys.sh')
 
 # The files that name a folder by hand on one line each, and why.
 NAMED_BY_HAND = {

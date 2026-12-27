@@ -1,0 +1,36 @@
+[Unit]
+Description=Toshy Remote Keys (remote control programs)
+# Off by default: 'toshy-remote-keys on' copies this unit and the drop-in for the desktop portal
+# into the user's folder, and 'toshy-remote-keys off' removes them. That the unit is there is the
+# user's choice; there is no other setting. No [Install] section: the portal wants it (the
+# drop-in) and starts after it, as the portal reads only at its own start which back ends there are.
+# After the desktop is up, like the portal itself, and gone with it. Requisite=, so that a program
+# that asks for the portal before that does not start it: it would fail and use up its starts.
+Requisite=graphical-session.target
+After=graphical-session.target
+PartOf=graphical-session.target
+# There is no Restart=: when it ends, for whatever reason, the portal that used it is started again
+# (ExecStopPost below) and brings it back. After three starts in a minute it stays away, and that
+# portal goes by the desktop's own files. Fewer than the portal's own limit (5 in 10 s).
+StartLimitBurst=3
+StartLimitIntervalSec=60
+
+[Service]
+SyslogIdentifier=toshy-remote-keys
+Type=notify
+NotifyAccess=main
+# Not in a gamescope session ("Game Mode"); see the comment in 'toshy-config.service'.
+ExecCondition=%h/.config/toshy/scripts/tshysvc-session-check
+Environment=TERM=xterm
+ExecStart=%h/.config/toshy/scripts/tshysvc-remote-keys
+# Whatever way it ended: its files for the portal go, and the portal that used it starts again.
+ExecStopPost=%h/.config/toshy/scripts/bin/toshy-remote-keys.sh after-stop
+# Every program that asks the portal for something at login waits for this start.
+TimeoutStartSec=12
+TimeoutStopSec=5
+# It says every 4 s that it is alive. A helper that hangs is ended with an abort signal; no memory
+# image of it is kept, as that could hold what was typed.
+WatchdogSec=8
+LimitCORE=0
+
+# End of file #

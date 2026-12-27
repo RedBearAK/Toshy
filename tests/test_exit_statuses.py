@@ -89,7 +89,8 @@ def test_units_use_the_same_numbers():
     must restart, and the gamescope status never reaches systemd: neither is in any unit."""
     no_restart = {'toshy-config.service': {home.UNSUPPORTED_SESSION_EXIT_STATUS,
                                            home.RUNTIME_UNUSABLE_EXIT_STATUS},
-                  'toshy-session-env.service': set(), 'toshy-session-monitor.service': set()}
+                  'toshy-session-env.service': set(), 'toshy-session-monitor.service': set(),
+                  'toshy-remote-keys.service': set()}
     unit_names = [name for name in os.listdir(file_named(UNITS_DIR))
                   if name.endswith('.service')]
     assert len(unit_names) >= 8, unit_names

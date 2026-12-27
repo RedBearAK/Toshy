@@ -64,6 +64,9 @@ cp -f "$SYSD_UNIT_PATH/toshy-start-notice.service"          "$USER_SYSD_PATH/"
 # Not enabled or started here: the units that want it pull it in at their start.
 cp -f "$SYSD_UNIT_PATH/toshy-session-env.service"           "$USER_SYSD_PATH/"
 
+# Off unless the user turned it on; then only its unit files are renewed ('toshy-remote-keys').
+"$TOSHY_PROGRAM_FOLDER/scripts/bin/toshy-remote-keys.sh" refresh
+
 cp -f "$TOSHY_PROGRAM_FOLDER/desktop-files/Toshy_Import_Vars.desktop"   "$HOME/.config/autostart/"
 
 # No pauses between the 'systemctl' calls up to the status display: each one returns when its
