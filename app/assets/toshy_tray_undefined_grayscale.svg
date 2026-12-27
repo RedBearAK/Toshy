@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="150" height="150" viewBox="0 0 150 150">
+  <!-- White on a gray rounded square, and the Command symbol broken up by a question mark -->
+  <rect x="3" y="3" width="144" height="144" rx="23" fill="#767676" stroke="#b8b8b8" stroke-width="6"/>
+  <g transform="translate(75 75)" fill="none" stroke="#fff">
+    <path d="M-41.7-19.2A16.5 16.5 0 1 1-19.2-41.8M19.2-41.8A16.5 16.5 0 1 1 41.8-19.2M41.8 19.2A16.5 16.5 0 1 1 19.2 41.8M-19.2 41.8A16.5 16.5 0 1 1-41.7 19.2" transform="rotate(7.56)" stroke-width="11"/>
+    <path d="M-16.5-14.5a16.5 16.5 0 1 1 24.8 14.3Q0 4.6 0 14M0 22.5V37" stroke-width="14.5"/>
+  </g>
+</svg>
