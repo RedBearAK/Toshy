@@ -6,11 +6,11 @@ For the Zed code editor.
 |---|---|---|
 | Cmd+G | Finds the next match | Opens Go to Line |
 | Shift+Cmd+G | Finds the previous match | Opens the Git panel |
-| Control+G | Opens Go to Line | Nothing |
+| Control+G | Opens Go to Line | Nothing in the app; KDE Plasma 6 opens its Grid View |
 | Cmd+Dot | Shows code actions | Sends Escape |
 | Cmd+Option+Left / Right | Goes to the previous / next tab | Moves by part of a word |
 | Cmd+Option+Up / Down | Adds a cursor above / below | Nothing in the editor |
-| Control+Cmd+Right / Left | Expands / shrinks the selection | Nothing |
+| Control+Cmd+Right / Left | Expands / shrinks the selection | Nothing in the app; KDE Plasma switches the virtual desktop |
 
 ```python
 ###  Zed code editor  ###

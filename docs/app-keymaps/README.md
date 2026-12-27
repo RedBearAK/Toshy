@@ -59,7 +59,7 @@ You can add as many blocks as you like, one below the other. Add each one only o
 
 **No shortcuts work anywhere.** The config file probably has a mistake in it, often a part of the block that was not copied. Run `toshy-debug` in a terminal to see the message, press Ctrl+C to end it, correct the file and restart Toshy as above. Or take the block out again.
 
-**Only the new shortcuts do nothing.** The app may report another name (its "app class") than the one in the block. Click on the app's window, hold Shift, Option and Cmd, and press the I key twice quickly. A window opens with the app class at the top. In the block, the name is in the line with `matchProps(clas=`, between `^` and `$`. Put yours there; capital letters do not matter. [This Wiki article](https://github.com/RedBearAK/toshy/wiki/Toshifying-a-New-Linux-Application) tells more about app classes and about writing your own keymaps.
+**Only the new shortcuts do nothing.** The app may report another name (its "app class") than the one in the block. Click on the app's window, hold Shift, Option and Cmd, and press the I key twice quickly. A window opens with the app class at the top. In the block, the name is in the line with `matchProps(clas=`, between `^` and `$`. Put yours there; capital letters do not matter. If there are several names with `|` between them, add yours to the list and keep the others. The block for the KDE apps has two such lines. [This Wiki article](https://github.com/RedBearAK/toshy/wiki/Toshifying-a-New-Linux-Application) tells more about app classes and about writing your own keymaps.
 
 **The app does something else.** You or your distro may have changed the app's own shortcuts. The blocks expect the app's defaults.
 

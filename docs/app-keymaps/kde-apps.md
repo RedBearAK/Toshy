@@ -1,13 +1,13 @@
 # KDE apps
 
-For Okular, Gwenview, digiKam, KDevelop and Elisa. The find shortcuts are only for Okular and KDevelop. Kate and KWrite have theirs in Toshy already.
+For Okular, Gwenview, digiKam, KDevelop and Elisa. The find shortcuts are only for Okular and KDevelop. KWrite has its own in Toshy already, and Kate most of them.
 
 | You press | It does | Without this keymap |
 |---|---|---|
 | Cmd+Comma | Opens the settings | Nothing |
 | Cmd+G | Finds the next match (Okular, KDevelop) | Opens Go to Page or Go to Line |
 | Shift+Cmd+G | Finds the previous match (Okular, KDevelop) | Nothing |
-| Control+G | Opens Go to Page or Go to Line (Okular, KDevelop) | Nothing |
+| Control+G | Opens Go to Page or Go to Line (Okular, KDevelop) | Nothing in the app; KDE Plasma 6 opens its Grid View |
 
 ```python
 ###  KDE apps: preferences  ###

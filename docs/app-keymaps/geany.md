@@ -7,7 +7,7 @@ For the Geany code editor.
 | Cmd+Comma | Opens the preferences | Goes to the previous marker |
 | Shift+Cmd+Z | Redoes | Nothing |
 | Cmd+Option+F | Opens Replace | Nothing |
-| Control+G | Goes to the line number field in the toolbar | Nothing |
+| Control+G | Goes to the line number field in the toolbar | Nothing in the app; KDE Plasma 6 opens its Grid View |
 
 ```python
 ###  Geany  ###

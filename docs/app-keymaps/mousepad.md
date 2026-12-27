@@ -6,7 +6,7 @@ For Mousepad, the Xfce text editor.
 |---|---|---|
 | Shift+Cmd+Z | Redoes | Nothing |
 | Cmd+Option+F | Opens Find and Replace | Nothing |
-| Control+G | Opens Go To | Nothing |
+| Control+G | Opens Go To | Nothing in the app; KDE Plasma 6 opens its Grid View |
 | Cmd+T | Opens a new document | Swaps the letters next to the cursor |
 
 ```python

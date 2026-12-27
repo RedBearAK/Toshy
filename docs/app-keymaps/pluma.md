@@ -5,7 +5,7 @@ For Pluma, the MATE text editor.
 | You press | It does | Without this keymap |
 |---|---|---|
 | Cmd+Option+F | Opens Replace | Nothing |
-| Control+G | Opens Go to Line | Nothing |
+| Control+G | Opens Go to Line | Nothing in the app; KDE Plasma 6 opens its Grid View |
 
 ```python
 ###  Pluma (MATE text editor)  ###
