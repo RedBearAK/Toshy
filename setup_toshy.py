@@ -354,6 +354,9 @@ class InstallerSettings:
         # Why a reboot (or a new login) is due, words of reboot_reason_lines in the order they
         # came up. Set through add_reboot_reason(), which also sets should_reboot.
         self.reboot_reasons         = []
+        # Whether Toshy starts at login on a system without systemd, for the closing. Set by
+        # autostart_config_nonsystemd() ('': the step did not run).
+        self.login_start_line       = ''
         # Shell files the bincommands script named in "Needs a look:" lines (exit status 3)
         self.rc_files_to_check      = []
 
@@ -8021,6 +8024,8 @@ def autostart_config_nonsystemd():
     cfg_autostart_dt_file       = os.path.join(toshy_dt_files_path, cfg_autostart_dt_file_name)
     dest_link_file              = os.path.join(autostart_dir_path, cfg_autostart_dt_file_name)
 
+    entry_failed                = False
+
     if autostart_preference is True:
         ensure_XDG_autostart_dir_exists()
         cmd_lst                 = ['ln', '-sf', cfg_autostart_dt_file, dest_link_file]
@@ -8029,6 +8034,7 @@ def autostart_config_nonsystemd():
             print('Toshy config will start at login on systems without systemd.')
         except subprocess.CalledProcessError as proc_err:
             error(f'Problem while setting up config autostart:\n\t{proc_err}')
+            entry_failed        = True
     else:
         cmd_lst                 = ['rm', '-f', dest_link_file]
         try:
@@ -8039,8 +8045,26 @@ def autostart_config_nonsystemd():
 
     # antiX's desktop-session runs no XDG autostart entries unless the user turns them on,
     # but runs the user's '~/.desktop-session/startup' script: add or remove Toshy's block there.
-    report_desktop_session_startup(
-        *desktop_session_startup.sync_startup_block(autostart_preference, home_dir))
+    outcome, message = desktop_session_startup.sync_startup_block(autostart_preference, home_dir)
+    report_desktop_session_startup(outcome, message)
+
+    no_startup_block = outcome in (desktop_session_startup.ABSENT, desktop_session_startup.REFUSED)
+    if not autostart_preference:
+        cnfg.login_start_line = "Toshy does not start at login: 'Autostart Toshy' is switched off."
+    elif shutil.which('pgrep') is None:
+        # 'toshy-idempotent-autostart' does nothing without it
+        cnfg.login_start_line = "Toshy will not start at login: the 'pgrep' command was not found."
+    elif not no_startup_block and desktop_session_startup.startup_file_is_ignored(home_dir):
+        cnfg.login_start_line = ('Toshy will not start at login until LOAD_STARTUP_FILE is "true" '
+                                    'in the settings of desktop-session.')
+    elif not no_startup_block:
+        cnfg.login_start_line = 'Toshy is set to start at login.'
+    elif entry_failed:
+        cnfg.login_start_line = (f"Toshy will not start at login: the autostart entry "
+                                    f"'{dest_link_file}' could not be made.")
+    else:
+        cnfg.login_start_line = ('Toshy is set to start at login, if your desktop runs autostart '
+                                    'entries.')
 
     show_task_completed_msg()
 
@@ -9584,6 +9608,21 @@ def print_install_finished_lines(lb: 'str', closing: 'str'):
         print(f'{lb}  Toshy install complete. {closing}')
 
 
+def show_login_start_lines(lb, new_login_first):
+    """How Toshy starts on a system without systemd: whether it starts at login, and the command
+    that starts it now, or after the next login when it cannot work before that
+    ('new_login_first'). Nothing with systemd, where the services do this, nor when the init
+    system is not known."""
+    if cnfg.init_system in (None, '', 'systemd') or not cnfg.login_start_line:
+        return
+
+    show_wrapped_alert(lb, cnfg.login_start_line)
+    if new_login_first:
+        show_wrapped_alert(lb, "After the next login, 'toshy-config-restart' starts or restarts it.")
+    else:
+        show_wrapped_alert(lb, "To start or restart it now, run 'toshy-config-restart'.")
+
+
 def finish_install_with_reboot_check():
     """Final part of an install that sets up both the system and the user files. Where this
     run set up the systemd services, check that Toshy works in this session; then decide
@@ -9642,6 +9681,9 @@ def finish_install_with_reboot_check():
         show_reboot_reason_lines(lb)
         if check_passed is False:
             show_failed_check_line(lb, failed_text, failed_kind)
+        # The other reasons ('path', 'cinnamon') do not keep Toshy from working before that
+        show_login_start_lines(lb, new_login_first=any(
+            reason_word in marker_reboot_reasons + ('polo',) for reason_word in cnfg.reboot_reasons))
         show_revision_mismatch_line(lb)
         show_touchpad_quirk_notice(lb, remapping_works_now=False)
         show_rc_files_reminder(lb)
@@ -9674,6 +9716,7 @@ def finish_install_with_reboot_check():
         if check_passed is False:
             show_unconfirmed_lines(lb, failed_text, failed_kind)
         show_reason_notes(lb)
+        show_login_start_lines(lb, new_login_first=False)
         show_revision_mismatch_line(lb)
         show_touchpad_quirk_notice(lb, remapping_works_now=bool(check_passed))
         show_rc_files_reminder(lb)
@@ -10028,6 +10071,7 @@ def run_user_files_sequence(cnfg: InstallerSettings):
         print(f'{lb}  Tray icon has been (re)started with the updated files.')
     elif cnfg.autostart_tray_icon:
         print(f'{lb}  Tray icon will appear at the next login. (Or run "toshy-tray" now.)')
+    show_login_start_lines(lb, new_login_first=bool(input_group_warned))
     show_revision_mismatch_line(lb)
     show_rc_files_reminder(lb)
     show_linked_cfg_file_reminder(lb)

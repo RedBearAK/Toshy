@@ -483,7 +483,8 @@ def _install_banner(skips):
     settings = types.SimpleNamespace(sep_char='=', separator='=' * 8, should_reboot=False,
                                         autostart_tray_icon=False, remind_extensions=False,
                                         polo_relogin_needed=False, reboot_reasons=[],
-                                        dwt_quirk_installed=None)
+                                        dwt_quirk_installed=None, init_system='runit',
+                                        login_start_line='')
     with _Patched(cnfg=settings, env_ctx=_kde_env('x11'), reboot_marker_present=lambda: False,
                     polo_helper_needs_relogin=lambda: False,
                     systemd_services_in_use=lambda: False):
