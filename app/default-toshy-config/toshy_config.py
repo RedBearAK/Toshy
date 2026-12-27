@@ -4390,6 +4390,23 @@ keymap("LibreOffice", {
     ctx_ovl_macos_globals and
     hmp_is_libreoffice_any_part(ctx) )
 
+hmp_is_libreoffice_calc         = matchProps(clas="^libreoffice-calc$")
+keymap("LibreOffice Calc", {
+    # While text is edited (a cell, the formula bar), Cmd+Left/Right move by word and Cmd+Up/Down by line,
+    # not to the start/end of the text.
+    C("RC-Left"):               C("C-Left"),                    # Go to left edge of data
+    C("RC-Right"):              C("C-Right"),                   # Go to right edge of data
+    C("RC-Up"):                 C("C-Up"),                      # Go to top edge of data
+    C("RC-Down"):               C("C-Down"),                    # Go to bottom edge of data
+    C("Shift-RC-Left"):         C("Shift-C-Left"),              # Select to left edge of data
+    C("Shift-RC-Right"):        C("Shift-C-Right"),             # Select to right edge of data
+    C("Shift-RC-Up"):           C("Shift-C-Up"),                # Select to top edge of data
+    C("Shift-RC-Down"):         C("Shift-C-Down"),              # Select to bottom edge of data
+}, when = lambda ctx:
+    cnfg.screen_has_focus and
+    ctx_ovl_macos_globals and
+    hmp_is_libreoffice_calc(ctx) )
+
 
 
 ########################################  FINDER MODS  #############################################
@@ -5352,6 +5369,16 @@ keymap("KWrite text editor", {
     cnfg.screen_has_focus and
     ctx_ovl_macos_globals and
     hmp_is_kwrite(ctx) )
+
+hmp_is_okular                   = matchProps(clas="^okular$|^org.kde.okular$")
+keymap("Okular document viewer", {
+    C("RC-g"):                  C("F3"),                        # Find next
+    C("Shift-RC-g"):            C("Shift-F3"),                  # Find previous
+    C("Super-g"):               C("C-g"),                       # Go to page
+}, when = lambda ctx:
+    cnfg.screen_has_focus and
+    ctx_ovl_macos_globals and
+    hmp_is_okular(ctx) )
 
 hmp_is_gnome_text_editor        = matchProps(clas="^gnome-text-editor$|^org.gnome.TextEditor$")
 keymap("GNOME Text Editor", {

@@ -1,5 +1,6 @@
 """
-Which windows some app-specific conditions of the default config apply to.
+Which windows some app-specific conditions of the default config apply to, and what some of its
+keymaps send there.
 
 The lines are taken from the config by name and run with the keymapper's real matchProps(),
 because loading the whole config needs a running Toshy environment.
@@ -15,7 +16,8 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
 
-from xwaykeyz.config_api import matchProps      # noqa: E402
+from xwaykeyz import config_api                 # noqa: E402
+from xwaykeyz.config_api import C, matchProps   # noqa: E402
 
 
 __version__ = '20261226'
@@ -27,11 +29,27 @@ WANTED_NAMES = (
     'toRgxStr',
     'dialogs_CloseWin_lod',
     'hmp_is_libreoffice_any_part',
+    'hmp_is_libreoffice_calc',
     'file_open_save_dialogs',
+    'hmp_is_kate',
+    'hmp_is_kwrite',
+    'hmp_is_okular',
     'tab_UI_fix_CtrlAltPgUp_lst',
     'tab_UI_fix_CtrlAltPgUp_Str',
     'hmp_is_tab_UI_fix_CtrlAltPgUp',
 )
+
+# The keymaps to take from the config, which may be in any order there.
+WANTED_KEYMAPS = {
+    'LibreOffice Calc',
+    'LibreOffice',
+    'Kate Advanced Text Editor',
+    'KWrite text editor',
+    'Okular document viewer',
+    'General GUI',
+}
+# Names of the config that these keymaps use for shortcuts not looked at here.
+UNUSED_NAMES = ('toggle_forced_numpad', 'isNumlockClearKey', 'iEF2NT', 'ignore_combo')
 
 
 def _defined_name(node):
@@ -53,6 +71,39 @@ def config_names():
     return namespace
 
 
+@pytest.fixture(scope='module')
+def config_keymaps(config_names):
+    """The wanted keymaps, registered by the keymapper's own keymap() in the config's order."""
+    with open(CONFIG_PATH, encoding='utf-8') as config_file:
+        tree = ast.parse(config_file.read())
+    nodes = [node for node in tree.body
+                if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
+                and getattr(node.value.func, 'id', None) == 'keymap'
+                and node.value.args[0].value in WANTED_KEYMAPS]
+    assert sorted(node.value.args[0].value for node in nodes) == sorted(WANTED_KEYMAPS)
+    namespace = {name: getattr(config_api, name) for name in dir(config_api) if name[0] != '_'}
+    namespace.update({name: lambda *args: None for name in UNUSED_NAMES})
+    namespace.update(config_names, cnfg=SimpleNamespace(screen_has_focus=True),
+                        ctx_ovl_macos_globals=True, ctx_app_is_remote=False)
+    registered = len(config_api._KEYMAPS)
+    try:
+        exec(compile(ast.Module(body=nodes, type_ignores=[]), CONFIG_PATH, 'exec'), namespace)
+        return config_api._KEYMAPS[registered:]
+    finally:
+        del config_api._KEYMAPS[registered:]
+
+
+def _sent(keymaps, wm_class, shortcut):
+    """What the first keymap that applies and has the shortcut sends, as the keymapper picks it.
+    None when no keymap has it and the app gets the keys as they are."""
+    # A pressed modifier is the left or the right one; keymap() files 'Shift' and 'Super' under both
+    pressed = C(shortcut.replace('Shift-', 'LShift-').replace('Super-', 'LSuper-'))
+    for keymap in keymaps:
+        if keymap.matches(_window(wm_class)) and pressed in keymap:
+            return keymap[pressed]
+    return None
+
+
 def _window(wm_class, wm_name='Some title'):
     return SimpleNamespace(wm_class=wm_class, wm_name=wm_name, device_name='Some keyboard',
                             capslock_on=False, numlock_on=True)
@@ -68,6 +119,35 @@ def test_libreoffice_preferences_cover_every_part(config_names):
         assert applies(_window(f'libreoffice-{part}')), part
     for other in ('libreoffice-calculator', 'soffice', 'org.kde.calligra'):
         assert not applies(_window(other)), other
+
+
+def test_calc_moves_to_the_edge_of_the_data(config_keymaps):
+    for arrow in ('Left', 'Right', 'Up', 'Down'):
+        assert _sent(config_keymaps, 'libreoffice-calc', f'RC-{arrow}') == C(f'C-{arrow}')
+        assert _sent(config_keymaps, 'libreoffice-calc', f'Shift-RC-{arrow}') == C(f'Shift-C-{arrow}')
+    assert _sent(config_keymaps, 'libreoffice-calc', 'RC-comma') == C('Alt-F12')
+
+
+def test_the_other_libreoffice_parts_keep_the_general_arrow_shortcuts(config_keymaps):
+    general = {'Left': 'Home', 'Right': 'End', 'Up': 'C-Home', 'Down': 'C-End'}
+    for part in ('writer', 'impress', 'draw'):
+        for arrow, target in general.items():
+            assert _sent(config_keymaps, f'libreoffice-{part}', f'RC-{arrow}') == C(target)
+            assert _sent(config_keymaps, f'libreoffice-{part}', f'Shift-RC-{arrow}') == C(f'Shift-{target}')
+
+
+def test_find_and_go_to_shortcuts_of_kde_apps(config_keymaps):
+    for app_class in ('okular', 'org.kde.okular', 'kwrite', 'org.kde.kwrite'):
+        assert _sent(config_keymaps, app_class, 'RC-g') == C('F3'), app_class
+        assert _sent(config_keymaps, app_class, 'Shift-RC-g') == C('Shift-F3'), app_class
+        assert _sent(config_keymaps, app_class, 'Super-g') == C('C-g'), app_class
+    for app_class in ('kate', 'org.kde.kate'):
+        assert _sent(config_keymaps, app_class, 'RC-g') == C('F3'), app_class
+        assert _sent(config_keymaps, app_class, 'Shift-RC-g') is None, app_class
+        assert _sent(config_keymaps, app_class, 'Super-g') == C('C-g'), app_class
+    # Only the find shortcuts: Okular's settings are in the docs' KDE block
+    assert _sent(config_keymaps, 'org.kde.okular', 'RC-comma') is None
+    assert _sent(config_keymaps, 'org.kde.gwenview', 'RC-g') is None
 
 
 def test_pluma_is_among_the_apps_with_ctrl_alt_page_tab_switching(config_names):

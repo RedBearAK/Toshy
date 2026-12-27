@@ -8,15 +8,16 @@ Toshy's config has shortcuts for many apps, but not for all. This folder has rea
 |---|---|---|
 | [Evince](evince.md) | Document properties, back and forward | yes |
 | [Geany](geany.md) | Preferences, redo, replace, go to line | yes |
-| [KDE apps](kde-apps.md): Okular, Gwenview, digiKam, KDevelop, Elisa | Settings; find next and go to page or line in Okular and KDevelop | partly |
+| [KDE apps](kde-apps.md): Okular, Gwenview, digiKam, KDevelop, Elisa | Settings; find next and go to line in KDevelop | partly |
 | [LibreOffice find and replace](libreoffice.md) | Find and replace in Writer, Calc, Impress and Draw | partly |
-| [LibreOffice Calc](libreoffice-calc.md) | Cmd+Arrow goes to the edge of the data | yes |
 | [Mousepad](mousepad.md) | Redo, replace, go to line, new document | yes |
 | [Pluma](pluma.md) | Replace, go to line | yes |
 | [qBittorrent](qbittorrent.md) | Options | yes |
 | [Slack](slack.md) | Back and forward in history | no |
 | [VLC](vlc.md) | Preferences | yes |
 | [Zed](zed.md) | Find next, go to line, tabs, cursors, code actions, selection | no |
+
+Cmd+Arrow in LibreOffice Calc is now part of Toshy's own config, so a "LibreOffice Calc" block you pasted earlier can be deleted.
 
 Key names are those of an Apple keyboard. On a PC keyboard, use the keys in the same places: Cmd is the key next to the space bar, then Option, then Control.
 
