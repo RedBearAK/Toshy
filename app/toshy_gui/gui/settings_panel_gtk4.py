@@ -29,6 +29,7 @@ class SettingsPanel(Gtk.Box):
         self.cnfg = cnfg  # Settings object
         self.runtime = runtime  # Runtime configuration
         self.parent_window = parent_window  # For help dialogs
+        self._loading = False  # True while the controls are made to show the settings
         
         debug(f"SettingsPanel initialized with parent_window: {parent_window is not None}")
         debug(f"Barebones config: {runtime.barebones_config}")
@@ -575,6 +576,9 @@ class SettingsPanel(Gtk.Box):
         if radio.get_active():  # Only respond to the button being activated
             new_value = radio.setting_value
 
+            if self._loading:
+                return
+
             # Programmatic updates (settings monitor echoes via load_settings)
             # re-fire 'toggled'; cnfg has already auto-reloaded by then, so a
             # no-change save would just write the DB again and double the
@@ -590,6 +594,8 @@ class SettingsPanel(Gtk.Box):
 
     def on_switch_toggled(self, switch):
         """Handle switch toggle events"""
+        if self._loading:
+            return
         setting_key = switch.setting_key
         new_value = switch.get_active()
 
@@ -608,7 +614,7 @@ class SettingsPanel(Gtk.Box):
             
     def on_optspec_toggled(self, radio):
         """Handle option-key radio button toggle events"""
-        if radio.get_active():  # Only respond to the button being activated
+        if radio.get_active() and not self._loading:  # Only respond to the button being activated
             new_value = radio.setting_value
 
             # No-change guard: see on_switch_toggled.
@@ -694,7 +700,15 @@ class SettingsPanel(Gtk.Box):
             debug("Theme switched to light")
             
     def load_settings(self):
-        """Load all settings from config and update controls"""
+        """Load all settings from config and update controls. Saves nothing: a control's handler
+        might take an older value for the user's choice, when a newer one is just being read."""
+        self._loading = True
+        try:
+            self._update_controls()
+        finally:
+            self._loading = False
+
+    def _update_controls(self):
         debug("Loading settings into controls...")
         
         # Don't update during barebones config

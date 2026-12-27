@@ -349,16 +349,34 @@ def fn_remove_tray_icon(widget):
     loop.quit()
 
 
+showing_a_setting = False       # True while an item is set below, which emits 'toggled' too
+
+
+def for_user_changes(handler):
+    """Decorator for 'toggled' handlers that save: not called when an item is only made to show a
+    setting. By then the database watcher may have read a newer value, and the handler would take
+    the older one for a choice of the user and store it over the newer one."""
+    def call_for_user_changes(*args):
+        if not showing_a_setting:
+            handler(*args)
+    return call_for_user_changes
+
+
 def set_item_active_thread_safe(menu_item, state=True):
-    """Set menu item's active state (thread-safe version)"""
-    
+    """Make a menu item show a setting (thread-safe version). Its save handler is not called."""
+
     def do_set_active():
-        menu_item.set_active(state)
+        global showing_a_setting
+        showing_a_setting = True
+        try:
+            menu_item.set_active(state)
+        finally:
+            showing_a_setting = False
         return False  # Don't repeat
     
     # If we're in the main thread, set directly
     if threading.current_thread() is threading.main_thread():
-        menu_item.set_active(state)
+        do_set_active()
     else:
         # Schedule for main thread
         GLib.idle_add(do_set_active)
@@ -455,6 +473,7 @@ if not runtime.barebones_config:
         set_item_active_thread_safe(l_opt_is_sup_and_opt_item, cnfg.l_opt_is_sup_and_opt)
         set_item_active_thread_safe(swap_spotlight_item, cnfg.swap_spotlight_and_input)
 
+    @for_user_changes
     def save_prefs_settings(widget):
         items_dct = {
             'forced_numpad':        forced_numpad_item,
@@ -558,6 +577,7 @@ if not runtime.barebones_config:
         if active_item:
             set_item_active_thread_safe(active_item, True)
 
+    @for_user_changes
     def save_capslock_mode_setting(menu_item, mode):
         if not menu_item.get_active():
             return
@@ -607,6 +627,7 @@ if not runtime.barebones_config:
 
     overlay_items = {}    # {OverlayFlag: Gtk.CheckMenuItem} for state sync
 
+    @for_user_changes
     def save_overlay_setting(widget, flag):
         """Toggle a single overlay flag bit and save to settings."""
         if widget.get_active():
@@ -695,6 +716,7 @@ if not runtime.barebones_config:
         elif layout == 'ABC':           set_item_active_thread_safe(optspec_abc_extended_item, True)
         elif layout == 'Disabled':      set_item_active_thread_safe(optspec_disabled_item, True)
 
+    @for_user_changes
     def save_optspec_layout_setting(menu_item, layout):
         if not menu_item.get_active():
             return
@@ -741,6 +763,7 @@ if not runtime.barebones_config:
         elif kbtype == 'IBM':           set_item_active_thread_safe(kbtype_ibm_item, True)
         elif kbtype == 'Windows':       set_item_active_thread_safe(kbtype_windows_item, True)
 
+    @for_user_changes
     def save_kbtype_setting(menu_item, kbtype):
         if not menu_item.get_active():
             return
@@ -825,6 +848,7 @@ def load_autoload_tray_icon_setting():
     set_item_active_thread_safe(autoload_tray_icon_item, cnfg.autoload_tray_icon)
 
 
+@for_user_changes
 def fn_save_autoload_tray_icon_setting(widget):
     autoload_tray_icon_bool    = widget.get_active()
     # debug(f'{autoload_tray_icon_setting = }')
@@ -841,6 +865,7 @@ def load_start_splash_setting():
     set_item_active_thread_safe(start_splash_item, cnfg.start_splash)
 
 
+@for_user_changes
 def fn_save_start_splash_setting(widget):
     """Store the start splash preference (read by the splash's runner at each start)"""
     start_splash_bool       = widget.get_active()
@@ -938,6 +963,7 @@ def load_tray_icon_set_submenu_settings():
         set_item_active_thread_safe(active_item, True)
 
 
+@for_user_changes
 def save_tray_icon_set_setting(menu_item, icon_set):
     if not menu_item.get_active():
         return

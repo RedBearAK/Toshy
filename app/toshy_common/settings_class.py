@@ -28,6 +28,10 @@ Interacting with it:
     transient "database is locked" (heavy-I/O contention) a few times and
     otherwise logs and swallows, because an exception escaping the observer
     thread would silently kill live reload for the rest of the session.
+  - A program that shows the settings is told of changes by a `SettingsMonitor`
+    (`toshy_common/monitoring.py`), which registers with `add_listener`. Listeners
+    are called after each load and save, in the thread that did it: mostly the
+    observer's, so a UI hands the work over to its own thread.
   - `watch_shared_devices()` (server side only) tracks KVM / screen-sharing
     focus and is independent of the preference storage described above.
 
@@ -99,6 +103,8 @@ class Settings:
         calling_file_path           = calling_frame.filename
         calling_module              = os.path.split(calling_file_path)[1]
         self.calling_module         = calling_module
+        # Called after each load and save (see 'add_listener'). Always replaced, never changed in place.
+        self._listeners             = ()
 
         # What the database holds, as last read or written here: the text of each preference row, and
         # the layout. Always replaced, never changed in place.
@@ -268,6 +274,23 @@ class Settings:
                 # Save the default values, only if the table is empty
                 self._save_mru_layouts(db_cursor, self.mru_layout)
 
+    def add_listener(self, listener):
+        """Have 'listener()' called after each load and save, with or without a change. It runs in
+        the thread that loaded or saved, mostly the observer's, and must return quickly."""
+        self._listeners += (listener,)
+
+    def remove_listener(self, listener):
+        """End 'add_listener'. A call that is already under way is not waited for."""
+        self._listeners = tuple(known for known in self._listeners if known != listener)
+
+    def _call_listeners(self):
+        for listener in self._listeners:
+            try:
+                listener()
+            except Exception:
+                # Not the problem of the thread that loaded or saved, nor of the other listeners
+                error(f'A listener for settings changes failed:\n{traceback.format_exc()}')
+
     def watch_database(self):
         # initialize observer to watch for database changes
         event_handler = FileSystemEventHandler()
@@ -392,6 +415,7 @@ class Settings:
             self._stored_mru_layout = mru_layout
             self._values_version += 1
         debug("Settings saved in database using Settings class method.")
+        self._call_listeners()
 
     def _load_values(self) -> 'bool':
         """Read the database and take over its values. False when another thread of this program has
@@ -502,6 +526,8 @@ class Settings:
                     debug(self, ctx="CG")   # print out the changed settings when verbose logging
             else:
                 self.first_run = False
+
+        self._call_listeners()
 
     def get_settings_list(self):
         # get all attributes from the object

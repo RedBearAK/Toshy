@@ -30,6 +30,7 @@ import shutil
 import sqlite3
 import tempfile
 import itertools
+import threading
 import subprocess
 import xml.etree.ElementTree as ET
 
@@ -289,7 +290,8 @@ class _Tray:
         with open(TRAY_PATH, encoding='utf-8') as tray_file:
             tree = ast.parse(tray_file.read(), TRAY_PATH)
         functions = {'main', 'update_tray_icon', 'tray_icon_description', 'show_state_icon', 'show_next_icon_step',
-                     'start_icon_steps', 'load_tray_icon_set_submenu_settings', 'save_tray_icon_set_setting'}
+                     'start_icon_steps', 'load_tray_icon_set_submenu_settings', 'save_tray_icon_set_setting',
+                     'for_user_changes', 'set_item_active_thread_safe'}
         made = {'tray_gets_status', 'tray_icon_state', 'tray_icon_set_shown', 'tray_icon_set_wanted',
                 'TRAY_ICON_STEP_MS', 'tray_icon_steps', 'tray_icon_steps_timer', 'tray_indicator',
                 'tray_icon_set_submenu', 'tray_icon_set_submenu_item', 'tray_icon_set_items_dct', 'group_tray_icon_set'}
@@ -322,7 +324,7 @@ class _Tray:
                 Indicator=types.SimpleNamespace(new=_Indicator),
                 IndicatorCategory=types.SimpleNamespace(APPLICATION_STATUS=0),
                 IndicatorStatus=types.SimpleNamespace(ACTIVE=1)),
-            'set_item_active_thread_safe': lambda item, state=True: item.set_active(state),
+            'threading': threading, 'showing_a_setting': False,
             'toshy_config_status_item': types.SimpleNamespace(set_label=lambda text: None),
             'session_monitor_status_item': types.SimpleNamespace(set_label=lambda text: None),
             'load_autostart_services_state': lambda: None,
@@ -707,7 +709,8 @@ def test_preferences_app_dropdown():
         saves = []
         real_save = cnfg.save_settings
         cnfg.save_settings = lambda: (saves.append(cnfg.get_tray_icon_set('kde')), real_save())
-        panel = types.SimpleNamespace(cnfg=cnfg, desktop_env='kde', tray_icon_dropdown=_Dropdown())
+        panel = types.SimpleNamespace(cnfg=cnfg, desktop_env='kde', tray_icon_dropdown=_Dropdown(),
+                                      _loading=False)
         panel.tray_icon_dropdown.handler = lambda *args: scope['on_tray_icon_set_changed'](panel, *args)
         for index, value in ((3, 'symbolic'), (2, 'grayscale'), (0, 'auto'), (1, 'color')):
             panel.tray_icon_dropdown.set_selected(index)

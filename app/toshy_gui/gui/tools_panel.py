@@ -38,6 +38,7 @@ class ToolsPanel(Gtk.Box):
         self.runtime            = runtime  # Runtime configuration
         self.service_manager    = service_manager  # Manager for systemd services
         self.parent_window      = parent_window  # For help dialogs
+        self._loading           = False # True while the controls are made to show the settings
         self.autostart_switches = 0     # goes up at the end of each switch made in this panel
 
         self.keyboard_types     = ["Auto-Adapt", "Apple", "Chromebook", "IBM", "Windows"]
@@ -352,6 +353,8 @@ class ToolsPanel(Gtk.Box):
 
     def on_keyboard_type_changed(self, dropdown, pspec):
         """Handle keyboard type dropdown selection change"""
+        if self._loading:
+            return
         selected_index = dropdown.get_selected()
         selected_type = self.keyboard_types[selected_index] if selected_index < len(self.keyboard_types) else "Auto-Adapt"
 
@@ -448,6 +451,8 @@ class ToolsPanel(Gtk.Box):
 
     def on_start_splash_toggled(self, checkbox):
         """Handle "Start Splash" checkbox toggle"""
+        if self._loading:
+            return
         new_value = checkbox.get_active()
         if new_value == getattr(self.cnfg, 'start_splash', True):
             return
@@ -457,6 +462,8 @@ class ToolsPanel(Gtk.Box):
 
     def on_autoload_tray_toggled(self, checkbox):
         """Handle autoload tray icon checkbox toggle"""
+        if self._loading:
+            return
         new_value = checkbox.get_active()
         debug(f"Autoload tray icon changed to: {new_value}")
 
@@ -518,7 +525,15 @@ class ToolsPanel(Gtk.Box):
         dialog.present()
 
     def load_settings(self):
-        """Load settings from config and update controls (called by external monitoring)"""
+        """Load settings from config and update controls (called by external monitoring).
+        Saves nothing and sends no notifications: what is shown was changed elsewhere."""
+        self._loading = True
+        try:
+            self._update_controls()
+        finally:
+            self._loading = False
+
+    def _update_controls(self):
         debug("Loading tools settings...")
 
         # Update autostart checkboxes

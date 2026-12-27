@@ -195,7 +195,7 @@ def test_tray_handler_toggles():
     with tempfile.TemporaryDirectory() as folder:
         cnfg = _settings(folder)
         item = _Widget(True)
-        namespace = {'cnfg': cnfg, 'start_splash_item': item,
+        namespace = {'cnfg': cnfg, 'start_splash_item': item, 'for_user_changes': lambda handler: handler,
                      'set_item_active_thread_safe': lambda widget, value: widget.set_active(value)}
         _function(tray_path, 'load_start_splash_setting', namespace=namespace)
         save = _function(tray_path, 'fn_save_start_splash_setting', namespace=namespace)
@@ -246,7 +246,7 @@ def test_preferences_app_handler_toggles():
         cnfg = _settings(folder)
         handler = _function(panel_path, 'on_start_splash_toggled', 'ToolsPanel',
                             namespace={'debug': lambda *args, **kwargs: None})
-        panel = types.SimpleNamespace(cnfg=cnfg)
+        panel = types.SimpleNamespace(cnfg=cnfg, _loading=False)
         handler(panel, _Widget(False))
         assert _stored(cnfg.prefs_db_file_path) == 'False'
         handler(panel, _Widget(True))
