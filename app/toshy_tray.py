@@ -10,7 +10,6 @@ APP_VERSION     = __version__
 # -------- COMMON COMPONENTS --------------------------------------------------
 
 import os
-import sys
 import time
 import shutil
 import threading
@@ -345,13 +344,9 @@ def fn_show_services_log(widget):
 
 
 def fn_remove_tray_icon(widget):
-    global loop
+    """End this tray icon app: the program ends when its main loop does"""
     process_mgr.remove_lockfile()
     loop.quit()
-    pkill_cmd = shutil.which('pkill')
-    os.system(f'{pkill_cmd} -f "toshy_tray.py"')
-    # Gtk.main_quit()
-    sys.exit(0)
 
 
 def set_item_active_thread_safe(menu_item, state=True):

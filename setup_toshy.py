@@ -9428,8 +9428,10 @@ def uninstall_toshy():
     # remove Toshy's block from antiX's desktop-session startup script
     report_desktop_session_startup(*desktop_session_startup.sync_startup_block(False, home_dir))
 
-    # terminate the tray icon process
-    stop_tray_cmd = ['pkill', '-u', cnfg.user_name, '-f', 'toshy_tray']
+    # terminate the tray icon process, matched as in tray_icon_is_running()
+    tray_pattern = '|'.join(nonsystemd_dbus_service_pattern(script_path) for script_path
+                            in nonsystemd_dbus_service_paths('toshy_tray.py'))
+    stop_tray_cmd = ['pkill', '-u', str(os.getuid()), '-f', tray_pattern]
     stop_by_pkill(stop_tray_cmd, 'the tray icon process')
 
     # remove the tray icon autostart file
