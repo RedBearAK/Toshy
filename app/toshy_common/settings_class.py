@@ -74,6 +74,7 @@ from toshy_common.overlay_context import (
     DEFAULT_OVERLAY_MASK,
     OVL_DEPENDENCIES,
     active_flags,
+    apply_dependencies,
 )
 
 # The tray icon set is stored in one row for each desktop: this prefix and 'env_ctx.DESKTOP_ENV'
@@ -154,6 +155,8 @@ class Settings:
     @overlay_mask.setter
     def overlay_mask(self, value):
         """Set overlay mask, automatically enforcing flag dependencies.
+
+        For a switch by the user in this program. 'load_settings' does not come through here.
 
         Accepts OverlayFlag values or plain ints. Converts to OverlayFlag
         and applies dependency rules:
@@ -390,8 +393,11 @@ class Settings:
 
                 elif row[0] == 'optspec_layout'         : self.optspec_layout       = row[1]
 
+                # Not through the 'overlay_mask' setter. That is for a switch in this program, where
+                # a parent flag that goes on brings its child along; here it would change the choice
+                # that another program has stored.
                 elif row[0] == 'overlay_mask'           :
-                    self.overlay_mask   = OverlayFlag(int(row[1]))
+                    self._overlay_mask  = apply_dependencies(OverlayFlag(int(row[1])))
 
                 elif row[0] == 'forced_numpad'          : self.forced_numpad        = setting_value
                 elif row[0] == 'altgr_on_menu_key'      : self.altgr_on_menu_key    = setting_value
