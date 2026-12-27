@@ -290,6 +290,7 @@ class ToshyPreferencesApp(Adw.Application):
             debug(f"GTK-4: Service status changed - Config: {config_status}, Session: {session_status}")
             # Update the window's status labels
             GLib.idle_add(self.window.update_service_status, config_status, session_status)
+            self.window.tools_panel.read_autostart_services_state()
 
         # Create monitors (same as tkinter version)
         self.settings_monitor = SettingsMonitor(self.window.cnfg, on_settings_changed)

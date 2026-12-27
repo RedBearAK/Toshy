@@ -38,6 +38,7 @@ class ToolsPanel(Gtk.Box):
         self.runtime            = runtime  # Runtime configuration
         self.service_manager    = service_manager  # Manager for systemd services
         self.parent_window      = parent_window  # For help dialogs
+        self.autostart_switches = 0     # goes up at the end of each switch made in this panel
 
         self.keyboard_types     = ["Auto-Adapt", "Apple", "Chromebook", "IBM", "Windows"]
 
@@ -376,6 +377,41 @@ class ToolsPanel(Gtk.Box):
             return autostart_manager.are_services_enabled(self.runtime)
         return getattr(self.cnfg, 'autostart_config_nonsystemd', True)
 
+    def show_autostart_toshy(self, state):
+        """Show 'state' in the checkbox, without switching anything. Main thread only."""
+        checkbox = self.autostart_services_checkbox
+        if checkbox.get_active() == state:
+            return
+        debug(f"Updating Autostart Toshy checkbox to {state}")
+        # Block the toggle handler: this is a display refresh, not a user action,
+        # and the handler would otherwise re-run systemctl (or re-save the
+        # preference) and send a notification for a change made elsewhere.
+        checkbox.handler_block_by_func(self.on_autostart_services_toggled)
+        try:
+            checkbox.set_active(state)
+        finally:
+            checkbox.handler_unblock_by_func(self.on_autostart_services_toggled)
+
+    def read_autostart_services_state(self):
+        """Systemd only: show again whether the services are enabled, which other programs change
+        too (the installer does during an update). For the service monitor's thread."""
+        if not self.runtime.is_systemd:
+            return
+        switches_before = self.autostart_switches
+        try:
+            state = self.get_autostart_toshy_state()
+        except OSError as os_err:
+            debug(f"Could not read whether the Toshy services are enabled: {os_err}")
+            return
+
+        def show_unless_switched():
+            # What was read may be out of date once the user has used the checkbox
+            if self.autostart_switches == switches_before:
+                self.show_autostart_toshy(state)
+            return False    # Don't repeat
+
+        GLib.idle_add(show_unless_switched)
+
     def on_autostart_services_toggled(self, checkbox):
         """Handle "Autostart Toshy" checkbox toggle"""
         new_value = checkbox.get_active()
@@ -402,8 +438,10 @@ class ToolsPanel(Gtk.Box):
         except subprocess.CalledProcessError as proc_err:
             # ServiceManager already logged the error, just handle UI state
             debug(f"Service toggle failed, reverting checkbox")
-            checkbox.set_active(not new_value)  # Revert checkbox state
+            self.show_autostart_toshy(not new_value)    # Revert, without switching again
             return
+        finally:
+            self.autostart_switches += 1
 
         import time
         time.sleep(0.5)
@@ -485,16 +523,7 @@ class ToolsPanel(Gtk.Box):
 
         # Update autostart checkboxes
         if hasattr(self, 'autostart_services_checkbox'):
-            services_value = self.get_autostart_toshy_state()
-            if self.autostart_services_checkbox.get_active() != services_value:
-                debug(f"Updating Autostart Toshy checkbox to {services_value}")
-                # Block the toggle handler: this is a display refresh, not a user action,
-                # and the handler would otherwise re-run systemctl (or re-save the
-                # preference) and send a notification for a change made elsewhere.
-                checkbox = self.autostart_services_checkbox
-                checkbox.handler_block_by_func(self.on_autostart_services_toggled)
-                checkbox.set_active(services_value)
-                checkbox.handler_unblock_by_func(self.on_autostart_services_toggled)
+            self.show_autostart_toshy(self.get_autostart_toshy_state())
 
         if hasattr(self, 'autoload_tray_checkbox'):
             tray_value = getattr(self.cnfg, 'autoload_tray_icon', True)
