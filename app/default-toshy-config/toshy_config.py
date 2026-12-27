@@ -915,7 +915,9 @@ dialogs_CloseWin_lod = [
     {clas: "^org.kde.kate$", name: "^Configure.*Kate$"},
     {clas: "^pcloud$"},
     {clas: "^systemsettings$", name: "^Download New.*System Settings$"},
-    {clas: "^Totem$|^org.gnome.Totem$", not_name: "^Videos$"},
+    {clas: "^Totem$", not_name: "^Videos$"},
+    # By name: the main window's title is translated, and closing that quits the app
+    {clas: "^org.gnome.Totem$", name: "^Preferences$|^Add Web Video$"},
 ]
 
 
@@ -4320,13 +4322,14 @@ keymap("GNOME image viewer", {
     hmp_is_eog(ctx) )
 
 
-hmp_is_libreoffice              = matchProps(clas="^libreoffice-(writer|calc|impress|draw|math|base|startcenter)$")
+hmp_is_libreoffice_writer       = matchProps(clas="^libreoffice-writer$")      # not used here, kept for user slices
+hmp_is_libreoffice_any_part     = matchProps(clas="^libreoffice-(writer|calc|impress|draw|math|base|startcenter)$")
 keymap("LibreOffice", {
     C("RC-comma"):              C("Alt-F12"),                   # Tools > Options (preferences dialog)
 }, when = lambda ctx:
     cnfg.screen_has_focus and
     ctx_ovl_macos_globals and
-    hmp_is_libreoffice(ctx) )
+    hmp_is_libreoffice_any_part(ctx) )
 
 
 

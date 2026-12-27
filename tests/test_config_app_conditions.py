@@ -26,7 +26,7 @@ CONFIG_PATH = os.path.join(SHIPPED_DIR, 'default-toshy-config', 'toshy_config.py
 WANTED_NAMES = (
     'toRgxStr',
     'dialogs_CloseWin_lod',
-    'hmp_is_libreoffice',
+    'hmp_is_libreoffice_any_part',
     'file_open_save_dialogs',
     'tab_UI_fix_CtrlAltPgUp_lst',
     'tab_UI_fix_CtrlAltPgUp_Str',
@@ -63,7 +63,7 @@ def _any_matches(list_of_dicts, window):
 
 
 def test_libreoffice_preferences_cover_every_part(config_names):
-    applies = config_names['hmp_is_libreoffice']
+    applies = config_names['hmp_is_libreoffice_any_part']
     for part in ('writer', 'calc', 'impress', 'draw', 'math', 'base', 'startcenter'):
         assert applies(_window(f'libreoffice-{part}')), part
     for other in ('libreoffice-calculator', 'soffice', 'org.kde.calligra'):
@@ -82,6 +82,9 @@ def test_totem_dialogs_close_under_both_class_names(config_names):
     for app_class in ('Totem', 'org.gnome.Totem'):
         assert _any_matches(dialogs, _window(app_class, 'Preferences')), app_class
         assert not _any_matches(dialogs, _window(app_class, 'Videos')), app_class
+    # The main window in French, in Polish and in newer versions
+    for title in ('Vidéos', 'Filmy', 'Totem'):
+        assert not _any_matches(dialogs, _window('org.gnome.Totem', title)), title
 
 
 def test_file_dialogs_of_the_firefox_family(config_names):
