@@ -267,6 +267,9 @@ def fake_gi(clock, calls, widgets, can_start=True, display=True, color_scheme=Fa
     class Window(Widget):
         active = False
 
+        def get_display(self):
+            return types.SimpleNamespace(__gtype__=types.SimpleNamespace(name='GdkX11Display'))
+
         def get_property(self, name):
             assert name == 'is-active', name
             return self.active

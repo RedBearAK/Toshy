@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-__version__ = '20261222'
+__version__ = '20261226'
 
 # Preferences app for Toshy, using GTK-4 and Adwaita
 TOSHY_PART      = 'gui-gtk4'  # Different from tkinter version to avoid lockfile conflicts
@@ -84,6 +84,7 @@ from toshy_common.notification_manager import NotificationManager
 from toshy_common.process_manager import ProcessManager
 from toshy_common.service_manager import ServiceManager
 from toshy_common.monitoring import SettingsMonitor, ServiceMonitor
+from toshy_common.window_icon import set_window_icon
 
 # Local GUI components
 from toshy_gui.gui.app_css import apply_app_css
@@ -124,9 +125,9 @@ class ToshyPreferencesWindow(Gtk.ApplicationWindow):
         self.set_default_size(900, -1)
         # self.set_resizable(True)
 
-        # Set up the window icon
+        # Set up the window icon (on Wayland it comes from the desktop entry)
         try:
-            self.set_icon_name("toshy_app_icon_rainbow")
+            set_window_icon(self, "toshy_app_icon_rainbow")
         except Exception:
             debug("Could not set window icon")
 

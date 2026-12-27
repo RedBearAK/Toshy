@@ -92,12 +92,14 @@ import importlib
 import threading
 import subprocess
 
-# The Toshy folder (this file is in its 'scripts' folder), for 'toshy_common.stdio_fence':
+# The Toshy folder (this file is in its 'scripts' folder), for the 'toshy_common' modules:
 # last on the module path, so nothing in it can stand in for a standard module. The real path,
 # as the folder can be reached through a link.
 TOSHY_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 if TOSHY_DIR not in sys.path:
     sys.path.append(TOSHY_DIR)
+
+from toshy_common.window_icon import set_window_icon    # noqa: E402
 
 TITLE = 'Toshy'
 # The window's application id and class: the name of Toshy's desktop entry for the splash
@@ -558,7 +560,7 @@ class Gtk4Backend(Backend):
         # The splash's own style sheet names this class (palette_css()).
         window.add_css_class(CSS_CLASS)
         window.set_resizable(False)
-        window.set_icon_name(ICON_NAME)
+        set_window_icon(window, ICON_NAME)      # on Wayland it comes from the desktop entry
         window.connect('map', lambda *_args: setattr(self, 'mapped', True))
         window.connect('notify::is-active', lambda win, *_args: events.on_focus(
             bool(win.get_property('is-active'))))
