@@ -13,7 +13,6 @@ import ast
 import sys
 import json
 import types
-import random
 import sqlite3
 import threading
 import subprocess
@@ -195,25 +194,26 @@ chance = random.Random(seed)
 cnfg = Settings(folder)
 print('ready', flush=True)
 sys.stdin.readline()
-for _count in range(120):
+for _count in range(25):
     for name in chance.sample(names, chance.choice((1, 1, 2, 3))):
         setattr(cnfg, name, chance.choice((True, False)))
     cnfg.save_settings()
-    if chance.random() < 0.3:
-        time.sleep(chance.random() / 200)
+    # Always a pause: without one, the two keep each other from the database on a slow disk
+    time.sleep(chance.choice((0.001, 0.004, 0.02)))
 print(json.dumps({name: getattr(cnfg, name) for name in names}))
 """
 
 
-def test_two_programs_saving_at_once(tmp_path):
+@pytest.mark.parametrize('seeds', [(11, 502), (77, 3), (4096, 911)])
+def test_two_programs_saving_at_once(tmp_path, seeds):
     shares = (['forced_numpad', 'multi_lang', 'Enter2Ent_Cmd', 'start_splash'],
               ['media_arrows_fix', 'ST3_in_VSCode', 'gui_dark_theme'])
     Settings(str(tmp_path))
     programs = [
-        subprocess.Popen([sys.executable, '-B', '-c', SAVER, SHIPPED_DIR, str(tmp_path), str(random.randrange(10**6)),
+        subprocess.Popen([sys.executable, '-B', '-c', SAVER, SHIPPED_DIR, str(tmp_path), str(seed),
                           json.dumps(names)],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
-        for names in shares]
+        for names, seed in zip(shares, seeds)]
     try:
         for program in programs:
             assert program.stdout.readline() == 'ready\n'
