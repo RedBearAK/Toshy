@@ -324,6 +324,8 @@ def test_time_limit_whatever_status_timeout_gives():
     gives 143, GNU's 124 or 137); 124 and 137 count at once too. A non-zero status before
     the limit is still a refusal."""
     limit_env = {'TOSHY_RUNTIME_CHECK_SECS': '1'}
+    # The script counts in whole seconds, so with a limit of 1 an instant answer can count as late
+    fast_env = {'TOSHY_RUNTIME_CHECK_SECS': '30'}
     passing = [('busybox 143 at the limit', 'sleep 1.2; exit 143'),
                 ('another status at the limit', 'sleep 1.2; exit 2'),
                 ('gnu 124 at once', 'exit 124'),
@@ -338,12 +340,12 @@ def test_time_limit_whatever_status_timeout_gives():
     with _Home() as home:
         home.make_runtime('venv', 'echo "3.13 yes"', lib_versions=('3.13',))
         standin_dir = _timeout_standin(home, 'exit 143')
-        status, _python_path, stderr = home.source_seam(limit_env, standin_dir)
+        status, _python_path, stderr = home.source_seam(fast_env, standin_dir)
         assert status != 0 and 'does not start (exit status 143)' in stderr, stderr
     # A fast failing interpreter under the real 'timeout' is refused
     with _Home() as home:
         home.make_runtime('venv', 'exit 1', lib_versions=('3.13',))
-        status, _python_path, stderr = home.source_seam(limit_env)
+        status, _python_path, stderr = home.source_seam(fast_env)
         assert status != 0 and 'does not start (exit status 1)' in stderr, stderr
         assert 'did not answer' not in stderr, stderr
     return True
