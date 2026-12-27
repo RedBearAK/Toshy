@@ -48,7 +48,7 @@ toshy_app_start_apart() {
     fi
 
     echo "$start_text"
-    echo "Its messages go to '${log_file}'. Watching for ${limit} s whether it ends early..."
+    echo "Its messages go to '${log_file}'. Watching for up to ${limit} s whether it ends early..."
     # In a script, a command started with '&' is not a process group leader. So 'setsid' does not
     # fork, and '$!' is the process id of the app. The app leaves the terminal's session, whose
     # programs get SIGHUP when the terminal is closed.
@@ -73,7 +73,8 @@ toshy_app_start_apart() {
         fi
         sleep 0.1
     done
-    echo "It is running, and keeps running when this terminal is closed."
+    echo "It has started, and keeps running when this terminal is closed. If it goes away, that"
+    echo "file may say why."
     echo "To keep it in the terminal instead, with its messages: toshy-${name} --foreground"
 }
 

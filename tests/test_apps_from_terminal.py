@@ -33,7 +33,7 @@ from tests.shipped_paths import SHIPPED_DIR, make_program_dir     # noqa: E402
 from tests.runtime_env_standins import folder_lines               # noqa: E402
 
 SCRIPTS = os.path.join(SHIPPED_DIR, 'scripts')
-RUNNING = 'It is running, and keeps running when this terminal is closed.'
+RUNNING = 'It has started, and keeps running when this terminal is closed.'
 
 # Notes its process and arguments, says something, then by its plan ends or runs on for a while
 PYTHON_STANDIN = r'''#!{python} -I
