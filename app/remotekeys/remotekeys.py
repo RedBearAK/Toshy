@@ -21,6 +21,7 @@ __version__ = '20261227'
 # and it takes no arguments. The state is shown in the service's status text. It ends with
 #   0   when it was told to stop
 #   1   when it cannot work here (the status text says why), or after a problem
+#   2   when it was started by root or with arguments
 #
 # Needs Python 3.8, PyGObject (Gio, GLib) and evdev. No key and no text is ever logged.
 
