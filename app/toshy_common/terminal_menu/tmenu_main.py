@@ -8,7 +8,7 @@ where the GTK tray/GUI apps are unavailable (no GTK packages) or
 misbehaving (compositor menu bugs). Presents the same preferences,
 choice groups, overlays, and service controls, with live updates:
 settings changed from the tray, GUI app, or another terminal menu
-instance appear here within about a second, and service status changes
+instance appear here at once, and service status changes
 update the header, via the same SettingsMonitor/ServiceMonitor
 machinery the GTK apps use.
 
@@ -84,7 +84,7 @@ from toshy_common.terminal_menu.tmenu_render import MIN_ROWS, render_frame
 logger.VERBOSE      = False     # debug lines would land on the menu's screen
 
 
-__version__ = '20261213'
+__version__ = '20261226'
 
 # Icon base names, matching the tray app (files live in local-share-icons).
 _ICON_ACTIVE        = 'toshy_app_icon_rainbow'

@@ -27,6 +27,7 @@ class BottomPanel(Gtk.Box):
         self.cnfg = cnfg  # Settings object
         self.desktop_env = desktop_env  # The tray icon set is stored for each desktop
         self.parent_window = parent_window  # For help dialogs
+        self._loading = False  # True while a dropdown is made to show its setting
         
         debug(f"BottomPanel initialized with parent_window: {parent_window is not None}")
         
@@ -141,6 +142,8 @@ class BottomPanel(Gtk.Box):
 
     def on_tray_icon_set_changed(self, dropdown, pspec):
         """Handle tray icon dropdown selection change"""
+        if self._loading:
+            return
         selected_index = dropdown.get_selected()
         if not 0 <= selected_index < len(TRAY_ICON_SETS):
             return      # nothing selected
@@ -159,7 +162,11 @@ class BottomPanel(Gtk.Box):
         target_index = TRAY_ICON_SETS.index(self.cnfg.get_tray_icon_set(self.desktop_env))
         # Only update if different to avoid triggering callbacks
         if self.tray_icon_dropdown.get_selected() != target_index:
-            self.tray_icon_dropdown.set_selected(target_index)
+            self._loading = True        # shown only, not to be saved
+            try:
+                self.tray_icon_dropdown.set_selected(target_index)
+            finally:
+                self._loading = False
 
     def create_theme_control(self):
         """Create the theme selection control (Auto/Light/Dark)"""
@@ -233,6 +240,8 @@ class BottomPanel(Gtk.Box):
         
     def on_theme_changed(self, dropdown, pspec):
         """Handle theme dropdown selection change"""
+        if self._loading:
+            return
         selected_index = dropdown.get_selected()
         
         if selected_index == 0:
@@ -302,7 +311,11 @@ class BottomPanel(Gtk.Box):
         # Only update if different to avoid triggering callbacks
         if self.theme_dropdown.get_selected() != target_index:
             debug(f"Updating theme dropdown to {current_theme}")
-            self.theme_dropdown.set_selected(target_index)
+            self._loading = True        # shown only, not to be saved
+            try:
+                self.theme_dropdown.set_selected(target_index)
+            finally:
+                self._loading = False
             self.apply_theme(current_theme)
             
 

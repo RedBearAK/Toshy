@@ -62,15 +62,15 @@ class OverlaysDialog(Gtk.Window):
         self.setup_keyboard_shortcuts()
 
         # Own settings monitor instance — same pattern as main window/tray.
-        # Polls in a background thread, fires our callback when any setting
-        # changes (whether from this dialog, the tray, or external sources).
+        # Fires our callback when any setting changes (whether from this
+        # dialog, the tray, or external sources).
         self.settings_monitor = SettingsMonitor(
             self.cnfg,
             self.on_external_settings_changed
         )
         self.settings_monitor.start_monitoring()
 
-        # Stop the monitor thread when the dialog closes
+        # Stop the monitor when the dialog closes
         self.connect('close-request', self.on_close_request)
 
         # Load initial state
@@ -334,7 +334,7 @@ class OverlaysDialog(Gtk.Window):
         GLib.idle_add(self.load_overlay_settings)
 
     def on_close_request(self, window):
-        """Stop the settings monitor thread before closing."""
+        """Stop the settings monitor before closing."""
         debug("Overlays dialog closing — stopping settings monitor")
         self.settings_monitor.stop_monitoring_thread()
         return False    # Allow the close to proceed

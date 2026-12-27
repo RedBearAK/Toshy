@@ -15,9 +15,11 @@ class SettingsMonitor:
     """
     Monitors settings changes and notifies via callback.
     
-    Watches for changes in the Settings object and calls a callback
-    when changes are detected. The callback is responsible for
-    updating the UI in the appropriate way for each application.
+    Is told by the Settings object of each load and save, and calls a callback
+    when values are different from the last time. The callback is responsible for
+    updating the UI in the appropriate way for each application. It runs in the
+    thread that loaded or saved, mostly the Settings object's database observer,
+    so it must hand the update over to the UI's own thread.
     """
     
     def __init__(self, settings_obj, on_settings_changed_callback):
@@ -31,8 +33,7 @@ class SettingsMonitor:
         self.settings_obj = settings_obj
         self.on_settings_changed = on_settings_changed_callback
         self.last_settings_list = self._get_settings_list()
-        self.monitoring_thread = None
-        self.stop_monitoring = False
+        self._compare_lock = threading.Lock()
 
     def _get_settings_list(self):
         """Get all settings as a list of tuples for comparison."""
@@ -49,41 +50,32 @@ class SettingsMonitor:
         settings_list = [(attr, getattr(self.settings_obj, attr)) for attr in filtered_attributes]
         return settings_list
 
-    def _monitor_loop(self):
-        """Main monitoring loop that runs in a separate thread."""
-        while not self.stop_monitoring:
-            time.sleep(1)
-            current_settings = self._get_settings_list()
-            
-            if self.last_settings_list != current_settings:
-                debug("Settings change detected in monitor thread")
-                
-                # Show changes in debug output
-                for (old_name, old_val), (new_name, new_val) in zip(self.last_settings_list, current_settings):
-                    if old_val != new_val and old_name == new_name:
-                        debug(f"  {old_name}: {old_val} -> {new_val}")
-                
-                # Notify the callback
-                self.on_settings_changed()
-                self.last_settings_list = current_settings
+    def _check_for_changes(self):
+        """Call the callback if a value has changed since the last call. From any thread."""
+        with self._compare_lock:
+            earlier_settings, current_settings = self.last_settings_list, self._get_settings_list()
+            if earlier_settings == current_settings:
+                return
+            self.last_settings_list = current_settings
+
+        debug("Settings change detected by settings monitor")
+        # Show changes in debug output
+        for (old_name, old_val), (new_name, new_val) in zip(earlier_settings, current_settings):
+            if old_val != new_val and old_name == new_name:
+                debug(f"  {old_name}: {old_val} -> {new_val}")
+
+        # Notify the callback
+        self.on_settings_changed()
 
     def start_monitoring(self):
-        """Start monitoring settings changes in a background thread."""
-        if self.monitoring_thread and self.monitoring_thread.is_alive():
-            debug("Settings monitoring is already running")
-            return
-            
-        self.stop_monitoring = False
-        self.monitoring_thread = threading.Thread(target=self._monitor_loop)
-        self.monitoring_thread.daemon = True
-        self.monitoring_thread.start()
+        """Start monitoring settings changes."""
+        self.settings_obj.add_listener(self._check_for_changes)
         debug("Settings monitoring started")
+        self._check_for_changes()   # a change since this monitor was made
 
     def stop_monitoring_thread(self):
-        """Stop the monitoring thread."""
-        self.stop_monitoring = True
-        if self.monitoring_thread:
-            self.monitoring_thread.join(timeout=2)
+        """Stop monitoring settings changes. (There is no thread; named as in ServiceMonitor.)"""
+        self.settings_obj.remove_listener(self._check_for_changes)
         debug("Settings monitoring stopped")
 
 
