@@ -4392,7 +4392,8 @@ keymap("LibreOffice", {
 
 hmp_is_libreoffice_calc         = matchProps(clas="^libreoffice-calc$")
 keymap("LibreOffice Calc", {
-    # While text is edited (a cell, the formula bar), Cmd+Left/Right move by word, not to the start/end of the text.
+    # While text is edited (a cell, the formula bar), Cmd+Left/Right move by word and Cmd+Up/Down by line,
+    # not to the start/end of the text.
     C("RC-Left"):               C("C-Left"),                    # Go to left edge of data
     C("RC-Right"):              C("C-Right"),                   # Go to right edge of data
     C("RC-Up"):                 C("C-Up"),                      # Go to top edge of data
