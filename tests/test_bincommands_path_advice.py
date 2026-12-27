@@ -2,8 +2,8 @@
 """
 tests/test_bincommands_path_advice.py
 
-Tests for the advice 'scripts/toshy-bincommands-setup.sh' ends with when a shell startup file
-could not be written. The line to add by hand is shown, in the syntax of the user's login
+Tests for the advice 'scripts/toshy-bincommands-setup.sh' ends with after it tried to change
+the shell startup files. The line to add by hand is shown, in the syntax of the user's login
 shell ($SHELL), when no file which that shell reads has the Toshy block; "Restart your
 terminal" is shown only when one has it. The files a dotfile manager owns are read-only
 links into a store folder here. Where a verdict is about bash, a real bash is started on the
@@ -232,14 +232,22 @@ def test_other_shell_goes_by_profile():
 
 
 def test_nothing_refused():
-    """With every file writable no shell gets the line, and bash, zsh and an unknown shell
-    get the usual restart advice; fish has no config.fish here, so nothing it reads was
-    changed and it does not get that. A second run says PATH is configured."""
-    for shell, restart in [('bash', True), ('zsh', True), ('dash', True), ('fish', False)]:
+    """With every file writable bash, zsh and an unknown shell get the usual restart advice
+    and no line; fish has no config.fish here, which the script does not create, so it gets
+    its line. A second run says PATH is configured, and declining changes and advises
+    nothing."""
+    for shell in ['bash', 'zsh', 'dash', 'fish']:
         with _Home({}, {'.bashrc': '# interactive\n'}) as home:
-            output = home.run('/bin/' + shell)
+            output = home.run('/bin/' + shell, None, 'n\nn\n')
+            assert not home.has_block('.bashrc'), (shell, output)
             _assert_no_advice(output)
-            assert (RESTART in output) is restart, (shell, output)
+            assert RESTART not in output, (shell, output)
+            output = home.run('/bin/' + shell)
+            if shell == 'fish':
+                _assert_advice(output, FISH_LINE, FISH_FILE, shell)
+            else:
+                _assert_no_advice(output)
+                assert RESTART in output, (shell, output)
             output = home.run('/bin/' + shell)
             assert 'PATH is already configured in shell files' in output, (shell, output)
             _assert_no_advice(output)

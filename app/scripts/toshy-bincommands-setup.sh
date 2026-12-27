@@ -1212,13 +1212,13 @@ user_shell_has_block() {
     return 1
 }
 
-# When a file could not be written and no file the user's shell reads has the block, the
-# line to add by hand
+# When files were tried (a question declined tries none) and no file the user's shell reads
+# has the block, the line to add by hand
 # shellcheck disable=SC2016
 show_manual_line_if_needed() {
     local file=".profile"
     local line='export PATH="$HOME/.local/bin:$PATH"'
-    [ "${FILES_FAILED}" -gt 0 ] || return 0
+    [ $((FILES_FAILED + FILES_ADDED + FILES_UPDATED)) -gt 0 ] || return 0
     user_shell_has_block && return 0
     case "${SHELL##*/}" in
         bash) file=".bashrc" ;;
