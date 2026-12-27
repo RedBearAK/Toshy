@@ -798,6 +798,8 @@ toshy-gui --tk
 toshy-tray
 ```
 
+In a terminal window, both commands start the app in the background and give the prompt back, and the terminal can then be closed. If the app ends within the first seconds, its messages are shown. Otherwise they go to `~/.local/state/toshy/gui.log` or `tray.log`, replaced at each start. Add `--foreground` to keep the app in the terminal with its messages, until you press Ctrl+C.  
+
 The GUI Preferences app has a GTK-4 version and a Tkinter version, for distros without GTK-4 or libadwaita. Both offer the same options as the tray indicator app menu, so the app is mostly useful for those who can't use `AppIndicator` apps for some reason.  
 
 ◊  

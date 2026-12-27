@@ -63,7 +63,15 @@ def restart_with_tkinter(verbose):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Toshy Preferences GUI')
+    # The two options in the epilog are taken out by 'toshy_run_app' in 'toshy-app-start.sh'
+    parser = argparse.ArgumentParser(
+        prog='toshy-gui', description='Toshy Preferences GUI',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="options of the 'toshy-gui' command:\n"
+               "  --background  Start apart from this terminal, which can then be closed. This is\n"
+               "                what happens in a terminal window.\n"
+               "  --foreground  Stay in the terminal, with the messages here. Ctrl+C or closing the\n"
+               "                terminal ends the app.")
     parser.add_argument('--gtk4', action='store_true',
                         help='Run GTK-4 version instead of tkinter')
     parser.add_argument('--tk', action='store_true',
