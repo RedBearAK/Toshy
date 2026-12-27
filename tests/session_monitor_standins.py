@@ -73,7 +73,10 @@ class Session:
                     'LANG': 'C.UTF-8', 'XDG_RUNTIME_DIR': self.runtime, 'WAYLAND_DISPLAY': 'wayland-0'}
         self.changes = {'SYSTEMD_RUN_DIR': os.path.join(self.root, 'no-systemd'),
                         'INIT_NAME_PATH': self.init_name, 'X11_SOCKET_DIR': self.x11,
-                        'TERM_WAIT_SECS': 1, 'IDENTITY_LOOKS': 2}
+                        'TERM_WAIT_SECS': 1, 'IDENTITY_LOOKS': 2,
+                        # A real file has no events, so the monitor looks often here
+                        'ACTIVE_SCREEN_PATH': os.path.join(self.root, 'active-screen'),
+                        'LOOK_AGAIN_SECS': 0.05, 'AWAY_SECS': 0.3, 'BACK_SECS': 0.5}
         self.running = []
 
     def write(self, name, text):
@@ -102,6 +105,26 @@ class Session:
     def monitor(self, keymapper, *more_words):
         return self.launch([sys.executable, '-I', '-c', DRIVER, MONITOR_PATH, json.dumps(self.changes),
                             f'--pid={keymapper.pid}', *more_words])
+
+    def show_screen(self, name):
+        self.write('active-screen', name + '\n')
+
+    def start_command(self, text='#!/bin/sh\n'):
+        """A stand-in for 'toshy-config-start' that notes how it was run."""
+        folder = os.path.join(self.home, '.local', 'bin')
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, 'toshy-config-start')
+        with open(path, 'w', encoding='utf-8') as command_file:
+            command_file.write(text + f'echo "$* $TOSHY_SESSION_RETURN $PATH" >> {self.root}/starts\n')
+        os.chmod(path, 0o755)
+        return path
+
+    def starts(self):
+        try:
+            with open(os.path.join(self.root, 'starts'), encoding='utf-8') as note:
+                return note.read().splitlines()
+        except OSError:
+            return []
 
     def log(self):
         try:

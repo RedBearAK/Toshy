@@ -23,6 +23,8 @@ if [[ $(ps -p 1 -o comm=) == "systemd" ]]; then
 else
     # systemd is NOT the init system, exit with message
     echo "Init system is not 'systemd'..."
+    session_monitor="$(pgrep -u "$UID" -f 'python -I -u .*/toshy-session-monitor-no-systemd\.py --pid=' 2>/dev/null)"
+    echo "Session monitor of 'toshy-config-start': ${session_monitor:+running, process }${session_monitor:-not running}"
     exit 0
 fi
 

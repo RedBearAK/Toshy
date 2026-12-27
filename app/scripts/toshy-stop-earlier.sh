@@ -9,6 +9,7 @@
 #   <anything>/bin/python -u <home>/.config/toshy/app/<service folder>/<file>.py
 #   <anything>/bin/python -I -u <home>/.config/toshy/app/scripts/toshy-config-start-notice.py --pid=<pid>
 #   <anything>/bin/python -I -u <home>/.config/toshy/app/scripts/toshy-session-monitor-no-systemd.py --pid=<pid>
+#       (or with ' --screen=tty<number>' at the end)
 #
 # A program started by an older version keeps running through an update, so its forms match too:
 #   - without 'app/': Toshy's files were directly in the config folder before 2026-12-26
@@ -89,7 +90,8 @@ toshy_stop_config_start_splash() {
 
 # Stop the session monitor of an earlier config-only start, which exists only without systemd.
 toshy_stop_session_monitor() {
-    toshy_stop_own_program 'scripts/toshy-session-monitor-no-systemd.py' ' -I -u' ' --pid=[0-9]+'
+    toshy_stop_own_program 'scripts/toshy-session-monitor-no-systemd.py' ' -I -u' \
+        ' --pid=[0-9]+( --screen=tty[0-9]+)?'
 }
 
 # End of file #

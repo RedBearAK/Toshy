@@ -3,14 +3,21 @@
 scripts/toshy-session-monitor-no-systemd.py
 
 The session monitor for systems without systemd (with systemd: 'tshysvc-sessmon'). There,
-nothing ends the user's keymapper at a logout, and it would go on holding the keyboards at the
-login screen and in the next user's session. This ends it, and then itself.
+nothing ends the user's keymapper at a logout, and nothing stops it while another user has the
+screen: it would go on holding the keyboards at the login screen and in the other user's session.
+This ends the keymapper at a logout, and then itself. While another session is in front it stops
+the keymapper, and starts it again when its own session is back.
 
 'toshy-config-start' starts it right before it hands its process over to the keymapper ('exec'),
 with the process id the keymapper will have. So there is one monitor for each keymapper, and it
 always knows which process is its own:
 
     the display server ends     a logout: the keymapper is ended, then the monitor ends
+    another screen in front     the keymapper is stopped once this has lasted AWAY_SECS
+    its own screen in front     after such a stop, once this has lasted BACK_SECS:
+                                'toshy-config-start --background', which brings the next
+                                monitor, and this one ends. A keymapper that this monitor
+                                did not stop is never started
     the keymapper ends          stopped by the user or replaced: the monitor ends too
     a new start, or a stop      ends the monitor ('toshy_stop_session_monitor' in
                                 'toshy-stop-earlier.sh')
@@ -19,13 +26,23 @@ The display server is the process that listens on the session's display socket (
 compositor, or the X server), as the kernel names it for a connection to that socket. A screen
 lock, a text console, a suspend or a stopped session bus do not end it. Both processes are held
 by a handle of the kernel (pidfd), so another process that gets the same id later is never
-mistaken for one of them, and waiting takes no processor time.
+mistaken for one of them.
+
+"In front" is a matter of the virtual terminals: each session, login screen and text console has
+its own, and '/sys/class/tty/tty0/active' names the one that is shown (elogind makes the "Active"
+property of a session from the same file). The one of this session is what the display server says
+in its command line ('vt7'), or its controlling terminal. When neither tells, or the two differ,
+only the logout is watched for. And a terminal that has never been in front since the monitor
+started is not believed to be the right one: nothing is stopped until it has been.
+
+The kernel wakes the monitor for each of these changes, so waiting takes no processor time.
 
 It runs as the user, and nothing else depends on it. What cannot be found out for certain is
 written to the log and nothing is done: the keymapper then runs on, as it does without a
 monitor. The log: '~/.local/state/toshy/session-monitor.log'.
 
-Usage: toshy-session-monitor-no-systemd.py --pid=PID
+Usage: toshy-session-monitor-no-systemd.py --pid=PID [--screen=ttyN]
+'--screen' names a terminal that an earlier monitor has seen in front.
 """
 __version__ = '20261227'
 
@@ -36,6 +53,7 @@ import select
 import signal
 import socket
 import struct
+import subprocess
 
 # The Toshy folder (this file is in its 'scripts' folder), for 'toshy_common.stdio_fence':
 # last on the module path, so nothing in it can stand in for a standard module.
@@ -45,6 +63,12 @@ if TOSHY_DIR not in sys.path:
 
 TERM_WAIT_SECS      = 8         # SIGKILL when the keymapper has not ended this long after SIGTERM
 KILL_WAIT_SECS      = 3
+# How long another screen, or the session's own, must be in front before the monitor acts. The
+# keymapper of the session that is left has to be gone when the one of the other session starts.
+AWAY_SECS           = 1
+BACK_SECS           = 2
+START_AGAIN_SECS    = 10        # the pause after a start command that could not be run
+LOOK_AGAIN_SECS     = 30        # the longest wait without a look, should an event be missed
 CONNECT_SECS        = 5         # the most the display server gets to accept a connection
 IDENTITY_LOOKS      = 20
 # The keymapper's process is the start script until it becomes the keymapper
@@ -55,6 +79,14 @@ LOG_BYTES_MAX       = 200_000   # a longer log is put aside as '.old' at the nex
 SYSTEMD_RUN_DIR     = '/run/systemd/system'
 INIT_NAME_PATH      = '/proc/1/comm'
 X11_SOCKET_DIR      = '/tmp/.X11-unix'
+ACTIVE_SCREEN_PATH  = '/sys/class/tty/tty0/active'
+
+VT_DEVICE_MAJOR     = 4         # '/dev/tty1' to '/dev/tty63'
+VT_NUMBER_MAX       = 63
+# The kernel may show this one while the machine goes to sleep and wakes up
+SUSPEND_SCREEN      = 'tty63'
+# Set for 'toshy-config-start' when the monitor runs it: the terminal that is in front
+RETURN_VAR          = 'TOSHY_SESSION_RETURN'
 
 
 class Unsure(Exception):
@@ -194,12 +226,82 @@ def hold_display_server():
     return server
 
 
-class Monitor:
-    """One keymapper and the display server of its session."""
+def controlling_screen(pid):
+    """The virtual terminal that controls process 'pid' ('tty7'), or '' when it has none."""
+    try:
+        with open(f'/proc/{pid}/stat', 'rb') as stat_file:
+            # The command name (field 2) is in parentheses and may hold anything, ')' too
+            device = int(stat_file.read().rpartition(b')')[2].split()[4])
+    except (OSError, ValueError, IndexError):
+        return ''
+    major, minor = os.major(device), os.minor(device)
+    return f'tty{minor}' if major == VT_DEVICE_MAJOR and 1 <= minor <= VT_NUMBER_MAX else ''
 
-    def __init__(self, keymapper, server):
+
+def screen_of(server):
+    """The virtual terminal of the display server ('tty7'). An X server that is told to keep its
+    terminal, or to share one, may be shown on another one; then only 'vtN' counts."""
+    options = server.words[1:]
+    seat = os.environ.get('XDG_SEAT', '')
+    if '-seat' in options[:-1]:
+        seat = options[options.index('-seat') + 1]
+    if seat not in ('', 'seat0'):
+        raise Unsure(f"it belongs to '{seat}', which has no virtual terminals")
+    if '-sharevts' in options:
+        raise Unsure('it shares the virtual terminal of another one')
+    named = {f'tty{int(word[2:])}' for word in options
+             if word.startswith('vt') and word[2:].isascii() and word[2:].isdigit()}
+    controlling = controlling_screen(server.pid)
+    if '-keeptty' in options and not named:
+        raise Unsure('it keeps the terminal it was started from')
+    screens = named | ({controlling} if controlling and '-keeptty' not in options else set())
+    if len(screens) != 1:
+        raise Unsure(f"its virtual terminal is not certain ({sorted(screens)})")
+    return screens.pop()
+
+
+class Screen:
+    """The virtual terminal of this session, and whether it is the one in front."""
+
+    def __init__(self, server, seen_in_front):
+        self.name, self.active_fd, self.confirmed = '', None, False
+        try:
+            self.name = screen_of(server)
+            self.active_fd = os.open(ACTIVE_SCREEN_PATH, os.O_RDONLY | os.O_CLOEXEC)
+        except (Unsure, OSError) as why:
+            log_line(f"only a logout is watched for, not the switching of users: {why}")
+            return
+        self.confirmed = seen_in_front == self.name
+        log_line(f"this session is on '{self.name}', in front now is '{self.in_front()}'")
+
+    def in_front(self):
+        """The terminal in front, or '' when that cannot be told."""
+        try:
+            name = os.pread(self.active_fd, 64, 0).decode('ascii', 'replace').strip()
+        except OSError:
+            time.sleep(1)           # a file that can't be read could wake the monitor without end
+            return ''
+        return name if name.startswith('tty') and name != SUSPEND_SCREEN else ''
+
+    def state(self):
+        """'here', 'away', or '' when it is not known."""
+        if self.active_fd is None:
+            return ''
+        name = self.in_front()
+        if name == self.name:
+            self.confirmed = True
+            return 'here'
+        return 'away' if name and self.confirmed else ''
+
+
+class Monitor:
+    """One keymapper, the display server of its session, and the session's screen."""
+
+    def __init__(self, keymapper, server, screen):
         self.keymapper = keymapper
         self.server = server
+        self.screen = screen
+        self.stopped_here = False       # this monitor stopped the keymapper, for another session
 
     def end_keymapper(self, why):
         """End the keymapper, and return True when it was this that ended it."""
@@ -214,17 +316,64 @@ class Monitor:
                 log_line(f"the keymapper, process {self.keymapper.pid}, does not end")
         return True
 
+    def start_keymapper(self):
+        """Run the start command, apart from this monitor. True when it runs."""
+        command = os.path.join(os.environ.get('HOME', ''), '.local', 'bin', 'toshy-config-start')
+        environ = dict(os.environ)
+        environ[RETURN_VAR] = self.screen.name
+        # The start puts Toshy's runtime first on PATH each time: one entry of each is enough
+        environ['PATH'] = os.pathsep.join(dict.fromkeys(environ.get('PATH', '').split(os.pathsep)))
+        log_line(f"back in front on '{self.screen.name}': starting the keymapper with '{command}' "
+                 f"(its messages: 'config-start.log' in this folder)")
+        try:
+            subprocess.Popen([command, '--background'], env=environ, cwd='/', stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, start_new_session=True)
+        except OSError as os_err:
+            log_line(f"the start command could not be run ({os_err}); trying again every "
+                     f"{START_AGAIN_SECS} s while this session is in front")
+            return False
+        return True
+
     def follow(self):
         """Watch until there is nothing left to watch over."""
+        state, since, start_after = '', 0, 0
         while True:
             if self.server.ended():
                 self.end_keymapper('logout, the display server has ended')
                 log_line('the session is over; the monitor ends')
                 return
-            if self.keymapper.ended():
+            if not self.stopped_here and self.keymapper.ended():
                 log_line('the keymapper was stopped or replaced; the monitor ends')
                 return
-            select.select([self.server.handle, self.keymapper.handle], [], [])
+            now = time.monotonic()
+            latest = self.screen.state()
+            if latest != state:
+                state, since = latest, now
+            wait_secs = LOOK_AGAIN_SECS
+            if state == 'away' and not self.stopped_here:
+                wait_secs = since + AWAY_SECS - now
+                if wait_secs <= 0:
+                    self.stopped_here = self.end_keymapper(
+                        f"'{self.screen.in_front()}' is in front and not '{self.screen.name}'")
+                    continue
+            elif state == 'here' and self.stopped_here:
+                wait_secs = max(since + BACK_SECS, start_after) - now
+                if wait_secs <= 0:
+                    if self.start_keymapper():
+                        return
+                    start_after = now + START_AGAIN_SECS
+                    continue
+            self.wait(min(wait_secs, LOOK_AGAIN_SECS))
+
+    def wait(self, wait_secs):
+        """Wait for one of the two processes to end or another screen in front."""
+        poller = select.poll()
+        poller.register(self.server.handle, select.POLLIN)
+        if not self.stopped_here:
+            poller.register(self.keymapper.handle, select.POLLIN)
+        if self.screen.active_fd is not None:
+            poller.register(self.screen.active_fd, select.POLLPRI)
+        poller.poll(wait_secs * 1000)
 
 
 def on_stop(signum, frame):
@@ -233,9 +382,10 @@ def on_stop(signum, frame):
 
 
 def main(argv):
-    name, _, value = (argv[0] if len(argv) == 1 else '').partition('=')
-    if name != '--pid' or not (value.isascii() and value.isdigit()) or int(value) < 2:
-        log_line('usage: toshy-session-monitor-no-systemd.py --pid=PID')
+    options = dict(word.partition('=')[::2] for word in argv)
+    pid, seen_in_front = options.pop('--pid', ''), options.pop('--screen', '')
+    if options or not (pid.isascii() and pid.isdigit()) or int(pid) < 2:
+        log_line('usage: toshy-session-monitor-no-systemd.py --pid=PID [--screen=ttyN]')
         return 2
     try:
         # Away from the process group and terminal of the start: closing that terminal, or a
@@ -249,13 +399,13 @@ def main(argv):
         log_line('systemd is in charge of the session here; nothing to do')
         return 0
     try:
-        keymapper = hold_keymapper(int(value))
+        keymapper = hold_keymapper(int(pid))
         log_line(f"watching over the keymapper, process {keymapper.pid}")
         server = hold_display_server()
     except Unsure as unsure:
         log_line(f"not monitoring this session, the keymapper is left alone: {unsure}")
         return 1
-    Monitor(keymapper, server).follow()
+    Monitor(keymapper, server, Screen(server, seen_in_front)).follow()
     return 0
 
 
