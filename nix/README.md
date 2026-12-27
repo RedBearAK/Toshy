@@ -407,8 +407,9 @@ It does not cover Home Manager itself (a stand-in takes its place, so that it
 does not become an input of this flake), other desktops, X11, a second login,
 the tray icon or the preferences app. The guest has no internet access.
 
-It needs KVM (a readable and writable `/dev/kvm`). From a clean checkout, on a
-machine without Nix, with podman:
+It needs KVM, with a `/dev/kvm` that every user can read and write (mode 0666):
+the guest runs as one of Nix's build users. From a clean clone (not a linked
+worktree), on a machine without Nix, with podman:
 
 ```
 podman run --rm --device /dev/kvm --security-opt label=disable \
@@ -420,9 +421,14 @@ podman run --rm --device /dev/kvm --security-opt label=disable \
 
 The first run downloads about 3 GB and keeps it, about 10 GB unpacked, in the
 podman volume `toshy-nixos-vm-test-nix`. The quoted lines are the test itself;
-the rest only provides Nix. Nix remembers a pass: the same commit again ends
-without starting the guest. To run it again anyway, put this in place of the
-last quoted line:
+the rest only provides Nix. Each run takes the current `nixos-unstable`, so a
+failure can come from a change there, and the volume grows over time (`podman
+volume rm toshy-nixos-vm-test-nix` empties it).
+
+Nix remembers a pass: the same commit with the same nixpkgs ends without
+starting the guest. To run it again anyway, put this in place of the last
+quoted line. It works only after such a pass; without one, Nix says that
+outputs "are not valid", and the command above runs the guest:
 
 ```
 nix build --rebuild --no-link -L --reference-lock-file /tmp/toshy.lock .#checks.x86_64-linux.nixos-plasma

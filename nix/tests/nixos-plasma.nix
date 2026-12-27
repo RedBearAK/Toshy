@@ -229,9 +229,10 @@ pkgs.testers.runNixOSTest {
         machine.succeed(as_user("${makeCheckout}"))
         machine.succeed(as_user("systemd-run --user --collect --unit=test-install -- konsole"))
         # Toshy cannot name the active window yet: the terminal has the keyboard once a typed
-        # command has run
+        # command has run in one. Until then the keys go to the desktop, where Plasma's KRunner
+        # opens and runs the command too, but not on a terminal ('test -t 0').
         for _ in range(30):
-            machine.send_chars("touch typed\n")
+            machine.send_chars("test -t 0 && touch typed\n")
             if machine.execute(f"sleep 2; test -e {HOME}/typed")[0] == 0:
                 break
         wait_for("a command typed in Konsole to run", "test -e typed", 5)
