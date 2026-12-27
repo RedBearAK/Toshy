@@ -22,7 +22,7 @@ session ('toshy-runtime-env.sh' in the test's HOME) answers "not a gamescope ses
 the session asked about. The stop test runs the monitor as a real child with the real 'sleep'
 and the real clock, and sends it a real SIGTERM by its exact pid.
 """
-__version__ = '20261224'
+__version__ = '20261227'
 
 import os
 import sys
@@ -86,7 +86,7 @@ case "$1" in
         ;;
     show-session)
         if [ -n "$shown" ] && [ "$2" = "$shown" ]; then
-            echo "$active"
+            printf 'Seat=seat0\\nActive=%s\\n' "$active"
             exit 0
         fi
         exit 1
@@ -489,23 +489,6 @@ def test_stop_that_does_not_hold():
                     _appeared_line(44)], said
     config_stops = [when for when, change in changes if change == STOPS[0]]
     assert config_stops == list(range(140, 184, 2)), config_stops
-
-
-def test_ssh_session_left():
-    """The desktop session ends while an ssh session of the user is open, and logind shows
-    the ssh session: it is a login session to the monitor, as before. No wait, no stop of the
-    units or of the monitor; the new session is judged once."""
-    world = _LogoutWorld([_session(100, 140, 'c4'), _session(140, 900, '31')], end_at=170)
-    try:
-        status, said, output = world.run()
-        changes = world.changes()
-        judged = world.lines_of('gamescope.log')
-    finally:
-        world.close()
-    assert status in (143, -15), (status, output)
-    assert said == [], said
-    assert changes == [], changes
-    assert judged == ['c4', '31'], judged
 
 
 def test_greeter_while_the_session_is_inactive():

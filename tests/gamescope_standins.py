@@ -12,7 +12,7 @@ a list of them chosen by the number in the file 'tick' (the session monitor's te
 it with a stand-in 'sleep'). The facts of a phase:
 
     display     the user's display session id ('' for none)
-    sessions    {id: {'Desktop', 'Type', 'Class', 'State', 'Active'}}
+    sessions    {id: {'Desktop', 'Type', 'Class', 'State', 'Active', 'Seat' (none if left out)}}
     units       [[unit name, ActiveState]] of the loaded 'gamescope-session*' user units
     env         the user manager's environment {name: value}
     unit_files  ['name state'] lines of 'systemctl --user list-unit-files'
@@ -36,7 +36,7 @@ Session facts trimmed from the outputs recorded in a SteamOS guest (Valve's imag
 3.9.10) on 2026-12-22, in the investigation's 'guest-output' folder; each constant names its
 file.
 """
-__version__ = '20261224'
+__version__ = '20261227'
 
 import os
 import sys
@@ -81,7 +81,7 @@ OTHER_SESSIONS = {
 
 def seat_session(desktop, session_type='wayland', state='active', active='yes'):
     return {'Desktop': desktop, 'Type': session_type, 'Class': 'user', 'State': state,
-            'Active': active}
+            'Active': active, 'Seat': 'seat0'}
 
 
 def guest_world(display, desktop, units, env, session_type='wayland'):
