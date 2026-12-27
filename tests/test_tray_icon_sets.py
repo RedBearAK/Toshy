@@ -325,6 +325,7 @@ class _Tray:
             'set_item_active_thread_safe': lambda item, state=True: item.set_active(state),
             'toshy_config_status_item': types.SimpleNamespace(set_label=lambda text: None),
             'session_monitor_status_item': types.SimpleNamespace(set_label=lambda text: None),
+            'load_autostart_services_state': lambda: None,
         }
         for name in ('TRAY_ICON_SETS', 'TRAY_ICON_SET_LABELS', 'NO_SYMBOLIC_ICON_DESKTOPS', 'NO_ICON_STEPS_DESKTOPS',
                      'TRAY_ICON_NAMES',

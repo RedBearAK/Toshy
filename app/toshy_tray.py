@@ -389,9 +389,12 @@ toshy_svc_config_unit_enabled   = autostart_manager.is_service_enabled("toshy-co
 toshy_svc_sessmon_unit_enabled  = autostart_manager.is_service_enabled("toshy-session-monitor.service", runtime)
 
 
+autostart_toshy_switches        = 0     # goes up at the end of each switch made in this menu
+
+
 def fn_toggle_toshy_svcs_autostart(widget):
     """Check the status of Toshy services, flip the status, change the menu item label"""
-    global toshy_svc_config_unit_enabled, toshy_svc_sessmon_unit_enabled
+    global toshy_svc_config_unit_enabled, toshy_svc_sessmon_unit_enabled, autostart_toshy_switches
 
     if shutil.which('systemctl') and runtime.is_systemd:
         pass
@@ -406,6 +409,8 @@ def fn_toggle_toshy_svcs_autostart(widget):
             service_manager.disable_services()
     except subprocess.CalledProcessError as proc_err:
         debug(f"Error toggling Toshy systemd user services: {proc_err}")
+    finally:
+        autostart_toshy_switches += 1
 
     time.sleep(0.5)
 
@@ -848,10 +853,40 @@ def fn_save_start_splash_setting(widget):
     load_start_splash_setting()
 
 
+def show_autostart_toshy(state):
+    """Show 'state' in the "Autostart Toshy" item, without switching anything. Main thread only."""
+    handler = fn_toggle_toshy_svcs_autostart if runtime.is_systemd else fn_save_autostart_config_setting
+    autostart_toshy_item.handler_block_by_func(handler)
+    try:
+        autostart_toshy_item.set_active(state)
+    finally:
+        autostart_toshy_item.handler_unblock_by_func(handler)
+
+
+def load_autostart_services_state():
+    """Systemd only: sync the "Autostart Toshy" item with the units, which another program can
+    enable or disable (the installer does both during an update). Runs 'systemctl', so it is for
+    the service monitor's thread."""
+    switches_before = autostart_toshy_switches
+    try:
+        state = autostart_manager.are_services_enabled(runtime)
+    except OSError as os_err:
+        debug(f'Could not read whether the Toshy services are enabled: {os_err}')
+        return
+
+    def show_unless_switched():
+        # What was read may be out of date once the user has used the item
+        if autostart_toshy_switches == switches_before:
+            show_autostart_toshy(state)
+        return False    # Don't repeat (GLib.idle_add)
+
+    GLib.idle_add(show_unless_switched)
+
+
 def load_autostart_config_setting():
     """Non-systemd only: sync the "Autostart Toshy" item with the stored preference"""
     cnfg.load_settings()
-    set_item_active_thread_safe(autostart_toshy_item, cnfg.autostart_config_nonsystemd)
+    show_autostart_toshy(cnfg.autostart_config_nonsystemd)
 
 
 def fn_save_autostart_config_setting(widget):
@@ -989,6 +1024,10 @@ def main():
         sessmon_label = f'     SessMon: {session_monitor_status}'
         GLib.idle_add(lambda: toshy_config_status_item.set_label(config_label))
         GLib.idle_add(lambda: session_monitor_status_item.set_label(sessmon_label))
+
+        # The installer enables the units before it starts the session monitor, its last one, so
+        # the report of that start finds them enabled
+        load_autostart_services_state()
 
     settings_monitor = SettingsMonitor(cnfg, on_settings_changed)
     service_monitor = ServiceMonitor(on_service_status_changed)
