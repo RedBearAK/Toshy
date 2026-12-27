@@ -915,7 +915,7 @@ dialogs_CloseWin_lod = [
     {clas: "^org.kde.kate$", name: "^Configure.*Kate$"},
     {clas: "^pcloud$"},
     {clas: "^systemsettings$", name: "^Download New.*System Settings$"},
-    {clas: "^Totem$", not_name: "^Videos$"},
+    {clas: "^Totem$|^org.gnome.Totem$", not_name: "^Videos$"},
 ]
 
 
@@ -4320,13 +4320,13 @@ keymap("GNOME image viewer", {
     hmp_is_eog(ctx) )
 
 
-hmp_is_libreoffice_writer       = matchProps(clas="^libreoffice-writer$")
-keymap("LibreOffice Writer", {
+hmp_is_libreoffice              = matchProps(clas="^libreoffice-(writer|calc|impress|draw|math|base|startcenter)$")
+keymap("LibreOffice", {
     C("RC-comma"):              C("Alt-F12"),                   # Tools > Options (preferences dialog)
 }, when = lambda ctx:
     cnfg.screen_has_focus and
     ctx_ovl_macos_globals and
-    hmp_is_libreoffice_writer(ctx) )
+    hmp_is_libreoffice(ctx) )
 
 
 
@@ -4630,7 +4630,8 @@ keymap("Overrides for Thunar - Finder Mods", {
 # Keybindings overrides for GNOME XDG "Save As" and "Open File" dialogs
 file_open_save_dialogs = [
     {
-        clas: "^xdg-desktop-portal-gnome$|^Firefox.*$|^LibreWolf$|^Waterfox$|^zen.*$",
+        clas: "^xdg-desktop-portal-gnome$|^Firefox.*$|^LibreWolf$|^Waterfox$|^zen.*$|"
+                "^floorp$|^firedragon$|^Tor Browser$",
         name: "^Open File$|^Save As$"
     },
 ]
@@ -5395,6 +5396,7 @@ tab_UI_fix_CtrlShiftTab_arrows_Str = toRgxStr(tab_UI_fix_CtrlShiftTab_arrows_lst
 
 tab_UI_fix_CtrlAltPgUp_lst = [
     "gedit",
+    "pluma",
     "xed",
 ]
 tab_UI_fix_CtrlAltPgUp_Str = toRgxStr(tab_UI_fix_CtrlAltPgUp_lst)
