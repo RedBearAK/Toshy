@@ -26,7 +26,8 @@ UNITS_DIR = os.path.join(SHIPPED_DIR, 'systemd-user-service-units')
 
 # 'state/' holds: 'helper' and 'portal' (their ActiveState), 'text' (the helper's status text),
 # 'attaches' (a portal started while the helper is active uses it), 'broken' (the helper ends before
-# it is ready, as it does after a problem and where remote control is not possible)
+# it is ready, as it does after a problem and where remote control is not possible), 'environment'
+# (the user manager's), and for the stand-in of the helper's start 'answers' and 'answers-status'
 SYSTEMCTL = r'''#!/usr/bin/env bash
 state="$STAND_IN_STATE"
 echo "$*" >> "$state/calls"
@@ -58,12 +59,21 @@ case "$*" in
     *'restart xdg-desktop-portal.service') start_portal ;;
     *'is-active xdg-desktop-portal.service') [[ "$(cat "$state/portal")" == active ]] ;;
     *'is-active graphical-session.target') [[ ! -e "$state/no-desktop" ]] ;;
+    *'show-environment') cat "$state/environment" ;;
     *'show --property=ActiveState'*)
         cat "$state/helper" ;;
     *'show --property=StatusText'*) cat "$state/text" ;;
     *'show --property=ExecStart'*'xdg-desktop-portal.service')
         echo "{ path=$state/portal-program ; argv[]=$state/portal-program ; ignore_errors=no }" ;;
 esac
+'''
+
+# What 'check' asks the helper's program, with what it was given
+HELPER_START = r'''#!/usr/bin/env bash
+echo "helper asked: $* desktop='$XDG_CURRENT_DESKTOP' config='${XDG_CONFIG_DIRS-unset}'" >> "$STAND_IN_STATE/calls"
+echo 'Toshy Remote Keys Service Version: 20261227'
+cat "$STAND_IN_STATE/answers"
+exit "$(cat "$STAND_IN_STATE/answers-status")"
 '''
 
 PORTAL_RESTARTS = ('--user restart xdg-desktop-portal.service',
@@ -282,6 +292,171 @@ def test_ended_helper_is_shown_with_its_last_message(home):
     assert home.portal_restarts() == []                 # the stand-in portal uses it already
 
 
+# --- check
+
+LABELS = ('Distro and desktop', 'Wayland session', 'systemd user session', 'Desktop portal version',
+          'Remote control in the portal', 'Virtual keyboard possible', "Extra 'sudo' step needed")
+
+
+@pytest.fixture
+def checked(home):
+    """check() gives the exit status, the answers by their labels and the last lines."""
+    program = home.home / '.config' / 'toshy' / 'app'
+    for path, text in ((program / 'scripts' / 'tshysvc-remote-keys', HELPER_START),
+                       (program / 'scripts' / 'bin' / 'toshy-env.sh', '#!/bin/sh\ncat "$STAND_IN_STATE/env"\n')):
+        path.unlink()
+        path.write_text(text)
+        path.chmod(0o755)
+    home.set(environment='LANG=C\nXDG_CURRENT_DESKTOP=GNOME\nXDG_SESSION_TYPE=wayland\nHOME=/home/someone\n',
+             answers='remote-control: yes (GNOME)\n', uinput='',
+             env="(EV) Toshy:\n\t\t DISTRO_NAME     = 'fedora'\n\t\t DISTRO_VER      = '45'\n"
+                 "\t\t DESKTOP_ENV     = 'gnome'\n\t\t DE_MAJ_VER      = '50'\n",
+             **{'answers-status': '0'})
+    command = program / COMMAND
+    text = command.read_text()
+    for name, path in (('UINPUT_DEVICE', 'uinput'), ('SYSTEM_PORTAL_FILE', 'system.portal')):
+        text, count = re.subn(f"^{name}='.*'$", f"{name}='{home.state / path}'", text, flags=re.MULTILINE)
+        assert count == 1
+    command.write_text(text)
+
+    def everything():
+        found = {}
+        for top in (home.home, home.runtime):
+            for parent, folders, names in os.walk(top):
+                for name in folders + names:
+                    path = os.path.join(parent, name)
+                    found[path] = os.lstat(path).st_mtime_ns
+        return found
+
+    def check(**more):
+        before = everything()
+        result = home.run('check', **more)
+        assert everything() == before, 'check changed something'
+        assert not [call for call in home.calls() if re.search('start|stop|reload|reset|enable', call)]
+        assert not result.stderr and str(home.home) not in result.stdout
+        table, _empty, verdict = result.stdout.partition('...\n\n')[2].partition('\n\n')
+        rows = dict(re.split(r':\s+', line, maxsplit=1) for line in table.splitlines())
+        assert tuple(rows)[:len(LABELS)] == LABELS
+        assert len({line.index(value) for line, value in zip(table.splitlines(), rows.values())}) == 1
+        return result.returncode, rows, verdict
+    return check
+
+
+CAN, CANNOT = 'This system can use the remote keys helper.\n', 'This system cannot use'
+
+
+def test_check_of_a_system_that_can(home, checked):
+    status, rows, verdict = checked()
+    assert (status, verdict) == (0, CAN)
+    assert list(rows.values()) == ['fedora 45 gnome 50', 'yes', 'yes', '1.20.3', 'yes (GNOME)', 'yes', 'no']
+    text = (home.state / 'env').read_text()
+    home.set(env=text.replace("'45'", "'arch_btw'").replace("'gnome'", "'sway'").replace("'50'", "'no_logic_for_de'"))
+    assert checked()[1]['Distro and desktop'] == 'fedora sway'
+    home.set(env='')
+    assert checked()[1]['Distro and desktop'] == 'not known'
+    # As the user manager has it, which starts the helper, not as this terminal has it
+    checked(XDG_CURRENT_DESKTOP='Other', XDG_CONFIG_DIRS='/of/this/terminal')
+    assert "helper asked: check desktop='GNOME' config='unset'" in home.calls()
+
+
+@pytest.mark.parametrize('label, answer, change', [
+    ('Wayland session', 'no (this is an X11 session)', {'XDG_SESSION_TYPE': 'x11'}),
+    ('Remote control in the portal', "no (remote control is switched off in '~/x')",
+     {'answers': "remote-control: no (remote control is switched off in '~/x')\n"}),
+    ('Desktop portal version', 'no (1.16.0 is too old, 1.17 or later is needed)', {'version': '1.16.0'}),
+    ('Virtual keyboard possible', 'no (there is no ', {'uinput': None}),
+    ('Virtual keyboard possible', 'no (no write access to ', {'uinput': 0o444}),
+])
+def test_check_names_what_is_missing_and_on_refuses_too(home, checked, label, answer, change):
+    environ = {name: value for name, value in change.items() if name.startswith('XDG')}
+    if 'answers' in change:
+        home.set(answers=change['answers'], broken='')
+    if 'version' in change:
+        home.set_portal_version(change['version'])
+    if 'uinput' in change:
+        device = home.state / 'uinput'
+        device.unlink() if change['uinput'] is None else device.chmod(change['uinput'])
+        home.set(broken='')
+        if os.access(device, os.W_OK):
+            pytest.skip('this user may write to everything')
+    status, rows, verdict = checked(**environ)
+    assert status == 1 and verdict.startswith(CANNOT)
+    assert rows[label].startswith(answer), rows
+    others = {name: text for name, text in rows.items() if name != label}
+    assert not [text for name, text in others.items() if text.startswith('no (') or text == 'not known']
+    result = home.run('on', **environ)
+    assert result.returncode == 1 and home.files() == []
+    assert result.stdout.endswith('missing:  toshy-remote-keys check\n')
+
+
+def test_check_without_the_desktop_or_systemd(home, checked):
+    home.set(**{'no-desktop': ''})
+    status, rows, verdict = checked()
+    assert status == 1 and verdict.startswith(CANNOT)
+    assert "'graphical-session.target' is not active" in rows['systemd user session']
+    assert rows['Remote control in the portal'] == 'not known (no desktop to ask)'
+    assert not [call for call in home.calls() if 'helper asked' in call]
+    assert rows['Virtual keyboard possible'] == 'yes' and rows['Desktop portal version'] == '1.20.3'
+    home.set(**{'no-user-services': ''})
+    status, rows, verdict = checked()
+    assert status == 1 and rows['systemd user session'] == 'no (no systemd user services)'
+
+
+@pytest.mark.parametrize('answers, exit_status, reason', [
+    ("remote-control: not known (the desktop's back end 'kde' does not answer)\n", 0,
+     "not known (the desktop's back end 'kde' does not answer)"),
+    ('', 79, "not known (Toshy's Python does not start)"),
+    ('', 124, 'not known (no answer within 15 s)'), ('Traceback\n', 1, 'not known (the question failed)')])
+def test_check_without_an_answer(home, checked, answers, exit_status, reason):
+    home.set(answers=answers, **{'answers-status': str(exit_status)})
+    status, rows, verdict = checked()
+    assert status == 1 and verdict.startswith('It is not known whether')
+    assert rows['Remote control in the portal'] == reason
+
+
+def test_check_of_a_portal_that_does_not_tell_its_version(home, checked):
+    home.set_portal_version('unknown')
+    status, rows, verdict = checked()
+    assert rows['Desktop portal version'] == rows["Extra 'sudo' step needed"] == 'not known'
+    assert (status, verdict) == (0, CAN) and home.run('on').returncode == 0
+
+
+def test_check_over_ssh_asks_the_user_manager_for_the_session(home, checked):
+    assert checked(XDG_SESSION_TYPE='tty')[:1] == (0,)
+    home.set(environment='XDG_SESSION_TYPE=x11\n')
+    assert checked(XDG_SESSION_TYPE='tty')[1]['Wayland session'] == 'no (this is an X11 session)'
+    home.set(environment='LANG=C\n')
+    status, rows, verdict = checked(XDG_SESSION_TYPE='')
+    assert rows['Wayland session'].startswith('not known') and verdict.startswith('It is not known')
+    assert status == 1
+
+
+@pytest.mark.parametrize('version, step', [('1.17.0', True), ('1.18.4', True), ('1.20', True), ('1.20.0', True),
+                                           ('1.20.1', False), ('1.21', False), ('1.100.2', False), ('2.0', False)])
+def test_check_tells_of_the_step_with_sudo(home, checked, version, step):
+    home.set_portal_version(version)
+    status, rows, verdict = checked()
+    assert status == 0 and rows["Extra 'sudo' step needed"].startswith('yes' if step else 'no')
+    assert ('after a step' in verdict) == step
+    (home.state / 'system.portal').write_text('')
+    status, rows, verdict = checked()
+    assert (status, verdict) == (0, CAN)
+
+
+def test_check_tells_of_the_users_own_settings_file(home, checked):
+    home.set(answers='remote-control: yes (KDE)\nown-settings: no\n')
+    status, rows, verdict = checked()
+    assert status == 0 and rows['Your own portal settings file'] == 'needs one more line'
+    assert 'after a step' in verdict
+
+
+def test_check_while_it_is_on(home, checked):
+    home.run('on')
+    home.make_links()
+    status, rows, verdict = checked()
+    assert status == 0 and verdict.startswith(CAN) and 'turned on already' in verdict
+
+
 def test_wrong_usage_and_no_user_services(home):
     assert [home.run(*words).returncode for words in ((), ('maybe',), ('on', 'off'))] == [2, 2, 2]
     home.set(**{'no-user-services': ''})
@@ -320,18 +495,23 @@ def test_launcher_loads_nothing_from_the_folder_it_is_started_in(home, tmp_path)
     runtime.mkdir(parents=True)
     (runtime / 'python').write_text(f'#!/bin/sh\nexec \'{sys.executable}\' "$@"\n')
     (runtime / 'python').chmod(0o755)
-    (program / 'remotekeys' / 'remotekeys.py').write_text(
-        'import os, sys, json, socket, traceback\n'
-        'print([os.getcwd(), sys.argv[1:], [module.__file__ for module in (json, socket, traceback)]])\n')
+    for name in ('remotekeys', 'portal_check'):
+        (program / 'remotekeys' / f'{name}.py').write_text(
+            'import os, sys, json, socket, traceback\n'
+            f'print([{name!r}, os.getcwd(), sys.argv[1:],'
+            ' [module.__file__ for module in (json, socket, traceback)]])\n')
     decoys = tmp_path / 'typed here'
     decoys.mkdir()
     for name in ('json', 'socket', 'traceback', 'gi'):
         (decoys / f'{name}.py').write_text(f"raise SystemExit('the decoy {name} was imported')\n")
-    result = subprocess.run([str(program / 'scripts' / 'tshysvc-remote-keys')], cwd=decoys, capture_output=True,
-                            text=True, timeout=60, env=dict(home.environ, PYTHONPATH=str(decoys)))
-    assert result.returncode == 0, result
-    folder, arguments, modules = ast.literal_eval(result.stdout.splitlines()[-1])
-    assert folder == '/' and arguments == [] and not [path for path in modules if str(decoys) in path]
+    for words, started in (([], 'remotekeys'), (['check'], 'portal_check')):
+        result = subprocess.run([str(program / 'scripts' / 'tshysvc-remote-keys'), *words], cwd=decoys,
+                                capture_output=True, text=True, timeout=60,
+                                env=dict(home.environ, PYTHONPATH=str(decoys)))
+        assert result.returncode == 0, result
+        name, folder, arguments, modules = ast.literal_eval(result.stdout.splitlines()[-1])
+        assert (name, folder, arguments) == (started, '/', [])
+        assert not [path for path in modules if str(decoys) in path]
 
 
 def test_nothing_turns_it_on_and_the_uninstall_turns_it_off():

@@ -16,6 +16,7 @@ __version__ = '20261227'
 #   ei_relay.py             one program's connection
 #   portal_files.py         the portal's settings files
 #   portal_face.py          the back end that the portal calls
+#   portal_check.py         a program of its own: could this one work here?
 #
 # It is meant to run as a systemd user service (Type=notify) that is ordered before the portal,
 # and it takes no arguments. The state is shown in the service's status text. It ends with
@@ -118,9 +119,7 @@ class RemoteKeys:
         bus.connect('closed', lambda *_: self._loop.end(1))
         log(f"Asking the desktop's back end '{back_end.name}' about remote control "
             f"(for up to {BACK_END_LIMIT_MS // 1000} s) ...")
-        properties = ask_remote_properties(bus, back_end.bus_name, BACK_END_LIMIT_MS)
-        if 'version' not in properties:
-            raise NotPossible(f"the desktop's back end '{back_end.name}' has no remote control")
+        properties = ask_remote_properties(bus, back_end, BACK_END_LIMIT_MS)
 
         self._guard = SessionGuard(self._loop, self._session_changed, log)
         self._keyboard = VirtualKeyboard(self._make_device(), self._guard.may_type)

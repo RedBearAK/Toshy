@@ -25,6 +25,7 @@ from collections import deque
 from gi.repository import Gio, GLib
 
 from ei_relay import EiRelay
+from portal_files import BackEnd, NotPossible
 
 
 OWN_BUS_NAME        = 'org.freedesktop.impl.portal.desktop.remotekeys'
@@ -91,18 +92,22 @@ def _closable_interface(name: 'str') -> 'Gio.DBusInterfaceInfo':
                       '<property name="version" type="u" access="read"/></interface>')
 
 
-def ask_remote_properties(bus, bus_name: 'str', limit_ms: 'int') -> 'dict[str, int]':
+def ask_remote_properties(bus, back_end: 'BackEnd', limit_ms: 'int') -> 'dict[str, int]':
     """The properties of remote control at the desktop's back end, which the bus starts for this
     if need be (the portal would do the same a moment later). Asks again until the back end offers
-    remote control or 'limit_ms' is over; raises GLib.Error then."""
+    remote control or 'limit_ms' is over; raises GLib.Error then, and NotPossible when the back end
+    has no remote control."""
     ends_at = time.monotonic() + limit_ms / 1000
     while True:
         left_ms = max(1, int((ends_at - time.monotonic()) * 1000))
         try:
-            answer = bus.call_sync(bus_name, DESKTOP_PATH, PROPERTIES, 'GetAll',
+            answer = bus.call_sync(back_end.bus_name, DESKTOP_PATH, PROPERTIES, 'GetAll',
                                    GLib.Variant('(s)', (REMOTE_INTERFACE,)), GLib.VariantType.new('(a{sv})'),
                                    Gio.DBusCallFlags.NONE, left_ms, None).unpack()[0]
-            return _known_properties(answer)
+            properties = _known_properties(answer)
+            if 'version' not in properties:
+                raise NotPossible(f"the desktop's back end '{back_end.name}' has no remote control")
+            return properties
         except GLib.Error as problem:
             if (Gio.DBusError.get_remote_error(problem) not in NOT_THERE_YET
                     or time.monotonic() + ASK_AGAIN_SECS >= ends_at):
