@@ -378,7 +378,7 @@ Begin with `toshy-services-status`, then `toshy-services-log`.
 
 | What you see | Look at | What it means |
 |---|---|---|
-| `WAITING` below the heading of the status | The rest of that line | The gate is waiting. The line names the values the desktop has not handed over. See [a compositor started from a text console](#a-compositor-started-from-a-text-console). |
+| `WAITING: the Toshy services wait for the desktop session` | The rest of that line | The gate is waiting. The line names the values the desktop has not handed over. See [a compositor started from a text console](#a-compositor-started-from-a-text-console). |
 | `WAITING: Toshy's KWin script has not reported a window` | `toshy-services-log`: the lines of `toshy-kwin-dbus` | The KWin companion runs, but knows no window, so keys are not remapped. Shown from 30 seconds after the companion's start. Focus another window; if the line stays, `toshy-services-restart` loads the KWin script again. |
 | Config service active, keys not remapped | `toshy-services-log`: `CTX_WAIT: Waiting for` | The companion does not answer. Look at that companion's own lines and status. |
 | A companion is `inactive` | Its log | Normal, if it is for another desktop. |

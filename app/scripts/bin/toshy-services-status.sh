@@ -89,7 +89,7 @@ if (( kwin_age >= KWIN_WAIT_SECS )); then
     if [[ "$kwin_reply" == *' "has_window" b false'* ]]; then
         kwin_line="WAITING: Toshy's KWin script has not reported a window to '${KWIN_UNIT}' yet, and"
         kwin_line+=" keys are not remapped until it does; focus another window, and if this line stays,"
-        kwin_line+=" run 'toshy-services-restart' ('toshy-services-log' shows the loading of the script)"
+        kwin_line+=" run 'toshy-services-restart' and look again after ${KWIN_WAIT_SECS} seconds ('toshy-services-log' shows the loading of the script)"
         printf '%s\n' "$kwin_line"
         echo "--------------------------------------------------------------------------------"
     fi
