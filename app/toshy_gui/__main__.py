@@ -65,7 +65,7 @@ def main():
         missing_part = missing_gtk4_part()
         if missing_part is not None:
             print(f"The GTK-4 version of the preferences app cannot run here: {missing_part}\n"
-                    "Opening the older tkinter version instead.", file=sys.stderr)
+                    "Opening the tkinter version instead.", file=sys.stderr)
             restart_with_tkinter(args.verbose)
         debug("Launching GTK-4 version...")
         from .main_gtk4 import main as gtk4_main

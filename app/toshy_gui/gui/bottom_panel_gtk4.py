@@ -2,8 +2,10 @@ import gi
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, GLib
 
+from toshy_common import control_texts
 from toshy_common.logger import debug
-from toshy_common.tray_icons import TRAY_ICON_SETS, TRAY_ICON_SET_LABELS
+from toshy_common.tray_icons import (
+    TRAY_ICON_SETS, TRAY_ICON_SET_HELP_TEXT, TRAY_ICON_SET_HELP_TITLE, TRAY_ICON_SET_LABELS)
 
 from toshy_gui.gui.app_css import BOTTOM_HELP_BTN_SIZE as HELP_BUTTON_SIZE
 
@@ -83,7 +85,7 @@ class BottomPanel(Gtk.Box):
         info_box.set_valign(Gtk.Align.END)  # Bottom-align the entire info box
         
         # Additional info
-        info_label = Gtk.Label(label="Settings changes take effect immediately")
+        info_label = Gtk.Label(label=control_texts.SETTINGS_IMMEDIATE_TEXT)
         info_label.set_halign(Gtk.Align.START)
         info_label.set_valign(Gtk.Align.END)
         info_label.add_css_class("info-text")
@@ -129,19 +131,8 @@ class BottomPanel(Gtk.Box):
             help_button.set_tooltip_text("Show help for the tray icon set")
             help_button.add_css_class("bottom-help-button")
 
-            help_title = "Tray Icon Set"
-            help_text = (
-                "Choose how the Toshy icon in the system tray should look:\n\n"
-                "• Auto: Symbolic on desktops known to have trouble with the color icons, "
-                "color on all others\n"
-                "• Color: Always use the color icons\n"
-                "• Grayscale: Gray icons with fixed colors, for panels that show the "
-                "symbolic ones badly\n"
-                "• Symbolic: Single-color icons that follow the panel's theme "
-                "(LXDE cannot show them and uses the color icons)\n\n"
-                "The choice is remembered for each desktop environment. "
-                "Other Toshy icons are not affected."
-            )
+            help_title = TRAY_ICON_SET_HELP_TITLE
+            help_text = TRAY_ICON_SET_HELP_TEXT
 
             help_button.connect('clicked', lambda btn: self.show_help_dialog(help_title, help_text))
             container.append(help_button)

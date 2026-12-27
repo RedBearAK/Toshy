@@ -67,6 +67,8 @@ preferences_app_gtk4    = os.path.join(toshy_dir_path,
                             'toshy_gui', 'main_gtk4.py')
 preferences_app_tk      = os.path.join(toshy_dir_path,
                             'toshy_gui', 'main_tkinter.py')
+gui_tk_path             = os.path.join(toshy_dir_path,
+                            'toshy_gui', 'gui_tk')                  # package dir
 terminal_menu_path      = os.path.join(toshy_dir_path,
                             'toshy_common', 'terminal_menu')        # package dir
 tray_indicator_path     = os.path.join(toshy_dir_path,
@@ -74,6 +76,8 @@ tray_indicator_path     = os.path.join(toshy_dir_path,
 
 autostart_mgr_path      = os.path.join(toshy_dir_path,
                             'toshy_common', 'autostart_manager.py')
+control_texts_path      = os.path.join(toshy_dir_path,
+                            'toshy_common', 'control_texts.py')
 cosmic_xkb_config_path  = os.path.join(toshy_dir_path,
                             'toshy_common', 'cosmic_xkb_config.py')
 env_context_path        = os.path.join(toshy_dir_path,
@@ -190,6 +194,11 @@ def _spli_module(filename):
     return os.path.join(spotlight_input_pkg_path, filename)
 
 
+# The Tk app's window is a package; its per-module entries show only with --all.
+def _gui_tk_module(filename):
+    return os.path.join(gui_tk_path, filename)
+
+
 # Terminal Menu is a package; its per-module entries show only with --all.
 def _tmenu_module(filename):
     return os.path.join(terminal_menu_path, filename)
@@ -199,6 +208,14 @@ components = [
     ("Config File",                 config_file_path),
     ("Preferences App (GTK4)",      preferences_app_gtk4),
     ("Preferences App (Tk)",        preferences_app_tk),
+    (None, None, True),             # Spacing (detailed output only)
+    ("  Prefs Tk: look",            _gui_tk_module('tk_look.py'),           True),
+    ("  Prefs Tk: options",         _gui_tk_module('tk_options.py'),        True),
+    ("  Prefs Tk: services",        _gui_tk_module('tk_services.py'),       True),
+    ("  Prefs Tk: startup",         _gui_tk_module('tk_startup.py'),        True),
+    ("  Prefs Tk: widgets",         _gui_tk_module('tk_widgets.py'),        True),
+    ("  Prefs Tk: window",          _gui_tk_module('tk_window.py'),         True),
+    (None, None, True),             # Spacing (detailed output only)
     ("Terminal Menu (pkg)",         terminal_menu_path),
     (None, None, True),             # Spacing (detailed output only)
     ("  TMenu: __init__",           _tmenu_module('__init__.py'),           True),
@@ -212,6 +229,7 @@ components = [
     ("Tray Indicator",              tray_indicator_path),
     (None, None),                   # Spacing
     ("Autostart Manager",           autostart_mgr_path),
+    ("Control Texts",               control_texts_path),
     ("COSMIC XKB Config",           cosmic_xkb_config_path),
     ("Environment Context",         env_context_path),
     ("Machine Context",             machine_context_path),
