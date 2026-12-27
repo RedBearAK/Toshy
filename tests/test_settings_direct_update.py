@@ -360,4 +360,20 @@ def test_tray_icon_set_dropdown_does_not_store_an_older_value_over_a_newer_one(t
     assert saved == ['grayscale']
 
 
+def test_theme_dropdown_does_not_store_an_older_value_over_a_newer_one():
+    saved, cnfg = [], types.SimpleNamespace(gui_theme_mode='light')
+    cnfg.save_settings = lambda: saved.append(cnfg.gui_theme_mode)
+    scope = _functions(os.path.join(GUI_DIR, 'bottom_panel_gtk4.py'),
+                       ('on_theme_changed', 'update_theme'), {'debug': lambda *args: None})
+    dropdown = _LateItem(0, lambda: setattr(cnfg, 'gui_theme_mode', 'dark'))
+    panel = types.SimpleNamespace(cnfg=cnfg, _loading=False, theme_dropdown=dropdown, apply_theme=lambda theme: None)
+    dropdown.handler = lambda item: scope['on_theme_changed'](panel, item, None)
+    scope['update_theme'](panel)
+    assert dropdown.state == 1
+    assert saved == [] and cnfg.gui_theme_mode == 'dark'
+    dropdown.newer_value_arrives = lambda: None
+    dropdown.set_selected(0)
+    assert saved == ['auto']
+
+
 # End of file #
