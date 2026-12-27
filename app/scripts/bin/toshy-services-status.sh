@@ -69,6 +69,32 @@ if [[ "$gate_state" == 'activating' ]]; then
     printf '%s\n' "${gate_line} ${gate_text:-(no answer from its script)}"
     echo "--------------------------------------------------------------------------------"
 fi
+
+# The KWin D-Bus service, which only goes on running where the window manager is 'kwin_wayland':
+# while Toshy's KWin script has not reported a window to it, the keymapper passes all keys through
+# unchanged. Say so once the service is older than KWIN_WAIT_SECS (the first window normally comes
+# within a second or so, a little later at a login). One question with a time limit, which never
+# starts the service; without a clear answer nothing is said.
+KWIN_UNIT='toshy-kwin-dbus.service'
+KWIN_WAIT_SECS=30
+kwin_age=''
+if systemctl --user is-active "$KWIN_UNIT" >/dev/null 2>&1; then
+    kwin_pid="$(systemctl --user show -p MainPID "$KWIN_UNIT" 2>/dev/null)"
+    kwin_age="$(ps -o etimes= -p "${kwin_pid#MainPID=}" 2>/dev/null)"
+fi
+if (( kwin_age >= KWIN_WAIT_SECS )); then
+    kwin_reply="$(timeout -k 1 3 busctl --user --auto-start=no call \
+        org.toshy.Plasma /org/toshy/Plasma org.toshy.Plasma GetActiveWindow 2>/dev/null)"
+    # A window title cannot look like this: 'busctl' puts a backslash before a quote in a string
+    if [[ "$kwin_reply" == *' "has_window" b false'* ]]; then
+        kwin_line="WAITING: Toshy's KWin script has not reported a window to '${KWIN_UNIT}' yet, and"
+        kwin_line+=" keys are not remapped until it does; focus another window, and if this line stays,"
+        kwin_line+=" run 'toshy-services-restart' and look again after ${KWIN_WAIT_SECS} seconds ('toshy-services-log' shows the loading of the script)"
+        printf '%s\n' "$kwin_line"
+        echo "--------------------------------------------------------------------------------"
+    fi
+fi
+
 if [[ -f "$HOME/.config/systemd/user/${SESSION_ENV_UNIT}" ]] \
         || systemctl --user cat "$SESSION_ENV_UNIT" >/dev/null 2>&1; then
     # Not enabled for login: the units below pull it in at their start.
