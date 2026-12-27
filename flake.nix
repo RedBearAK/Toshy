@@ -9,6 +9,7 @@
 #   - nixosModules.toshy                         (udev rules, uinput, group)
 #   - homeModules.toshy                          (runtime link in the state dir;
 #                                                 also as homeManagerModules)
+#   - checks.x86_64-linux.nixos-plasma           (NixOS VM test, needs KVM)
 #
 # The user-level files (config, launchers, services) are NOT installed by this
 # flake. After applying the modules, run from a checkout of this repo:
@@ -63,6 +64,13 @@
       # homeManagerModules.toshy keep working. 'nix flake check' on this
       # flake warns about it as an unknown output.
       homeManagerModules = self.homeModules;
+
+      # A NixOS guest that installs Toshy and presses keys; needs KVM. See
+      # "The NixOS VM test" in nix/README.md.
+      checks.x86_64-linux.nixos-plasma = import ./nix/tests/nixos-plasma.nix {
+        inherit self;
+        pkgs = nixpkgs.legacyPackages.x86_64-linux;
+      };
     };
 }
 

@@ -386,6 +386,53 @@ the lock now records. If the runtime link is managed by standalone Home
 Manager rather than the NixOS module, also run `home-manager switch` after
 the flake update.
 
+## The NixOS VM test
+
+The flake check `nixos-plasma` (`nix/tests/nixos-plasma.nix`, x86_64-linux only)
+boots a NixOS guest with Plasma 6 on Wayland and an automatic login, and:
+
+- takes the system layer from this flake's NixOS module, and the runtime link's
+  path and target from its home-manager module;
+- runs `nix/install-user-files.sh` in Konsole, typing the command and the answer
+  to its question;
+- checks that a `~/.bashrc` linked into `/nix/store` is left as it was;
+- checks that the services run and that the keymapper has grabbed the guest's
+  keyboards;
+- presses keys on the guest's emulated keyboard: Cmd+Right, Cmd+S and Cmd+C in
+  KWrite, and Cmd+V in Konsole, where Toshy has to send other keys than in
+  KWrite. With the keymapper stopped, the same Cmd+Right and Cmd+V must give
+  other results.
+
+It does not cover Home Manager itself (a stand-in takes its place, so that it
+does not become an input of this flake), other desktops, X11, a second login,
+the tray icon or the preferences app. The guest has no internet access.
+
+It needs KVM (a readable and writable `/dev/kvm`). From a clean checkout, on a
+machine without Nix, with podman:
+
+```
+podman run --rm --device /dev/kvm --security-opt label=disable \
+    -v toshy-nixos-vm-test-nix:/nix -v "$PWD":/toshy:ro -w /toshy docker.io/nixos/nix \
+    sh -c 'export NIX_CONFIG="experimental-features = nix-command flakes"
+           nix flake lock --output-lock-file /tmp/toshy.lock &&
+           nix flake check -L --reference-lock-file /tmp/toshy.lock'
+```
+
+The first run downloads about 3 GB and keeps it, about 10 GB unpacked, in the
+podman volume `toshy-nixos-vm-test-nix`. The quoted lines are the test itself;
+the rest only provides Nix. Nix remembers a pass: the same commit again ends
+without starting the guest. To run it again anyway, put this in place of the
+last quoted line:
+
+```
+nix build --rebuild --no-link -L --reference-lock-file /tmp/toshy.lock .#checks.x86_64-linux.nixos-plasma
+```
+
+The lock file is made outside the checkout because this repo carries none, and
+Nix names no commit for a flake whose lock file it has to make up during the
+run: the runtime would then record `unknown`, and the installer would have no
+revisions to compare.
+
 ## Known weak points (iteration expected)
 
 - **GI wrapping**: the runtime wraps its `bin` entries with `GI_TYPELIB_PATH`
