@@ -58,7 +58,7 @@ I don't really know many other places where it might be considered appropriate t
 
 **2025-03-13 UPDATE**: Added support for Chimera Linux, an independent distro with BSD userland utilities. GUI preferences app will not work until someone adds a Python Tkinter package to Chimera. The current maintainer of other Python packages in Chimera was not interested.
 
-**2025-03-02 UPDATE**: The solution for working with Synergy as a server/host network KVM switch system was expanded to support Deskflow, Input Leap and Barrier. (**_Requires working log file_** for the KVM switch app in all cases.) Client systems are ignored because input cannot be detected by the keymapper, so no remaps would ever be performed on incoming input from the server system, but the keymapper will still operate on a local input device on the client.
+**2025-03-02 UPDATE**: The solution for working with Synergy as a server/host network KVM switch system was expanded to support Deskflow, Input Leap and Barrier. (**_Requires working log file_** for the KVM switch app in all cases.) Client systems are ignored because input cannot be detected by the keymapper, so no remaps would ever be performed on incoming input from the server system, but the keymapper will still operate on a local input device on the client. (Since December 2026 the incoming keys can be remapped on Wayland clients: see `toshy-remote-keys` under [Usage (terminal commands)](#usage-terminal-commands).)
 
 **2025-01-18 UPDATE**: Fixed some issues in the `wlroots` window context method, and verified the bulk of the available LXQt Wayland session options seem to work. That includes `labwc`, `sway`, `Hyprland`, `niri`, `wayfire`, and `river` (tested on Tumbleweed). The `kwin_wayland` session option works too, through the same KWin script and D-Bus service as in Plasma (tested in December 2026 on Fedora 45).
 
@@ -682,6 +682,8 @@ toshy-systemd-remove    (stops and removes the systemd service units)
 toshy-systemd-setup     (installs and starts the systemd service units)
 ```
 
+These two leave the helper of `toshy-remote-keys` (see below) as it is. It has its own `on` and `off`.  
+
 The following commands are also available, and meant to allow manually running just the Toshy config file, without any reliance on `systemd`. These will automatically stop the `systemd` services so there is no conflict, for instance if you need to run the `toshy-debug` command to debug a shortcut that is not working as expected, or find out how you broke the config file.  
 
 Restarting the Toshy services, either with one of the above commands or from the GUI preferences app or tray icon menu, will stop any manual config process and return to running the Toshy config as a `systemd` service. All the commands are designed to work together as conveniently as possible.  
@@ -711,6 +713,32 @@ To check what a specific key is doing, without wading through the full verbose l
 ```
 toshy-keycheck              (interactively show key identities/remaps)
 ```
+
+Programs that share a keyboard from another computer (Deskflow, Input Leap) send its keys on Wayland straight to the desktop, where Toshy cannot remap them. With this option Toshy puts these keys on a virtual keyboard, so that they are remapped like those of any other keyboard. Programs that send characters instead of keys are not remapped. The option is off by default. It needs `systemd`, the desktop portal (`xdg-desktop-portal`) in version 1.17 or later, and a desktop that supports such programs through it (GNOME, KDE Plasma, COSMIC).  
+
+```
+toshy-remote-keys on        (remap the keys of remote control programs)
+toshy-remote-keys off       (leave their keys to the desktop)
+toshy-remote-keys status    (show how it stands)
+```
+
+On the Linux computer that receives the keys:  
+
+1. Quit the program (such as Deskflow), because the desktop portal is started again in the next step.
+2. Run `toshy-remote-keys on`.
+3. Start the program again, and approve it in the desktop's own dialog.
+
+Quit the program before `toshy-remote-keys off` as well. After a crash of Toshy's helper program, the programs that were running have to be started again.  
+
+Keys of an approved program can trigger your Toshy shortcuts and macros, as if they were typed on a keyboard of this computer. While the screen is locked, the keys are left to the desktop. COSMIC does not report a locked screen, so there they are remapped at the lock screen too.  
+
+The virtual keyboard is named `Toshy Remote Input Keyboard` and counts as a Windows keyboard. If the keys come from a Mac, add this line inside `keyboards_UserCustom_dct` in the config file (`~/.config/toshy/toshy_config.py`), and run `toshy-services-restart`:  
+
+```
+    'Toshy Remote Input Keyboard': 'Apple',
+```
+
+If you limit the devices in your config with `only_devices`, add that name there as well.  
 
 There are some informative commands that will print different kinds of useful output. These commands may be helpful when troubleshooting or making reports:  
 

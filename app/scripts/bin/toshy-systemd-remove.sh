@@ -42,6 +42,10 @@ export PATH="$LOCAL_BIN_PATH:$PATH"
 
 echo -e "\nRemoving Toshy systemd services...\n"
 
+# Not among them: the units of 'toshy-remote-keys'. Their being there is the user's choice, and
+# the setup script, which runs this one first, must not undo it. 'toshy-remote-keys off' removes
+# them, also at an uninstall.
+
 # systemctl "disable" automatically deletes all symlinks (might be bug)
 
 

@@ -140,7 +140,8 @@ def test_every_runtime_unit_stops_restarting_on_79():
     units = _runtime_units()
     assert sorted(units) == ['toshy-config.service', 'toshy-cosmic-dbus.service',
                                 'toshy-kwin-dbus.service', 'toshy-polo-dbus.service',
-                                'toshy-start-notice.service', 'toshy-wlroots-dbus.service'
+                                'toshy-remote-keys.service', 'toshy-start-notice.service',
+                                'toshy-wlroots-dbus.service'
                                 ], sorted(units)
     source_line = re.compile(r'^source "\$HOME/\.config/toshy/scripts/toshy-runtime-env\.sh"'
                                 r' \|\| exit (\d+)$')
@@ -148,7 +149,9 @@ def test_every_runtime_unit_stops_restarting_on_79():
         service = sections['Service']
         prevent_words = {word for value_text in service.get('RestartPreventExitStatus', [])
                             for word in value_text.split()}
-        assert str(RUNTIME_STATUS) in prevent_words, (unit_name, service)
+        # The remote keys helper is started again by the desktop portal, which wants it, not by systemd
+        restarts = unit_name != 'toshy-remote-keys.service'
+        assert (str(RUNTIME_STATUS) in prevent_words) == restarts, (unit_name, service)
         for section_name, section in sections.items():
             if section_name != 'Service':
                 assert 'RestartPreventExitStatus' not in section, (unit_name, section_name)
@@ -160,7 +163,7 @@ def test_every_runtime_unit_stops_restarting_on_79():
             assert {'78', '79'} <= prevent_words, prevent_words
             assert service.get('Restart') == ['always'], service
         else:
-            assert service.get('Restart') == ['on-failure'], (unit_name, service)
+            assert service.get('Restart') == (['on-failure'] if restarts else None), (unit_name, service)
     return True
 
 

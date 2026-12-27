@@ -147,10 +147,13 @@ notice_svc_path         = os.path.join(toshy_dir_path, 'scripts', 'tshysvc-start
 start_notice_path       = os.path.join(toshy_dir_path, 'scripts', 'toshy-start-notice.py')
 config_notice_path      = os.path.join(toshy_dir_path, 'scripts', 'toshy-config-start-notice.py')
 start_splash_path       = os.path.join(toshy_dir_path, 'scripts', 'toshy-start-splash.py')
+remote_keys_svc_path    = os.path.join(toshy_dir_path, 'scripts', 'tshysvc-remote-keys')
 runtime_env_path        = os.path.join(toshy_dir_path, 'scripts', 'toshy-runtime-env.sh')
 
 cosmic_dbus_path        = os.path.join(toshy_dir_path,
                             'cosmic-dbus-service', 'toshy_cosmic_dbus_service.py')
+remote_keys_path        = os.path.join(toshy_dir_path,
+                            'remotekeys', 'remotekeys.py')
 polo_dbus_path          = os.path.join(toshy_dir_path,
                             'polo-dbus-service', 'toshy_polo_dbus_service.py')
 kwin_dbus_path          = os.path.join(toshy_dir_path,
@@ -321,6 +324,7 @@ components = [
     (None, None),                   # Spacing
     ("D-Bus Service: COSMIC",       cosmic_dbus_path),
     ("D-Bus Service: Polo",         polo_dbus_path),
+    ("Remote Keys Helper",          remote_keys_path),
     ("D-Bus Service: KWin",         kwin_dbus_path),
     ("D-Bus Service: Wlroots",      wlroots_dbus_path),
     (None, None),                   # Spacing

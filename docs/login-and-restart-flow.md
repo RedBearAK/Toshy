@@ -236,15 +236,30 @@ flowchart TD
 |---|---|
 | `toshy-services-start` | Starts the companions, the config service and the monitor, after one look at the session |
 | `toshy-services-restart` | The same, after stopping everything but the start notice |
-| `toshy-services-stop` | Stops everything, the monitor first, so that it cannot start something again |
-| `toshy-services-status` | Shows every unit, and first what the gate or the KWin companion waits for, if one does |
+| `toshy-services-stop` | Stops everything but the remote keys helper, the monitor first, so that it cannot start something again |
+| `toshy-services-status` | Shows every unit but the remote keys helper, and first what the gate or the KWin companion waits for, if one does |
 | `toshy-services-log` | Follows the log of the Toshy units |
 | `toshy-config-start` | Stops the services and runs the keymapper without systemd. From a terminal, it runs in the background and the terminal can be closed. |
 | `toshy-config-restart` | The same, always in the background |
 | `toshy-debug` | Stops the services and runs the keymapper in the terminal with all its messages. Run `toshy-services-start` afterwards. |
+| `toshy-remote-keys on`, `off`, `status` | Turns the remote keys helper on or off, or shows how it stands |
 
 The look before a start or restart takes at most about 10 seconds. Ctrl+C during it leaves the
 services as they were.
+
+### The remote keys helper
+
+- **Files:** `toshy-remote-keys.service`, `toshy-remote-keys-portal.conf`; the program in
+  `remotekeys`; the command `toshy-remote-keys`.
+- It puts the keys of remote control programs (Deskflow, Input Leap and others) on a virtual
+  keyboard in Wayland sessions, so that the keymapper sees them. It is off until the user runs
+  `toshy-remote-keys on`. Until then only the command itself, a link in `~/.local/bin` like those
+  of the other commands, is outside Toshy's folder.
+- **At login:** the desktop portal starts after it and waits for it, 12 seconds at most. When it
+  fails, the portal goes by the desktop's own files, and remote control works as without Toshy.
+- **When it ends while the portal uses it,** for whatever reason, the portal is started again and
+  brings it back. After three starts in a minute it stays away, and the portal goes by the
+  desktop's own files.
 
 ## Tables
 
@@ -259,6 +274,7 @@ All are systemd user units in `systemd-user-service-units`.
 | `toshy-config.service` | Login | Yes | Always, after 5 s | 78, 79 |
 | `toshy-start-notice.service` | `tshysvc-config` | Yes | On failure, after 2 s, 5 starts in 60 s | 79 |
 | `toshy-session-monitor.service` | Login | No | Always, after 5 s | |
+| `toshy-remote-keys.service` (only after `toshy-remote-keys on`) | The desktop portal, which waits for it | No | No; the portal starts again and brings it back, 3 starts in 60 s | |
 
 "Login" means that `default.target` of the user manager wants the unit. The user manager starts
 at the first login of the user, or at boot with linger. `graphical-session.target` is not used
@@ -278,6 +294,8 @@ has ended, or keeps until shutdown with linger.
 | `toshy-service-sessmon.start` | `tshysvc-sessmon` | `tshysvc-sessmon` | The monitor has started once: no 3 s pause any more. Stays. |
 | `toshy-gamescope-refusal` | `tshysvc-session-check` (also when the monitor asks it to) | Login kickstart, start commands | A gamescope session (or one that could not be checked on a system with gamescope sessions) kept Toshy from running. Removed by the login kickstart in a later desktop session. |
 | `toshy-kickstart-env-restart.<session id>` | Login kickstart | Login kickstart | This login had its one restart for an incomplete environment. Stays. |
+| `remotekeys/portal-attached` | Remote keys helper | `toshy-remote-keys` | The desktop portal that runs uses the helper, so it has to be started again when the helper ends. Removed then. |
+| `remotekeys/sessions` | Remote keys helper | `toshy-remote-keys` | The sessions that programs have at the desktop's back end, one per line. After a crash of the helper they are closed there. |
 | `toshy-runtime-failed.notified` | `tshysvc-config` | `tshysvc-config` | The user was told that the Python runtime does not start. Removed when it works again. |
 
 ### Exit statuses
@@ -292,7 +310,7 @@ These are the statuses that one part gives and another part reads. Their one hom
 | 4 | The gate was stopped while it waited | Gate | systemd counts it as a clean end |
 | 75 | Too early to tell, start me again | Companions | systemd starts the companion again |
 | 78 | This session is not supported | Keymapper, config | systemd leaves the config service `failed`; the installer and the login kickstart recognize it |
-| 79 | The Python runtime does not start | Start scripts of the companions, the config service and the start notice | systemd leaves the unit `failed`; the start notice closes the splash; the installer says how to repair it |
+| 79 | The Python runtime does not start | Start scripts of the companions, the config service, the start notice and the remote keys helper | systemd leaves the unit `failed`; the start notice closes the splash; the installer says how to repair it. For the remote keys helper it is a failed start like any other. |
 | 80 | This is a gamescope session | Session check and gate script, when a command asks them; inside the session check also for a session it cannot identify | The command says that Toshy does not start here; as a start condition the session check turns it into 1 |
 
 75 and 78 have their usual meaning from `sysexits.h` (`EX_TEMPFAIL`, `EX_CONFIG`). The others are

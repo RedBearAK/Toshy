@@ -61,6 +61,12 @@
 # session monitor waits with no time limit for a login session of its user (a lingering user
 # manager starts it before anyone logs in), where it used to give up after 20 s.
 # 
+# 'toshy-remote-keys.service' (the remote keys helper) and the portal's drop-in
+# 'toshy-remote-keys-portal.conf' are in the user's folder only while the user has them on.
+# 'toshy-remote-keys' alone copies, starts, stops and removes them; the systemd setup scripts only
+# have it renew what is there ('refresh'), toshy-systemd-remove.sh leaves them alone, and the
+# uninstall calls 'toshy-remote-keys off'. They are in no other list.
+# 
 # The session monitor never stops itself. When no login session of its user is left (a full
 # logout; with linger the user manager lives on), it waits for the next login session the
 # same way (a look every 2 s, with no time limit, and lines saying what it waits for). At the

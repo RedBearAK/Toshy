@@ -232,6 +232,15 @@ else
     print_error "  Source file not found: $SYSD_UNIT_PATH/$GATE_UNIT_FILE"
 fi
 
+# Off unless the user turned it on; then only its unit files are renewed.
+REMOTE_KEYS_SCRIPT="$TOSHY_PROGRAM_FOLDER/scripts/bin/toshy-remote-keys.sh"
+if [[ -x "$REMOTE_KEYS_SCRIPT" ]]; then
+    "$REMOTE_KEYS_SCRIPT" refresh
+    check_cmd "  toshy-remote-keys refresh"
+else
+    print_error "  Script not found: $REMOTE_KEYS_SCRIPT"
+fi
+
 # Copy desktop entry file
 if [[ -f "$DESKTOP_ENTRY_FILE" ]]; then
     print_info "Copying desktop entry file..."
