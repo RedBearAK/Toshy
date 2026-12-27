@@ -407,9 +407,10 @@ class Settings:
                             not attr.startswith("__") and
                             not attr.startswith("_")                    ]
 
-        # Filter attributes further only if a specific attribute should be ignored.
-        # Removed earlier list comprehension that limited data types too much.
-        filtered_attributes = all_attributes
+        # Leave out the two lists made here. With them inside, each list would hold the one before
+        # it, and the comparison in 'load_settings' would find a difference every time.
+        filtered_attributes = [ attr for attr in all_attributes
+                                if attr not in ('current_settings', 'last_settings') ]
 
         # create a list of tuples with attribute name and value pairs
         settings_list = [(attr, getattr(self, attr)) for attr in filtered_attributes]
