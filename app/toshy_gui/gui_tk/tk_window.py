@@ -13,7 +13,6 @@ clicks it, not when its variable is set.
 __version__ = '20261226'
 
 import os
-import time
 import queue
 import sqlite3
 import threading
@@ -38,9 +37,6 @@ QUEUE_INTERVAL_MS       = 100
 # Room for the title bar and panels, and for the window's borders
 SCREEN_HEIGHT_ALLOWANCE = 70
 SCREEN_WIDTH_ALLOWANCE  = 10
-# With systemd, nothing reports that the services were enabled or disabled. It is read again with
-# each report of their status, and when the window gets the focus, then at most this often.
-AUTOSTART_READ_SECONDS  = 3
 
 TABS = (
     ('Options',             OptionsTab),
@@ -64,7 +60,6 @@ class PreferencesWindow:
         self.action_count       = 0         # goes up at the start and at the end of each
         self.work_controls      = []        # disabled while a service action runs
         self.wide_parts         = []        # stacked on a screen too narrow for them
-        self.autostart_read_at  = time.monotonic()
 
         # The class name is what task switchers show
         self.root = tk.Tk(className=APP_CLASS_NAME)
@@ -78,7 +73,6 @@ class PreferencesWindow:
         self._add_content(app_version)
         self._place()
         self.root.bind('<Control-w>', close_on_key)
-        self.root.bind('<FocusIn>', self._on_focus)
         self.root.after(QUEUE_INTERVAL_MS, self._run_queue)
 
     # ---- Building -----------------------------------------------------------
@@ -230,12 +224,6 @@ class PreferencesWindow:
 
     def _read_autostart(self):
         threading.Thread(target=self.tabs['Startup and Tools'].read_autostart, daemon=True).start()
-
-    def _on_focus(self, _event):
-        now = time.monotonic()
-        if self.runtime.is_systemd and now - self.autostart_read_at > AUTOSTART_READ_SECONDS:
-            self.autostart_read_at = now
-            self._read_autostart()
 
     # -------------------------------------------------------------------------
 

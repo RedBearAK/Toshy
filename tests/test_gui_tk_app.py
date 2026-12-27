@@ -331,10 +331,6 @@ def scenario_autostart_with_systemd():
     button.invoke()
     assert state.get() is False
     scene.pump(state.get)       # shows what is so, not what was asked for
-    scene.enabled = False                       # by the tray
-    scene.window.autostart_read_at -= 60
-    scene.window.root.event_generate('<FocusIn>')
-    scene.pump(lambda: state.get() is False)
 
 
 def scenario_autostart_follows_the_service_reports():
