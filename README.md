@@ -133,6 +133,8 @@ A detailed guide to how to identify a window's application class and make a new 
 
 https://github.com/RedBearAK/toshy/wiki/Toshifying-a-New-Linux-Application
 
+Ready-made keymaps for some apps that are not covered by the default config, to paste into your own config file, are in [`docs/app-keymaps`](docs/app-keymaps/README.md).  
+
 ◊  
 
 ## Windows Support
