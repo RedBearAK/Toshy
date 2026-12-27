@@ -71,6 +71,11 @@ NO_SYMBOLIC_ICON_DESKTOPS = (
     'lxde',         # lxpanel paints symbolic icons black, and each new one on top of the last
 )
 
+# Desktops where a new set is shown at once, without the steps through the icons of both sets.
+NO_ICON_STEPS_DESKTOPS = (
+    'lxqt',         # the symbolic icons can hardly be seen on a dark panel, nor can their steps
+)
+
 
 def resolve_icon_set(preference: 'str', desktop_env: 'str') -> 'str':
     """The icon set (a key of TRAY_ICON_NAMES) for a preference on a desktop. Anything

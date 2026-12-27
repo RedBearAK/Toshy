@@ -13,6 +13,7 @@ The tray icon's icon sets and their preference, which is stored for each desktop
     from the source and run, with its main(), against stand-in widgets, a stand-in main loop
     queue and the real Settings class. A change of the set, made in the menu or by another program, shows the icon
     of the current state in the new set.
+  - Where animations are on, a new set is shown in steps through both sets.
   - The preferences app's dropdown handlers, taken from the source in the same way.
   - The icon files: each name has a file, the setup script installs all of them and the removal
     script removes them, and each parses and has no filters. The color
@@ -28,6 +29,7 @@ import types
 import shutil
 import sqlite3
 import tempfile
+import itertools
 import subprocess
 import xml.etree.ElementTree as ET
 
@@ -73,7 +75,8 @@ def test_values_labels_and_names_agree():
     assert set(tray_icons.TRAY_ICON_SET_LABELS) == set(tray_icons.TRAY_ICON_SETS)
     assert set(COLOR) == set(GRAYSCALE) == set(SYMBOLIC) == {'active', 'inactive', 'undefined'}
     assert len(set(ALL_NAMES)) == 9
-    for collection in (tray_icons.SYMBOLIC_ICON_DESKTOPS, tray_icons.NO_SYMBOLIC_ICON_DESKTOPS):
+    for collection in (tray_icons.SYMBOLIC_ICON_DESKTOPS, tray_icons.NO_SYMBOLIC_ICON_DESKTOPS,
+                       tray_icons.NO_ICON_STEPS_DESKTOPS):
         assert isinstance(collection, tuple), 'a lone string would match parts of names'
     assert not set(tray_icons.SYMBOLIC_ICON_DESKTOPS) & set(tray_icons.NO_SYMBOLIC_ICON_DESKTOPS)
     for name in SYMBOLIC.values():
@@ -282,17 +285,19 @@ class _Tray:
     stand-ins. 'stored_before_main' is an icon set that another program stores before main()."""
 
     def __init__(self, folder, desktop='kde', systemd=True, systemctl='/usr/bin/systemctl', barebones=False,
-                 stored_before_main=None):
+                 stored_before_main=None, animations=False):
         with open(TRAY_PATH, encoding='utf-8') as tray_file:
             tree = ast.parse(tray_file.read(), TRAY_PATH)
-        functions = {'main', 'update_tray_icon', 'load_tray_icon_set_submenu_settings', 'save_tray_icon_set_setting'}
-        made = {'tray_gets_status', 'tray_icon_state', 'tray_indicator', 'tray_icon_set_submenu',
-                'tray_icon_set_submenu_item', 'tray_icon_set_items_dct', 'group_tray_icon_set'}
+        functions = {'main', 'update_tray_icon', 'tray_icon_description', 'show_state_icon', 'show_next_icon_step',
+                     'start_icon_steps', 'load_tray_icon_set_submenu_settings', 'save_tray_icon_set_setting'}
+        made = {'tray_gets_status', 'tray_icon_state', 'tray_icon_set_shown', 'tray_icon_set_wanted',
+                'TRAY_ICON_STEP_MS', 'tray_icon_steps', 'tray_icon_steps_timer', 'tray_indicator',
+                'tray_icon_set_submenu', 'tray_icon_set_submenu_item', 'tray_icon_set_items_dct', 'group_tray_icon_set'}
         picked = [node for node in tree.body
                   if (isinstance(node, ast.FunctionDef) and node.name in functions)
                   or (isinstance(node, (ast.Assign, ast.Expr, ast.For, ast.If)) and _names_in(node) & made)]
         main_def = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'main')
-        self.queue, self.menu, self.monitoring = [], _MenuItem(), []
+        self.queue, self.menu, self.monitoring, self.timeouts = [], _MenuItem(), [], []
         self.cnfg, self.desktop = Settings(folder), desktop
         self.scope = {
             'os': os, 'cnfg': self.cnfg, 'main_menu': self.menu,
@@ -301,13 +306,18 @@ class _Tray:
             'shutil': types.SimpleNamespace(which=lambda name: systemctl),
             'GLib': types.SimpleNamespace(
                 idle_add=lambda *call: self.queue.append(call),
+                timeout_add=self.add_timeout, source_remove=self.remove_timeout,
                 MainLoop=lambda: types.SimpleNamespace(run=lambda: None)),
             'TOSHY_PART': 'tray', 'TOSHY_PART_NAME': 'Tray',
             'ProcessManager': lambda *args: types.SimpleNamespace(initialize=lambda: None),
             'SettingsMonitor': lambda _cnfg, callback: self.monitor('settings', callback),
             'ServiceMonitor': lambda callback: self.monitor('services', callback),
             'subprocess': types.SimpleNamespace(run=lambda *args, **kwargs: None),
-            'Gtk': types.SimpleNamespace(Menu=_MenuItem, MenuItem=_MenuItem, RadioMenuItem=_MenuItem),
+            'error': lambda *args: None,
+            'Gtk': types.SimpleNamespace(
+                Menu=_MenuItem, MenuItem=_MenuItem, RadioMenuItem=_MenuItem,
+                Settings=types.SimpleNamespace(get_default=lambda: types.SimpleNamespace(
+                    get_property=lambda name: {'gtk-enable-animations': animations}[name]))),
             'AppIndicator3': types.SimpleNamespace(
                 Indicator=types.SimpleNamespace(new=_Indicator),
                 IndicatorCategory=types.SimpleNamespace(APPLICATION_STATUS=0),
@@ -316,7 +326,9 @@ class _Tray:
             'toshy_config_status_item': types.SimpleNamespace(set_label=lambda text: None),
             'session_monitor_status_item': types.SimpleNamespace(set_label=lambda text: None),
         }
-        for name in ('TRAY_ICON_SETS', 'TRAY_ICON_SET_LABELS', 'NO_SYMBOLIC_ICON_DESKTOPS', 'tray_icon_name'):
+        for name in ('TRAY_ICON_SETS', 'TRAY_ICON_SET_LABELS', 'NO_SYMBOLIC_ICON_DESKTOPS', 'NO_ICON_STEPS_DESKTOPS',
+                     'TRAY_ICON_NAMES',
+                     'resolve_icon_set', 'tray_icon_name'):
             self.scope[name] = getattr(tray_icons, name)
         if not barebones:
             for name in re.findall(r'\b(load_\w+)', ast.unparse(main_def)):
@@ -340,6 +352,30 @@ class _Tray:
         while self.queue:
             function, *args = self.queue.pop(0)
             assert not function(*args), function
+
+    def add_timeout(self, _ms, function):
+        self.last_timeout_id = getattr(self, 'last_timeout_id', 0) + 1
+        self.timeouts.append((self.last_timeout_id, function))
+        return self.last_timeout_id
+
+    def remove_timeout(self, timeout_id):
+        assert timeout_id in [known_id for known_id, _function in self.timeouts]
+        self.timeouts = [entry for entry in self.timeouts if entry[0] != timeout_id]
+
+    def tick(self):
+        """One timeout goes off"""
+        assert len(self.timeouts) == 1, 'one chain at most'
+        entry = self.timeouts[0]
+        if not entry[1]() and entry in self.timeouts:
+            self.timeouts.remove(entry)
+
+    def run_timeouts(self):
+        """Until no timeout is left"""
+        for _count in range(20):
+            if not self.timeouts:
+                return
+            self.tick()
+        raise AssertionError('the timeouts do not end')
 
     def services(self, config, sessmon):
         self.on_services_changed(config, sessmon)
@@ -405,6 +441,131 @@ def test_set_chosen_in_the_menu():
             assert tray.active_values() == [value]
 
 
+def _steps(old, new):
+    return [old[state] for state in ('active', 'inactive', 'undefined')] + [
+        new[state] for state in ('undefined', 'inactive', 'active')]
+
+
+def test_new_set_is_shown_in_steps():
+    with tempfile.TemporaryDirectory() as folder:
+        tray = _Tray(folder, animations=True)
+        tray.services('Inactive', 'Inactive')
+        tray.another_program_sets('color')          # what 'auto' already means
+        assert not tray.timeouts, 'not for a state, or the same set'
+        for value, steps, final in (('symbolic', _steps(COLOR, SYMBOLIC), SYMBOLIC),
+                                    ('auto', _steps(SYMBOLIC, COLOR), COLOR)):
+            tray.indicator.shown.clear()
+            tray.items[value].set_active(True)
+            tray.on_settings_changed()     # the monitor's echo starts nothing new
+            tray.run_queue()
+            tray.run_timeouts()
+            assert [icon for icon, _text in tray.indicator.shown] == steps + [final['inactive']]
+            assert {text for _icon, text in tray.indicator.shown} == {'Toshy Tray Icon Inactive'}
+
+
+def test_steps_between_all_pairs_of_sets():
+    names = {'color': COLOR, 'grayscale': GRAYSCALE, 'symbolic': SYMBOLIC}
+    for old, new in itertools.permutations(names, 2):
+        with tempfile.TemporaryDirectory() as folder:
+            tray = _Tray(folder, animations=True, stored_before_main=old)
+            tray.services('Active', 'Active')
+            tray.indicator.shown.clear()
+            tray.another_program_sets(new)
+            tray.run_timeouts()
+            assert [icon for icon, _text in tray.indicator.shown] == (
+                _steps(names[old], names[new]) + [names[new]['active']]), (old, new)
+
+
+def test_third_set_chosen_during_the_steps():
+    with tempfile.TemporaryDirectory() as folder:
+        tray = _Tray(folder, animations=True)
+        tray.services('Active', 'Active')
+        tray.items['symbolic'].set_active(True)
+        for _count in range(4):
+            tray.tick()
+        assert tray.indicator.icon == SYMBOLIC['undefined']
+        tray.items['grayscale'].set_active(True)
+        assert len(tray.timeouts) == 1, 'the first steps are cancelled'
+        tray.indicator.shown.clear()
+        tray.run_timeouts()
+        # Starts over from the set last settled on, not the one that was on its way
+        assert [icon for icon, _text in tray.indicator.shown] == (
+            _steps(COLOR, GRAYSCALE) + [GRAYSCALE['active']])
+
+
+def test_state_changed_during_the_steps_shows_at_the_end():
+    with tempfile.TemporaryDirectory() as folder:
+        tray = _Tray(folder, animations=True)
+        tray.services('Active', 'Active')
+        tray.another_program_sets('symbolic')
+        tray.indicator.shown.clear()
+        tray.tick()
+        tray.tick()
+        tray.services('Inactive', 'Inactive')
+        assert len(tray.indicator.shown) == 2, 'nothing is drawn over the steps'
+        tray.run_timeouts()
+        assert [icon for icon, _text in tray.indicator.shown] == (
+            _steps(COLOR, SYMBOLIC) + [SYMBOLIC['inactive']])
+
+
+def test_set_changed_during_the_steps():
+    with tempfile.TemporaryDirectory() as folder:
+        tray = _Tray(folder, animations=True)
+        tray.services('Active', 'Active')
+        tray.another_program_sets('symbolic')
+        tray.tick()
+        tray.tick()
+        tray.another_program_sets('color')          # back to the set that was shown before
+        assert not tray.timeouts and tray.indicator.icon == COLOR['active']
+        tray.another_program_sets('symbolic')
+        tray.indicator.shown.clear()
+        tray.run_timeouts()
+        assert [icon for icon, _text in tray.indicator.shown] == _steps(COLOR, SYMBOLIC) + [SYMBOLIC['active']]
+
+
+def test_steps_end_on_the_right_icon_after_a_problem_and_without_status():
+    with tempfile.TemporaryDirectory() as folder:
+        tray = _Tray(folder, animations=True)
+        tray.services('Active', 'Active')
+        tray.another_program_sets('symbolic')
+        real_set, calls = tray.indicator.set_icon_full, []
+
+        def fails_once(*args):
+            calls.append(args)
+            if len(calls) == 2:
+                raise RuntimeError('the panel is gone')
+            real_set(*args)
+        tray.indicator.set_icon_full = fails_once
+        tray.run_timeouts()
+        assert len(calls) == 3 and tray.indicator.icon == SYMBOLIC['active']
+    with tempfile.TemporaryDirectory() as folder:
+        tray = _Tray(folder, systemd=False, animations=True)
+        tray.another_program_sets('symbolic')
+        tray.run_timeouts()
+        assert tray.indicator.shown[-1] == (SYMBOLIC['active'], 'Toshy Tray Icon')
+
+
+def test_no_steps_at_the_start_or_for_a_set_that_cannot_be_shown():
+    with tempfile.TemporaryDirectory() as folder:
+        tray = _Tray(folder, animations=True, stored_before_main='symbolic')
+        assert not tray.timeouts and tray.indicator.icon == SYMBOLIC['undefined']
+        tray.another_program_sets('color')
+        assert len(tray.timeouts) == 1, 'a change after the start'
+    with tempfile.TemporaryDirectory() as folder:
+        tray = _Tray(folder, desktop='lxde', animations=True)
+        tray.another_program_sets('symbolic')
+        assert not tray.timeouts
+
+
+def test_no_steps_on_lxqt():
+    with tempfile.TemporaryDirectory() as folder:
+        tray = _Tray(folder, desktop='lxqt', animations=True)
+        for icon_set in ('grayscale', 'symbolic', 'color', 'grayscale'):
+            tray.another_program_sets(icon_set)
+            assert not tray.timeouts, icon_set
+            assert tray.indicator.icon == tray_icons.TRAY_ICON_NAMES[icon_set]['undefined'], icon_set
+
+
 def test_tray_without_status_keeps_the_active_icon():
     for systemd, systemctl in ((False, '/usr/bin/systemctl'), (True, None), (False, None)):
         with tempfile.TemporaryDirectory() as folder:
@@ -425,18 +586,19 @@ def test_tray_where_the_symbolic_set_cannot_be_shown():
         assert _stored(tray.cnfg, desktop='lxde') == 'symbolic' and tray.active_values() == ['symbolic']
         assert [value for value, item in tray.items.items() if not item.sensitive] == ['symbolic']
         tray.items['grayscale'].set_active(True)
+        tray.run_timeouts()
         assert tray.indicator.icon == GRAYSCALE['undefined'] and _stored(tray.cnfg, desktop='lxde') == 'grayscale'
         assert all(item.sensitive for item in _Tray(folder, desktop='kde').items.values())
 
 
 def test_choice_for_another_desktop_changes_nothing_here():
     with tempfile.TemporaryDirectory() as folder:
-        tray = _Tray(folder)
+        tray = _Tray(folder, animations=True)
         tray.services('Active', 'Active')
         tray.indicator.shown.clear()
         for desktop, value in (('cosmic', 'grayscale'), ('lxde', 'symbolic'), ('cosmic', 'symbolic')):
             tray.another_program_sets(value, desktop)
-            assert tray.active_values() == ['auto']
+            assert tray.active_values() == ['auto'] and not tray.timeouts
         # The same icon and text again, which the indicator library does not pass on to the panel
         assert set(tray.indicator.shown) == {(COLOR['active'], 'Toshy Tray Icon Active')}
         tray.items['grayscale'].set_active(True)

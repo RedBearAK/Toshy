@@ -62,7 +62,8 @@ from toshy_common.env_context import detect_environment
 from toshy_common.settings_class import Settings
 from toshy_common.modifier_modes import CAPSLOCK_MODES, CAPSLOCK_MODE_LABELS
 from toshy_common.tray_icons import (
-    NO_SYMBOLIC_ICON_DESKTOPS, TRAY_ICON_SETS, TRAY_ICON_SET_LABELS, tray_icon_name)
+    NO_ICON_STEPS_DESKTOPS, NO_SYMBOLIC_ICON_DESKTOPS, TRAY_ICON_NAMES, TRAY_ICON_SETS,
+    TRAY_ICON_SET_LABELS, resolve_icon_set, tray_icon_name)
 from toshy_common.process_manager import ProcessManager
 from toshy_common.service_manager import ServiceManager
 from toshy_common import autostart_manager
@@ -200,6 +201,14 @@ main_menu = Gtk.Menu()
 tray_gets_status = bool(runtime.is_systemd and shutil.which('systemctl'))
 tray_icon_state  = 'undefined'      # until the first report from the service monitor
 
+# The set the icon is made with below, and the set asked for last
+tray_icon_set_shown     = resolve_icon_set(cnfg.get_tray_icon_set(env_ctx.DESKTOP_ENV), env_ctx.DESKTOP_ENV)
+tray_icon_set_wanted    = tray_icon_set_shown
+# The steps through the icons when the set changes (see start_icon_steps())
+TRAY_ICON_STEP_MS       = 200
+tray_icon_steps         = []        # icon names still to show
+tray_icon_steps_timer   = None      # GLib source ID while the steps run
+
 tray_indicator = AppIndicator3.Indicator.new(
     "Toshy Tray Icon Undefined",
     icon_name=tray_icon_name(
@@ -214,18 +223,72 @@ tray_indicator.set_menu(main_menu)
 tray_indicator.set_title("Toshy Status Indicator") # try to set what might show in tooltip
 
 
-def update_tray_icon(new_state=None):
-    """Show the icon for the services' state in the chosen icon set. Without 'new_state' the
-    state stays as it is (the icon set changed). Main thread only: use GLib.idle_add()."""
-    global tray_icon_state
+def tray_icon_description():
+    """The icon's text for screen readers"""
+    if tray_gets_status:
+        return f'Toshy Tray Icon {tray_icon_state.capitalize()}'
+    return 'Toshy Tray Icon'
+
+
+def show_state_icon():
+    """Show the icon for the services' state in the chosen icon set, and end any steps"""
+    global tray_icon_set_shown, tray_icon_set_wanted, tray_icon_steps_timer
+    if tray_icon_steps_timer is not None:
+        GLib.source_remove(tray_icon_steps_timer)
+        tray_icon_steps_timer = None
+    preference = cnfg.get_tray_icon_set(env_ctx.DESKTOP_ENV)
+    tray_icon_set_shown = tray_icon_set_wanted = resolve_icon_set(preference, env_ctx.DESKTOP_ENV)
+    tray_indicator.set_icon_full(
+        tray_icon_name(preference, env_ctx.DESKTOP_ENV, tray_gets_status, tray_icon_state),
+        tray_icon_description())
+
+
+def show_next_icon_step():
+    """Timeout callback: the next icon of the steps, or the state's icon after the last one"""
+    global tray_icon_steps_timer
+    try:
+        if tray_icon_steps:
+            # The text stays the state's, so a screen reader does not hear of every step
+            tray_indicator.set_icon_full(tray_icon_steps.pop(0), tray_icon_description())
+            return True
+    except Exception as step_err:
+        error(f'Problem in the steps through the tray icons: {step_err}')
+    tray_icon_steps_timer = None    # returning False ends it
+    show_state_icon()
+    return False
+
+
+def start_icon_steps(new_set):
+    """A flourish for a new icon set: through the icons of the set shown so far, then those of
+    the new one, to the state's icon. Not on the desktops in NO_ICON_STEPS_DESKTOPS, nor when the
+    desktop's animations are switched off."""
+    global tray_icon_steps, tray_icon_steps_timer
+    old_set = tray_icon_set_shown
+    gtk_settings = Gtk.Settings.get_default()
+    if new_set == old_set or env_ctx.DESKTOP_ENV in NO_ICON_STEPS_DESKTOPS or not gtk_settings \
+            or not gtk_settings.get_property('gtk-enable-animations'):
+        show_state_icon()
+        return
+    if tray_icon_steps_timer is not None:
+        GLib.source_remove(tray_icon_steps_timer)
+        tray_icon_steps_timer = None
+    tray_icon_steps = [TRAY_ICON_NAMES[old_set][state] for state in ('active', 'inactive', 'undefined')]
+    tray_icon_steps += [TRAY_ICON_NAMES[new_set][state] for state in ('undefined', 'inactive', 'active')]
+    tray_icon_steps_timer = GLib.timeout_add(TRAY_ICON_STEP_MS, show_next_icon_step)
+
+
+def update_tray_icon(new_state=None, at_startup=False):
+    """Follow a change of the services' state ('new_state') or of the icon set (without it).
+    Main thread only: use GLib.idle_add()."""
+    global tray_icon_state, tray_icon_set_wanted
     if new_state is not None:
         tray_icon_state = new_state
-    icon_name = tray_icon_name(
-        cnfg.get_tray_icon_set(env_ctx.DESKTOP_ENV), env_ctx.DESKTOP_ENV, tray_gets_status, tray_icon_state)
-    description = 'Toshy Tray Icon'
-    if tray_gets_status:
-        description += f' {tray_icon_state.capitalize()}'
-    tray_indicator.set_icon_full(icon_name, description)
+    icon_set = resolve_icon_set(cnfg.get_tray_icon_set(env_ctx.DESKTOP_ENV), env_ctx.DESKTOP_ENV)
+    if icon_set != tray_icon_set_wanted and not at_startup:
+        tray_icon_set_wanted = icon_set
+        start_icon_steps(icon_set)
+    elif tray_icon_steps_timer is None:
+        show_state_icon()
     return False    # Don't repeat (GLib.idle_add)
 
 
@@ -950,7 +1013,7 @@ def main():
 
     # The icon set may have been changed since the indicator was made
     load_tray_icon_set_submenu_settings()
-    update_tray_icon()
+    update_tray_icon(at_startup=True)
 
     if not runtime.barebones_config:
         # load the settings for the preferences submenu toggle items
