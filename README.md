@@ -694,7 +694,7 @@ In a terminal, `toshy-config-start` starts Toshy in the background, says whether
 
 A program that runs `toshy-config-start` without a terminal, such as an autostart entry or a service supervisor, keeps the keymapper as its own process. In a service supervisor use `toshy-config-start --foreground`: a supervisor that was itself started from a text console can pass its terminal on, and would then see the command end and restart it in a loop.  
 
-The `toshy-idempotent-autostart` command is what the login autostart entry runs on systems without `systemd`. It does nothing if `systemd` is the init system, or if the keymapper is already running, and otherwise runs `toshy-config-start`. It can be used in a custom autostart entry on an unusual system (for instance one that can boot with either init), since it never fights the `systemd` services.  
+The `toshy-idempotent-autostart` command is what the login autostart entry runs on systems without `systemd`. It does nothing if `systemd` is the init system, or if the keymapper is already running in this login session, and otherwise runs `toshy-config-start`. It can be used in a custom autostart entry on an unusual system (for instance one that can boot with either init), since it never fights the `systemd` services.  
 
 ```
 toshy-idempotent-autostart  (start config at login only when nothing else will)
