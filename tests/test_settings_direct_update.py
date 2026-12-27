@@ -178,20 +178,20 @@ def test_failed_save_is_not_reported_as_done(tmp_path):
 
 def test_fast_series_ends_with_the_last_value(tmp_path, observers):
     """And with loads in the main thread meanwhile, as the tray does"""
-    watched, other = _Watched(str(tmp_path), 'optspec_layout'), Settings(str(tmp_path))
+    watched, other = _Watched(str(tmp_path), 'override_kbtype'), Settings(str(tmp_path))
     watched.cnfg.watch_database()
     watched.monitor.start_monitoring()
-    layouts = ('US', 'ABC', 'Disabled', 'ABC', 'US', 'Disabled', 'US')
+    kbtypes = ('IBM', 'Apple', 'Chromebook', 'Apple', 'IBM', 'Auto-Adapt', 'IBM')
     for count in range(60):
-        other.optspec_layout = layouts[count % len(layouts)]
+        other.override_kbtype = kbtypes[count % len(kbtypes)]
         other.save_settings()
         if count % 5 in (1, 3):
             watched.cnfg.load_settings()
         if count % 7 == 2:
             time.sleep(0.015)
-    other.optspec_layout = 'Layout of the end'
+    other.override_kbtype = 'Windows'         # not in the series
     other.save_settings()
-    assert watched.wait_for('Layout of the end')
+    assert watched.wait_for('Windows')
 
 
 # -------- Showing a setting saves nothing ------------------------------------
