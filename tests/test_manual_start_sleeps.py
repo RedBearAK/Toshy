@@ -230,7 +230,7 @@ def test_services_stop_stops_each_unit_in_order_without_pauses(tmp_path):
 
 
 @pytest.mark.parametrize('script_name, keymapper_args', [
-    ('toshy-config-start.sh', ['-w', '-c']),
+    ('toshy-config-start.sh', ['--flush', '-w', '-c']),
     ('toshy-config-start-verbose.sh', ['--flush', '-w', '-v', '-c']),
 ])
 def test_config_start_runs_its_sequence_without_a_pause(tmp_path, script_name,
@@ -257,7 +257,7 @@ def test_config_restart_starts_right_after_the_stop(tmp_path):
     result = scratch.run('toshy-config-restart.sh')
     assert result.returncode == 0, (result.stdout, result.stderr)
     calls = scratch.wait_for_calls(['toshy-config-start'])
-    assert calls == [['toshy-config-stop'], ['toshy-config-start']], calls
+    assert calls == [['toshy-config-stop'], ['toshy-config-start', '--background']], calls
 
 
 @pytest.mark.parametrize('desktop', ['cosmic', 'kwin', 'polo', 'wlroots'])

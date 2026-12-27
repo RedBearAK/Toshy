@@ -3,6 +3,15 @@
 
 # Start the Toshy manual script
 
+show_usage() {
+    echo "Usage: toshy-config-start [--background | --foreground]"
+    echo
+    echo "  --background  Start Toshy apart from this terminal, which can then be closed. Says"
+    echo "                whether the keymapper got ready. This is what happens in a terminal."
+    echo "  --foreground  Stay and become the keymapper, with its messages here. Ctrl+C or closing"
+    echo "                the terminal stops it. This is what happens without a terminal."
+}
+
 # Check if the script is being run as root
 if [[ $EUID -eq 0 ]]; then
     echo "This script must not be run as root"
@@ -15,21 +24,80 @@ if [[ -z $USER ]] || [[ -z $HOME ]]; then
     exit 1
 fi
 
-"$HOME/.local/bin/toshy-services-stop"
-
-# The start splash of an earlier config-only start, if one still shows (see below), stopped
-# before the keymapper: it would show 'did not start' for the keymapper stopped here. Matched
-# by its whole command line (see the helper), so that a program with the file open is not
-# signalled. 'toshy-config-start-verbose', 'toshy-config-stop', 'tshysvc-config' and
-# 'toshy_common/keycheck.py' stop it in the same way.
 script_path="$(readlink -f -- "${BASH_SOURCE[0]}")"
-# shellcheck disable=SC1091
-source "${script_path%/*}/../toshy-stop-earlier.sh" && toshy_stop_config_start_splash
 
-pkill -f "bin/xwaykeyz"
-pkill -f "bin/keyszer"
-# systemctl stop xkeysnail.service
-pkill -f "bin/xkeysnail"
+# Run this script again with '--foreground' in a session of its own, wait until its keymapper is
+# ready, and return 0 only then. Closing a terminal sends SIGHUP to the programs of its session,
+# so a process in another session, with nothing open on the terminal, does not notice. ('nohup'
+# only has SIGHUP ignored, also by every program that the keymapper starts later.)
+start_in_background() {
+    local log_file pid status waited=0 limit=30
+    log_file="$HOME/.local/state"
+    [[ "${XDG_STATE_HOME:-}" == /* ]] && log_file="$XDG_STATE_HOME"
+    log_file+="/toshy/config-start.log"
+    # A new file for each start: a keymapper that still ends keeps writing to the old one
+    if ! { mkdir -p "${log_file%/*}" && rm -f "$log_file" && ( umask 077; : > "$log_file" ); }; then
+        log_file="$(mktemp)" || return 1
+    fi
+
+    echo "Starting Toshy in the background. Its messages go to '${log_file}'."
+    if [[ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
+        echo "This terminal does not belong to a desktop session (no DISPLAY or WAYLAND_DISPLAY), so"
+        echo "Toshy will not see its windows. Run this in a terminal of the desktop session instead."
+    fi
+    echo "Waiting for the keymapper to be ready, for up to ${limit} s..."
+    trap 'echo; echo "Not waiting any longer. To stop Toshy: toshy-config-stop"; exit 130' INT
+    # In a script, a command started with '&' is not a process group leader. So 'setsid' does not
+    # fork, and '$!' stays the process id through every 'exec', up to the keymapper.
+    if command -v setsid >/dev/null 2>&1; then
+        setsid "$BASH" "$script_path" --foreground </dev/null >>"$log_file" 2>&1 &
+    else
+        trap '' HUP
+        "$BASH" "$script_path" --foreground </dev/null >>"$log_file" 2>&1 &
+        trap - HUP
+    fi
+    pid=$!
+
+    SECONDS=0
+    while (( SECONDS < limit )); do
+        if ! kill -0 "$pid" 2>/dev/null; then
+            wait "$pid"
+            status=$?
+            echo "Toshy did not start, or was stopped (exit status ${status}). The end of the log:"
+            tail -n 15 "$log_file"
+            return $(( status == 0 ? 1 : status ))
+        fi
+        if grep -qs 'Ready to process input' "$log_file"; then
+            echo "Toshy is running, and keeps running when this terminal is closed."
+            echo "To stop it: toshy-config-stop"
+            return 0
+        fi
+        if (( SECONDS >= waited + 10 )); then
+            waited=$SECONDS
+            echo "Still waiting for the keymapper (process '${pid}') to be ready, ${waited} s of ${limit} s."
+        fi
+        sleep 0.2
+    done
+    echo "The keymapper (process '${pid}') runs, but is not ready after ${limit} s. It is left running."
+    echo "What it waits for may be in the log. To stop it: toshy-config-stop"
+    return 1
+}
+
+case "$#:${1:-}" in
+    0:)
+        # A caller without a terminal (a login autostart entry, a supervisor) keeps the process
+        if [[ -t 0 || -t 1 || -t 2 ]]; then
+            start_in_background
+            exit
+        fi
+        ;;
+    1:--background)     start_in_background; exit ;;
+    1:--foreground)     ;;
+    1:-h|1:--help)      show_usage; exit 0 ;;
+    *)                  show_usage >&2; exit 2 ;;
+esac
+
+"$HOME/.local/bin/toshy-services-stop"
 
 ############################  COMPANION D-BUS SERVICES  #####################################
 
@@ -65,6 +133,21 @@ if command -v xhost &> /dev/null; then
     fi
 fi
 
+# The start splash of an earlier config-only start, if one still shows (see below), stopped
+# before the keymapper: it would show 'did not start' for the keymapper stopped here. Matched
+# by its whole command line (see the helper), so that a program with the file open is not
+# signalled. 'toshy-config-start-verbose', 'toshy-config-stop', 'tshysvc-config' and
+# 'toshy_common/keycheck.py' stop it in the same way.
+# shellcheck disable=SC1091
+source "${script_path%/*}/../toshy-stop-earlier.sh" && toshy_stop_config_start_splash
+
+# Stopped only here, right before the new keymapper: of two starts at nearly the same moment,
+# the later one stops the keymapper of the other.
+pkill -f "bin/xwaykeyz"
+pkill -f "bin/keyszer"
+# systemctl stop xkeysnail.service
+pkill -f "bin/xkeysnail"
+
 if command -v xwaykeyz >/dev/null 2>&1; then
     # The start splash ('start_splash' preference): a program beside the keymapper, never
     # between it and its output. It is given the process id the keymapper gets here ('exec'
@@ -75,7 +158,8 @@ if command -v xwaykeyz >/dev/null 2>&1; then
     if [[ -n "${TOSHY_PYTHON:-}" ]] && [[ -f "$start_notice" ]]; then
         ( cd / && exec "${TOSHY_PYTHON}" -I -u "$start_notice" --pid="$$" </dev/null & )
     fi
-    exec xwaykeyz -w -c "${TOSHY_CONFIG_FOLDER}/toshy_config.py"
+    # '--flush': each message is in the log at once (start_in_background() looks for one)
+    exec xwaykeyz --flush -w -c "${TOSHY_CONFIG_FOLDER}/toshy_config.py"
 else
     echo -e "The \"xwaykeyz\" command was not found in: \n$PATH."
     echo "Toshy config cannot be loaded until \"xwaykeyz\" is available."

@@ -28,7 +28,7 @@ STOP_SCRIPT_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-config-sto
 
 # A 'pkill' line of the stop script whose pattern names 'toshy-config-start' (the splash
 # runner's line, 'toshy-config-start-notice', is another stop).
-START_SHELL_LINE = re.compile(r'''^pkill (?:-u "\$UID" )?-f (['"])([^'"]*toshy-config-start'''
+START_SHELL_LINE = re.compile(r'''^pkill -u "\$UID" -f (['"])([^'"]*toshy-config-start'''
                               r'''(?!-notice)[^'"]*)\1$''', re.MULTILINE)
 
 # A start shell stand-in: a bash script that waits, as the real one does before its 'exec'.
@@ -91,10 +91,9 @@ class Processes:
 
 
 def test_the_pattern_finds_the_start_shell_and_no_bystander(tmp_path):
-    """Found: the command run by its link (as by name from a terminal, through 'nohup' as
-    'toshy-config-restart' does, and as the child of an interactive shell that found it on
+    """Found: the command run by its link (as by name from a terminal, through 'nohup', and as the child of an interactive shell that found it on
     PATH), the script by absolute path (also with '/bin/bash' named), by './', by a relative
-    folder and bare. Not found: an editor with the script open, a reader ('tail -f') of it, an
+    folder and bare, and with either option. Not found: an editor with the script open, a reader ('tail -f') of it, an
     'sh -c' and a 'bash -c' string that name it (the second as an ssh session runs a remote
     command), copies with a suffix, the name inside longer words, the stop script, and a bash
     script that has the command's path as an argument."""
@@ -133,6 +132,8 @@ def test_the_pattern_finds_the_start_shell_and_no_bystander(tmp_path):
             procs.launch(['bash', './toshy-config-start.sh'], toshy_bin),
             procs.launch(['bash', 'bin/toshy-config-start.sh'], os.path.dirname(toshy_bin)),
             procs.launch(['bash', 'toshy-config-start.sh'], toshy_bin),
+            procs.launch([start_link, '--background'], root),
+            procs.launch(['/bin/bash', start_script, '--foreground'], root),
         }
         typed_in = procs.launch(['bash', '-c', 'toshy-config-start; exit 0'], home)
         decoys = {
@@ -145,6 +146,7 @@ def test_the_pattern_finds_the_start_shell_and_no_bystander(tmp_path):
             procs.launch(['bash', decoy_scripts['toshy-config-start-verbose.sh']], root),
             procs.launch(['bash', decoy_scripts['mytoshy-config-start']], root),
             procs.launch(['bash', decoy_scripts['toshy-config-starter']], root),
+            procs.launch(['bash', start_script, '--help'], root),
             procs.launch(['bash', stop_link], root),
             procs.launch(['bash', decoy_scripts['wrapper.sh'], start_link], root),
             typed_in,
@@ -202,7 +204,7 @@ def test_the_stop_script_stops_in_order_with_these_arguments(tmp_path):
     assert calls[0][:4] == ['pkill', '-u', uid, '-f'], calls
     assert calls[0][4].endswith(r'scripts/toshy-config-start-notice\.py --pid=[0-9]+$'), calls
     assert calls[1:] == [
-        ['pkill', '-u', uid, '-f', r'^([^ ]*/)?bash ([^ -][^ ]*/)?toshy-config-start(\.sh)?$'],
+        ['pkill', '-u', uid, '-f', start_shell_pattern()],
         ['pkill', '-f', '/bin/keyszer'],
         ['pkill', '-f', '/bin/xwaykeyz'],
     ], calls

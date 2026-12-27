@@ -88,7 +88,7 @@ For new updates on the performance advancements, check the dedicated [Wiki page]
 
 - **STARTUP**: Toshy may seem to run at login, but not do any remapping, needing the use of the debugging command `toshy-debug` in the terminal to troubleshoot. Or, it may just need a restart of the services from the tray icon or with `toshy-services-restart`. Check the output of `toshy-services-log` and `toshy-services-status` first to see if there is an obvious error message that explains the problem. Like not having a compatible GNOME Shell extension installed/enabled to support a Wayland+GNOME session. Other than the Wayland+GNOME situation, I don't really see this much anymore.  
 
-- **INIT SYSTEMS**: On a dual-init distro like MX Linux, if you install Toshy while using SysVinit (default on MX) the installer will avoid installing the `systemd` packages and service unit files. If you then switch to using `systemd` as init at the boot screen (you can do this from the "Advanced" menu) you'll need to re-run the Toshy installer (only once) while using `systemd` to make Toshy work automatically like it does on other distros where the default init is `systemd`. Or, you can just keep running the config manually, like is currently necessary under SysVinit and any other init system besides `systemd`.  
+- **INIT SYSTEMS**: On a dual-init distro like MX Linux, if you install Toshy while using SysVinit (default on MX) the installer will avoid installing the `systemd` packages and service unit files. If you then switch to using `systemd` as init at the boot screen (you can do this from the "Advanced" menu) you'll need to re-run the Toshy installer (only once) while using `systemd` to make Toshy work automatically like it does on other distros where the default init is `systemd`. Under SysVinit and other init systems besides `systemd`, the installer sets up an autostart entry that starts the config at login, and `toshy-config-restart` starts it at any other time.  
 
 §  
 
@@ -689,6 +689,10 @@ toshy-config-restart
 toshy-config-start
 toshy-config-stop
 ```
+
+In a terminal, `toshy-config-start` starts Toshy in the background, says whether it is running, and gives the prompt back. The terminal can then be closed. The messages go to `~/.local/state/toshy/config-start.log`, which is replaced at each start. With `toshy-config-start --foreground` the keymapper stays in the terminal instead, until you press Ctrl+C or close the terminal.  
+
+A program that runs `toshy-config-start` without a terminal, such as an autostart entry or a service supervisor, keeps the keymapper as its own process. In a service supervisor use `toshy-config-start --foreground`: a supervisor that was itself started from a text console can pass its terminal on, and would then see the command end and restart it in a loop.  
 
 The `toshy-idempotent-autostart` command is what the login autostart entry runs on systems without `systemd`. It does nothing if `systemd` is the init system, or if the keymapper is already running, and otherwise runs `toshy-config-start`. It can be used in a custom autostart entry on an unusual system (for instance one that can boot with either init), since it never fights the `systemd` services.  
 

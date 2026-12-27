@@ -1,4 +1,4 @@
-__version__ = '20261221'
+__version__ = '20261226'
 
 # Toshy's start at login through antiX's 'desktop-session'.
 #
@@ -94,6 +94,13 @@ def desktop_session_setting(home_dir: 'str', key: 'str',
     user_conf_path = os.path.join(home_dir, STARTUP_FOLDER_NAME, USER_CONF_FILE_NAME)
     user_value = _conf_value(user_conf_path, key)
     return user_value if user_value is not None else _conf_value(main_conf_path, key)
+
+
+def startup_file_is_ignored(home_dir: 'str', main_conf_path: 'str | None' = None) -> 'bool':
+    """Whether desktop-session is set to run neither the startup script nor XDG autostart
+    entries, so that nothing it reads starts Toshy."""
+    return (desktop_session_setting(home_dir, 'LOAD_XDG_AUTOSTART', main_conf_path) != 'true'
+            and desktop_session_setting(home_dir, 'LOAD_STARTUP_FILE', main_conf_path) == 'false')
 
 
 def _is_marker(line: 'str', prefix: 'str') -> 'bool':
@@ -233,8 +240,7 @@ def sync_startup_block(want_block: 'bool', home_dir: 'str',
         want_block = False
         setting_note = ("desktop-session has LOAD_XDG_AUTOSTART=\"true\", so Toshy's "
                         "XDG autostart entry starts Toshy")
-    elif want_block and desktop_session_setting(home_dir, 'LOAD_STARTUP_FILE',
-                                                main_conf_path) == 'false':
+    elif want_block and startup_file_is_ignored(home_dir, main_conf_path):
         setting_note = ("desktop-session has LOAD_STARTUP_FILE=\"false\" and does not run "
                         "this script, so Toshy will not start at login until that is \"true\"")
 
