@@ -6,10 +6,9 @@
 # Meant to be run from an XDG autostart entry at every login, on every
 # kind of system. It does nothing when systemd is the init system (the
 # systemd user services own startup there, whether enabled or not), and
-# nothing when the keymapper is already running. Otherwise it hands off
-# to 'toshy-config-start', which does the actual (re)start.
-#
-# Unlike 'toshy-config-start', this never stops or restarts anything.
+# nothing when the keymapper is already running in this login session.
+# Otherwise it hands off to 'toshy-config-start', which does the actual
+# (re)start and replaces a keymapper of another session, normally one that has ended.
 
 # Check if the script is being run as root
 if [[ $EUID -eq 0 ]]; then
@@ -36,11 +35,33 @@ if ! command -v pgrep >/dev/null 2>&1; then
     exit 1
 fi
 
-# Same process pattern that 'toshy-config-stop' uses to find the keymapper
-if pgrep -u "$USER" -f "/bin/xwaykeyz" >/dev/null; then
-    echo "Toshy keymapper process is already running. Nothing to do."
-    exit 0
-fi
+# Without systemd, nothing ends the keymapper at logout. Returns 0 when process "$1" surely belongs
+# to another login session than this script: both have the variable, and the values differ. The
+# address of the session bus is new for each session, or a fixed path; then the session ID may
+# tell. DISPLAY does not: ':0' and ':0.0' are the same, and the next session gets the same one.
+# A shell without a display (ssh, a text console) is no desktop login, and never replaces anything.
+is_from_another_session() {
+    local name theirs ours
+    [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] || return 1
+    for name in DBUS_SESSION_BUS_ADDRESS XDG_SESSION_ID; do
+        theirs="$( { tr '\0' '\n' < "/proc/$1/environ" | LC_ALL=C sed -n "s/^${name}=//p"; } 2>/dev/null )"
+        theirs="${theirs%%,guid=*}"
+        ours="${!name:-}"
+        ours="${ours%%,guid=*}"
+        [[ -n "$theirs" && -n "$ours" && "$theirs" != "$ours" ]] && return 0
+    done
+    return 1
+}
 
-echo "No Toshy keymapper process found. Starting Toshy config..."
+# Same process pattern that 'toshy-config-stop' uses to find the keymapper
+found_text="No Toshy keymapper process found."
+for keymapper_pid in $(pgrep -u "$USER" -f "/bin/xwaykeyz"); do
+    if ! is_from_another_session "$keymapper_pid"; then
+        echo "Toshy keymapper process is already running. Nothing to do."
+        exit 0
+    fi
+    found_text="The Toshy keymapper process belongs to another login session."
+done
+
+echo "$found_text Starting Toshy config..."
 exec "$HOME/.local/bin/toshy-config-start"
