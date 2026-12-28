@@ -27,7 +27,11 @@ CONFIG_PATH = os.path.join(SHIPPED_DIR, 'default-toshy-config', 'toshy_config.py
 # The names to take from the config, in the order the config defines them.
 WANTED_NAMES = (
     'toRgxStr',
+    'vscodes',
+    'vscodes',      # defined, then casefolded
+    'vscodeStr',
     'dialogs_CloseWin_lod',
+    'hmp_is_vscode',
     'hmp_is_libreoffice_any_part',
     'hmp_is_libreoffice_calc',
     'file_open_save_dialogs',
@@ -45,6 +49,7 @@ WANTED_KEYMAPS = {
     'LibreOffice Calc',
     'LibreOffice',
     'Zed code editor',
+    'VSCodes',
     'Kate Advanced Text Editor',
     'KWrite text editor',
     'Okular document viewer',
@@ -86,7 +91,8 @@ def config_keymaps(config_names):
     namespace = {name: getattr(config_api, name) for name in dir(config_api) if name[0] != '_'}
     namespace.update({name: lambda *args: None for name in UNUSED_NAMES})
     namespace.update(config_names, cnfg=SimpleNamespace(screen_has_focus=True),
-                        ctx_ovl_macos_globals=True, ctx_app_is_remote=False)
+                        ctx_ovl_macos_globals=True, ctx_ovl_vscode_shortcuts=True,
+                        ctx_app_is_remote=False)
     registered = len(config_api._KEYMAPS)
     try:
         exec(compile(ast.Module(body=nodes, type_ignores=[]), CONFIG_PATH, 'exec'), namespace)
@@ -152,6 +158,14 @@ def test_zed_gets_its_own_shortcuts(config_keymaps):
         for shortcut, target in expected.items():
             assert _sent(config_keymaps, wm_class, shortcut) == C(target), (wm_class, shortcut)
     assert _sent(config_keymaps, 'org.gnome.Zedit', 'RC-g') is None
+
+
+def test_vscode_deletes_left_of_the_cursor_with_backspace(config_keymaps):
+    """Delete would take the character to the right when nothing is left of the cursor."""
+    for wm_class in ('code', 'codium', 'com.visualstudio.CodeOSS', 'cursor'):
+        sent = _sent(config_keymaps, wm_class, 'RC-Backspace')
+        assert sent == [C('Shift-Home'), C('Backspace')], wm_class
+    assert _sent(config_keymaps, 'gedit', 'RC-Backspace') == C('C-Shift-Backspace')
 
 
 def test_find_and_go_to_shortcuts_of_kde_apps(config_keymaps):

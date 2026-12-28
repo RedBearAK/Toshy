@@ -5209,7 +5209,9 @@ keymap("VSCodes", {
     # To make this work, assign these shortcuts to "deleteWordPartLeft" and "deleteWordPartRight" shortcuts
     C("Shift-Alt-Backspace"):   C("Shift-Alt-Backspace"),        # Delete word left of cursor (override GenGUI)
     C("Shift-Alt-Delete"):      C("Shift-Alt-Delete"),           # Delete word right of cursor (override GenGUI)
-    C("RC-Backspace"):         [C("Shift-Home"), C("Delete")],  # Delete entire line left of cursor
+    # Backspace, not Delete: with nothing left of the cursor, Delete would take the character to the
+    # right, and in the file tree Delete offers to delete the selected file
+    C("RC-Backspace"):         [C("Shift-Home"), C("Backspace")],   # Delete entire line left of cursor
     C("RC-Delete"):            [C("Shift-End"), C("Delete")],   # Delete entire line right of cursor
 
     # C("C-PAGE_DOWN"):           ignore_combo,                   # cancel next_view
