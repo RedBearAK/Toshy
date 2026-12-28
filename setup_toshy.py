@@ -4084,6 +4084,15 @@ class DistroQuirksHandler:
                                                         "the KWin script install tool")
 
 
+# How long, in seconds, the installer waits for another program to release the package system,
+# and the pause between two tries. Module values so tests can shorten them.
+pkg_lock_wait_limit_s = 300
+pkg_lock_retry_pause_s = 10
+
+# What 'zypper' exits with when another program holds its lock (ZYPPER_EXIT_ZYPP_LOCKED)
+zypper_locked_exit_status = 7
+
+
 class NativePackageInstaller:
     """Object to handle tasks related to installing native packages"""
     def __init__(self) -> None:
@@ -4107,11 +4116,48 @@ class NativePackageInstaller:
         # Have something come out even if package list is empty (like Arch after initial run)
         print('All necessary native distro packages are installed.')
 
+    def is_stopped_by_lock(self, pkg_mgr_cmd: 'str', exit_status: 'int') -> 'bool':
+        """True if the package manager failed because another program is using it. Only for the
+        ones that stop at once and that a desktop's own update check often keeps busy soon after
+        login. ('apt-get' has an option for the wait, 'dnf' 4, 'yum' and 'xbps-install' wait by
+        themselves, and the update check doesn't lock out 'dnf' 5.)"""
+        if pkg_mgr_cmd == 'zypper':
+            return exit_status == zypper_locked_exit_status
+        if pkg_mgr_cmd == 'rpm-ostree':
+            # Its exit status is the same for every error
+            return exit_status != 0 and rpm_ostree_is_busy()
+        return False
+
+    def run_with_lock_wait(self, pkg_mgr_cmd: 'str', cmd_lst: 'list[str]'):
+        """Run a package manager command, and run it again every few seconds, for a limited time,
+        while another program keeps the package manager locked. Raises CalledProcessError for any
+        other failure at once, and for the lock when the time is up."""
+        started_at = time.monotonic()
+        while True:
+            try:
+                subprocess.run(cmd_lst, check=True)
+                return
+            except subprocess.CalledProcessError as proc_err:
+                if not self.is_stopped_by_lock(pkg_mgr_cmd, proc_err.returncode):
+                    raise
+                waited_s = int(time.monotonic() - started_at)
+                print()
+                if waited_s >= pkg_lock_wait_limit_s:
+                    error(f"Another program still keeps '{pkg_mgr_cmd}' locked after "
+                            f"{waited_s} seconds. Giving up.")
+                    raise
+            pause_s = min(pkg_lock_retry_pause_s, pkg_lock_wait_limit_s - waited_s)
+            print(f"Another program is using the package system (see the '{pkg_mgr_cmd}' message "
+                    "above).\nSoon after login this is often the desktop's own update check.")
+            print(f"Waiting for it to finish: next try in {pause_s} seconds "
+                    f"({waited_s} of at most {pkg_lock_wait_limit_s} seconds waited).\n", flush=True)
+            time.sleep(pause_s)
+
     def install_pkg_list(self, cmd_lst, pkg_lst):
         """Install packages using the given package manager command list and package list."""
 
         # Extract the package manager command to check
-        pkg_mgr_cmd = next((cmd for cmd in cmd_lst if cmd != 'sudo'), None)
+        pkg_mgr_cmd = next((cmd for cmd in cmd_lst if cmd != cnfg.priv_elev_cmd), None)
         # If we couldn't extract the command, exit with an error
         if not pkg_mgr_cmd:
             error(f'No valid package manager command in provided command list:\n\t{cmd_lst}')
@@ -4122,7 +4168,7 @@ class NativePackageInstaller:
 
         # Execute the package installation command
         try:
-            subprocess.run(cmd_lst + pkg_lst, check=True)
+            self.run_with_lock_wait(pkg_mgr_cmd, cmd_lst + pkg_lst)
             # self.show_pkg_install_success_msg()
         except subprocess.CalledProcessError as proc_err:
             self.exit_with_pkg_install_error(proc_err)
@@ -4645,9 +4691,29 @@ def on_image_based_system() -> 'bool':
     return is_fedora_atomic()
 
 
-# Seconds 'rpm-ostree status' gets to answer before booted_from_container_image() gives up.
+# Seconds 'rpm-ostree status' gets to answer before rpm_ostree_status() gives up.
 # A module value so tests can shorten it.
 rpm_ostree_status_timeout_s = 10
+
+
+def rpm_ostree_status() -> 'dict':
+    """What 'rpm-ostree status --json' prints (readable without root), or an empty dict if there
+    is no answer in time, a non-zero exit or output that is not the expected JSON."""
+    try:
+        result = subprocess.run(['rpm-ostree', 'status', '--json'], stdout=PIPE,
+                                stderr=DEVNULL, timeout=rpm_ostree_status_timeout_s)
+        if result.returncode != 0:
+            return {}
+        status = json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {}
+    return status if isinstance(status, dict) else {}
+
+
+def rpm_ostree_is_busy() -> 'bool':
+    """True while 'rpm-ostree' runs a transaction for some program, such as the 'refresh-md' of
+    GNOME Software. It refuses a second one until then ("Transaction in progress")."""
+    return bool(rpm_ostree_status().get('transaction'))
 
 
 def booted_from_container_image() -> 'bool':
@@ -4660,15 +4726,8 @@ def booted_from_container_image() -> 'bool':
     No answer in time, a non-zero exit or output that is not the expected JSON counts as
     False: the note this decides is advice, and bootc's own refusal names 'rpm-ostree reset'.
     """
-    try:
-        result = subprocess.run(['rpm-ostree', 'status', '--json'], stdout=PIPE,
-                                stderr=DEVNULL, timeout=rpm_ostree_status_timeout_s)
-        if result.returncode != 0:
-            return False
-        status = json.loads(result.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return False
-    if not isinstance(status, dict) or not isinstance(status.get('deployments'), list):
+    status = rpm_ostree_status()
+    if not isinstance(status.get('deployments'), list):
         return False
     for deployment in status['deployments']:
         if isinstance(deployment, dict) and deployment.get('booted') is True:
