@@ -4536,6 +4536,7 @@ keymap("Overrides for Dolphin - Finder Mods", {
     ##########################################################################################
     C("RC-Super-o"):            C("Shift-C-o"),                 # Open in new window (or new tab, user's choice, see above)
     C("Shift-RC-n"):            iEF2(C("Shift-C-n"), False),    # Create new folder, toggle Enter to be Enter (KF6 and later)
+    C("Super-i"):               iEF2(C("C-i"), False),          # Filter bar, set Enter to Enter for its text field
     C("RC-comma"):              C("Shift-C-comma"),             # Open preferences dialog
 }, when = lambda ctx:
     cnfg.screen_has_focus and
@@ -4566,6 +4567,7 @@ keymap("Overrides for Findolph - Finder Mods", {
     ### in Findolph's keyboard shortcuts. There is no default shortcut set for this function.
     ##########################################################################################
     C("RC-Super-o"):            C("Shift-C-o"),                 # Open in new window (or new tab, user's choice, see above)
+    C("Super-i"):               iEF2(C("C-i"), False),          # Filter bar, set Enter to Enter for its text field
     C("RC-comma"):              C("Shift-C-comma"),             # Open preferences dialog
 }, when = lambda ctx:
     cnfg.screen_has_focus and
