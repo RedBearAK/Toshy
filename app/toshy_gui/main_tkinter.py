@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-__version__ = '20261226'
+__version__ = '20261228'
 
 # Preferences app for Toshy, using tkinter GUI and "Sun Valley" theme. The window is in 'gui_tk'.
 # Importing this file opens no window and reads no settings; that starts in main().

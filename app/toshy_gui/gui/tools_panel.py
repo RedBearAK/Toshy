@@ -115,9 +115,10 @@ class ToolsPanel(Gtk.Box):
         # spacer.set_size_request(-1, 0)
         # column.append(spacer)
 
-        # Toggle overlays button
-        overlays_button = self.create_overlays_button()
-        column.append(overlays_button)
+        # Toggle overlays button (a barebones config has no overlays)
+        if not self.runtime.barebones_config:
+            overlays_button = self.create_overlays_button()
+            column.append(overlays_button)
 
         debug("Right column created")
         return column

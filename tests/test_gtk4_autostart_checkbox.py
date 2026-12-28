@@ -3,9 +3,10 @@
 tests/test_gtk4_autostart_checkbox.py
 
 The "Autostart Toshy" checkbox of the GTK 4 preferences app follows the units with systemd: the
-panel's own methods, with a stand-in checkbox and a queue in place of GLib's main loop.
+panel's own methods, with a stand-in checkbox and a queue in place of GLib's main loop. Also which
+buttons the same panel has with each config.
 """
-__version__ = '20261226'
+__version__ = '20261228'
 
 import os
 import ast
@@ -150,5 +151,20 @@ def test_a_changed_setting_asks_systemd_nothing(panel):
         update(panel)
         assert panel.autostart_services_checkbox.active is stored
     assert panel.switched == []
+
+
+def test_no_overlays_button_with_the_barebones_config(panel):
+    class Column(list):
+        def __init__(self, orientation, spacing):
+            super().__init__()
+    gtk = types.SimpleNamespace(Box=Column, Orientation=types.SimpleNamespace(VERTICAL='vertical'))
+    create = _functions(PANEL_PATH, ('create_right_column',),
+                        {'debug': lambda *args: None, 'Gtk': gtk})['create_right_column']
+    for name in ('config_folder', 'services_log', 'overlays'):
+        setattr(panel, f'create_{name}_button', lambda name=name: name)
+    for barebones, buttons in ((False, ['config_folder', 'services_log', 'overlays']),
+                               (True, ['config_folder', 'services_log'])):
+        panel.runtime.barebones_config = barebones
+        assert create(panel) == buttons
 
 # End of file #
