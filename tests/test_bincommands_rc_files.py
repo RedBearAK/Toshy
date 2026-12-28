@@ -112,7 +112,7 @@ def _run_script(home: str, path_state: 'str | None' = 'fix', answers: str = '',
     'ulimit -f' (in 1024-byte blocks) with SIGXFSZ ignored, so a write that crosses the limit
     stops partway and fails with EFBIG, the way a write to a full disk stops with ENOSPC:
     both reach the script as a failed redirection after part of the text was written."""
-    env = {'HOME': home, 'USER': 'rcfiletest', 'PATH': first_path + '/usr/bin:/bin',
+    env = {'HOME': home, 'USER': 'rcfiletest', 'SHELL': '/bin/bash', 'PATH': first_path + '/usr/bin:/bin',
             'TMPDIR': os.path.join(os.path.dirname(home), 'tmp')}
     os.makedirs(env['TMPDIR'], exist_ok=True)
     if path_state is not None:
@@ -680,7 +680,7 @@ def _run_until_mark(home: str, first_path: str, pause_at: str, signal_number: in
         os.remove(mark)
     tmp = os.path.join(os.path.dirname(home), 'tmp')
     os.makedirs(tmp, exist_ok=True)
-    env = {'HOME': home, 'USER': 'rcfiletest', 'PATH': first_path + '/usr/bin:/bin',
+    env = {'HOME': home, 'USER': 'rcfiletest', 'SHELL': '/bin/bash', 'PATH': first_path + '/usr/bin:/bin',
             'TMPDIR': tmp, 'TOSHY_INSTALLER_PATH_STATE': 'fix',
             'TOSHY_TEST_PAUSE_AT': pause_at, 'TOSHY_TEST_MARK': mark}
     process = subprocess.Popen(['bash', BINCOMMANDS_SCRIPT], env=env, stdout=subprocess.PIPE,
@@ -781,7 +781,8 @@ def test_concurrent_change_detected():
             env_change = 'TOSHY_TEST_CHANGE_AT=' + stage + ' TOSHY_TEST_CHANGE_FILE=' + path
             output = subprocess.run(
                 ['env'] + env_change.split() + ['bash', BINCOMMANDS_SCRIPT],
-                env={'HOME': home, 'USER': 'rcfiletest', 'PATH': stand_ins + '/usr/bin:/bin',
+                env={'HOME': home, 'USER': 'rcfiletest', 'SHELL': '/bin/bash',
+                        'PATH': stand_ins + '/usr/bin:/bin',
                         'TOSHY_INSTALLER_PATH_STATE': 'fix',
                         'TMPDIR': os.path.join(parent.path, 'tmp')},
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True,
@@ -805,7 +806,7 @@ def test_concurrent_change_detected():
         output = subprocess.run(
             ['env', 'TOSHY_TEST_CHANGE_AT=ln', 'TOSHY_TEST_CHANGE_FILE=' + path,
                 'bash', BINCOMMANDS_SCRIPT],
-            env={'HOME': home, 'USER': 'rcfiletest',
+            env={'HOME': home, 'USER': 'rcfiletest', 'SHELL': '/bin/bash',
                     'PATH': _stand_ins(parent.path, '') + '/usr/bin:/bin',
                     'TOSHY_INSTALLER_PATH_STATE': 'fix', 'TMPDIR': os.path.join(parent.path, 'tmp')},
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True,
@@ -839,7 +840,7 @@ def test_change_at_rename_caught():
             result = subprocess.run(
                 ['env', 'TOSHY_TEST_CHANGE_AT=mv', 'TOSHY_TEST_CHANGE_FILE=' + path,
                     'bash', BINCOMMANDS_SCRIPT],
-                env={'HOME': home, 'USER': 'rcfiletest',
+                env={'HOME': home, 'USER': 'rcfiletest', 'SHELL': '/bin/bash',
                         'PATH': _stand_ins(parent.path, snippet) + '/usr/bin:/bin',
                         'TOSHY_INSTALLER_PATH_STATE': 'fix',
                         'TMPDIR': os.path.join(parent.path, 'tmp')},
@@ -874,7 +875,7 @@ def test_change_at_rename_caught():
         result = subprocess.run(
             ['env', 'TOSHY_TEST_CHANGE_AT=mv', 'TOSHY_TEST_CHANGE_FILE=' + path,
                 'bash', BINCOMMANDS_SCRIPT],
-            env={'HOME': home, 'USER': 'rcfiletest',
+            env={'HOME': home, 'USER': 'rcfiletest', 'SHELL': '/bin/bash',
                     'PATH': _stand_ins(parent.path, NO_EXCHANGE
                                         + 'if [ "TOOL" = ln ]; then exit 1; fi\n')
                             + '/usr/bin:/bin',
@@ -1009,7 +1010,7 @@ def _rename_save(path: str, once: str) -> str:
 
 def _run_with(home: str, first_path: str) -> 'subprocess.CompletedProcess':
     return subprocess.run(['bash', BINCOMMANDS_SCRIPT],
-                            env={'HOME': home, 'USER': 'rcfiletest',
+                            env={'HOME': home, 'USER': 'rcfiletest', 'SHELL': '/bin/bash',
                                     'PATH': first_path + '/usr/bin:/bin',
                                     'TOSHY_INSTALLER_PATH_STATE': 'fix',
                                     'TMPDIR': os.path.join(os.path.dirname(home), 'tmp')},
@@ -1364,7 +1365,7 @@ def test_path_good_replaces_old_blocks():
         home = parent.home('by-hand-old')
         _write(home, '.profile', text)
         result = subprocess.run(['bash', BINCOMMANDS_SCRIPT], env={
-                                    'HOME': home, 'USER': 'rcfiletest',
+                                    'HOME': home, 'USER': 'rcfiletest', 'SHELL': '/bin/bash',
                                     'PATH': home + '/.local/bin:/usr/bin:/bin',
                                     'TMPDIR': os.path.join(parent.path, 'tmp')},
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -1403,7 +1404,7 @@ def test_missing_tool_named():
             _write(home, '.bashrc', '# no block\n')
             tool_folder = _tool_folder(parent.path, tool)
             result = subprocess.run([bash, BINCOMMANDS_SCRIPT], env={
-                                        'HOME': home, 'USER': 'rcfiletest',
+                                        'HOME': home, 'USER': 'rcfiletest', 'SHELL': '/bin/bash',
                                         'PATH': tool_folder,
                                         'TOSHY_INSTALLER_PATH_STATE': 'fix',
                                         'TMPDIR': os.path.join(parent.path, 'tmp')},
@@ -1425,7 +1426,7 @@ def test_missing_tool_named():
                 # without a word; with the folder on PATH only the old block is named
                 for path_state in ['fix', 'good']:
                     result = subprocess.run([bash, BINCOMMANDS_SCRIPT], env={
-                                                'HOME': home, 'USER': 'rcfiletest',
+                                                'HOME': home, 'USER': 'rcfiletest', 'SHELL': '/bin/bash',
                                                 'PATH': tool_folder,
                                                 'TOSHY_INSTALLER_PATH_STATE': path_state,
                                                 'TMPDIR': os.path.join(parent.path, 'tmp')},
@@ -1478,7 +1479,7 @@ def test_tool_list_matches_calls():
         _write(home, '.bashrc', '# no block\n')
         _write(home, '.zshrc', '# Add ~/.local/bin to PATH\n')
         result = subprocess.run([bash, BINCOMMANDS_SCRIPT], env={
-                                    'HOME': home, 'USER': 'rcfiletest', 'PATH': folder,
+                                    'HOME': home, 'USER': 'rcfiletest', 'SHELL': '/bin/bash', 'PATH': folder,
                                     'TOSHY_INSTALLER_PATH_STATE': 'fix',
                                     'TMPDIR': os.path.join(parent.path, 'tmp')},
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -1619,7 +1620,7 @@ def test_append_checked_and_cut_back():
                 _write(home, name, text)
             path = os.path.join(home, '.bashrc')
             result = subprocess.run(['bash', BINCOMMANDS_SCRIPT],
-                                    env={'HOME': home, 'USER': 'rcfiletest',
+                                    env={'HOME': home, 'USER': 'rcfiletest', 'SHELL': '/bin/bash',
                                             'PATH': _stand_ins(parent.path, script) + '/usr/bin:/bin',
                                             'TOSHY_INSTALLER_PATH_STATE': 'fix',
                                             'TMPDIR': os.path.join(parent.path, 'tmp')},
