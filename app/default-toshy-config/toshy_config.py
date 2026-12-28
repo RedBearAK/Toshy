@@ -4836,6 +4836,7 @@ keymap("General File Managers - Finder Mods", {
     ###  ENTER-KEY-TO-RENAME CUSTOM FUNCTION SHORTCUTS                                                      ###
     ###########################################################################################################
     C("Enter"):             iEF2(C("F2"),C("Enter")),           # Send F2 to rename files, unless var is False
+    C("F2"):                iEF2(C("F2"), False),               # Rename, set Enter to Enter for the name field
     C("Shift-RC-N"):        iEF2(C("Shift-C-N"), False),        # New folder, set Enter to Enter
     C("RC-L"):              iEF2(C("C-L"), False),              # Set Enter to Enter for Location field
     C("RC-F"):              iEF2(C("C-F"), False),              # Set Enter to Enter for Find field

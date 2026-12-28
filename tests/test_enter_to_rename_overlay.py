@@ -118,6 +118,16 @@ def test_overlay_off_text_fields_are_still_told_apart(manager, wm_class):
         C('C-L'), C('Home'), C('End'), C('Enter'), C('Alt-Left')]
 
 
+@pytest.mark.parametrize('overlays', [RENAME_ON, RENAME_OFF])
+@pytest.mark.parametrize('wm_class', MANAGERS + (FINDOLPH,))
+def test_the_rename_key_starts_a_text_field(manager, wm_class, overlays):
+    # Enter ends the name and must not be sent as F2, which would start over
+    assert manager.press(wm_class, overlays, 'F2', 'RC-Left', 'RC-Right', 'Enter', 'RC-Left') == [
+        C('F2'), C('Home'), C('End'), C('Enter'), C('Alt-Left')]
+    assert manager.press(wm_class, overlays, 'F2', 'Esc', 'RC-Right') == [
+        C('F2'), C('Esc'), C('Alt-Right')]
+
+
 def test_overlay_changed_while_a_name_is_edited(manager):
     assert manager.press('thunar', RENAME_ON, 'Enter') == [C('F2')]
     assert manager.press('thunar', RENAME_OFF, 'RC-Left', 'Enter', 'RC-Left') == [
