@@ -128,6 +128,15 @@ class ScratchInstall:
             assert os.path.isfile(os.path.join(self.user_units, unit)), unit
         return result.stdout, [call[1] for call in calls if call[0] == 'start']
 
+    def give_session_look(self, text):
+        """Install a stand-in for the script that looks whether the session is ready."""
+        folder = os.path.join(self.home, '.config', 'toshy', 'scripts')
+        os.makedirs(folder, exist_ok=True)
+        look_path = os.path.join(folder, 'tshysvc-session-env')
+        with open(look_path, 'w', encoding='utf-8') as look_file:
+            look_file.write('#!/bin/sh\n' + text)
+        os.chmod(look_path, 0o755)
+
     def enabled(self):
         return sorted(os.listdir(self.states))
 
@@ -144,6 +153,28 @@ def test_an_update_keeps_autostart_off_and_starts_the_services(tmp_path):
         assert install.enabled() == []
         assert started == UNITS
         assert printed.splitlines().count(STAYS_OFF_LINE) == 1, printed
+
+
+def test_game_mode_promises_no_start_at_the_next_login(tmp_path):
+    install = ScratchInstall(tmp_path, ALL_OFF)
+    install.give_session_look('exit 80\n')
+    printed, _ = install.set_up('--keep-autostart-off')
+    assert "('Game Mode')" in printed and STAYS_OFF_LINE in printed
+    assert 'next login' not in printed, printed
+
+
+@pytest.mark.parametrize('unit_states, command', [
+    (ALL_OFF, "'toshy-services-start'"), (ALL_ON, "'toshy-systemd-setup' again")], ids=['off', 'on'])
+def test_an_interrupt_names_a_command_that_keeps_the_setting(tmp_path, unit_states, command):
+    install = ScratchInstall(tmp_path, unit_states)
+    # The look's parent is 'timeout', and that one's parent is the setup script
+    install.give_session_look('kill -INT "$(ps -o ppid= -p "$PPID" | tr -d " ")"\n'
+                              'exec /usr/bin/sleep 5\n')
+    result = subprocess.run(['/bin/bash', install.script, '--keep-autostart-off'],
+                            env=install.env, cwd=install.root, stdin=subprocess.DEVNULL,
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode == 130, (result.stdout, result.stderr)
+    assert f"were not started (run {command})." in result.stdout, result.stdout
 
 
 def test_the_script_run_by_hand_enables(tmp_path):

@@ -149,7 +149,11 @@ if [[ -x "$SESSION_ENV_SCRIPT" ]]; then
     gate_look_interrupted() {
         [[ -n "$gate_look_pid" ]] && kill -TERM "$gate_look_pid" 2>/dev/null
         echo
-        echo "Interrupted; the Toshy unit files are in place, but the services were not started (run 'toshy-systemd-setup' again)."
+        # Run by hand, this script would switch autostart on
+        next_command="'toshy-systemd-setup' again"
+        [[ "$AUTOSTART_STAYS_OFF" == 'yes' ]] && next_command="'toshy-services-start'"
+        echo "Interrupted; the Toshy unit files are in place, but the services were not started" \
+                "(run ${next_command})."
         exit "$1"
     }
     trap 'gate_look_interrupted 130' INT
@@ -217,7 +221,10 @@ echo -e "\nFinished installing Toshy systemd services.\n"
 
 # In a gamescope session ("Game Mode") the units' start condition skipped them, as the session
 # check said before the starts.
-if [[ "$GAMESCOPE_SESSION" == 'yes' ]]; then
+if [[ "$GAMESCOPE_SESSION" == 'yes' && "$AUTOSTART_STAYS_OFF" == 'yes' ]]; then
+    echo -e "Toshy systemd services not started: they do not start in this gamescope" \
+            "session ('Game Mode').\n"
+elif [[ "$GAMESCOPE_SESSION" == 'yes' ]]; then
     echo -e "The config service did not start: this looks like a gamescope session ('Game Mode')." \
             "\nToshy starts at the next login to a desktop session ('toshy-services-log' shows why)."
     echo -e "\nToshy systemd services not started: they do not start in this gamescope" \

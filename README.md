@@ -675,7 +675,7 @@ toshy-services-disable  (services can still be started/stopped manually)
 toshy-services-enable   (does not auto-start the service until next login)
 ```
 
-If you'd like to completely uninstall or re-install the Toshy services, use the commands below. These are the same commands used by the Toshy installer to set up the services.  
+If you'd like to completely uninstall or re-install the Toshy services, use the commands below. The Toshy installer uses the same commands to set up the services. Run by hand, `toshy-systemd-setup` also enables the services if you have disabled them.  
 
 ```
 toshy-systemd-remove    (stops and removes the systemd service units)
