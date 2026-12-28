@@ -15,9 +15,8 @@ Toshy's config has shortcuts for many apps, but not for all. This folder has rea
 | [qBittorrent](qbittorrent.md) | Options | yes |
 | [Slack](slack.md) | Back and forward in history | no |
 | [VLC](vlc.md) | Preferences | yes |
-| [Zed](zed.md) | Find next, go to line, tabs, cursors, code actions, selection | no |
 
-Cmd+Arrow in LibreOffice Calc is now part of Toshy's own config, so a "LibreOffice Calc" block you pasted earlier can be deleted.
+Cmd+Arrow in LibreOffice Calc and the shortcuts for Zed are now part of Toshy's own config, so a "LibreOffice Calc" or "Zed code editor" block you pasted earlier can be deleted.
 
 Key names are those of an Apple keyboard. On a PC keyboard, use the keys in the same places: Cmd is the key next to the space bar, then Option, then Control.
 
