@@ -29,7 +29,7 @@ BOOT_LINE = 'sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(
 # Folders that a shipped name must not be joined to
 ROOT_NAMES = {'REPO_DIR', 'TESTS_DIR', 'CHECKOUT_DIR', 'repo', 'repo_dir', 'checkout', 'checkout_dir',
               'source_dir', 'this_file_dir', 'config_dir', 'toshy_dir', 'toshy_dir_path', 'toshy'}
-# In one string: '.config/toshy/<shipped name>'. The 'scripts' address stays valid (see the helper).
+# In one string: '.config/toshy/<shipped name>'. 'tests/test_direct_script_paths.py' looks for 'scripts'.
 STRING_RGX = re.compile(r'\.config/toshy/(?:' + '|'.join(
     re.escape(name) for name in sorted(SHIPPED_NAMES - {'scripts'})) + r')(?![\w-])')
 
@@ -40,11 +40,11 @@ ALLOWED = {
     ('test_standard_reinstall.py', "'scripts' joined to REPO_DIR"): 'the same',
     ('test_app_folder_install.py', "'scripts' joined to REPO_DIR"): 'the same',
     ('test_app_folder_install.py', "'scripts' joined to toshy_dir"): 'the link there is what it tests',
+    ('test_direct_script_paths.py', "'scripts' joined to toshy_dir"): 'the link, which it deletes',
     ('test_config_folder_link.py', "'default-toshy-config' joined to toshy_dir"):
         'what an older install left in the config folder',
     ('test_login_entries_after_copy.py', "'scripts' joined to toshy_dir"): 'the same',
     ('test_login_entries_after_copy.py', "'toshy_tray.py' joined to toshy_dir"): 'the same',
-    ('test_gamescope_start_look.py', "'scripts' joined to config_dir"): 'the address that stays valid',
     ('test_launcher_start_folder.py', "'.config/toshy/toshy_tray.py' in a string"):
         'a sample line for a pattern, not a path that is used',
     ('test_program_finds_its_place.py', "'scripts' joined to toshy_dir"):
@@ -95,7 +95,7 @@ def _hand_spelled(source):
                 continue
             if _last_name(parts[index - 1]) in ROOT_NAMES:
                 found.append(f"'{word}' joined to {_last_name(parts[index - 1])}")
-            elif words[max(0, index - 2):index] == ['.config', 'toshy'] and word != 'scripts':
+            elif words[max(0, index - 2):index] == ['.config', 'toshy']:
                 found.append(f"'{word}' joined to '.config', 'toshy'")
             elif '__file__' in ast.unparse(parts[index - 1]) or words[index - 1] == '..':
                 found.append(f"'{word}' joined to a folder found from '__file__'")
@@ -137,6 +137,7 @@ def test_no_test_file_spells_a_shipped_path():
     "path = Path(__file__).resolve().parents[1] / 'default-toshy-config' / 'toshy_config.py'",
     "path = os.path.join(home, '.config', 'toshy', 'toshy_common')",
     "path = home / '.config' / 'toshy' / 'assets'",
+    "path = os.path.join(home, '.config', 'toshy', 'scripts', 'bin')",
     "path = f'{home}/.config/toshy/toshy_tray.py'",
     "REPO_DIR = os.path.join(TESTS_DIR, '..')",
     "CHILD = '''\nimport os\npath = os.path.join(repo_dir, 'kwin-script')\n'''",
@@ -150,7 +151,7 @@ def test_the_scan_sees_each_form(source):
     "path = os.path.join(program_dir(config_dir), 'toshy_common')",
     "path = os.path.join(REPO_DIR, 'nix', 'README.md')",
     "path = os.path.join(home, '.local', 'share', 'kwin', 'scripts')",
-    "unit = '%h/.config/toshy/scripts/tshysvc-session-env'",
+    "unit = '%h/.config/toshy/app/scripts/tshysvc-session-env'",
     "path = os.path.join(home, '.config', 'toshy', 'toshy_config.py')",
     "def check():\n    '''Reads '~/.config/toshy/toshy_tray.py'.'''",
 ])
@@ -187,16 +188,14 @@ def test_repository_answers():
 
 @pytest.mark.parametrize('program_name', ['', 'program', 'deeper/program'])
 def test_stand_in_install(tmp_path, monkeypatch, program_name):
-    """Toshy's files go where the definition says, and '<config folder>/scripts' reaches them."""
+    """Toshy's files go where the definition says, and there is no link 'scripts' to them."""
     monkeypatch.setattr(shipped_paths.toshy_folders, 'program_folder',
                         lambda config_dir: os.path.join(config_dir, program_name).rstrip('/'))
     config_dir = tmp_path / 'home dir' / '.config' / 'toshy'
     folder = shipped_paths.make_program_dir(config_dir)
     assert folder == shipped_paths.program_dir(config_dir) == str(config_dir / program_name)
-    with open(os.path.join(folder, 'scripts', 'some-command'), 'w') as script_file:
-        script_file.write('stand-in\n')
-    assert (config_dir / 'scripts' / 'some-command').read_text() == 'stand-in\n'
-    assert os.path.islink(config_dir / 'scripts') == bool(program_name)
+    assert os.path.isdir(os.path.join(folder, 'scripts'))
+    assert os.path.lexists(config_dir / 'scripts') == (not program_name)
     assert shipped_paths.make_program_dir(config_dir) == folder     # a second call changes nothing
 
 

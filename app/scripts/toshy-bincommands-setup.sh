@@ -22,7 +22,7 @@ if [[ -z ${USER} ]] || [[ -z ${HOME} ]]; then
 fi
 
 
-TOSHY_BIN="${HOME}/.config/toshy/scripts/bin"
+TOSHY_BIN="${HOME}/.config/toshy/app/scripts/bin"
 LOCAL_BIN="${HOME}/.local/bin"
 
 echo -e "\nInstalling Toshy terminal commands..."

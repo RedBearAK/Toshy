@@ -8,7 +8,7 @@ stand-ins are those of 'tests/test_login_entries_after_copy.py').
 
 - An install of this checkout holds the config file, the preferences, a README, the folder 'app'
   with the same files as in the repository and 'bootstrap.sh', the link 'scripts -> app/scripts',
-  and nothing else. Every address '~/.config/toshy/scripts/...' in the units, login entries and
+  and nothing else. Every address '~/.config/toshy/app/scripts/...' in the units, login entries and
   scripts leads to a file, and so do the paths that the two README files name.
 - An update from a small older layout, and a second update: the user's customizations,
   preferences, other files and the folder itself stay, the login entries lead to files, and each
@@ -127,11 +127,11 @@ def test_install_of_this_checkout_holds_these_files():
         for name, (content, _runs) in installed.items():
             if name.endswith(('.service', '.desktop', '.sh')) or '/tshysvc-' in name:
                 lines = [line for line in content.decode('utf-8').splitlines() if not line.lstrip().startswith('#')]
-                addresses.update(re.findall(r'\.config/toshy/(scripts/[\w./-]*\w)', '\n'.join(lines)))
+                addresses.update(re.findall(r'\.config/toshy/app/(scripts/[\w./-]*\w)', '\n'.join(lines)))
         assert {'scripts/bin', 'scripts/tshysvc-config', 'scripts/toshy-runtime-env.sh'} <= addresses, addresses
-        assert [name for name in sorted(addresses) if not os.path.exists(os.path.join(toshy_dir, name))] == []
+        assert [name for name in sorted(addresses) if not os.path.exists(os.path.join(app_dir, name))] == []
         commands = re.findall(r'"\$\{TOSHY_BIN\}/([\w.-]+)"', _read(app_dir, 'scripts', 'toshy-bincommands-setup.sh'))
-        missing = [name for name in commands if not os.access(os.path.join(toshy_dir, 'scripts/bin', name), os.X_OK)]
+        missing = [name for name in commands if not os.access(os.path.join(app_dir, 'scripts/bin', name), os.X_OK)]
         assert len(commands) > 30 and missing == [], (len(commands), missing)
 
         # What a user copies out of the two texts

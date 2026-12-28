@@ -108,7 +108,7 @@ fi
 # The runtime helper failing (no runtime found, or a runtime that does not work) is no verdict
 # on the session: the check cannot run at all. Its own status, one the check never gives.
 HELPER_FAILED_STATUS=200
-runtime_helper="$HOME/.config/toshy/scripts/toshy-runtime-env.sh"
+runtime_helper="$HOME/.config/toshy/app/scripts/toshy-runtime-env.sh"
 check_command='check-start'
 [[ "$SESSION_KIND" == 'yes' ]] && check_command='session-kind'
 check_output="$(

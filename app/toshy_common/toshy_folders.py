@@ -9,12 +9,14 @@ __version__ = '20261226'
 #   program folder: 'app' in the config folder, a copy of 'app' in the repository: Toshy's own
 #                   files, which every install replaces ('toshy_common', 'scripts', 'assets', ...)
 #
-# 'scripts' in the config folder is a link to the program folder's 'scripts'. The systemd units,
-# the login entries, the commands in '~/.local/bin' and the 'source' lines of the shell scripts
-# use that address, '~/.config/toshy/scripts/...', which older versions of Toshy have as well, so
-# it is right before and after an update or a return to an older version. All other
+# The systemd units, the login entries, the commands in '~/.local/bin' and the 'source' lines of the
+# shell scripts name the scripts by hand, as '~/.config/toshy/app/scripts/...'. All other
 # code asks for the folder it means here; 'tests/test_toshy_folders.py' lists the files that still
 # name a folder themselves.
+#
+# 'scripts' in the config folder is a link to the program folder's 'scripts'. The installer makes it
+# only for the users' own launchers and habits, from when the scripts were there. Nothing of Toshy's
+# own goes through it ('tests/test_direct_script_paths.py').
 #
 # A module that only needs its neighbours finds them from its own path ('__file__') instead.
 #

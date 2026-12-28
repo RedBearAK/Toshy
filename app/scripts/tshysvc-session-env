@@ -600,7 +600,7 @@ case "$MODE" in
         # The units' own session check, asked only what the session is (it leaves no marker).
         # Only its gamescope answer counts; any other status, its time limit included, lets
         # the look go on.
-        KIND_CHECK="${HOME:-}/.config/toshy/scripts/tshysvc-session-check"
+        KIND_CHECK="${HOME:-}/.config/toshy/app/scripts/tshysvc-session-check"
         # When it takes longer than about 1 s (its Python runtime starting on a slow or busy
         # system), one line says what the look waits for: a notice of its own in the
         # background, after a real pause of 1 s (the test clock does not count here), ended as

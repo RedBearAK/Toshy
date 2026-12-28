@@ -95,7 +95,7 @@ ask_session_desktop() {
         # shellcheck disable=SC1091
         # A runtime helper that fails is "no answer" (status 2) with its own message, never a
         # gamescope session.
-        source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" 2>&1 || exit 2
+        source "$HOME/.config/toshy/app/scripts/toshy-runtime-env.sh" 2>&1 || exit 2
         declare -F toshy_gamescope_session >/dev/null || exit 2
         toshy_gamescope_session session-desktop "$1" 2>&1
     )
@@ -122,7 +122,7 @@ check_session_change() {
             case "$cfg_status" in
                 active|activating|reloading)
                     stop_toshy_services "the new display session is a gamescope session (${answer:0:300})"
-                    "$HOME/.config/toshy/scripts/tshysvc-session-check" --leave-marker
+                    "$HOME/.config/toshy/app/scripts/tshysvc-session-check" --leave-marker
                     ;;
             esac
             ;;

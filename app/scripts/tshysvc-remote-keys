@@ -11,7 +11,7 @@ echo "Toshy Remote Keys Service Version: $SCRIPT_VERSION"
 # Resolve the Toshy Python runtime (venv or external). With no usable runtime the helper says
 # why. Exit 79 is the status for that in all these scripts.
 # shellcheck disable=SC1091
-source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 79
+source "$HOME/.config/toshy/app/scripts/toshy-runtime-env.sh" || exit 79
 
 # Started by path with '-I': no file in the current folder and no PYTHON* variable applies.
 cd / || exit 79

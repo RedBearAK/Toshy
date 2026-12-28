@@ -205,7 +205,7 @@ start_failed_config() {
 
 # The session environment gate's script: its judge modes give the one rule of a complete
 # session environment, shared with the gate and the config service's first-start pause.
-SESSION_ENV_SCRIPT="$HOME/.config/toshy/scripts/tshysvc-session-env"
+SESSION_ENV_SCRIPT="$HOME/.config/toshy/app/scripts/tshysvc-session-env"
 ENV_RESTART_MARKER_PREFIX='toshy-kickstart-env-restart'
 
 # A command with the time limit of the 'systemctl' calls, when 'timeout' is there.

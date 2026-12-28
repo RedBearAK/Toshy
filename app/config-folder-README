@@ -23,8 +23,8 @@ app
     Toshy itself. Do not edit files in there; an update replaces them.
 
 scripts
-    A link to 'app/scripts'. Toshy's services, login entries and terminal
-    commands find their programs through it, so leave it in place.
+    A link to 'app/scripts', where Toshy's scripts were in older versions. It
+    is there for launchers of your own that use it; Toshy does not need it.
 
 .venv
     The Python environment that Toshy runs in (not there on every system).
@@ -55,7 +55,7 @@ For the "barebones" config file, use this as the second command instead:
 cp ~/.config/toshy/app/default-toshy-config/toshy_config_barebones.py ~/.config/toshy/toshy_config.py
 
 
-If something in 'app' or the 'scripts' link is damaged or gone, install Toshy
+If something in 'app' is damaged or gone, install Toshy
 again with the command on this page, or with 'toshy-reinstall' if that is still
 found:
 

@@ -132,7 +132,7 @@ nohup "${HOME}/.local/bin/toshy-wlroots-dbus-service" >/dev/null 2>&1 &
 
 # Resolve and activate the Toshy Python runtime (venv or external)
 # shellcheck disable=SC1091
-source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 1
+source "$HOME/.config/toshy/app/scripts/toshy-runtime-env.sh" || exit 1
 
 # The keymapper finds "toshy_common" for the config file with this. The default config file puts
 # its folder on the path itself, but a config file from another Toshy version may look elsewhere.

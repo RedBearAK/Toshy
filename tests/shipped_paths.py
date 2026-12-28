@@ -28,8 +28,8 @@ and 'toshy_gui'). A child script held in a string gets IMPORT_DIRS from its test
   In a stand-in install, where 'config_dir' is a test's own '.config/toshy':
     program_dir(config_dir)                     where Toshy's own files go
     make_program_dir(config_dir)                the same, created, with its 'scripts' folder
-    the address '.config/toshy/scripts/...'     stays valid: units, desktop entries and older
-                                                instructions use it
+    the address '.config/toshy/scripts/...'     a link that the installer makes for the users' own
+                                                launchers; not made here, as Toshy works without it
 
 'tests/test_shipped_paths.py' looks for test files that spell these paths themselves.
 """
@@ -96,14 +96,9 @@ def program_dir(config_dir: 'str | os.PathLike') -> 'str':
 
 
 def make_program_dir(config_dir: 'str | os.PathLike') -> 'str':
-    """Create program_dir(config_dir) with an empty 'scripts' folder, and return it. When it is
-    not the config folder itself, 'scripts' in the config folder is a link to that folder."""
+    """Create program_dir(config_dir) with an empty 'scripts' folder, and return it."""
     folder = program_dir(config_dir)
-    scripts_dir = os.path.join(folder, 'scripts')
-    os.makedirs(scripts_dir, exist_ok=True)
-    fixed_address = os.path.join(os.fspath(config_dir), 'scripts')
-    if not os.path.lexists(fixed_address):
-        os.symlink(os.path.relpath(scripts_dir, os.fspath(config_dir)), fixed_address)
+    os.makedirs(os.path.join(folder, 'scripts'), exist_ok=True)
     return folder
 
 

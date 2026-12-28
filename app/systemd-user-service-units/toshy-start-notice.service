@@ -31,9 +31,9 @@ NotifyAccess=main
 # systemd 243 or later; older versions warn about an unknown key and start the unit without
 # the check. If the script is missing, systemd counts the failed start of it as a skip and
 # the unit stays off.
-ExecCondition=%h/.config/toshy/scripts/tshysvc-session-check
+ExecCondition=%h/.config/toshy/app/scripts/tshysvc-session-check
 Environment=TERM=xterm
-ExecStart=%h/.config/toshy/scripts/tshysvc-start-notice
+ExecStart=%h/.config/toshy/app/scripts/tshysvc-start-notice
 TimeoutStartSec=30
 Restart=on-failure
 RestartSec=2

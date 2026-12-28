@@ -475,7 +475,7 @@ def unit_text(name):
 
 def test_units_name_files_that_exist():
     unit = unit_text('toshy-remote-keys.service')
-    paths = re.findall(r'^Exec\w+=%h/\.config/toshy/(\S+)', unit, re.MULTILINE)
+    paths = re.findall(r'^Exec\w+=%h/\.config/toshy/app/(\S+)', unit, re.MULTILINE)
     assert len(paths) == 3
     for path in paths:
         assert os.access(os.path.join(SHIPPED_DIR, path), os.X_OK), path
@@ -492,7 +492,6 @@ def test_units_name_files_that_exist():
 
 def test_launcher_loads_nothing_from_the_folder_it_is_started_in(home, tmp_path):
     program = home.home / '.config' / 'toshy' / 'app'
-    (home.home / '.config' / 'toshy' / 'scripts').symlink_to(program / 'scripts')
     runtime = home.home / '.config' / 'toshy' / '.venv' / 'bin'
     runtime.mkdir(parents=True)
     (runtime / 'python').write_text(f'#!/bin/sh\nexec \'{sys.executable}\' "$@"\n')

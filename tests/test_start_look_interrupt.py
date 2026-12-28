@@ -31,7 +31,7 @@ import subprocess
 sys.dont_write_bytecode = True
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from tests.shipped_paths import TESTS_DIR     # noqa: E402
+from tests.shipped_paths import TESTS_DIR, program_dir     # noqa: E402
 if TESTS_DIR not in sys.path:
     sys.path.insert(0, TESTS_DIR)
 
@@ -58,7 +58,7 @@ LOOK_SECS = 8
 def _look_standin(world, status=0, secs=LOOK_SECS):
     """A stand-in look: records its pid (the 'sleep' it becomes), then sleeps 'secs' seconds
     with the real 'sleep' and exits with the sleep's status, or 'status' when secs is 0."""
-    look_path = world.path('home', '.config', 'toshy', 'scripts', 'tshysvc-session-env')
+    look_path = os.path.join(program_dir(world.path('home', '.config', 'toshy')), 'scripts', 'tshysvc-session-env')
     with open(look_path, 'w', encoding='utf-8') as look_file:
         if secs:
             look_file.write('#!/bin/sh\necho "$$" > "$GATE_WORLD/look.pid.tmp"\n'

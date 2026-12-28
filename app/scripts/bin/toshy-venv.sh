@@ -28,7 +28,7 @@ fi
 
 # Resolve and activate the Toshy Python runtime (venv or external)
 # shellcheck disable=SC1091
-source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || return 1
+source "$HOME/.config/toshy/app/scripts/toshy-runtime-env.sh" || return 1
 
 if [[ -z "$VIRTUAL_ENV" ]]; then
     # Runtime resolved but no venv activation happened: externally managed.

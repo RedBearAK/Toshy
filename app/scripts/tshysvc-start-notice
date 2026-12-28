@@ -24,7 +24,7 @@ echo "Toshy Start Notice Service Version: $SCRIPT_VERSION"
 # Resolve the Toshy Python runtime (venv or external). With no usable runtime the helper says
 # why; exit 79, which the unit lists in RestartPreventExitStatus (no restart loop).
 # shellcheck disable=SC1091
-source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 79
+source "$HOME/.config/toshy/app/scripts/toshy-runtime-env.sh" || exit 79
 
 # Started by path with '-I': the script's own folder is on the module path, not the folder
 # this was started from, and no PYTHON* variable applies; '/' is left as the working folder

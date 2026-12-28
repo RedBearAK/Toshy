@@ -63,7 +63,7 @@ def test_the_unit():
     assert set(sections) == {'Unit', 'Service'}
     service = dict(sections['Service'])
     assert service['Type'] == 'notify' and service['NotifyAccess'] == 'main'
-    assert service['ExecStart'] == '%h/.config/toshy/scripts/tshysvc-start-notice'
+    assert service['ExecStart'] == '%h/.config/toshy/app/scripts/tshysvc-start-notice'
     assert service['Restart'] == 'on-failure' and service['RestartPreventExitStatus'] == '79'
     sibling = dict(_directives(_read('systemd-user-service-units',
                                      'toshy-kwin-dbus.service'))['Service'])

@@ -19,7 +19,7 @@ fi
 
 # Resolve and activate the Toshy Python runtime (venv or external)
 # shellcheck disable=SC1091
-source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 1
+source "$HOME/.config/toshy/app/scripts/toshy-runtime-env.sh" || exit 1
 
 # Launch the shortcut_detect package dispatcher as a Python "module".
 # TOSHY_LAUNCHER_NAME tells the module's argparse help to display the

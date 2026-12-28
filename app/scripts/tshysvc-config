@@ -53,7 +53,7 @@ session_env_gate_ready() {
 # Checked here as well as the gate's state, because the gate can still be active from an
 # earlier session in the same user manager. A missing script, a time-out or any other status
 # counts as not complete (the pause stays). Prints the script's verdict line.
-SESSION_ENV_SCRIPT="$HOME/.config/toshy/scripts/tshysvc-session-env"
+SESSION_ENV_SCRIPT="$HOME/.config/toshy/app/scripts/tshysvc-session-env"
 own_session_env_complete() {
     local verdict judge_status
     if [[ ! -x "$SESSION_ENV_SCRIPT" ]]; then
@@ -228,7 +228,7 @@ runtime_exit_notice() {
 }
 trap runtime_exit_notice EXIT
 # shellcheck disable=SC1091
-source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 79
+source "$HOME/.config/toshy/app/scripts/toshy-runtime-env.sh" || exit 79
 trap - EXIT
 # The keymapper finds "toshy_common" for the config file with this. The default config file puts
 # its folder on the path itself, but a config file from another Toshy version may look elsewhere.

@@ -19,7 +19,7 @@ fi
 
 # Resolve and activate the Toshy Python runtime (venv or external)
 # shellcheck disable=SC1091
-source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 1
+source "$HOME/.config/toshy/app/scripts/toshy-runtime-env.sh" || exit 1
 
 # Fix the PYTHONPATH so 'toshy_common' module is found (prevent ModuleNotFoundError)
 toshy_prepend_pythonpath "${TOSHY_PROGRAM_FOLDER}"

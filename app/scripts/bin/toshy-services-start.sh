@@ -55,7 +55,7 @@ fi
 # their start condition skips the gate and the units; the script prints nothing then, the
 # units are started all the same (their condition decides and leaves the refusal marker), and
 # the lines at the end say that they do not start in this session.
-SESSION_ENV_SCRIPT="$HOME/.config/toshy/scripts/tshysvc-session-env"
+SESSION_ENV_SCRIPT="$HOME/.config/toshy/app/scripts/tshysvc-session-env"
 GAMESCOPE_STATUS=80             # GAMESCOPE_EXIT_STATUS in 'toshy_common/exit_statuses.py'
 START_ARGS=()
 GAMESCOPE_SESSION='no'

@@ -37,7 +37,7 @@ import subprocess
 sys.dont_write_bytecode = True
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from tests.shipped_paths import SHIPPED_DIR, make_program_dir     # noqa: E402
+from tests.shipped_paths import SHIPPED_DIR, make_program_dir, program_dir     # noqa: E402
 
 SESSMON_SCRIPT = os.path.join(SHIPPED_DIR, 'scripts', 'tshysvc-sessmon')
 TEST_ONLY_WORD = 'yes-in-a-test'
@@ -220,7 +220,7 @@ class _LogoutWorld:
         for tool_name, text in tools:
             self.write(os.path.join('bin', tool_name), text)
             os.chmod(self.path('bin', tool_name), 0o755)
-        self.write(os.path.join('home', '.config', 'toshy', 'scripts', 'toshy-runtime-env.sh'),
+        self.write(os.path.join(program_dir(os.path.join('home', '.config', 'toshy')), 'scripts', 'toshy-runtime-env.sh'),
                    RUNTIME_HELPER_STANDIN)
         self.write('timeline', ''.join(f'{start} {stop} {sid} {active} {owner}\n'
                                        for start, stop, sid, active, owner in timeline))

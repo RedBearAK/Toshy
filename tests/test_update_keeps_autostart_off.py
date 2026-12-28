@@ -25,7 +25,7 @@ import pytest
 
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from tests.shipped_paths import SHIPPED_DIR, make_program_dir     # noqa: E402
+from tests.shipped_paths import SHIPPED_DIR, make_program_dir, program_dir     # noqa: E402
 
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print
@@ -130,7 +130,7 @@ class ScratchInstall:
 
     def give_session_look(self, text):
         """Install a stand-in for the script that looks whether the session is ready."""
-        folder = os.path.join(self.home, '.config', 'toshy', 'scripts')
+        folder = os.path.join(program_dir(os.path.join(self.home, '.config', 'toshy')), 'scripts')
         os.makedirs(folder, exist_ok=True)
         look_path = os.path.join(folder, 'tshysvc-session-env')
         with open(look_path, 'w', encoding='utf-8') as look_file:
