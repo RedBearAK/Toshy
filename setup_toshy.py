@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261226'                        # CLI option "--version" will print this out.
+__version__ = '20261228'                        # CLI option "--version" will print this out.
 
 import os
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'     # prevent this script from creating cache files
@@ -8512,17 +8512,6 @@ def remove_tweaks_GNOME():
     if run_unless_missing(subprocess.run, ['gsettings', 'reset', 'org.gnome.mutter', 'overlay-key'],
                             'removing the GNOME overview Super key tweak'):
         print(f'Removed tweak to disable GNOME "overlay-key" binding to Meta/Super.')
-
-    # gsettings reset org.gnome.desktop.wm.keybindings switch-applications
-    apps_reset = run_unless_missing(subprocess.run, ['gsettings', 'reset',
-                    'org.gnome.desktop.wm.keybindings', 'switch-applications'],
-                    'resetting the GNOME "switch-applications" shortcut')
-    # gsettings reset org.gnome.desktop.wm.keybindings switch-group
-    group_reset = run_unless_missing(subprocess.run, ['gsettings', 'reset',
-                    'org.gnome.desktop.wm.keybindings', 'switch-group'],
-                    'resetting the GNOME "switch-group" shortcut')
-    if apps_reset and group_reset:
-        print(f'Removed tweak to enable more Mac-like task switching')
 
 
 def install_app_switcher_kwin_script():
