@@ -31,6 +31,7 @@ WANTED_NAMES = (
     'hmp_is_libreoffice_any_part',
     'hmp_is_libreoffice_calc',
     'file_open_save_dialogs',
+    'hmp_is_zed',
     'hmp_is_kate',
     'hmp_is_kwrite',
     'hmp_is_okular',
@@ -43,6 +44,7 @@ WANTED_NAMES = (
 WANTED_KEYMAPS = {
     'LibreOffice Calc',
     'LibreOffice',
+    'Zed code editor',
     'Kate Advanced Text Editor',
     'KWrite text editor',
     'Okular document viewer',
@@ -96,8 +98,10 @@ def config_keymaps(config_names):
 def _sent(keymaps, wm_class, shortcut):
     """What the first keymap that applies and has the shortcut sends, as the keymapper picks it.
     None when no keymap has it and the app gets the keys as they are."""
-    # A pressed modifier is the left or the right one; keymap() files 'Shift' and 'Super' under both
-    pressed = C(shortcut.replace('Shift-', 'LShift-').replace('Super-', 'LSuper-'))
+    # A pressed modifier is the left or the right one; keymap() files 'Shift', 'Super' and
+    # 'Alt' under both
+    pressed = C(shortcut.replace('Shift-', 'LShift-').replace('Super-', 'LSuper-')
+                        .replace('Alt-', 'LAlt-'))
     for keymap in keymaps:
         if keymap.matches(_window(wm_class)) and pressed in keymap:
             return keymap[pressed]
@@ -134,6 +138,20 @@ def test_the_other_libreoffice_parts_keep_the_general_arrow_shortcuts(config_key
         for arrow, target in general.items():
             assert _sent(config_keymaps, f'libreoffice-{part}', f'RC-{arrow}') == C(target)
             assert _sent(config_keymaps, f'libreoffice-{part}', f'Shift-RC-{arrow}') == C(f'Shift-{target}')
+
+
+def test_zed_gets_its_own_shortcuts(config_keymaps):
+    expected = {
+        'RC-g': 'F3', 'Shift-RC-g': 'Shift-F3', 'Super-g': 'C-g', 'RC-Dot': 'C-Dot',
+        'RC-Alt-Left': 'C-Page_Up', 'RC-Alt-Right': 'C-Page_Down',
+        'RC-Alt-Up': 'Shift-Alt-Up', 'RC-Alt-Down': 'Shift-Alt-Down',
+        'Super-RC-Right': 'Shift-Alt-Right', 'Super-RC-Left': 'Shift-Alt-Left',
+        'RC-Left': 'Home',      # from the general keymap, which goes on applying
+    }
+    for wm_class in ('dev.zed.Zed', 'dev.zed.Zed-Preview', 'dev.zed.Zed-Nightly'):
+        for shortcut, target in expected.items():
+            assert _sent(config_keymaps, wm_class, shortcut) == C(target), (wm_class, shortcut)
+    assert _sent(config_keymaps, 'org.gnome.Zedit', 'RC-g') is None
 
 
 def test_find_and_go_to_shortcuts_of_kde_apps(config_keymaps):

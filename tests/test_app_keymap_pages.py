@@ -45,7 +45,6 @@ WINDOWS = {
                                         ['transmission-qt']),
     'User app: Slack':              (['Slack', 'com.slack.Slack'], ['slackware']),
     'User app: VLC':                (['vlc', 'org.videolan.VLC'], ['vlc-remote']),
-    'User app: Zed':                (['dev.zed.Zed', 'dev.zed.Zed-Preview'], ['zed', 'zeditor']),
 }
 
 # Shortcuts that mean the same in every app, as the index page tells writers of new blocks.

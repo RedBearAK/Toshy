@@ -5334,6 +5334,26 @@ keymap("Sublime Text", {
     ctx_ovl_macos_globals and
     hmp_is_sublime_text(ctx) )
 
+# From Zed's default keymaps for macOS and Linux (v1.33.0). Most of its other Cmd
+# shortcuts work as they are. Don't add Cmd+Backspace as Shift+Home, Backspace: outside of the editor
+# Backspace deletes files or discards changes, and the panels can't be told apart here.
+hmp_is_zed                      = matchProps(clas="^dev.zed.Zed.*$")
+keymap("Zed code editor", {
+    C("RC-g"):                  C("F3"),                        # Find next
+    C("Shift-RC-g"):            C("Shift-F3"),                  # Find previous
+    C("Super-g"):               C("C-g"),                       # Go to line
+    C("RC-Dot"):                C("C-Dot"),                     # Code actions, overriding the global Escape
+    C("RC-Alt-Left"):           C("C-Page_Up"),                 # Go to prior tab
+    C("RC-Alt-Right"):          C("C-Page_Down"),               # Go to next tab
+    C("RC-Alt-Up"):             C("Shift-Alt-Up"),              # Add cursor above
+    C("RC-Alt-Down"):           C("Shift-Alt-Down"),            # Add cursor below
+    C("Super-RC-Right"):        C("Shift-Alt-Right"),           # Expand selection
+    C("Super-RC-Left"):         C("Shift-Alt-Left"),            # Shrink selection
+}, when = lambda ctx:
+    cnfg.screen_has_focus and
+    ctx_ovl_macos_globals and
+    hmp_is_zed(ctx) )
+
 hmp_is_kate                     = matchProps(clas="^kate$|^org.kde.kate$")
 keymap("Kate Advanced Text Editor", {
     C("RC-Comma"):              C("Shift-C-Comma"),             # Open settings/preferences
