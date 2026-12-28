@@ -4353,7 +4353,11 @@ class PackageInstallDispatcher:
         elif env_ctx.DISTRO_ID in distro_groups_map['debian-based']:
             DistroQuirksHandler.handle_quirks_Debian()
 
-        cmd_lst = [cnfg.priv_elev_cmd, pkg_mgr_cmd, 'install', '-y']
+        # Wait up to 5 minutes if another program (often the system's own updater, soon after
+        # boot) holds the package lock. apt-get itself shows who holds it, and a counter.
+        # Versions that don't know the option (Debian 10, Ubuntu 18.04) ignore it.
+        lock_wait = ['-o', 'DPkg::Lock::Timeout=300']
+        cmd_lst = [cnfg.priv_elev_cmd, pkg_mgr_cmd, 'install', '-y', *lock_wait]
         native_pkg_installer.install_pkg_list(cmd_lst, cnfg.pkgs_for_distro)
 
     ###########################################################################
