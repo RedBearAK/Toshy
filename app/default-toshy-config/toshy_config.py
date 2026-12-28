@@ -691,6 +691,18 @@ vscodeStr                       = toRgxStr(vscodes)
 # This is only for use with 'vscodes_and_remotes_lod', otherwise regex pattern string is used.
 vscodes_lod = create_list_of_dicts(vscodes)
 
+# What VSCode calls its built-in terminal, in the languages of its language packs. The name is in the
+# window title only if the user adds "[focus:${focusedView}]" to the end of VSCode's "window.title"
+# setting: see docs/vscode-terminal-focus.md in the Toshy repository. To refresh the list: the
+# "terminal" entry of "vs/workbench/contrib/terminal/browser/terminal.contribution", in each
+# i18n/vscode-language-pack-*/translations/main.i18n.json of https://github.com/microsoft/vscode-loc
+vscode_terminal_names = [
+    "Terminal", "Terminál", "Terminale", "Терминал", "ターミナル", "터미널", "终端", "終端機",
+]
+# Only " [Superuser]" or KWin's " <2>" may follow, so that a file name can't pass for the marker.
+vscode_in_terminal_Str          = toRgxStr(
+    [r".*\[focus:(" + "|".join(vscode_terminal_names) + r")\]( \[\w[\w ]*\])?( <\d+>.?)?"])
+
 sublimes = [
     "sublime_text",
     "subl",
@@ -1286,6 +1298,7 @@ def _context_pre_check(ctx: KeyContext):
 
     global ctx_app_is_remote
     global ctx_app_is_terminal
+    global ctx_vscode_in_terminal
 
     global ctx_kbd_is_apple
     global ctx_kbd_is_chromebook
@@ -1336,6 +1349,10 @@ def _context_pre_check(ctx: KeyContext):
     ctx_ovl_user_flag_d         = bool(mask & OFlag.USER_FLAG_D)
     ctx_ovl_user_flag_e         = bool(mask & OFlag.USER_FLAG_E)
     ctx_ovl_user_flag_f         = bool(mask & OFlag.USER_FLAG_F)
+
+    # VSCode's built-in terminal gets the modmaps of a terminal app, when the window title tells
+    ctx_vscode_in_terminal      = ctx_ovl_vscode_shortcuts and hmp_is_vscode_in_terminal(ctx)
+    ctx_app_is_terminal         = ctx_app_is_terminal or ctx_vscode_in_terminal
 
     # Derive the per-mode ctx_caps_is_* booleans from cnfg.capslock_mode.
     # Defined inside the modmap scan region (defined later in the file, but
@@ -1420,6 +1437,7 @@ hmp_is_terminal                 = matchProps(clas=termStr)
 # hmp_not_term_or_remote          = matchProps(not_clas=terms_and_remotes_Str)    # not used currently
 # hmp_not_vscode_or_remote        = matchProps(not_clas=vscodes_and_remotes_Str)  # not used currently
 hmp_is_vscode                   = matchProps(clas=vscodeStr)
+hmp_is_vscode_in_terminal       = matchProps(clas=vscodeStr, name=vscode_in_terminal_Str)
 hmp_numlk_off                   = matchProps(numlk=False)           # Used for forced numpad feat.
 hmp_is_browser                  = matchProps(clas=browsers_allStr)
 hmp_is_chrome_browser           = matchProps(clas=browsers_chromeStr)
@@ -5118,6 +5136,24 @@ keymap("Wordwise - not vscode", {
 )
 
 # Keybindings for VS Code and variants
+
+# Overrides for the built-in terminal, when the window title tells that it has the focus (see
+# vscode_terminal_names). "General Terminals" stays out: to VSCode, Shift+Ctrl+W is "Close Window".
+# The title is the same while typing in the terminal's find box, where Ctrl+W closes a file and
+# Shift+Ctrl+C opens another terminal app. So Cmd+C and Option+Backspace keep their remaps from the
+# text (Ctrl+Insert, Ctrl+Backspace), which work in both places.
+keymap("VSCodes built-in terminal", {
+    C("RC-V"):                  C("C-Shift-V"),                 # Paste
+    C("RC-Dot"):                C("C-c"),                       # Mimic macOS Cmd+Dot to cancel command
+    C("RC-Backspace"):          C("C-u"),                       # Delete line left of cursor
+    # VSCode keeps these three for itself, so the shell would never see them
+    C("LC-e"):                  C("End"),                       # End of line
+    C("LC-f"):                  C("Right"),                     # Right one character
+    C("LC-p"):                  C("Up"),                        # Previous command
+}, when = lambda ctx:
+    cnfg.screen_has_focus and
+    ctx_vscode_in_terminal
+)
 keymap("VSCodes overrides for Chromebook/IBM - Sublime", {
     C("C-Alt-g"):               C("C-f2"),                      # Chromebook/IBM - Sublime - find_all_under
 }, when = lambda ctx:
@@ -5146,7 +5182,7 @@ keymap("VSCodes overrides for Chromebook/IBM", {
     ctx_ovl_vscode_shortcuts and
     (   ctx_kbd_is_chromebook or
         ctx_kbd_is_ibm ) and
-    hmp_is_vscode(ctx)
+    hmp_is_vscode(ctx) and not ctx_vscode_in_terminal
 )
 keymap("VSCodes overrides for not Chromebook/IBM", {
     C("Super-c"):               C("C-c"),                       # Default - Terminal - Sigint
@@ -6001,7 +6037,24 @@ keymap("General Terminals", {
 }, when = lambda ctx:
     cnfg.screen_has_focus and
     ctx_ovl_terminal_ergo and
-    ctx_app_is_terminal
+    ctx_app_is_terminal and not ctx_vscode_in_terminal
+)
+
+# What VSCode's built-in terminal needs from "General Terminals". Here and not with the other VSCode
+# keymaps, so that the overrides for specific desktop environments above come first.
+keymap("General Terminals - VSCodes built-in terminal", {
+    C("LC-RC-f"):               C("Alt-F10"),                   # Toggle window maximized state (gnome?)
+    C("LC-RC-F1"):              C("C-Alt-F1"),                  # Go to TTY virtual console 1
+    C("LC-RC-F2"):              C("C-Alt-F2"),                  # Go to TTY virtual console 2
+    C("LC-RC-F3"):              C("C-Alt-F3"),                  # Go to TTY virtual console 3
+    C("LC-RC-F4"):              C("C-Alt-F4"),                  # Go to TTY virtual console 4
+    C("LC-RC-F5"):              C("C-Alt-F5"),                  # Go to TTY virtual console 5
+    C("LC-RC-F6"):              C("C-Alt-F6"),                  # Go to TTY virtual console 6
+    C("LC-RC-F7"):              C("C-Alt-F7"),                  # Go to TTY virtual console 7
+}, when = lambda ctx:
+    cnfg.screen_has_focus and
+    ctx_ovl_terminal_ergo and
+    ctx_vscode_in_terminal
 )
 
 
