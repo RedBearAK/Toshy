@@ -1,6 +1,6 @@
 /*
 KWin Script Toshy D-Bus Notify Active Window - (With caption and class change detection)
-(C) 2023-25 RedBearAK <64876997+RedBearAK@users.noreply.github.com>
+(C) 2023-27 RedBearAK <64876997+RedBearAK@users.noreply.github.com>
 GNU General Public License v3.0
 */
 
