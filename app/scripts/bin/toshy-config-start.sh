@@ -69,6 +69,11 @@ start_in_background() {
         fi
         if grep -qs 'Ready to process input' "$log_file"; then
             echo "Toshy is running, and keeps running when this terminal is closed."
+            # Without systemd, the session monitor started below ends it at the logout.
+            if [[ -r /proc/1/comm ]] && [[ "$(< /proc/1/comm)" == 'systemd' ]]; then
+                echo "It may also keep running after a logout, unlike the Toshy services."
+                echo "To go back to the services: toshy-services-start"
+            fi
             echo "To stop it: toshy-config-stop"
             return 0
         fi

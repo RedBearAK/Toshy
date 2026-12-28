@@ -84,7 +84,7 @@ starts and returns; they go on by themselves once the gate opens.
 
 - **File:** `scripts/tshysvc-session-check`, which uses `toshy_common/gamescope_session.py`.
 - **When it runs:** as the start condition (`ExecCondition=`) of the gate, the companions, the
-  config service and the start notice.
+  config service, the start notice and the remote keys helper.
 - **What it decides:** whether this is a gamescope session. On a system with no trace of
   gamescope it answers at once, without starting Python. On a system with gamescope sessions it
   also says no when it cannot identify the session or the check fails (but not for an unusable
@@ -244,11 +244,11 @@ flowchart TD
 | Command | What it does |
 |---|---|
 | `toshy-services-start` | Starts the companions, the config service and the monitor, after one look at the session |
-| `toshy-services-restart` | The same, after stopping everything but the start notice |
+| `toshy-services-restart` | The same, after stopping everything but the start notice and the remote keys helper |
 | `toshy-services-stop` | Stops everything but the remote keys helper, the monitor first, so that it cannot start something again |
 | `toshy-services-status` | Shows every unit but the remote keys helper, and first what the gate or the KWin companion waits for, if one does |
 | `toshy-services-log` | Follows the log of the Toshy units |
-| `toshy-config-start` | Stops the services and runs the keymapper without systemd. From a terminal, it runs in the background and the terminal can be closed. |
+| `toshy-config-start` | Stops the services and runs the keymapper without systemd. From a terminal, it runs in the background and the terminal can be closed. With systemd it may keep running after a logout, so run `toshy-services-start` afterwards. |
 | `toshy-config-restart` | The same, always in the background |
 | `toshy-debug` | Stops the services and runs the keymapper in the terminal with all its messages. Run `toshy-services-start` afterwards. |
 | `toshy-remote-keys on`, `off`, `status`, `check` | Turns the remote keys helper on or off, shows how it stands, or looks whether it can work here (changes nothing) |
