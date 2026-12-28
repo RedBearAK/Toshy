@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '20261226'
+__version__ = '20261228'
 ###############################################################################
 ############################   Welcome to Toshy!   ############################
 ###
@@ -547,6 +547,25 @@ def toRgxStr(lst_of_str) -> str:
     return "|".join('^'+x.casefold()+'$' for x in lst_of_str_clean)
 
 
+def extendRgxStr(lst_of_str, *new_entries) -> str:
+    """
+    Add entries (strings, or lists of strings) to a list, and return the list's regex pattern
+    string. An empty list gives a pattern that matches nothing, where toRgxStr() would give
+    one that matches every window. Entries already in the list are not added again.
+    """
+    additions = []
+    for entry in new_entries:
+        additions.extend(entry if isinstance(entry, list) else [entry])
+    toRgxStr(additions)                 # Raises TypeError for a wrong type, before the list changes
+    toRgxStr(lst_of_str)
+    lst_of_str.extend(x for x in dict.fromkeys(additions) if x not in lst_of_str)
+    if not lst_of_str:
+        error(f"The list given to 'extendRgxStr' in line {sys._getframe(1).f_lineno} of the config "
+                f"is empty. Its pattern will match nothing.", ctx="CG")
+        return "(?!)"                   # Never matches, not even an empty string
+    return toRgxStr(lst_of_str)
+
+
 def negRgx(rgx_str):
     """
     Convert positive match regex pattern into negative lookahead regex pattern.
@@ -1071,9 +1090,21 @@ not_win_type_rgx    = re.compile("IBM|Chromebook|Apple", re.I)
 # Suggested location for customizing lists and variables for use with the "when" conditions.
 # List entries are regex patterns (case is ignored). A literal "*" or "+" in an app class
 # must be escaped, or replaced with ".*" to match the rest of the class.
-# After changing a list, rebuild its pattern string. For example:
-#     remotes.append("Some-Game.*")
-#     remoteStr = toRgxStr(remotes)
+# After changing a list, its pattern string must be rebuilt. This does both in one step:
+#     remoteStr = extendRgxStr(remotes, "Some-Game.*", "com.example.OtherGame")
+# A browser goes in the list of its kind and in the list of all browsers:
+#     browsers_firefoxStr = extendRgxStr(browsers_firefox, "some-browser")
+#     browsers_allStr = extendRgxStr(browsers_all, "some-browser")
+# (A browser like Brave goes in three lists: browsers_brave, browsers_chrome and browsers_all.)
+# It also makes the pattern string for a list of your own. If that list is empty, the string
+# matches nothing. (The string from "toRgxStr" would match every window.)
+#     my_games = [
+#         "Some-Game.*",
+#     ]
+#     my_games_Str = extendRgxStr(my_games)
+# Then use it in a keymap of your own:  when = matchProps(clas=my_games_Str)
+# Change the lists above only in this slice. In the slices further down it is too late for
+# most of the shipped modmaps and keymaps.
 ###################################################################################################
 ###  SLICE_MARK_START: user_custom_lists  ###  EDITS OUTSIDE THESE MARKS WILL BE LOST ON UPGRADE
 
