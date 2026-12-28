@@ -8,6 +8,8 @@ and its line says to open a new terminal window, with logging out (or a reboot) 
 fallback; on SteamOS one more line says that a logout leads to Game Mode. With
 '~/.local/bin' in PATH no reason is recorded and the closing has no such line. The line is
 checked under the reboot banner (ALERT) and as a note (NOTE), alone and with other reasons.
+When no startup file of the user's shell got the PATH lines, the closing points to the line to
+add by hand instead; that case runs the real script on a scratch home.
 
 The terminal commands step runs with the Toshy folder pointed at a scratch folder whose
 'scripts/toshy-bincommands-setup.sh' is a stand-in that records the PATH state it was
@@ -20,7 +22,7 @@ environment, print(), sys.path and sys.prefix are put back right after.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (test functions assert, and return True for the standalone score).
 """
-__version__ = '20261225'
+__version__ = '20261228'
 
 import io
 import os
@@ -31,7 +33,7 @@ import tempfile
 
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from tests.shipped_paths import make_program_dir     # noqa: E402
+from tests.shipped_paths import SHIPPED_DIR, make_program_dir     # noqa: E402
 
 _saved_environ = dict(os.environ)
 _saved_print = builtins.print
@@ -48,6 +50,9 @@ sys.prefix = _saved_sys_prefix
 PATH_LINES = ["ALERT: '~/.local/bin' is not in PATH in this session. Open a new",
                 'terminal window for the Toshy terminal commands to be found. If they',
                 'are still not found there, log out and back in (or reboot).']
+BY_HAND_LINES = ["ALERT: '~/.local/bin' was not added to PATH for your shell. Add the",
+                "line shown above, under 'Installing Toshy terminal commands', then",
+                'open a new terminal window.']
 STEAMOS_LINE = "On SteamOS a logout leads to Game Mode; 'Switch to Desktop' comes back."
 STEP_LINE = ('(Takes effect in a new terminal window; for other programs, after logging out '
                 'and back in.)')
@@ -165,8 +170,52 @@ def test_path_present_gives_no_line():
     return True
 
 
+def _reasons_with_real_script(shell, files):
+    """The reasons recorded, and the closing's lines, when the step runs the real script for
+    a login shell on a scratch home. 'files' maps a startup file's name to its mode."""
+    with _Run('nixos', local_bin_in_path=False) as run:
+        script_path = os.path.join(installer.program_folder(installer.cnfg.toshy_dir_path),
+                                    'scripts', 'toshy-bincommands-setup.sh')
+        shutil.copy(os.path.join(SHIPPED_DIR, 'scripts', 'toshy-bincommands-setup.sh'), script_path)
+        home = os.path.join(run.scratch, 'home')
+        os.mkdir(home)
+        for name, mode in files.items():
+            with open(os.path.join(home, name), 'w', encoding='utf-8') as startup_file:
+                startup_file.write(f'# {name}\n')
+            os.chmod(os.path.join(home, name), mode)
+        saved_environ = dict(os.environ)
+        try:
+            os.environ.clear()
+            os.environ.update({'HOME': home, 'USER': 'pathtest', 'PATH': '/usr/bin:/bin',
+                                'TMPDIR': run.scratch, 'SHELL': shell})
+            installer.install_bin_commands()
+        finally:
+            os.environ.clear()
+            os.environ.update(saved_environ)
+        run.taken()
+        installer.show_reboot_reason_lines('==')
+        return installer.cnfg.reboot_reasons, run.taken()
+
+
+def test_line_to_add_by_hand():
+    """With every startup file of the shell read-only, or none that the script creates (fish),
+    the closing asks for the line; with one of them written it has the usual lines."""
+    all_read_only = {'.bashrc': 0o444, '.profile': 0o444, '.bash_profile': 0o444}
+    cases = [
+        ('/usr/bin/bash',   all_read_only,                          'path_by_hand', BY_HAND_LINES),
+        ('/usr/bin/bash',   {**all_read_only, '.bashrc': 0o644},    'path',         PATH_LINES),
+        ('/usr/bin/zsh',    all_read_only,                          'path',         PATH_LINES),
+        ('/usr/bin/fish',   {},                                     'path_by_hand', BY_HAND_LINES),
+    ]
+    for shell, files, reason, lines in cases:
+        reasons, shown = _reasons_with_real_script(shell, files)
+        assert reasons == [reason], (shell, files, reasons)
+        assert shown == _with_border(lines), (shell, files, shown)
+    return True
+
+
 def test_path_lines_fit_the_banner():
-    for line in PATH_LINES + [STEAMOS_LINE]:
+    for line in PATH_LINES + BY_HAND_LINES + [STEAMOS_LINE]:
         assert len(f'==  >>  {line}') <= 80, line
     assert 'Log out and back in' not in ' '.join(PATH_LINES)
     return True
@@ -177,6 +226,7 @@ def main():
         test_path_missing_on_an_ordinary_distro,
         test_path_missing_on_steamos_adds_the_game_mode_line,
         test_path_present_gives_no_line,
+        test_line_to_add_by_hand,
         test_path_lines_fit_the_banner,
     ]
     score = 0
