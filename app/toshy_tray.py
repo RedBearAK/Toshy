@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-__version__ = '20261226'
+__version__ = '20261228'
 
 # Indicator tray icon menu app for Toshy, using pygobject/gi
 TOSHY_PART      = 'tray'   # CUSTOMIZE TO SPECIFIC TOSHY COMPONENT! (gui, tray, config)
@@ -1022,15 +1022,16 @@ def main():
         """Callback for when settings change - update GTK UI."""
         GLib.idle_add(load_tray_icon_set_submenu_settings)
         GLib.idle_add(update_tray_icon)
+        GLib.idle_add(load_autoload_tray_icon_setting)
+        GLib.idle_add(load_start_splash_setting)
+        if not runtime.is_systemd:
+            GLib.idle_add(load_autostart_config_setting)
+        # The barebones menu does not have these submenus
         if not runtime.barebones_config:
             GLib.idle_add(load_prefs_submenu_settings)
             GLib.idle_add(load_capslock_mode_submenu_settings)
             GLib.idle_add(load_optspec_layout_submenu_settings)
             GLib.idle_add(load_kbtype_submenu_settings)
-            GLib.idle_add(load_autoload_tray_icon_setting)
-            GLib.idle_add(load_start_splash_setting)
-            if not runtime.is_systemd:
-                GLib.idle_add(load_autostart_config_setting)
             GLib.idle_add(load_overlay_submenu_settings)
 
     def on_service_status_changed(config_status, session_monitor_status):
@@ -1083,6 +1084,13 @@ def main():
     load_tray_icon_set_submenu_settings()
     update_tray_icon(at_startup=True)
 
+    # load the setting for the autostart tray icon item
+    load_autoload_tray_icon_setting()
+    load_start_splash_setting()
+    # load the setting for the "Autostart Toshy" item (non-systemd only)
+    if not runtime.is_systemd:
+        load_autostart_config_setting()
+
     if not runtime.barebones_config:
         # load the settings for the preferences submenu toggle items
         load_prefs_submenu_settings()
@@ -1092,12 +1100,6 @@ def main():
         load_optspec_layout_submenu_settings()
         # load the settings for the keyboard type submenu
         load_kbtype_submenu_settings()
-        # load the setting for the autostart tray icon item
-        load_autoload_tray_icon_setting()
-        load_start_splash_setting()
-        # load the setting for the "Autostart Toshy" item (non-systemd only)
-        if not runtime.is_systemd:
-            load_autostart_config_setting()
         # load the setting for the overlay bitmask submenu
         load_overlay_submenu_settings()
 

@@ -19,7 +19,7 @@ The tray icon's icon sets and their preference, which is stored for each desktop
     script removes them, and each parses and has no filters. The color
     and grayscale ones are opaque.
 """
-__version__ = '20261226'
+__version__ = '20261228'
 
 import os
 import re
@@ -335,8 +335,9 @@ class _Tray:
                      'TRAY_ICON_NAMES',
                      'resolve_icon_set', 'tray_icon_name'):
             self.scope[name] = getattr(tray_icons, name)
-        if not barebones:
-            for name in re.findall(r'\b(load_\w+)', ast.unparse(main_def)):
+        in_every_menu = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+        for name in re.findall(r'\b(load_\w+)', ast.unparse(main_def)):
+            if name in in_every_menu or not barebones:
                 self.scope.setdefault(name, lambda: None)
         exec(compile(ast.Module(body=picked, type_ignores=[]), TRAY_PATH, 'exec'), self.scope)
         self.indicator = self.scope['tray_indicator']
