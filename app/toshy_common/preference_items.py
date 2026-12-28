@@ -34,7 +34,7 @@ is absent too: it is stored for each desktop, and its values and labels are
 in toshy_common/tray_icons.py.
 """
 
-__version__ = '20261226'
+__version__ = '20261228'
 
 from dataclasses import dataclass, field
 
@@ -317,10 +317,11 @@ KBTYPE_GROUP = PrefChoiceGroup(
     values=KBTYPES,
     value_labels=KBTYPE_LABELS,
     default=KBTYPE_DEFAULT,
-    help_title='Temporary Keyboard Type',
+    help_title='Keyboard Type',
     help_text=(
-        'Temporarily override the detected keyboard type without saving '
-        'the setting.\n\n'
+        'Override the detected type of all keyboards. The choice is saved '
+        'and stays in effect, also after a restart or an update of Toshy, '
+        'until you set it back to Auto-Adapt.\n\n'
         'This is useful for testing different keyboard layouts or when '
         "the auto-detection doesn't work correctly for your hardware.\n\n"
         'See the FAQ page in the GitHub repo Wiki for more information '

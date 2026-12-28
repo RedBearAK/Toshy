@@ -12,7 +12,7 @@ The protocol modules are the ones of Toshy's COSMIC service, whose folder has th
 protocols. The D-Bus services themselves cannot be imported (they connect and start on import),
 so 'WindowTracker' keeps the same rules as their event handlers in a shorter form.
 """
-__version__ = '20261225'
+__version__ = '20261228'
 
 import os
 import sys
@@ -66,6 +66,7 @@ NO_DISPLAY_TEXT = ("'WAYLAND_DISPLAY' is not set here, so there is no Wayland co
                     "or on a text console.")
 NO_LIST_TEXT = ("'--list' cannot list the windows in this session: only the focused window is known here,\n"
                 "and 'toshy-window-check' without '--list' shows that one.")
+PRIVACY_TEXT = "Full window titles follow. Please look through them before you post them in a public issue."
 DIALOG_HINT = ("While Toshy is running, Shift+Option+Cmd+I,I (double-tap the 'I') shows the class and\n"
                 "title of the focused window.")
 
@@ -384,7 +385,7 @@ class Compositor:
 # ---- the command ----
 
 def print_windows(tracker):
-    print(f"Windows: {len(tracker.windows)}")
+    print(f"{PRIVACY_TEXT}\n\nWindows: {len(tracker.windows)}")
     for window in tracker.windows.values():
         print(f"\n  app ID (class):  {visible(window.app_id)}"
                 f"\n  title (name):    {visible(window.title)}"
@@ -407,7 +408,8 @@ def print_focused(current):
 
 def show_focused_window(compositor, tracker):
     """Print the focused window now and after each change. Ends with StopAsked or CannotCheck."""
-    print("The focused window, followed until Ctrl+C (quotes are not part of the text):", flush=True)
+    print(f"{PRIVACY_TEXT}\n\n"
+            "The focused window, followed until Ctrl+C (quotes are not part of the text):", flush=True)
     shown = ()
     while True:
         if shown and tracker.focused() is None:
@@ -425,7 +427,7 @@ def show_focused_window(compositor, tracker):
 def show_source(source, wait):
     """The same for a source of 'window_check_sources', which is asked again and again. 'wait'
     waits for some seconds, and ends the view with an exception."""
-    print(f"{source.intro}\n\nFollowed until Ctrl+C (quotes are not part of the text):", flush=True)
+    print(f"{source.intro}\n\n{PRIVACY_TEXT}\n\nFollowed until Ctrl+C (quotes are not part of the text):", flush=True)
     shown = ()
     while True:
         current = source.ask()

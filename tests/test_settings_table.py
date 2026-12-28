@@ -6,10 +6,12 @@ The PREFERENCES table in settings_class.py: the default of each preference, the 
 as, and what is made of the text in the database, texts of no use included. The expected texts are
 written out here, because the databases of earlier versions hold them.
 """
-__version__ = '20261226'
+__version__ = '20261228'
 
 import os
+import ast
 import sys
+import types
 import sqlite3
 
 import pytest
@@ -21,6 +23,7 @@ if SHIPPED_DIR not in sys.path:
     sys.path.insert(0, SHIPPED_DIR)
 from toshy_common import settings_class                 # noqa: E402
 from toshy_common.overlay_context import OverlayFlag    # noqa: E402
+from toshy_common.preference_items import KBTYPE_GROUP  # noqa: E402
 from toshy_common.settings_class import Settings        # noqa: E402
 
 DEFAULT_ROWS = {
@@ -152,6 +155,30 @@ def test_missing_row_changes_nothing(tmp_path, reported):
     cnfg.load_settings()
     assert (cnfg.multi_lang, cnfg.gui_theme_mode, cnfg.overlay_mask) == (True, 'dark', OverlayFlag.TERMINAL_ERGO)
     assert not reported
+
+
+@pytest.mark.parametrize('config_name', ['toshy_config.py', 'toshy_config_barebones.py'])
+def test_forced_keyboard_type_stays_as_its_help_says(tmp_path, config_name):
+    """Each start of the keymapper reads the stored type, and uses it instead of the user's own list"""
+    help_text = ' '.join(KBTYPE_GROUP.help_text.split())
+    assert 'saved and stays in effect, also after a restart' in help_text, help_text
+    with open(os.path.join(SHIPPED_DIR, 'default-toshy-config', config_name), encoding='utf-8') as config_file:
+        tree = ast.parse(config_file.read(), config_name)
+    picked = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'getKBtype']
+    code = compile(ast.Module(body=picked, type_ignores=[]), config_name, 'exec')
+
+    def type_after_a_restart():
+        scope = {'KeyContext': None, 'debug': lambda *args: None, 'KBTYPE': None, 'kbtype_cache_dct': {},
+                    'kbds_UserCustom_dct_cf': {'obscure board': 'Chromebook'}, 'cnfg': Settings(str(tmp_path))}
+        exec(code, scope)
+        scope['getKBtype'](types.SimpleNamespace(device_name='Obscure Board'))
+        return scope['KBTYPE']
+    assert type_after_a_restart() == 'Chromebook'
+    for chosen, used in (('IBM', 'IBM'), ('Apple', 'Apple'), ('Auto-Adapt', 'Chromebook'), ('Windows', 'Windows')):
+        cnfg = Settings(str(tmp_path))
+        cnfg.override_kbtype = chosen
+        cnfg.save_settings()
+        assert [type_after_a_restart() for _start in range(3)] == [used] * 3
 
 
 def test_debug_output_names_everything(tmp_path):

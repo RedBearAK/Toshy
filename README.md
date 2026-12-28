@@ -609,11 +609,11 @@ The `OptSpec Layout` submenu in the tray icon (or the radio buttons in the GUI a
 
 ### Keyboard Type submenu
 
-This submenu is a sort of temporary hack to force all attached keyboard devices to be seen as a specific type, which disables on-the-fly auto-adaptation, in case your keyboard type is being misidentified. You will receive a notification warning that this is only meant as a temporary fix while you follow the instructions to get the config file to correctly identify your keyboard type. If you restart Toshy, the setting will not be saved.  
+This submenu is a sort of temporary hack to force all attached keyboard devices to be seen as a specific type, which disables on-the-fly auto-adaptation, in case your keyboard type is being misidentified. You will receive a notification warning that this is only meant as a temporary fix while you follow the instructions to get the config file to correctly identify your keyboard type. The setting is saved and stays in effect, also after a restart or an update of Toshy, until you set it back to `Auto-Adapt`.  
 
 The main reason you'd need to use this is when a keyboard that is not made by Apple either was made for use with macOS, or just has the modifier keys next to the Space bar swapped like an Apple keyboard (common in small keyboards made to work with multiple devices including iOS/iPadOS devices), so you need to force it to be treated like an Apple keyboard. These types of keyboards can't be easily identified as the correct type by just looking at the device name.  
 
-After verifying that the forced keyboard type puts the modifiers in the correct place to work with muscle memory from using an Apple keyboard with macOS, you'll want to fix this permanently by opening your config file and editing the custom dictionary item to make the config see your device name as the correct type. See [here](https://github.com/RedBearAK/toshy/wiki/FAQ-(Frequently-Asked-Questions)#my-keyboard-is-not-recognized-as-the-correct-type) for more information.
+After verifying that the forced keyboard type puts the modifiers in the correct place to work with muscle memory from using an Apple keyboard with macOS, you'll want to fix this permanently by opening your config file and editing the custom dictionary item to make the config see your device name as the correct type. Then set this submenu back to `Auto-Adapt`, because a forced type is used instead of that item. See [here](https://github.com/RedBearAK/toshy/wiki/FAQ-(Frequently-Asked-Questions)#my-keyboard-is-not-recognized-as-the-correct-type) for more information.
 
 ◊  
 
@@ -751,7 +751,7 @@ toshy-devices               (show the keymapper's list of evdev devices)
 toshy-versions              (show versions of some major Toshy components)
 ```
 
-In a Wayland session, `toshy-window-check` tells whether the compositor lets Toshy see which window has the focus, and which settings to change if Toshy doesn't know the compositor yet. Where it can, it then shows the class and title of the focused window (the values that the config file matches) until you press `Ctrl+C`. On KDE Plasma they come from Toshy's own D-Bus service, on GNOME from the shell extension, and in an X11 session from the X server.  
+In a Wayland session, `toshy-window-check` tells whether the compositor lets Toshy see which window has the focus, and which settings to change if Toshy doesn't know the compositor yet. Where it can, it then shows the class and title of the focused window (the values that the config file matches) until you press `Ctrl+C`. On KDE Plasma they come from Toshy's own D-Bus service, on GNOME from the shell extension, and in an X11 session from the X server. The output has full window titles, so please look through it before you post it in a public issue.  
 
 ```
 toshy-window-check             (check the session, then follow the focused window)

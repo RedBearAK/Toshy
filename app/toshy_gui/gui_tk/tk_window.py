@@ -10,7 +10,7 @@ The controls never write a value that was only shown: Tk runs a control's comman
 clicks it, not when its variable is set.
 """
 
-__version__ = '20261226'
+__version__ = '20261228'
 
 import os
 import queue
@@ -110,6 +110,8 @@ class PreferencesWindow:
         self.notebook.enable_traversal()
         self.pages, self.tabs = [], {}
         for name, tab_class in TABS:
+            if tab_class is OverlaysTab and self.runtime.barebones_config:
+                continue        # a barebones config has no overlays
             page = ScrolledPage(self.notebook)
             tab = tab_class(page.body, self)
             tab.pack(fill=tk.BOTH, expand=True)

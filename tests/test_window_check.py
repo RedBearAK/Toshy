@@ -10,9 +10,10 @@ stand-in window handles, and the sockets are the test's own.
 
 Runnable standalone (accumulates a score in main) and collectable by pytest.
 """
-__version__ = '20261225'
+__version__ = '20261228'
 
 import gc
+import io
 import os
 import sys
 import shutil
@@ -21,6 +22,7 @@ import socket
 import tempfile
 import weakref
 import threading
+import contextlib
 import subprocess
 import importlib.util
 
@@ -137,6 +139,29 @@ def test_text_is_exact_and_shows_hidden_characters():
     for text, shown in (('Ünï — it\'s "ok" \\d+', '\'Ünï — it\'s "ok" \\d+\''), ('', "''"), (None, '(none)'),
                         ('a\tb\x1b[31m\u200bc\xa0d', "'a\\tb\\x1b[31m\\u200bc\\xa0d'")):
         assert window_check.visible(text) == shown, (text, window_check.visible(text))
+    return True
+
+
+def test_window_titles_come_after_a_line_about_public_issues():
+    class Compositor:
+        def handle_events(self):
+            raise window_check.StopAsked
+
+    def follow(tracker):
+        with contextlib.suppress(window_check.StopAsked):
+            window_check.show_focused_window(Compositor(), tracker)
+
+    _answers, _handles, tracker = _tracker_answers()
+    window, = tracker.windows.values()
+    window.title = 'Re: my secret'
+    tracker.focused_handle, = tracker.windows
+    for show in (window_check.print_windows, follow):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            show(tracker)
+        warning, _gap, _heading, *shown = output.getvalue().split('\n')
+        assert warning == window_check.PRIVACY_TEXT and 'public issue' in warning, output.getvalue()
+        assert "'Re: my secret'" in ''.join(shown), output.getvalue()
     return True
 
 
@@ -268,6 +293,7 @@ def main():
         test_same_answers_as_the_services,
         test_the_manager_is_kept,
         test_text_is_exact_and_shows_hidden_characters,
+        test_window_titles_come_after_a_line_about_public_issues,
         test_every_method_of_the_keymapper_has_its_words,
         test_which_protocol_is_followed,
         test_verdict_and_the_settings_it_names,

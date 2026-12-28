@@ -11,7 +11,7 @@ stand-in shell with one of the extensions is, asked by the keymapper's real clas
 Needs what that bench needs, and 'pywayland', 'dbus' and 'xwaykeyz' for the Python that runs the
 tests; skipped without them.
 """
-__version__ = '20261225'
+__version__ = '20261228'
 
 import os
 import re
@@ -37,6 +37,7 @@ from tests.test_kwin_load_by_path import Child, bench                       # no
 from tests.test_kwin_has_window import ask as report
 from tests.test_window_check import COMMAND
 from toshy_common import window_check_sources as sources
+from toshy_common.window_check import PRIVACY_TEXT
 
 NOTES       = ('notes.txt \u2014 Kate', 'org.kde.kate', 'kate')
 OTHER_NOTES = ('other.txt \u2014 Kate', 'org.kde.kate', 'kate')
@@ -244,11 +245,13 @@ def test_ends_without_a_live_view(command, session_type, window_mgr, options, wa
     text = child.read_to_end()
     assert child.process.wait(timeout=10) == 0, text
     assert wanted in text and unwanted not in text and 'Traceback' not in text, text
+    assert PRIVACY_TEXT not in text, 'no titles here'
 
 
 def test_x11_without_an_x_server(command):
     view = command('x11', 'openbox')        # no 'DISPLAY' is set
     view.wait_for_entries('The X server at')
+    assert PRIVACY_TEXT in view.text().partition('Followed until Ctrl+C')[0]
     view.interrupt()
 
 

@@ -7,10 +7,13 @@ at each report of the service monitor: an update disables them and enables them 
 runs. Without systemd it follows the stored preference. Following never switches anything, and a
 switch the user makes meanwhile stays as it is shown.
 
-The item's functions and statements and main() are taken from 'toshy_tray.py' and run on stand-ins,
+The two other items of its submenu follow their preferences, with the barebones config too, whose menu
+has fewer items: all of them follow, and nothing that this menu does not have is asked for.
+
+The items' functions and statements and main() are taken from 'toshy_tray.py' and run on stand-ins,
 with the real 'autostart_manager' on a fake 'systemctl'.
 """
-__version__ = '20261226'
+__version__ = '20261228'
 
 import os
 import ast
@@ -29,9 +32,12 @@ from toshy_common import autostart_manager      # noqa: E402
 TRAY_PATH = os.path.join(SHIPPED_DIR, 'toshy_tray.py')
 CONFIG, SESSMON = 'toshy-config.service', 'toshy-session-monitor.service'
 FUNCTIONS = {'main', 'show_autostart_toshy', 'load_autostart_services_state', 'load_autostart_config_setting',
-             'fn_toggle_toshy_svcs_autostart', 'fn_save_autostart_config_setting'}
+             'fn_toggle_toshy_svcs_autostart', 'fn_save_autostart_config_setting',
+             'load_autoload_tray_icon_setting', 'fn_save_autoload_tray_icon_setting',
+             'load_start_splash_setting', 'fn_save_start_splash_setting',
+             'for_user_changes', 'set_item_active_thread_safe'}
 MADE = {'toshy_svc_config_unit_enabled', 'toshy_svc_sessmon_unit_enabled', 'autostart_toshy_switches',
-        'autostart_toshy_item'}
+        'autostart_toshy_item', 'autoload_tray_icon_item', 'start_splash_item'}
 
 
 class _CheckItem:
@@ -63,7 +69,7 @@ class _CheckItem:
 
 
 class _Tray:
-    def __init__(self, monkeypatch, enabled=(CONFIG, SESSMON), systemd=True, preference=True):
+    def __init__(self, monkeypatch, enabled=(CONFIG, SESSMON), systemd=True, preference=True, barebones=False):
         self.enabled, self.queue, self.commands, self.saves = set(enabled), [], [], []
         self.while_reading = self.while_switching = lambda: None
         self.read_threads = set()
@@ -72,19 +78,24 @@ class _Tray:
             run=self.systemctl, CalledProcessError=subprocess.CalledProcessError))
         monkeypatch.setattr(autostart_manager, 'set_config_autostart',
                             lambda state, runtime: self.commands.append(('entry', state)))
+        monkeypatch.setattr(autostart_manager, 'set_tray_icon_autostart',
+                            lambda state, runtime: self.commands.append(('tray entry', state)))
         with open(TRAY_PATH, encoding='utf-8') as tray_file:
             tree = ast.parse(tray_file.read(), TRAY_PATH)
-        # The statements that make the item, without the menu it goes into
+        # The statements that make the items. The menu they go into takes anything.
         picked = [node for node in tree.body
                   if (isinstance(node, ast.FunctionDef) and node.name in FUNCTIONS)
-                  or (isinstance(node, (ast.Assign, ast.If)) and MADE & {
+                  or (isinstance(node, (ast.Assign, ast.Expr, ast.If)) and MADE & {
                       part.id for part in ast.walk(node) if isinstance(part, ast.Name)})]
         nothing = lambda *args, **kwargs: None      # noqa: E731
-        self.cnfg = types.SimpleNamespace(autostart_config_nonsystemd=preference, load_settings=nothing,
+        self.cnfg = types.SimpleNamespace(autostart_config_nonsystemd=preference, autoload_tray_icon=True,
+                                          start_splash=True, load_settings=nothing,
                                           save_settings=lambda: self.saves.append('saved'))
         self.scope = {
             'os': os, 'cnfg': self.cnfg, 'autostart_manager': autostart_manager, 'debug': nothing,
-            'runtime': types.SimpleNamespace(is_systemd=systemd, barebones_config=False),
+            'runtime': types.SimpleNamespace(is_systemd=systemd, barebones_config=barebones),
+            'autostart_submenu': types.SimpleNamespace(append=nothing),
+            'threading': threading, 'showing_a_setting': False,
             'tray_gets_status': systemd, 'shutil': types.SimpleNamespace(which=lambda name: name),
             'time': types.SimpleNamespace(sleep=nothing),
             'subprocess': types.SimpleNamespace(run=nothing, CalledProcessError=subprocess.CalledProcessError),
@@ -101,13 +112,14 @@ class _Tray:
             'session_monitor_status_item': types.SimpleNamespace(set_label=nothing),
         }
         exec(compile(ast.Module(body=picked, type_ignores=[]), TRAY_PATH, 'exec'), self.scope)
-        for name in self.scope['main'].__code__.co_names:
-            if name.startswith(('load_', 'update_')):
+        # A function that the barebones menu lacks is missing here too: asking for it fails
+        in_every_menu = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+        main_code = self.scope['main'].__code__
+        used_names = set(main_code.co_names).union(
+            *(constant.co_names for constant in main_code.co_consts if hasattr(constant, 'co_names')))
+        for name in used_names:
+            if name.startswith(('load_', 'update_')) and (name in in_every_menu or not barebones):
                 self.scope.setdefault(name, nothing)
-        for constant in self.scope['main'].__code__.co_consts:
-            for name in getattr(constant, 'co_names', ()):
-                if name.startswith(('load_', 'update_')):
-                    self.scope.setdefault(name, nothing)
         self.item = self.scope['autostart_toshy_item']
         self.scope['main']()
 
@@ -219,6 +231,38 @@ def test_item_follows_the_preference_without_systemd(monkeypatch):
     tray.item.set_active(False)
     assert tray.commands == [('entry', False)] and tray.saves == ['saved']
     assert tray.cnfg.autostart_config_nonsystemd is False and tray.item.blocked == []
+
+
+@pytest.mark.parametrize('systemd', [True, False])
+@pytest.mark.parametrize('barebones', [False, True])
+def test_submenu_follows_the_preferences_with_each_config(monkeypatch, barebones, systemd):
+    tray = _Tray(monkeypatch, systemd=systemd, barebones=barebones)
+    items = [tray.scope['autoload_tray_icon_item'], tray.scope['start_splash_item']]
+    names = ['autoload_tray_icon', 'start_splash']
+    if not systemd:
+        items.append(tray.item)
+        names.append('autostart_config_nonsystemd')
+    assert [item.active for item in items] == [True] * len(items)
+    for values in ((False, True, False), (False, False, True), (True, False, True), (True, False, True),
+                   (False, True, True)):
+        for name, value in zip(names, values):
+            setattr(tray.cnfg, name, value)     # by another program
+        tray.on_settings_changed()
+        tray.run_queue()
+        assert [item.active for item in items] == list(values[:len(items)])
+    assert tray.commands == [] and tray.saves == [], 'shown, not switched or saved again'
+    items[0].set_active(True)                   # one click of the user switches it
+    assert tray.cnfg.autoload_tray_icon is True
+    assert tray.commands == [('tray entry', True)] and tray.saves == ['saved']
+
+
+def test_barebones_tray_starts_with_the_stored_preferences(monkeypatch):
+    """Those changed after the menu was made, and before the settings monitor started"""
+    tray = _Tray(monkeypatch, systemd=False, barebones=True)
+    items = [tray.scope[name] for name in ('autoload_tray_icon_item', 'start_splash_item', 'autostart_toshy_item')]
+    tray.cnfg.autoload_tray_icon = tray.cnfg.autostart_config_nonsystemd = False
+    tray.scope['main']()
+    assert [item.active for item in items] == [False, True, False] and tray.saves == []
 
 
 def test_the_setup_script_starts_the_session_monitor_after_enabling_all():

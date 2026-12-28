@@ -10,7 +10,7 @@ folder of the test. The service manager, the notifications and the autostart fun
 Skipped without tkinter or Xvfb. Without the 'sv_ttk' theme the window has Tk's own 'clam' look, and
 the scenario of the theme switch puts in a small stand-in.
 """
-__version__ = '20261226'
+__version__ = '20261228'
 
 import os
 import re
@@ -71,7 +71,8 @@ class Scene:
             send_notification=lambda message, **options: self.notes.append(message))
         self.window = PreferencesWindow(self.cnfg, runtime, manager, ntfy, desktop_env, '20260102')
         self.window.root.deiconify()
-        self.options, self.keyboard, self.overlays, self.startup = self.window.tabs.values()
+        self.options, self.keyboard, self.overlays, self.startup = (
+            self.window.tabs.get(name) for name in ('Options', 'Keyboard', 'Overlays', 'Startup and Tools'))
         self.pump()
 
     def pump(self, until=None, seconds=5):
@@ -123,8 +124,20 @@ def _texts(widget):
 
 # -------- The scenarios ------------------------------------------------------
 
+def _shown_tabs(scene):
+    """The titles in the notebook. Each belongs to the tab that has this name."""
+    notebook = scene.window.notebook
+    assert [notebook.nametowidget(page) for page in notebook.tabs()] == scene.window.pages
+    for page, tab in zip(scene.window.pages, scene.window.tabs.values()):
+        assert tab.master is page.body
+    titles = [notebook.tab(page, 'text') for page in notebook.tabs()]
+    assert titles == list(scene.window.tabs)
+    return titles
+
+
 def scenario_options_are_the_shared_ones():
     scene = Scene()
+    assert _shown_tabs(scene) == ['Options', 'Keyboard', 'Overlays', 'Startup and Tools']
     assert list(scene.options.switches) == [toggle.attr_name for toggle in PREF_TOGGLES]
     for toggle in PREF_TOGGLES:
         assert scene.options.switches[toggle.attr_name].button.cget('text') == toggle.label_long
@@ -390,11 +403,19 @@ def scenario_without_systemd():
 
 def scenario_barebones():
     scene = Scene(barebones=True)
+    assert _shown_tabs(scene) == ['Options', 'Keyboard', 'Startup and Tools'], 'it has no overlays'
     assert _texts(scene.options) == ['Barebones configuration']
     assert list(scene.keyboard.choices) == ['override_kbtype']
     scene.change_outside(lambda other: setattr(other, 'multi_lang', True))
     assert scene.changed_by(scene.keyboard.choices['override_kbtype'].buttons['IBM'].invoke) == \
         {'override_kbtype': 'IBM'}
+    # The tab after the missing one follows changes too
+    scene.change_outside(lambda other: setattr(other, 'start_splash', False))
+    assert scene.startup.start_splash.variable.get() is False
+    assert scene.changed_by(scene.startup.start_splash.button.invoke) == {'start_splash': True}
+    scene.enabled = True
+    scene.window.on_service_report('Active', 'Active')
+    scene.pump(scene.startup.autostart.get)
 
 
 def scenario_tools():
