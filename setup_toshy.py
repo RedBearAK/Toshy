@@ -7051,16 +7051,22 @@ def new_config_text(default_cfg_path: str) -> 'tuple[str, list[str]]':
 
 
 # Made beside a barebones config when they are not there: the file for the user's own keymaps, which
-# that config loads, and settings that let an editor find the names that can be used in it.
-barebones_user_file_names = ('my_keymaps.py', 'pyrightconfig.json')
+# that config loads, and settings that let an editor find the names that can be used in it. Each with
+# the name of its clean copy in 'default-toshy-config', which differs so that nobody takes the one
+# for the other.
+barebones_user_files = {
+    'my_keymaps.py':            'my_keymaps_barebones.py',
+    'pyrightconfig.json':       'pyrightconfig_barebones.json',
+}
 
 
 def write_barebones_user_files(new_app_path: str, dest_dir_path: str, slice_was_carried: bool):
-    """Write the files of barebones_user_file_names into 'dest_dir_path'. With the user's own
+    """Write the files of barebones_user_files into 'dest_dir_path'. With the user's own
     'barebones_user_cfg' slice in the new config, the example keymap is commented out: the slice has
     it already, or the user changed it or took it out there."""
-    for name in barebones_user_file_names:
-        with open(os.path.join(new_app_path, 'default-toshy-config', name), encoding='UTF-8') as file:
+    for name, clean_copy_name in barebones_user_files.items():
+        clean_copy_path = os.path.join(new_app_path, 'default-toshy-config', clean_copy_name)
+        with open(clean_copy_path, encoding='UTF-8') as file:
             file_text = file.read()
         if name == 'my_keymaps.py' and slice_was_carried:
             intro_text, keymap_word, rest_text = file_text.partition('keymap(')
@@ -7121,7 +7127,7 @@ def install_toshy_files():
     moves = [(os.path.join(toshy_dir_path, name), os.path.join(old_dir_path, name)) for name in old_names]
     # The user's from the moment they are there: never replaced, whatever has the name. (An older
     # layout has a 'pyrightconfig.json' of Toshy's own, which goes with the old files.)
-    new_user_names = [name for name in barebones_user_file_names
+    new_user_names = [name for name in barebones_user_files
                         if barebones_word and (name in old_names or
                             not os.path.lexists(os.path.join(toshy_dir_path, name)))]
     # The config file is last: it needs the others, and it is the only one that goes over an old

@@ -39,3 +39,8 @@ If the problem is in that file, move it out of the way. The config starts withou
 
 mv ~/.config/toshy/my_keymaps.py ~/.config/toshy/my_keymaps.py.old
 toshy-services-restart
+
+To begin again with a clean copy of it:
+
+cp ~/.config/toshy/app/default-toshy-config/my_keymaps_barebones.py ~/.config/toshy/my_keymaps.py
+toshy-services-restart

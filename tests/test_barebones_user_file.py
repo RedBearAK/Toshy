@@ -92,8 +92,9 @@ def new_barebones():
 
 def test_first_install_makes_the_files_and_loads_them(new_barebones):
     toshy_dir = new_barebones.toshy_dir
-    for name in ('my_keymaps.py', 'pyrightconfig.json'):
-        assert _read(toshy_dir, name) == _read(SHIPPED_DIR, 'default-toshy-config', name), name
+    for name, clean_copy_name in (('my_keymaps.py', 'my_keymaps_barebones.py'),
+                                    ('pyrightconfig.json', 'pyrightconfig_barebones.json')):
+        assert _read(toshy_dir, name) == _read(SHIPPED_DIR, 'default-toshy-config', clean_copy_name), name
     settings = json.loads(_read(toshy_dir, 'pyrightconfig.json'))
     assert (settings['venvPath'], settings['venv'], settings['extraPaths']) == ('.', '.venv', ['app'])
     before = set(os.listdir(toshy_dir))
@@ -124,7 +125,7 @@ def test_updates_keep_what_the_user_has(slice_body, keymaps):
         assert (status, found['keymaps']) == (0, keymaps + [DIAGNOSTICS]), printed
         assert '"venvPath"' in _read(update.toshy_dir, 'pyrightconfig.json')
         # The example works when the marks are taken away
-        shipped = _read(SHIPPED_DIR, 'default-toshy-config', 'my_keymaps.py')
+        shipped = _read(SHIPPED_DIR, 'default-toshy-config', 'my_keymaps_barebones.py')
         made = _read(update.toshy_dir, 'my_keymaps.py')
         assert made != shipped and made.count('\n') == shipped.count('\n')
         intro_text, _, example_text = made.partition('# keymap(')
