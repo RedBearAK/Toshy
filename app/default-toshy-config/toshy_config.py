@@ -5958,7 +5958,7 @@ if DESKTOP_ENV == 'sway':
     }, when = lambda ctx:
         cnfg.screen_has_focus and
         ctx_ovl_terminal_ergo and
-        ctx_app_is_terminal
+        ctx_app_is_terminal and not ctx_vscode_in_terminal
     )
 
 if DESKTOP_ENV == 'xfce':

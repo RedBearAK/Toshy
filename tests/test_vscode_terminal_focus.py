@@ -79,18 +79,24 @@ def _defined_name(node):
 class Editor:
     """The wanted part of the config, asked what it sends in a window."""
 
-    def __init__(self):
+    def __init__(self, desktop=None):
         with open(CONFIG_PATH, encoding='utf-8') as config_file:
             tree = ast.parse(config_file.read())
         wanted = WANTED_NAMES | WANTED_KEYMAPS
         nodes = [node for node in tree.body if _defined_name(node) in wanted]
         assert {_defined_name(node) for node in nodes} == wanted
+        if desktop:
+            # The keymaps of one desktop stand in an 'if' of their own
+            blocks = [node for node in tree.body if isinstance(node, ast.If)
+                        and ast.unparse(node.test) == f'DESKTOP_ENV == {desktop!r}']
+            assert blocks, desktop
+            nodes = [node for node in tree.body if node in nodes or node in blocks]
         self.config = {name: getattr(config_api, name) for name in dir(config_api) if name[0] != '_'}
         self.config.update({name: lambda *args: None for name in UNUSED_NAMES})
         self.config.update(clas='clas', name='name', ignore_combo='ignored', OFlag=OFlag,
                             hmp_is_remote=lambda ctx: False, getKBtype=lambda ctx: None,
                             _update_caps_mode_flags=lambda: None, _get_iEF2_context=lambda ctx: None,
-                            KBTYPE='Windows',
+                            KBTYPE='Windows', DESKTOP_ENV=desktop,
                             cnfg=SimpleNamespace(screen_has_focus=True, overlay_mask=~0))
         registered = len(config_api._KEYMAPS)
         try:
@@ -152,6 +158,15 @@ def test_the_terminal_keeps_maximize_and_the_virtual_consoles(editor):
         assert editor.sent(C(shortcut), IN_TERMINAL[0]) == C(target), shortcut
         assert editor.sent(C(shortcut), '', wm_class='org.kde.konsole') == C(target), shortcut
         assert editor.sent(C(shortcut), EDITOR) is None, shortcut
+
+
+def test_quit_on_sway_is_the_editors_own():
+    # Terminal apps on sway quit with Shift+Ctrl+Q, all others and VSCode with Ctrl+Q
+    sway = Editor(desktop='sway')
+    for title in IN_TERMINAL + NOT_IN_TERMINAL:
+        assert sway.sent(C('RC-Q'), title) == C('C-Q'), title
+    assert sway.sent(C('RC-Q'), '', wm_class='org.kde.konsole') == C('Shift-C-Q')
+    assert sway.sent(C('RC-Q'), IN_TERMINAL[0], wm_class='gedit') == C('C-Q')
 
 
 @pytest.mark.parametrize('kbtype', ['Windows', 'Apple', 'IBM', 'Chromebook'])
