@@ -2471,6 +2471,10 @@ modmap("Caps mode - cmd - Terms - Mac/Win kbd", {
 
 
 # [Global GUI conditional modmaps] Change modifier keys as in xmodmap
+# The physical Ctrl key (on some keyboards another key) becomes Super here, while the "Terms" modmaps
+# further down keep a real Ctrl. That is deliberate: it is the only key that can be held as Super, and
+# the "Super-" remaps in "General GUI" stay out of terminals because of it.
+# See docs/why-ctrl-becomes-super.md in the Toshy repository.
 modmap("Cond modmap - GUI - IBM kbd - multi_lang OFF", {
     # - IBM
     Key.RIGHT_ALT:              Key.RIGHT_CTRL,                 # IBM - Multi-language (Remove)
