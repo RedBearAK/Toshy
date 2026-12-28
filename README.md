@@ -751,7 +751,7 @@ toshy-devices               (show the keymapper's list of evdev devices)
 toshy-versions              (show versions of some major Toshy components)
 ```
 
-In a Wayland session, `toshy-window-check` tells whether the compositor lets Toshy see which window has the focus, and which settings to change if Toshy doesn't know the compositor yet. Where it can, it then shows the class and title of the focused window (the values that the config file matches) until you press `Ctrl+C`. On KDE Plasma they come from Toshy's own D-Bus service, on GNOME from the shell extension, and in an X11 session from the X server.  
+In a Wayland session, `toshy-window-check` tells whether the compositor lets Toshy see which window has the focus, and which settings to change if Toshy doesn't know the compositor yet. Where it can, it then shows the class and title of the focused window (the values that the config file matches) until you press `Ctrl+C`. On KDE Plasma they come from Toshy's own D-Bus service, on GNOME from the shell extension, and in an X11 session from the X server. The output has full window titles, so please look through it before you post it in a public issue.  
 
 ```
 toshy-window-check             (check the session, then follow the focused window)
