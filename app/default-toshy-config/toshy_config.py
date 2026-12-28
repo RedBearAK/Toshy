@@ -5334,7 +5334,9 @@ keymap("Sublime Text", {
     ctx_ovl_macos_globals and
     hmp_is_sublime_text(ctx) )
 
-# From Zed's default keymaps for macOS and Linux (v1.33.0). Its other Cmd shortcuts need no remap.
+# From Zed's default keymaps for macOS and Linux (v1.33.0). Most of its other Cmd
+# shortcuts work as they are. Don't add Cmd+Backspace as Shift+Home, Backspace: outside of the editor
+# Backspace deletes files or discards changes, and the panels can't be told apart here.
 hmp_is_zed                      = matchProps(clas="^dev.zed.Zed.*$")
 keymap("Zed code editor", {
     C("RC-g"):                  C("F3"),                        # Find next
