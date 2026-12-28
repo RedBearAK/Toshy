@@ -729,10 +729,14 @@ const plan = JSON.parse(process.argv[3]);
 const sends = [];
 const timers = [];
 let round = -1;             // -1: the script's top-level code
+function signal() {
+    const handlers = [];
+    return {connect(handler) { handlers.push(handler); }, emit() { handlers.forEach(fn => fn()); }};
+}
 function windowFor(entry) {
     if (!entry) return null;
     return {caption: entry[0], resourceClass: entry[1], resourceName: entry[2],
-            captionChanged: {connect() {}}};
+            captionChanged: signal(), windowClassChanged: signal()};
 }
 const workspace = {
     windowList() { return []; },
@@ -740,7 +744,7 @@ const workspace = {
         return windowFor(plan.active[Math.min(Math.max(round, 0), plan.active.length - 1)]);
     },
     windowActivated: {connect(handler) { workspace.onActivated = handler; }},
-    windowRemoved: {connect() {}},
+    windowRemoved: {connect(handler) { workspace.onRemoved = handler; }},
 };
 class QTimer {
     constructor() {
@@ -754,6 +758,7 @@ class QTimer {
 }
 function callDBus(...args) {
     sends.push({round: round, method: String(args[3]), cls: args.length > 5 ? String(args[5]) : null,
+                title: String(args[4]),
                 callback: typeof args[args.length - 1] === 'function'});
 }
 function readConfig(key, fallback) { return fallback; }
@@ -761,6 +766,17 @@ eval(source + '\n;globalThis.loadState = () => ({tries: loadReportTries});');
 for (round = 0; round < plan.rounds; round++) {
     if (round === plan.eventAt) workspace.onActivated(windowFor(plan.eventWindow));
     for (const timer of timers) if (timer.active) timer.fn();
+}
+// Steps on named windows that stay the same object: [step, window, new value]
+const named = {};
+for (const [step, name, value] of plan.steps || []) {
+    if (step === 'open') named[name] = windowFor(value);
+    else if (step === 'activate') workspace.onActivated(named[name] || null);
+    else if (step === 'close') workspace.onRemoved(named[name]);
+    else if (step === 'title') { named[name].caption = value; named[name].captionChanged.emit(); }
+    else if (step === 'class') { named[name].resourceClass = value; named[name].windowClassChanged.emit(); }
+    else if (step === 'no signal') delete named[name][value];
+    else throw new Error('unknown step: ' + step);
 }
 console.log(JSON.stringify(Object.assign({sends: sends, timers: timers.length,
                                           timersActive: timers.filter(t => t.active).length},
@@ -829,6 +845,49 @@ def test_kwin_script_under_node():
     return True
 
 
+def _sent_after(steps: 'list') -> 'list':
+    """(class, title) of each send for the steps, with no window at load"""
+    result = _run_under_node({'active': [None], 'timer': False, 'rounds': 0, 'eventAt': -5,
+                              'steps': steps})
+    return [(send['cls'], send['title']) for send in result['sends']]
+
+
+def test_changes_of_the_active_window_are_sent():
+    """A new title or a new class of the active window is sent at once, without a window switch,
+    and once however often the window was activated. Changes of other windows are not sent, and
+    a window without one of the signals still reports the other."""
+    if shutil.which('node') is None:
+        try:
+            import pytest
+        except ImportError:
+            print('SKIP test_changes_of_the_active_window_are_sent: no node')
+            return True
+        pytest.skip('node is not installed')
+    editor, shell = ['alpha.txt', 'org.kde.kate', 'kate'], ['bash', 'org.kde.konsole', 'konsole']
+    opened = [['open', 'editor', editor], ['open', 'shell', shell], ['activate', 'editor']]
+
+    assert _sent_after(opened + [['class', 'editor', 'kate-terminal'], ['title', 'editor', 'beta.txt'],
+                                 ['class', 'editor', 'org.kde.kate']]) == [
+        ('org.kde.kate', 'alpha.txt'), ('kate-terminal', 'alpha.txt'),
+        ('kate-terminal', 'beta.txt'), ('org.kde.kate', 'beta.txt')]
+
+    assert _sent_after(opened + [['activate', 'shell'], ['class', 'editor', 'other'],
+                                 ['title', 'editor', 'gamma.txt'], ['activate', 'editor'],
+                                 ['class', 'editor', 'third'], ['class', 'shell', 'fourth']]) == [
+        ('org.kde.kate', 'alpha.txt'), ('org.kde.konsole', 'bash'), ('other', 'gamma.txt'),
+        ('third', 'gamma.txt')]
+
+    assert _sent_after(opened + [['close', 'editor'], ['class', 'editor', 'late']]) == [
+        ('org.kde.kate', 'alpha.txt')]
+
+    for missing, sent in (('captionChanged', ('new', 'alpha.txt')),
+                          ('windowClassChanged', ('org.kde.kate', 'delta.txt'))):
+        step = ['class', 'editor', 'new'] if missing == 'captionChanged' else ['title', 'editor', 'delta.txt']
+        assert _sent_after([opened[0], ['no signal', 'editor', missing], ['activate', 'editor'],
+                            step]) == [('org.kde.kate', 'alpha.txt'), sent], missing
+    return True
+
+
 def main() -> int:
     test_fns = [
         test_reload_order_with_each_tool,
@@ -855,6 +914,7 @@ def main() -> int:
         test_setup_kickstarts_only_on_a_placeholder,
         test_kwin_script_text,
         test_kwin_script_under_node,
+        test_changes_of_the_active_window_are_sent,
     ]
     results_lst = []
     for test_fn in test_fns:

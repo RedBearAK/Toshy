@@ -12,7 +12,7 @@
             }
         ],
         "Id": "toshy-dbus-notifyactivewindow",
-        "Version": "1.4",
+        "Version": "1.5",
         "License": "GPLv3",
         "Website": "https://github.com/RedBearAK/toshy"
     },

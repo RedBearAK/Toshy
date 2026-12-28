@@ -1,5 +1,5 @@
 /*
-KWin Script Toshy D-Bus Notify Active Window - (With caption change detection)
+KWin Script Toshy D-Bus Notify Active Window - (With caption and class change detection)
 (C) 2023-25 RedBearAK <64876997+RedBearAK@users.noreply.github.com>
 GNU General Public License v3.0
 */
@@ -31,9 +31,9 @@ if (isKDE6) {
     connectWindowClosed = (handler) => workspace.clientRemoved.connect(handler);
 }
 
-// Track which windows already have caption change listeners to avoid duplicates
+// Track which windows already have change listeners (caption, class) to avoid duplicates
 let trackedWindows = new Set();
-// Track the currently active window for caption changes
+// Track the currently active window for caption and class changes
 let currentActiveWindow = null;
 
 function notifyActiveWindow(window) {
@@ -65,23 +65,25 @@ function onWindowActivated(window) {
     debug("Window activated:", window.caption);
     notifyActiveWindow(window);
     
-    // Update which window we're tracking for caption changes
+    // Update which window we're tracking for caption and class changes
     currentActiveWindow = window;
     
-    // Set up caption change tracking for this window (only once per window)
-    if (window.captionChanged && !trackedWindows.has(window)) {
-        debug("Setting up caption tracking for:", window.caption);
+    // Set up caption and class change tracking for this window (only once per window)
+    if (!trackedWindows.has(window)) {
+        debug("Setting up caption and class tracking for:", window.caption);
         trackedWindows.add(window);
-        
-        window.captionChanged.connect(() => {
+
+        const onWindowChanged = () => {
             // Only notify if this window is still the active one
             if (window === currentActiveWindow) {
-                debug("Active window caption changed:", window.caption);
+                debug("Active window caption or class changed:", window.caption);
                 notifyActiveWindow(window);
             } else {
-                debug("Ignoring caption change from inactive window:", window.caption);
+                debug("Ignoring caption or class change from inactive window:", window.caption);
             }
-        });
+        };
+        if (window.captionChanged) window.captionChanged.connect(onWindowChanged);
+        if (window.windowClassChanged) window.windowClassChanged.connect(onWindowChanged);
     }
 }
 
