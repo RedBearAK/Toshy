@@ -254,7 +254,8 @@ class Bench:
         self.notified.clear()
         with open(self.log_path, 'a') as log_file:
             self.helper = subprocess.Popen(
-                [sys.executable, '-I', '-u', '-W', 'error::DeprecationWarning', '-c', HELPER_CODE,
+                [sys.executable, '-I', '-u', '-W', 'error::DeprecationWarning', '-W',
+                 'ignore::DeprecationWarning:gi.events', '-c', HELPER_CODE,
                  self.program_folder, self.keys_path], env=self.environ, stdout=log_file, stderr=log_file)
         if ready:
             wait_for(lambda: 'READY=1' in self.states(), 'READY=1')

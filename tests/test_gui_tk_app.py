@@ -425,6 +425,7 @@ def scenario_theme_switch():
             stand_in.font = tkfont.Font(root, name='SunValleyBodyFont', size=-14)
         themes.append(theme)
     stand_in.set_theme = set_theme
+    stand_in._load_theme = lambda style: None       # wrapped by the app with Tk 9
     sys.modules['sv_ttk'] = stand_in
     scene = Scene(before=lambda cnfg: setattr(cnfg, 'gui_dark_theme', False))
     assert themes[-1] == 'light'
