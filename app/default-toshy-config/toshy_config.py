@@ -4777,6 +4777,16 @@ keymap("XDG file dialogs", {
 ##
 ####################################################################################################
 
+# With the "Enter to Rename" overlay off, Enter is never turned into F2. It still ends the text
+# field state, so that Cmd+Left/Right go Back/Forward again after a name or path was typed.
+keymap("General File Managers - Enter to Rename off", {
+    C("Enter"):             iEF2(C("Enter"), True),             # Enter is always Enter
+}, when = lambda ctx:
+    cnfg.screen_has_focus and
+    ctx_ovl_finder_mods and
+    not ctx_ovl_enter_to_rename and
+    hmp_is_filemanager(ctx) )
+
 keymap("General File Managers - Finder Mods", {
     ###########################################################################################################
     ###  Show Properties (Get Info) | Open Settings/Preferences | Toggle hidden files visibility            ###
