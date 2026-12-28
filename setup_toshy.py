@@ -918,6 +918,10 @@ reboot_reason_lines             = {
     'path':         ("ALERT: '~/.local/bin' is not in PATH in this session. Open a new",
                         'terminal window for the Toshy terminal commands to be found. If they',
                         'are still not found there, log out and back in (or reboot).'),
+    # Instead of 'path', when no file the user's shell reads got the PATH lines
+    'path_by_hand': ("ALERT: '~/.local/bin' was not added to PATH for your shell. Add the",
+                        "line shown above, under 'Installing Toshy terminal commands', then",
+                        'open a new terminal window.'),
     'cinnamon':     ('ALERT: The Cinnamon menu hotkey (Ctrl+Escape, for Cmd+Space) takes',
                         'effect after you log out and back in (or reboot).'),
     'polo':         ('ALERT: Polo starts the window information helper at login. Log out',
@@ -7514,7 +7518,6 @@ def install_bin_commands():
                 'if they lack it.')
         print('(Takes effect in a new terminal window; for other programs, after logging out '
                 'and back in.)')
-        add_reboot_reason('path')
 
     # Tell the script whether PATH already has '~/.local/bin' ('good': add no block, only
     # replace blocks of earlier versions, each named) or must get it ('fix': add it without
@@ -7527,6 +7530,9 @@ def install_bin_commands():
     # repeated after it and at the end of the install
     needs_look_prefix = 'Needs a look: '
     files_to_check = []
+    # The script shows this line when no file the user's shell reads got the PATH block
+    by_hand_prefix = 'To put ~/.local/bin on PATH, add this line to '
+    path_reason = 'path'
     try:
         proc = subprocess.Popen([script_path], env=script_env, stdout=subprocess.PIPE)
         for raw_line in proc.stdout:
@@ -7534,6 +7540,8 @@ def install_bin_commands():
             line = os.fsdecode(raw_line)
             if line.startswith(needs_look_prefix):
                 files_to_check.append(rc_file_from_needs_look_line(line))
+            elif line.startswith(by_hand_prefix):
+                path_reason = 'path_by_hand'
         proc.stdout.close()
         return_code = proc.wait()
     except OSError as os_err:
@@ -7550,6 +7558,8 @@ def install_bin_commands():
         error(f'Problem while installing terminal commands:\n\t'
                 f'{script_path!a} exited with status {return_code}')
         safe_shutdown(1)
+    if not home_local_bin_in_path:
+        add_reboot_reason(path_reason)
     show_task_completed_msg()
 
 
