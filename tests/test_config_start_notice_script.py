@@ -43,7 +43,7 @@ import threading
 import subprocess
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from tests.shipped_paths import SHIPPED_DIR, make_program_dir     # noqa: E402
+from tests.shipped_paths import SHIPPED_DIR, make_program_dir, program_dir     # noqa: E402
 from tests.runtime_env_standins import folder_lines
 
 SCRIPT_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-config-start.sh')
@@ -510,7 +510,7 @@ def test_the_runner_pattern_finds_the_runner_and_no_decoy(tmp_path):
     assert pgrep, 'pgrep is needed for this test'
     home = Home(tmp_path / 'start')
     pattern = runner_pattern(home)
-    other = os.path.join(str(tmp_path), 'other-home', '.config', 'toshy', 'scripts')
+    other = os.path.join(program_dir(os.path.join(str(tmp_path), 'other-home', '.config', 'toshy')), 'scripts')
     elsewhere = os.path.join(str(tmp_path), 'elsewhere', 'toshy-scripts')
     for folder in (other, elsewhere):
         write_program(os.path.join(folder, 'toshy-config-start-notice.py'), SLEEPER, False)

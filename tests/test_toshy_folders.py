@@ -42,9 +42,9 @@ NAMED_BY_HAND = {
 # Nor folders with a name that starts with a dot
 NOT_SEARCHED = {'dev', 'docs', 'nix', 'tests', 'vendors', '__pycache__'}
 
-# In shell scripts, units and desktop entries '.config/toshy/scripts/' is allowed: the units, the
-# commands and older instructions use that address.
-SHELL_RGX = re.compile(r"\.config/toshy(?![\w-])(?!/scripts/)")
+# In shell scripts, units and desktop entries '.config/toshy/app/scripts/' is allowed: the units, the
+# commands and the 'source' lines have to name it.
+SHELL_RGX = re.compile(r"\.config/toshy(?![\w-])(?!/app/scripts/)")
 # In Python only what builds a path: not a message that shows '~/.config/toshy' to the user.
 PYTHON_RGX = re.compile(r"""['"]\.config['"]\s*[,/]\s*['"]toshy['"]|['"]/?\.config/toshy(?![\w-])|"""
                         r"""expanduser\([^)]*\.config/toshy(?![\w-])|\}/\.config/toshy(?![\w-])""")

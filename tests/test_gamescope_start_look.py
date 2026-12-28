@@ -31,7 +31,7 @@ import subprocess
 sys.dont_write_bytecode = True
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from tests.shipped_paths import TESTS_DIR     # noqa: E402
+from tests.shipped_paths import TESTS_DIR, program_dir     # noqa: E402
 if TESTS_DIR not in sys.path:
     sys.path.insert(0, TESTS_DIR)
 
@@ -73,7 +73,7 @@ COMMANDS = ('toshy-services-start.sh', 'toshy-services-restart.sh', 'toshy-syste
 def _session_check_standin(world, status):
     """A stand-in 'tshysvc-session-check' in the world's install folder: logs its arguments
     and exits 'status'."""
-    check_path = world.path('home', '.config', 'toshy', 'scripts', 'tshysvc-session-check')
+    check_path = os.path.join(program_dir(world.path('home', '.config', 'toshy')), 'scripts', 'tshysvc-session-check')
     with open(check_path, 'w', encoding='utf-8') as check_file:
         check_file.write('#!/bin/sh\necho "$*" >> "$GATE_WORLD/session-check.log"\n'
                          f'echo "Toshy session check (stand-in): status {status}"\n'
@@ -170,8 +170,8 @@ def test_gamescope_look_needs_the_gamescope_answer():
 def _real_check_home(world):
     home = _ScriptHome(world, config={'state': 'inactive', 'status': '0'},
                        session_files=standins.STEAMOS_SESSION_FILES)
-    shutil.copy(WAITER_PATH, os.path.join(home.config_dir, 'scripts', 'tshysvc-session-env'))
-    os.chmod(os.path.join(home.config_dir, 'scripts', 'tshysvc-session-env'), 0o755)
+    shutil.copy(WAITER_PATH, os.path.join(program_dir(home.config_dir), 'scripts', 'tshysvc-session-env'))
+    os.chmod(os.path.join(program_dir(home.config_dir), 'scripts', 'tshysvc-session-env'), 0o755)
     os.makedirs(os.path.join(home.root, 'x11'), exist_ok=True)
     return home
 

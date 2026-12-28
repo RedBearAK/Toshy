@@ -47,9 +47,9 @@ RUNTIME_WARNING = "WARNING: Toshy's Python runtime does not start."
 
 
 def _launcher_path(exec_value):
-    """The repo file an 'ExecStart' value of a shipped unit runs ('%h/.config/toshy/...' is
+    """The repo file an 'ExecStart' value of a shipped unit runs ('%h/.config/toshy/app/...' is
     the installed copy of the repo's 'scripts/...'), or None for anything else."""
-    prefix = '%h/.config/toshy/'
+    prefix = '%h/.config/toshy/app/'
     if not exec_value.startswith(prefix):
         return None
     return os.path.join(SHIPPED_DIR, exec_value[len(prefix):].split()[0])
@@ -107,7 +107,7 @@ def test_selection_rule_for_launchers():
     """The rule itself, on scratch launcher texts: a top-level source line is selected;
     one inside a function, a subshell, a command substitution, an indented block or a
     comment is not."""
-    seam = '"$HOME/.config/toshy/scripts/toshy-runtime-env.sh"'
+    seam = '"$HOME/.config/toshy/app/scripts/toshy-runtime-env.sh"'
     selected = {
         'top level': f'#!/usr/bin/env bash\nset -u\nsource {seam} || exit 79\nexec python\n',
         'dot form': f'#!/bin/bash\n. {seam} || exit 79\n',
@@ -125,7 +125,7 @@ def test_selection_rule_for_launchers():
         'command substitution': f'answer="$(source {seam} && echo yes)"\n',
         'indented block': f'if true; then\n    source {seam} || exit 1\nfi\n',
         'comment': f'# source {seam} || exit 79\n',
-        'another helper': 'source "$HOME/.config/toshy/scripts/other.sh" || exit 1\n',
+        'another helper': 'source "$HOME/.config/toshy/app/scripts/other.sh" || exit 1\n',
     }
     for label, launcher_text in selected.items():
         assert len(_top_level_seam_lines(launcher_text)) == 1, (label, launcher_text)
@@ -143,7 +143,7 @@ def test_every_runtime_unit_stops_restarting_on_79():
                                 'toshy-remote-keys.service', 'toshy-start-notice.service',
                                 'toshy-wlroots-dbus.service'
                                 ], sorted(units)
-    source_line = re.compile(r'^source "\$HOME/\.config/toshy/scripts/toshy-runtime-env\.sh"'
+    source_line = re.compile(r'^source "\$HOME/\.config/toshy/app/scripts/toshy-runtime-env\.sh"'
                                 r' \|\| exit (\d+)$')
     for unit_name, (sections, launcher, seam_lines) in units.items():
         service = sections['Service']

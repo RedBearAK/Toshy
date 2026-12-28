@@ -21,7 +21,7 @@ FILE_NAME="toshy_cosmic_dbus_service"
 # Resolve and activate the Toshy Python runtime (venv or external). With no usable runtime the
 # helper says why; exit 79, which the unit lists in RestartPreventExitStatus (no restart loop).
 # shellcheck disable=SC1091
-source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 79
+source "$HOME/.config/toshy/app/scripts/toshy-runtime-env.sh" || exit 79
 
 # Stop an earlier instance, by its whole command line (also one that an older version started),
 # only now: the check of the runtime above can take a while, and a second start in that time

@@ -14,8 +14,8 @@ Toshy did not start.
 
 File names are relative to the folder `app` in the repository. An installed Toshy has the same
 files in `~/.config/toshy/app`. The user's own files, such as `toshy_config.py`, are one folder up,
-in `~/.config/toshy`, and `~/.config/toshy/scripts` is a link to `app/scripts`: the units and the
-login entries start their programs at that address.
+in `~/.config/toshy`. The units and the login entries start their programs in
+`~/.config/toshy/app/scripts`.
 
 ## The short version
 
@@ -454,7 +454,7 @@ Begin with `toshy-services-status`, then `toshy-services-log`.
 To see what the gate sees, without waiting:
 
 ```
-~/.config/toshy/scripts/tshysvc-session-env --check
+~/.config/toshy/app/scripts/tshysvc-session-env --check
 ```
 
 ## Older workarounds behind the gate

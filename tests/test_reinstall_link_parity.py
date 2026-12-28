@@ -17,7 +17,7 @@ two places in the same order: '$XDG_STATE_HOME/toshy/runtime', then
   - a copy of the script in which '/etc/os-release' names a scratch os-release file and
     '/etc/nixos/flake.nix' a scratch path that does not exist (the script has no override
     for either; the copy changes only those paths, and the test fails if they move);
-  - a stand-in '~/.config/toshy/scripts/bootstrap.sh' in the scratch home and stand-ins for
+  - a stand-in '~/.config/toshy/app/scripts/bootstrap.sh' in the scratch home and stand-ins for
     curl, wget, git, sudo, nix, nixos-rebuild and home-manager first on PATH, which only
     record that they were called;
   - "n" and then "y" on stdin, and '--custom' outside NixOS, which goes straight to the

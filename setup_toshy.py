@@ -6808,8 +6808,8 @@ def merge_slices(data: str, slices, used_names=None) -> str:
 
 
 # Where the link 'scripts' in the config folder leads: relative, so that it is also right in a copied
-# or moved home. The systemd units, login entries, terminal commands and shell scripts use the
-# address '~/.config/toshy/scripts/...' ('app/toshy_common/toshy_folders.py' says why).
+# or moved home. It is only for the users' own launchers and habits, from when the scripts were there:
+# Toshy's own files use 'app/scripts' and work without it ('app/toshy_common/toshy_folders.py').
 scripts_link_target = os.path.join('app', 'scripts')
 
 

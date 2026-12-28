@@ -27,9 +27,9 @@ RemainAfterExit=yes
 # which skips them too. Needs systemd 243 or later; older versions warn about an unknown key
 # and start the unit without the check. If the script is missing, systemd counts the failed
 # start of it as a skip and the unit stays off; the units after it then start as before.
-ExecCondition=%h/.config/toshy/scripts/tshysvc-session-check
+ExecCondition=%h/.config/toshy/app/scripts/tshysvc-session-check
 Environment=TERM=xterm
-ExecStart=%h/.config/toshy/scripts/tshysvc-session-env
+ExecStart=%h/.config/toshy/app/scripts/tshysvc-session-env
 # If that script is missing or fails, this unit fails at once, and the units after it start
 # as they did before the gate existed ('Wants=' does not hold them back on a failure).
 # No time limit on the wait: the services start when the session is ready, however late.

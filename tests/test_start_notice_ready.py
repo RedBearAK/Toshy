@@ -157,7 +157,7 @@ def test_keymapper_command_lines():
         'store folder only': (['/nix/store/d4e5f6-xwaykeyz-1.32.1/bin/python3', '-w'], False),
         'fifth argument': (['/usr/bin/python3', '-X', 'dev', '-c', 'xwaykeyz'], False),
         'similar': (['/usr/bin/python3', '/usr/bin/xwaykeyz2'], False),
-        'start script': (['/bin/bash', '/home/u/.config/toshy/scripts/tshysvc-config'], False),
+        'start script': (['/bin/bash', '/home/u/.config/toshy/app/scripts/tshysvc-config'], False),
     }
     for name, (cmdline, expected) in cases.items():
         assert notice.is_keymapper(cmdline) == expected, name

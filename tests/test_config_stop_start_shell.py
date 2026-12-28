@@ -22,7 +22,7 @@ import signal
 import subprocess
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
+from tests.shipped_paths import SHIPPED_DIR, program_dir     # noqa: E402
 
 STOP_SCRIPT_PATH = os.path.join(SHIPPED_DIR, 'scripts', 'bin', 'toshy-config-stop.sh')
 
@@ -106,7 +106,7 @@ def test_the_pattern_finds_the_start_shell_and_no_bystander(tmp_path):
     root = str(tmp_path)
     home = os.path.join(root, 'home')
     local_bin = os.path.join(home, '.local', 'bin')
-    toshy_bin = os.path.join(home, '.config', 'toshy', 'scripts', 'bin')
+    toshy_bin = os.path.join(program_dir(os.path.join(home, '.config', 'toshy')), 'scripts', 'bin')
     start_script = os.path.join(toshy_bin, 'toshy-config-start.sh')
     start_link = os.path.join(local_bin, 'toshy-config-start')
     write_program(start_script, SHELL_WAITER)

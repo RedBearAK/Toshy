@@ -62,8 +62,8 @@ def test_gate_unit_values():
     expected = {
         'Type': ['oneshot'], 'RemainAfterExit': ['yes'], 'TimeoutStartSec': ['infinity'],
         'SuccessExitStatus': ['3 4'], 'SyslogIdentifier': ['toshy-session-env'],
-        'ExecStart': ['%h/.config/toshy/scripts/tshysvc-session-env'],
-        'ExecCondition': ['%h/.config/toshy/scripts/tshysvc-session-check'],
+        'ExecStart': ['%h/.config/toshy/app/scripts/tshysvc-session-env'],
+        'ExecCondition': ['%h/.config/toshy/app/scripts/tshysvc-session-check'],
     }
     for key, values in expected.items():
         assert service.get(key) == values, (key, service.get(key))
@@ -125,7 +125,7 @@ def test_old_checks_stay_behind_the_gate():
             and 'sleep 3; exit 1; fi' in pre[0] and 'Toshy start canary' in pre[0], pre
         assert service['Restart'] == ['on-failure'] and service['RestartSec'] == ['5'], service
     config = _unit_sections('toshy-config.service')['Service']
-    assert config['ExecStartPre'] == ['%h/.config/toshy/scripts/toshy-service-config-execstartpre.sh']
+    assert config['ExecStartPre'] == ['%h/.config/toshy/app/scripts/toshy-service-config-execstartpre.sh']
     assert config['Restart'] == ['always'] and config['RestartPreventExitStatus'] == ['78 79']
 
 

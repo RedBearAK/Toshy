@@ -21,7 +21,7 @@
 #
 # Usage in launcher scripts (root/HOME guards remain the caller's job):
 #
-#   source "$HOME/.config/toshy/scripts/toshy-runtime-env.sh" || exit 1
+#   source "$HOME/.config/toshy/app/scripts/toshy-runtime-env.sh" || exit 1
 #
 # Launchers of systemd services exit with 79 instead ('|| exit 79'), which their units list
 # in RestartPreventExitStatus, so a runtime that does not start stops them after one start.
@@ -53,8 +53,8 @@ fi
 # Toshy's two folders. Their one definition for the shell scripts, as
 # toshy_common/toshy_folders.py is for the Python code; the two must agree. A script names
 # the one it means: TOSHY_PROGRAM_FOLDER for anything that comes from the repository,
-# TOSHY_CONFIG_FOLDER for what belongs to the user. (This file itself is loaded through the
-# link 'scripts' in the config folder; toshy_folders.py says why.) Not exported, and not
+# TOSHY_CONFIG_FOLDER for what belongs to the user. (The 'source' lines that load this file
+# have to name its folder by hand.) Not exported, and not
 # named TOSHY_CONFIG_DIR, which is an override that the Python code reads from the
 # environment.
 TOSHY_CONFIG_FOLDER="${HOME}/.config/toshy"

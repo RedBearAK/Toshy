@@ -20,11 +20,11 @@ SyslogIdentifier=toshy-remote-keys
 Type=notify
 NotifyAccess=main
 # Not in a gamescope session ("Game Mode"); see the comment in 'toshy-config.service'.
-ExecCondition=%h/.config/toshy/scripts/tshysvc-session-check
+ExecCondition=%h/.config/toshy/app/scripts/tshysvc-session-check
 Environment=TERM=xterm
-ExecStart=%h/.config/toshy/scripts/tshysvc-remote-keys
+ExecStart=%h/.config/toshy/app/scripts/tshysvc-remote-keys
 # Whatever way it ended: its files for the portal go, and the portal that used it starts again.
-ExecStopPost=%h/.config/toshy/scripts/bin/toshy-remote-keys.sh after-stop
+ExecStopPost=%h/.config/toshy/app/scripts/bin/toshy-remote-keys.sh after-stop
 # Every program that asks the portal for something at login waits for this start.
 TimeoutStartSec=12
 TimeoutStopSec=5

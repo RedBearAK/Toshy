@@ -432,7 +432,7 @@ def test_session_check_ignores_start_folder():
 def test_units_carry_the_start_condition():
     """Every Toshy unit but the session monitor has the start condition, pointing at the
     script, which is executable; the config unit stops restarts on 78 only."""
-    condition = '%h/.config/toshy/scripts/tshysvc-session-check'
+    condition = '%h/.config/toshy/app/scripts/tshysvc-session-check'
     unit_names = sorted(name for name in os.listdir(UNITS_DIR) if name.endswith('.service'))
     assert 'toshy-config.service' in unit_names and len(unit_names) >= 6, unit_names
     for unit_name in unit_names:
@@ -454,7 +454,7 @@ def test_units_carry_the_start_condition():
     entry_path = os.path.join(SHIPPED_DIR, 'desktop-files', 'Toshy_Systemd_Service_Kickstart.desktop')
     with open(entry_path, encoding='utf-8') as entry_file:
         exec_lines = [line.strip() for line in entry_file if line.startswith('Exec=')]
-    assert exec_lines == ['Exec=/bin/sh -c "~/.config/toshy/scripts/toshy-login-kickstart.sh"'], \
+    assert exec_lines == ['Exec=/bin/sh -c "~/.config/toshy/app/scripts/toshy-login-kickstart.sh"'], \
         exec_lines
     return True
 

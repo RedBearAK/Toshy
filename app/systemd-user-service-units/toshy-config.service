@@ -19,10 +19,10 @@ Environment=PYTHONUNBUFFERED=1
 # to 250 systemd retries every 5 seconds and each try is refused. Needs systemd 243 or
 # later; older versions warn about an unknown key and start the unit without the check. If
 # the script is missing, systemd counts the failed start of it as a skip and the unit stays off.
-ExecCondition=%h/.config/toshy/scripts/tshysvc-session-check
-# ExecStartPre=/bin/bash -c 'env TERM=xterm $HOME/.config/toshy/scripts/toshy-service-config-execstartpre.sh'
-ExecStartPre=%h/.config/toshy/scripts/toshy-service-config-execstartpre.sh
-ExecStart=%h/.config/toshy/scripts/tshysvc-config
+ExecCondition=%h/.config/toshy/app/scripts/tshysvc-session-check
+# ExecStartPre=/bin/bash -c 'env TERM=xterm $HOME/.config/toshy/app/scripts/toshy-service-config-execstartpre.sh'
+ExecStartPre=%h/.config/toshy/app/scripts/toshy-service-config-execstartpre.sh
+ExecStart=%h/.config/toshy/app/scripts/tshysvc-config
 Restart=always
 RestartSec=5
 # Restarting cannot fix these exit statuses, so leave the service failed after one start:

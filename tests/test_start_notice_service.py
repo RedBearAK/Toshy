@@ -402,7 +402,7 @@ THEME_NOISE = [
 ]
 OWN_LINES = ["Toshy start splash: using gtk4; the toolkit's own colours (asking).",
              'Traceback (most recent call last):',
-             '  File "/home/toshytester/.config/toshy/scripts/toshy-start-splash.py", line 9',
+             '  File "/home/toshytester/.config/toshy/app/scripts/toshy-start-splash.py", line 9',
              "AttributeError: 'NoneType' object has no attribute 'set_text'"]
 
 

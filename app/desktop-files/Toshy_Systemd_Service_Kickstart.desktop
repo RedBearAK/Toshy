@@ -8,7 +8,7 @@ GenericName=Toshy Systemd Services Kickstart
 # The logic lives in the script: '/bin/sh' is dash on Debian-family systems.
 # Written with '~', not '$HOME': systemd's autostart generator turns '$' into a literal
 # '\$' (issue 936). Double quotes only, as the spec requires.
-Exec=/bin/sh -c "~/.config/toshy/scripts/toshy-login-kickstart.sh"
+Exec=/bin/sh -c "~/.config/toshy/app/scripts/toshy-login-kickstart.sh"
 Terminal=false
 NoDisplay=false
 # Icon must be copied to ~/.local/share/icons

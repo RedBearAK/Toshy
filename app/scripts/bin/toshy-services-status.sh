@@ -55,7 +55,7 @@ echo "--------------------------------------------------------------------------
 # wait behind it. Say so first, with what it waits for (one look by its script, no waiting).
 # An install from before the gate has neither the unit nor the script: nothing is said.
 SESSION_ENV_UNIT='toshy-session-env.service'
-SESSION_ENV_SCRIPT="$HOME/.config/toshy/scripts/tshysvc-session-env"
+SESSION_ENV_SCRIPT="$HOME/.config/toshy/app/scripts/tshysvc-session-env"
 gate_state="$(systemctl --user is-active "$SESSION_ENV_UNIT" 2>/dev/null)"
 if [[ "$gate_state" == 'activating' ]]; then
     gate_text='(its script could not be asked what is missing)'
