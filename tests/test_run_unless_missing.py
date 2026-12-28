@@ -19,7 +19,7 @@ sys.prefix are put back right after the import.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261225'
+__version__ = '20261228'
 
 import io
 import os
@@ -484,6 +484,7 @@ def _install_banner(skips):
                                         autostart_tray_icon=False, remind_extensions=False,
                                         polo_relogin_needed=False, reboot_reasons=[],
                                         dwt_quirk_installed=None, init_system='runit',
+                                        uinput_loads_at_boot=None,
                                         login_start_line='')
     with _Patched(cnfg=settings, env_ctx=_kde_env('x11'), reboot_marker_present=lambda: False,
                     polo_helper_needs_relogin=lambda: False,

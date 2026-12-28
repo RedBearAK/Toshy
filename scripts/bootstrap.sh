@@ -8,7 +8,7 @@
 # it from this address. The installer copies it to the user's machine for 'toshy-reinstall'.
 
 # shellcheck disable=SC2034
-VERSION='20261225'
+VERSION='20261228'
 
 # NOTE: This is deliberately the ONLY script in the repo written for POSIX
 # 'sh' instead of the usual '#!/usr/bin/env bash'. It is the one script that
@@ -483,7 +483,13 @@ if ! cd "$TOSHY_DIR"; then
 fi
 
 # Define the Ctrl+C trap function
+SETUP_LAUNCHED=0
 ctrl_c() {
+    # The status is the setup script's when that ran, since this waits for its end. It is 0 when
+    # Ctrl+C only ended the wait for Toshy's start, after the install: nothing is paused then.
+    if [ "$?" -eq 0 ] && [ "$SETUP_LAUNCHED" = "1" ]; then
+        return 0
+    fi
     echo_unbuffered
     echo_unbuffered "Installation paused."
     echo_unbuffered
@@ -533,6 +539,7 @@ echo_unbuffered
 SETUP_STOPPED_WITH_GUIDANCE=5
 
 # Run the setup script with collected arguments
+SETUP_LAUNCHED=1
 # shellcheck disable=SC2086
 ./setup_toshy.py $INSTALL_ARGS
 SETUP_STATUS=$?

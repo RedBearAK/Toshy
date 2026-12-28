@@ -2,6 +2,9 @@
 __version__ = '20261228'                        # CLI option "--version" will print this out.
 
 import os
+# The environment of the user's shell, before anything here changes it (PATH, CFLAGS, ...), for
+# the keymapper that start_toshy_without_systemd() starts
+original_environ_items = tuple(os.environ.items())
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'     # prevent this script from creating cache files
 import re
 import grp
@@ -46,8 +49,9 @@ from toshy_common import gnome_ext_install
 from toshy_common import cosmic_xkb_config
 from toshy_common import desktop_session_startup
 from toshy_common.env_context import (EnvironmentContext, detect_environment, detect_own_session,
-                                        is_gamescope_env, own_process_with_program,
-                                        window_mgr_identified)
+                                        in_another_users_shell, is_gamescope_env, open_paths,
+                                        own_pids_with_program, window_mgr_identified,
+                                        OWN_SESSION_LOCAL_DISPLAY)
 from toshy_common.logger import debug, error, warn, info
 from toshy_common.toshy_folders import config_folder, program_folder
 from toshy_installer import polo_helper
@@ -358,6 +362,8 @@ class InstallerSettings:
         # Whether Toshy starts at login on a system without systemd, for the closing. Set by
         # autostart_config_nonsystemd() ('': the step did not run).
         self.login_start_line       = ''
+        # False when the 'uinput' module could not be set to load at boot (setup_uinput_module())
+        self.uinput_loads_at_boot   = None
         # Shell files the bincommands script named in "Needs a look:" lines (exit status 3)
         self.rc_files_to_check      = []
 
@@ -1372,6 +1378,20 @@ def keymapper_virtual_kbd_present():
         debug(f"Could not read '{input_devices_list_path}': {os_err}")
         return None
     return virtual_kbd_in_devices_list(devices_text)
+
+
+def kbd_event_names(devices_text):
+    """The names ('event3') of the devices in the text of '/proc/bus/input/devices' that have
+    keys, by the kernel's 'kbd' handler: no mouse and no joystick. Without the keymapper's own."""
+    event_names = set()
+    for device_text in devices_text.split('\n\n'):
+        if virtual_kbd_in_devices_list(device_text):
+            continue
+        for devices_line in device_text.splitlines():
+            handlers = devices_line.partition('H: Handlers=')[2].split()
+            if 'kbd' in handlers:
+                event_names.update(name for name in handlers if name.startswith('event'))
+    return event_names
 
 
 def verify_display_var_in_user_manager():
@@ -5207,6 +5227,7 @@ def setup_uinput_module():
         warn("WARNING: Could not configure the uinput module to load at boot!")
         warn("You may need to manually load the uinput module after each reboot.")
         warn("You can do this with: sudo modprobe uinput")
+        cnfg.uinput_loads_at_boot = False
 
     show_task_completed_msg()
 
@@ -9679,34 +9700,187 @@ def print_install_finished_lines(lb: 'str', closing: 'str'):
         print(f'{lb}  Toshy install complete. {closing}')
 
 
-def show_login_start_lines(lb, new_login_first):
-    """How Toshy starts on a system without systemd: whether it starts at login, and the command
-    that starts it now, or after the next login when it cannot work before that
-    ('new_login_first'). Nothing here stops a keymapper that ran before an update, so when one
-    still runs, the lines say that it is the old version. Nothing with systemd, where the
-    services do this, nor when the init system is not known."""
-    if cnfg.init_system in (None, '', 'systemd') or not cnfg.login_start_line:
+# What came of start_toshy_without_systemd(), for the closing. With the first two, nothing was
+# stopped or started: a new login or a reboot has to come first; this is not the user's own desktop
+# session. 'ready' only after started_keymapper_problem() found nothing.
+start_login_first   = 'login_first'
+start_elsewhere     = 'elsewhere'
+start_ready         = 'ready'
+start_failed        = 'failed'
+start_unsupported   = 'unsupported'
+# The longest wait for 'toshy-config-restart', which itself waits up to 30 s for the keymapper
+config_restart_timeout_s = 60
+# How long the keymapper is watched after that. Nothing starts it again when it ends, so this
+# need not last as long as config_service_watch_secs.
+keymapper_watch_secs = 5
+
+
+def keymapper_pids():
+    """This user's keymapper processes, as a set of process ids. The first name is the one by which
+    'toshy-config-stop' and 'toshy-idempotent-autostart' find it; Nix gives it the second."""
+    return own_pids_with_program('bin/xwaykeyz') | own_pids_with_program('bin/.xwaykeyz-wrapped')
+
+
+def in_own_desktop_session():
+    """Whether the installer runs in this user's own desktop session, where a keymapper started
+    now sees the windows: not over ssh (also with a display of its own, 'ssh -X'), on a text
+    console, in a shell that another user's session opened, or in a gamescope session."""
+    return (detect_own_session(dict(original_environ_items)) == OWN_SESSION_LOCAL_DISPLAY
+            and not in_another_users_shell()
+            and not is_gamescope_env(env_ctx.DESKTOP_ENV, env_ctx.WINDOW_MGR))
+
+
+def run_config_restart():
+    """Run the installed 'toshy-config-restart' as if typed in the user's shell, and return its
+    exit status: 0 only when the keymapper is ready. None when it could not be run, or was left
+    at Ctrl+C or the time limit. Any of these ends only the wait: the keymapper is in a session
+    of its own."""
+    command = os.path.join(home_local_bin, 'toshy-config-restart')
+    proc = None
+    # Ctrl+C reaches the command too, which then stops waiting. The install is done by now, so
+    # it must not end the installer.
+    sigint_handler = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        # From the home folder: the installer's own may be a temporary one
+        proc = subprocess.Popen([command], env=dict(original_environ_items), cwd=home_dir,
+                                stdin=DEVNULL)
+        return proc.wait(timeout=config_restart_timeout_s)
+    except KeyboardInterrupt:
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+    except subprocess.TimeoutExpired:
+        error(f"Not waiting any longer for {command!a}, after {config_restart_timeout_s} s.")
+    except OSError as os_err:
+        error(f'Problem while starting Toshy:\n\t{os_err}')
+    finally:
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        signal.signal(signal.SIGINT, sigint_handler)
+    return None
+
+
+def started_keymapper_problem(old_pids):
+    """What speaks against the keymapper that was just started working, as a sentence, or None. It
+    has to keep running through the watch, as one process that was not there before ('old_pids'),
+    and that process itself has to hold its virtual keyboard and a real one: 'Ready to process
+    input' also comes without any keyboard, and a virtual keyboard may be an old keymapper's."""
+    new_pids = keymapper_pids() - old_pids
+    if not new_pids:
+        return 'Toshy was started, but its keymapper was not found running.'
+    print(f'Checking that the keymapper keeps running for {keymapper_watch_secs} seconds, and has '
+            'the keyboard...')
+    dots_line = WatchDotsLine(keymapper_watch_secs)
+    try:
+        for waited_secs in range(1, keymapper_watch_secs + 1):
+            config_service_watch_sleep(1)
+            dots_line.show_waited(waited_secs)
+            # What the keymapper itself starts looks like a second one for an instant
+            new_pids &= keymapper_pids()
+            if not new_pids:
+                return 'Toshy was started, but its keymapper stopped or was replaced.'
+    finally:
+        dots_line.end()
+    if len(new_pids) != 1:
+        return 'Toshy was started, but more than one keymapper is running.'
+    if old_pids & keymapper_pids():
+        return 'Toshy was started, but the old version did not stop.'
+    try:
+        with open(input_devices_list_path, encoding='utf-8', errors='replace') as devices_file:
+            devices_text = devices_file.read()
+    except OSError as os_err:
+        return (f"Toshy was started, but the list of input devices, '{input_devices_list_path}', "
+                f"could not be read ({os_err.strerror}).")
+    held_paths = open_paths(*new_pids)
+    if uinput_dev_path not in held_paths or not virtual_kbd_in_devices_list(devices_text):
+        return 'Toshy was started, but its virtual keyboard was not found.'
+    if not any(os.path.join(input_dev_dir, name) in held_paths
+                for name in kbd_event_names(devices_text)):
+        return 'Toshy was started, but its keymapper has no keyboard to remap.'
+    return None
+
+
+def start_toshy_without_systemd(permissions_due):
+    """At the end of an install on a system without systemd: start the installed version, which
+    also stops a keymapper from before, and check that it works. Not outside the user's own
+    desktop session, nor when the devices the keymapper needs are not usable there. The devices
+    themselves decide that, as with systemd: 'uaccess' can have opened them before a new group
+    counts, so a recorded change of permissions ('permissions_due') does not.
+    Returns None with systemd, where the services do this, and when the init system is not known;
+    else, for show_login_start_lines(), one of the 'start_' words, whether a keymapper from before
+    still runs, and what went wrong as a sentence, or None."""
+    if cnfg.init_system in (None, '', 'systemd'):
+        return None
+
+    old_pids = keymapper_pids()
+    if cnfg.polo_relogin_needed:
+        # The keymapper would run without knowing the windows until the login that starts Polo's
+        # helper, and that login starts Toshy too
+        return start_login_first, bool(old_pids), None
+    if not in_own_desktop_session():
+        return (start_login_first if permissions_due else start_elsewhere), bool(old_pids), None
+    devices_ok, devices_msg = verify_device_permissions()
+    if not devices_ok:
+        return start_login_first, bool(old_pids), (
+            f"Toshy was not started: the keymapper's input devices are not usable in this session "
+            f"({devices_msg}).")
+
+    print(f'\n\n§  Starting Toshy...\n{cnfg.separator}')
+    exit_status = run_config_restart()
+    outcome = start_failed
+    if exit_status == 0:
+        problem = started_keymapper_problem(old_pids)
+        if problem is None:
+            outcome = start_ready
+    elif exit_status == keymapper_unsupported_env_status:
+        outcome = start_unsupported
+        problem = 'Toshy did not start: the keymapper does not support this session.'
+    else:
+        problem = 'Toshy did not start, or is not ready yet.'
+    return outcome, bool(old_pids & keymapper_pids()), problem
+
+
+def show_login_start_lines(lb, toshy_start):
+    """How Toshy starts on a system without systemd: whether it starts at login, and what came of
+    the start at the end of the install ('toshy_start', from start_toshy_without_systemd()), with
+    the command to use when Toshy does not run now. Nothing when that is None."""
+    if toshy_start is None:
         return
 
-    show_wrapped_alert(lb, cnfg.login_start_line)
-    # The path by which 'toshy-config-stop' and 'toshy-idempotent-autostart' find it too
-    if own_process_with_program('bin/xwaykeyz'):
+    outcome, old_version_runs, problem = toshy_start
+    if cnfg.login_start_line:
+        show_wrapped_alert(lb, cnfg.login_start_line)
+    if cnfg.uinput_loads_at_boot is False:
+        show_wrapped_alert(lb, "The 'uinput' kernel module could not be set to load at boot. If Toshy "
+                                "does not start after a reboot, run 'sudo modprobe uinput' first.")
+    if old_version_runs:
         show_wrapped_alert(lb, 'The old version of Toshy is still running.')
-        if new_login_first:
-            show_wrapped_alert(lb, "After the next login, 'toshy-config-restart' starts or "
-                                    "restarts the new one.")
-        else:
-            show_wrapped_alert(lb, "To switch to the new one now, run 'toshy-config-restart'. "
-                                    "Otherwise that happens the next time Toshy starts.")
-    elif new_login_first:
-        show_wrapped_alert(lb, "After the next login, 'toshy-config-restart' starts or restarts it.")
+    if problem:
+        show_wrapped_alert(lb, problem)
+    new_one = 'the new one' if old_version_runs else 'it'
+
+    if outcome == start_ready:
+        show_wrapped_alert(lb, 'Toshy is running now, in the version just installed.')
+    elif outcome == start_login_first:
+        show_wrapped_alert(lb, "After the next login, 'toshy-config-restart' starts or restarts "
+                                f"{new_one}.")
+    elif outcome == start_elsewhere:
+        show_wrapped_alert(lb, f"To start {new_one}, run 'toshy-config-restart' in a terminal of "
+                                "your desktop session.")
+        if old_version_runs:
+            show_wrapped_alert(lb, 'Otherwise that happens the next time Toshy starts.')
     else:
-        show_wrapped_alert(lb, "To start or restart it now, run 'toshy-config-restart'.")
+        show_wrapped_alert(lb, "See the messages above and the log 'config-start.log'.")
+        if outcome == start_failed:
+            show_wrapped_alert(lb, "To try again, run 'toshy-config-restart'.")
 
 
 def finish_install_with_reboot_check():
     """Final part of an install that sets up both the system and the user files. Where this
-    run set up the systemd services, check that Toshy works in this session; then decide
+    run set up the systemd services, check that Toshy works in this session; on a system
+    without systemd, start Toshy and check that; then decide
     whether the reasons recorded in this run (and a marker from an earlier one) still need a
     reboot or a new login, and show the closing message with a line for each reason, what the
     check found when it failed, and the tray icon started when no banner is due (unless a
@@ -9716,9 +9890,15 @@ def finish_install_with_reboot_check():
     if reboot_marker_present():
         add_reboot_reason('marker')
 
-    # None: not checked, on a system where this run set up no systemd services. There the
-    # closing is decided by the recorded reasons alone.
+    # Derived from the session's state, so it comes back on every run until a login starts
+    # the helper.
+    cnfg.polo_relogin_needed    = polo_helper.polo_helper_needs_relogin()
+
+    # None: not checked, on a system where this run set up no systemd services and did not try to
+    # start Toshy. There the closing is decided by the recorded reasons alone. 'failed_text' is only
+    # for the check of the services; 'toshy_start' has its own lines.
     check_passed, failed_text, failed_kind = None, None, None
+    toshy_start = None
     if systemd_services_in_use():
         print(f'\n\n§  Checking that Toshy works in this session...\n{cnfg.separator}')
         check_passed, failed_text, failed_kind = verify_toshy_in_session()
@@ -9728,11 +9908,18 @@ def finish_install_with_reboot_check():
         elif not check_passed:
             print(textwrap.fill(f'Could not confirm that Toshy works: {failed_text}',
                                 width=80, break_on_hyphens=False))
+    else:
+        toshy_start = start_toshy_without_systemd(permissions_due=any(
+            reason_word in marker_reboot_reasons for reason_word in cnfg.reboot_reasons))
+        if toshy_start is not None:
+            outcome, _old_version_runs, problem = toshy_start
+            check_passed = True if outcome == start_ready else False if problem else None
 
     if check_passed:
         print()     # Blank line to separate from the check's output.
         print("Verified in this session: the input devices are usable now, and the Toshy")
-        print(f"config service ('{config_service_name}') is running.")
+        print("keymapper is running." if toshy_start else
+                f"config service ('{config_service_name}') is running.")
         show_task_completed_msg()
         # The device permissions are fine now: their reasons and the marker go. The re-login
         # reasons ('path', 'cinnamon') are left and shown as notes; the check says nothing
@@ -9743,10 +9930,7 @@ def finish_install_with_reboot_check():
                                 if reason_word not in marker_reboot_reasons]
         cnfg.should_reboot  = False
 
-    # Decided after the check above, so that working device permissions cannot cancel it.
-    # Derived from the session's state, so it comes back on every run until a login starts
-    # the helper.
-    cnfg.polo_relogin_needed    = polo_helper.polo_helper_needs_relogin()
+    # Added after the check above, so that working device permissions cannot cancel it.
     if cnfg.polo_relogin_needed:
         add_reboot_reason('polo')
 
@@ -9760,11 +9944,9 @@ def finish_install_with_reboot_check():
         print_install_finished_lines(lb, 'Report issues on the GitHub repo.')
         print(f'{lb}  https://github.com/RedBearAK/toshy/issues/')
         show_reboot_reason_lines(lb)
-        if check_passed is False:
+        if failed_text:
             show_failed_check_line(lb, failed_text, failed_kind)
-        # The other reasons ('path', 'cinnamon') do not keep Toshy from working before that
-        show_login_start_lines(lb, new_login_first=any(
-            reason_word in marker_reboot_reasons + ('polo',) for reason_word in cnfg.reboot_reasons))
+        show_login_start_lines(lb, toshy_start)
         show_revision_mismatch_line(lb)
         show_touchpad_quirk_notice(lb, remapping_works_now=False)
         show_rc_files_reminder(lb)
@@ -9794,10 +9976,10 @@ def finish_install_with_reboot_check():
             print_install_finished_lines(lb, 'Rebooting should not be necessary.')
             print(f'{lb}  Report issues on the GitHub repo.')
         print(f'{lb}  https://github.com/RedBearAK/toshy/issues/')
-        if check_passed is False:
+        if failed_text:
             show_unconfirmed_lines(lb, failed_text, failed_kind)
         show_reason_notes(lb)
-        show_login_start_lines(lb, new_login_first=False)
+        show_login_start_lines(lb, toshy_start)
         show_revision_mismatch_line(lb)
         show_touchpad_quirk_notice(lb, remapping_works_now=bool(check_passed))
         show_rc_files_reminder(lb)
@@ -10131,6 +10313,10 @@ def run_user_files_sequence(cnfg: InstallerSettings):
 
     input_group_warned = warn_if_missing_input_group()
 
+    toshy_start = start_toshy_without_systemd(permissions_due=bool(input_group_warned))
+    if toshy_start is not None and toshy_start[0] == start_ready:
+        input_group_warned = False      # the devices are usable without the group
+
     # A tray icon that was running has already been replaced (reload_running_tray_icon())
     tray_restarted = cnfg.tray_reloaded
     if not tray_restarted and not input_group_warned and cnfg.autostart_tray_icon:
@@ -10152,7 +10338,7 @@ def run_user_files_sequence(cnfg: InstallerSettings):
         print(f'{lb}  Tray icon has been (re)started with the updated files.')
     elif cnfg.autostart_tray_icon:
         print(f'{lb}  Tray icon will appear at the next login. (Or run "toshy-tray" now.)')
-    show_login_start_lines(lb, new_login_first=bool(input_group_warned))
+    show_login_start_lines(lb, toshy_start)
     show_revision_mismatch_line(lb)
     show_rc_files_reminder(lb)
     show_linked_cfg_file_reminder(lb)

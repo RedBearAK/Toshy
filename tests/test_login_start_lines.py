@@ -7,10 +7,11 @@ step and the closings of all three install commands are the real ones, in a scra
 is stood in for.
 
 - Whether Toshy starts at login follows the stored preference, and what surely keeps it from that.
-- The command that starts Toshy now is named only when nothing has to happen before that: not
-  with a permission change or the Polo helper waiting for the next login.
-- A keymapper of this user that still runs is called the old version, with the command that
-  switches to the new one. The process list is a scratch one, never the machine's.
+- These runs are not in a desktop session, so the installer starts nothing itself (that is
+  'test_start_after_install.py') and names the command: for a terminal of the desktop session, or
+  for after the next login with a permission change or the Polo helper waiting for that.
+- A keymapper of this user that still runs is called the old version. The process list is a
+  scratch one, never the machine's.
 - With systemd, or an init system that is not known, the closing says none of it.
 """
 __version__ = '20261228'
@@ -37,14 +38,14 @@ AT_LOGIN = 'Toshy is set to start at login.'
 IF_ENTRIES_RUN = 'Toshy is set to start at login, if your desktop runs autostart entries.'
 SWITCHED_OFF = "Toshy does not start at login: 'Autostart Toshy' is switched off."
 WILL_NOT = 'Toshy will not start at login'
-START_NOW = "To start or restart it now, run 'toshy-config-restart'."
+START_THERE = "To start it, run 'toshy-config-restart' in a terminal of your desktop session."
 START_LATER = "After the next login, 'toshy-config-restart' starts or restarts it."
 OLD_RUNS = 'The old version of Toshy is still running.'
-SWITCH_NOW = ("To switch to the new one now, run 'toshy-config-restart'. Otherwise that happens the "
-                'next time Toshy starts.')
+SWITCH_THERE = ("To start the new one, run 'toshy-config-restart' in a terminal of your desktop "
+                'session. Otherwise that happens the next time Toshy starts.')
 SWITCH_LATER = "After the next login, 'toshy-config-restart' starts or restarts the new one."
-ALL_TEXTS = [AT_LOGIN, IF_ENTRIES_RUN, SWITCHED_OFF, WILL_NOT, START_NOW, START_LATER,
-                OLD_RUNS, SWITCH_NOW, SWITCH_LATER]
+ALL_TEXTS = [AT_LOGIN, IF_ENTRIES_RUN, SWITCHED_OFF, WILL_NOT, START_THERE, START_LATER,
+                OLD_RUNS, SWITCH_THERE, SWITCH_LATER]
 ENTRY_NAME = 'Toshy_Config_Autostart.desktop'
 
 
@@ -62,9 +63,10 @@ class _Scene:
         self.monkeypatch, self.capsys = monkeypatch, capsys
         self.commands_found = {'pgrep'}
         self.proc_root = tmp_path / 'proc'
-        env_context = sys.modules[installer.own_process_with_program.__module__]
+        env_context = sys.modules[installer.own_pids_with_program.__module__]
         monkeypatch.setattr(env_context, 'PROC_ROOT', str(self.proc_root))
         self.add_process(os.getpid(), 'python3', 'setup_toshy.py', 'install')
+        self.stand_ins = {'original_environ_items': ()}     # no desktop session
 
     def add_process(self, pid, *cmdline, uid=os.getuid()):
         pid_dir = self.proc_root / str(pid)
@@ -102,7 +104,7 @@ class _Scene:
             'gnome_extensions_reminder_due': lambda: False, 'start_tray_icon': lambda: False,
             'warn_if_missing_input_group': lambda: group_warned,
             'env_ctx': installer.env_ctx.replace(DISTRO_ID='antix', DESKTOP_ENV='icewm'),
-            'skipped_tasks_lst': [],
+            'skipped_tasks_lst': [], **self.stand_ins,
         }
         saved = {name: getattr(installer, name) for name in stand_ins}
         saved_cnfg = getattr(installer, 'cnfg', None)
@@ -167,7 +169,7 @@ def _assert_says(closing_text, *expected):
 def test_login_start_follows_the_preference(scene, command_name, preference, login_text):
     if preference is not None:
         scene.store_preference(preference)
-    _assert_says(scene.closing(command_name), login_text, START_NOW)
+    _assert_says(scene.closing(command_name), login_text, START_THERE)
     assert os.path.lexists(scene.autostart / ENTRY_NAME) == (login_text == IF_ENTRIES_RUN)
 
 
@@ -180,12 +182,12 @@ def test_nothing_with_systemd_or_an_unknown_init_system(scene, command_name, ini
 @pytest.mark.parametrize('due', [
     dict(reasons=['group']), dict(reasons=['path', 'udev', 'path']), dict(marker=True),
     dict(polo_relogin=True), dict(command_name='install-user-files', group_warned=True)])
-def test_no_start_now_when_the_next_login_must_come_first(scene, due):
+def test_the_next_login_must_come_first(scene, due):
     _assert_says(scene.closing(**due), IF_ENTRIES_RUN, START_LATER)
 
 
-def test_other_reasons_do_not_keep_toshy_from_starting_now(scene):
-    _assert_says(scene.closing(reasons=['path', 'cinnamon']), IF_ENTRIES_RUN, START_NOW)
+def test_other_reasons_do_not_wait_for_the_next_login(scene):
+    _assert_says(scene.closing(reasons=['path', 'cinnamon']), IF_ENTRIES_RUN, START_THERE)
 
 
 def _add_keymapper(scene, pid, **options):
@@ -199,7 +201,7 @@ def _add_keymapper(scene, pid, **options):
 def test_old_keymapper_still_runs(scene, command_name, preference, login_text):
     scene.store_preference(preference)
     _add_keymapper(scene, 9004242)
-    _assert_says(scene.closing(command_name), login_text, OLD_RUNS, SWITCH_NOW)
+    _assert_says(scene.closing(command_name), login_text, OLD_RUNS, SWITCH_THERE)
 
 
 @pytest.mark.parametrize('due', [
@@ -219,12 +221,12 @@ def test_other_processes_are_not_the_old_keymapper(scene):
     _add_keymapper(scene, 9004242, uid=os.getuid() + 1)
     scene.add_process(9004243, 'vim', '/home/someone/src/xwaykeyz/README.md')
     scene.add_process(9004250, 'tail', '-f', '/var/log/xwaykeyz')
-    _assert_says(scene.closing(), IF_ENTRIES_RUN, START_NOW)
+    _assert_says(scene.closing(), IF_ENTRIES_RUN, START_THERE)
 
 
 def test_startup_script_of_antix(scene):
     startup_path = scene.startup_script()
-    _assert_says(scene.closing(), AT_LOGIN, START_NOW)
+    _assert_says(scene.closing(), AT_LOGIN, START_THERE)
     assert 'toshy-idempotent-autostart' in startup_path.read_text()
 
 
@@ -235,7 +237,7 @@ def test_startup_script_of_antix(scene):
 def test_startup_script_that_desktop_session_does_not_run(scene, conf_text, ignored):
     scene.startup_script(conf_text=conf_text)
     closing_text = scene.closing()
-    _assert_says(closing_text, WILL_NOT if ignored else AT_LOGIN, START_NOW)
+    _assert_says(closing_text, WILL_NOT if ignored else AT_LOGIN, START_THERE)
     assert ('LOAD_STARTUP_FILE' in closing_text) == ignored
 
 
@@ -244,7 +246,7 @@ def test_startup_script_that_toshy_leaves_alone(scene):
     startup_path = scene.startup_script()
     startup_path.rename(scene.home / 'dotfiles-startup')
     startup_path.symlink_to(scene.home / 'dotfiles-startup')
-    _assert_says(scene.closing(), IF_ENTRIES_RUN, START_NOW)
+    _assert_says(scene.closing(), IF_ENTRIES_RUN, START_THERE)
 
 
 @pytest.mark.parametrize('preference, login_text', [('True', WILL_NOT), ('False', SWITCHED_OFF)])
@@ -254,7 +256,7 @@ def test_entry_that_cannot_be_changed(scene, preference, login_text):
     (scene.autostart / ENTRY_NAME / ENTRY_NAME).mkdir(parents=True)
     (scene.autostart / ENTRY_NAME / ENTRY_NAME / 'kept').write_text('')
     closing_text = scene.closing()
-    _assert_says(closing_text, login_text, START_NOW)
+    _assert_says(closing_text, login_text, START_THERE)
     assert ('could not be made' in closing_text) == (login_text == WILL_NOT)
 
 
@@ -263,7 +265,7 @@ def test_pgrep_missing(scene, preference, login_text):
     scene.commands_found.clear()
     scene.store_preference(preference)
     closing_text = scene.closing()
-    _assert_says(closing_text, login_text, START_NOW)
+    _assert_says(closing_text, login_text, START_THERE)
     assert ("'pgrep' command" in closing_text) == (login_text == WILL_NOT)
 
 

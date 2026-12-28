@@ -36,7 +36,7 @@ The installer is imported through 'test_runtime_link_state.py'.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261225'
+__version__ = '20261228'
 
 import io
 import ast
@@ -349,6 +349,7 @@ def _run_closing(fake_subprocess, devices, reasons=(), quirk_installed=None,
         input_dev_dir=devices.input_dir,
         input_devices_list_path=devices.devices_list_path,
         config_service_watch_sleep=slept.append,
+        original_environ_items=(),
         reboot_marker_present=lambda: marker_present,
         create_reboot_marker=lambda: marker_calls.append('create'),
         remove_reboot_marker=lambda: marker_calls.append('remove'),
@@ -801,7 +802,8 @@ def test_non_systemd_closing_has_no_check():
     """A run that set up no systemd services (another init system, or 'systemctl' missing on
     systemd): no check and no warning. No reason gives the no-reboot ending (the quirk notice
     without the remapping line, as nothing was started); a reason gives the banner with its
-    line only."""
+    line, and, without systemd, how to start Toshy (these runs are not in a desktop session; what
+    happens in one is in 'test_start_after_install.py')."""
     for init_system, systemctl_present in (('openrc', True), ('runit', False),
                                            ('systemd', False), (None, True)):
         label = f'{init_system!r}, systemctl {systemctl_present!r}'
@@ -825,10 +827,15 @@ def test_non_systemd_closing_has_no_check():
         assert f'Toshy install complete. {NO_REBOOT_LINE}' in plain.output_text, label
         _assert_notice(plain, label, works_now=False)
         assert with_group.has_banner() and not with_group.tray_started(), label
-        assert _reason_lines(with_group) == [PERMISSIONS_LINE], _reason_lines(with_group)
+        start_later, start_there = [], []
+        if init_system in ('openrc', 'runit'):
+            start_later = ["After the next login, 'toshy-config-restart' starts or restarts it."]
+            start_there = ["To start it, run 'toshy-config-restart' in a terminal of your desktop",
+                            'session.']
+        assert _reason_lines(with_group) == [PERMISSIONS_LINE] + start_later, _reason_lines(with_group)
         assert 'create' in with_group.marker_calls, with_group.marker_calls
         assert with_path.has_banner(), f'{label}: {with_path.output_text!r}'
-        assert _reason_lines(with_path) == REASON_TEXTS['path'], _reason_lines(with_path)
+        assert _reason_lines(with_path) == REASON_TEXTS['path'] + start_there, _reason_lines(with_path)
         assert with_path.marker_calls == [], with_path.marker_calls
     return True
 
