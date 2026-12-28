@@ -9,6 +9,7 @@ import toshy_common.terminal_utils as term_utils
 from toshy_common.env_context import detect_environment
 from toshy_common.logger import debug, error
 from toshy_common.notification_manager import NotificationManager
+from toshy_common.preference_items import KBTYPE_GROUP
 from toshy_common.proc_launcher import launch_detached
 from toshy_common.service_manager import ServiceManager
 from toshy_common import autostart_manager, control_texts
@@ -131,7 +132,7 @@ class ToolsPanel(Gtk.Box):
         # Header with help button
         header_container = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
 
-        header_label = Gtk.Label(label="Keyboard Type (changes are TEMPORARY!)")
+        header_label = Gtk.Label(label=KBTYPE_GROUP.group_label)
         header_label.add_css_class("control-group-header")
         header_container.append(header_label)
 
@@ -142,14 +143,8 @@ class ToolsPanel(Gtk.Box):
 
         # Help button
         if self.parent_window:
-            help_title = "Temporary Keyboard Type"
-            help_text = (
-                "Temporarily override the detected keyboard type without saving the setting.\n\n"
-                "This is useful for testing different keyboard layouts or when the "
-                "auto-detection doesn't work correctly for your hardware.\n\n"
-                "See the FAQ page in the GitHub repo Wiki for more information about "
-                "how to implement a permanent solution for a specific device."
-            )
+            help_title = KBTYPE_GROUP.help_title
+            help_text = KBTYPE_GROUP.help_text
 
             help_button = Gtk.Button(label="?")
             help_button.set_size_request(HELP_BUTTON_SIZE, HELP_BUTTON_SIZE)

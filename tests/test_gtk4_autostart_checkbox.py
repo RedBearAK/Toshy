@@ -4,7 +4,7 @@ tests/test_gtk4_autostart_checkbox.py
 
 The "Autostart Toshy" checkbox of the GTK 4 preferences app follows the units with systemd: the
 panel's own methods, with a stand-in checkbox and a queue in place of GLib's main loop. Also which
-buttons the same panel has with each config.
+buttons the same panel has with each config, and the texts of its keyboard type.
 """
 __version__ = '20261228'
 
@@ -13,9 +13,12 @@ import ast
 import sys
 import types
 import pytest
+import unittest.mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
+
+from toshy_common.preference_items import KBTYPE_GROUP      # noqa: E402
 
 PANEL_PATH = os.path.join(SHIPPED_DIR, 'toshy_gui', 'gui', 'tools_panel.py')
 APP_PATH = os.path.join(SHIPPED_DIR, 'toshy_gui', 'main_gtk4.py')
@@ -166,5 +169,20 @@ def test_no_overlays_button_with_the_barebones_config(panel):
                                (True, ['config_folder', 'services_log'])):
         panel.runtime.barebones_config = barebones
         assert create(panel) == buttons
+
+
+def test_keyboard_type_has_the_shared_texts(panel):
+    gtk, shown = unittest.mock.MagicMock(), []
+    create = _functions(PANEL_PATH, ('create_keyboard_type_control',),
+                        {'Gtk': gtk, 'KBTYPE_GROUP': KBTYPE_GROUP, 'HELP_BUTTON_SIZE': 24}
+                        )['create_keyboard_type_control']
+    panel.parent_window, panel.cnfg = object(), types.SimpleNamespace(override_kbtype='IBM')
+    panel.keyboard_types, panel.on_keyboard_type_changed = list(KBTYPE_GROUP.values), None
+    panel.show_help_dialog = lambda *texts: shown.append(texts)
+    create(panel)
+    assert gtk.Label.call_args_list[0] == unittest.mock.call(label=KBTYPE_GROUP.group_label)
+    signal, open_help = gtk.Button.return_value.connect.call_args[0]
+    open_help(None)
+    assert signal == 'clicked' and shown == [(KBTYPE_GROUP.help_title, KBTYPE_GROUP.help_text)]
 
 # End of file #
