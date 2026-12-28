@@ -1187,15 +1187,48 @@ created_when_missing() {
     esac
 }
 
-# When files could not be written and no file has the block, the line to add by hand
+# Whether a startup file that the user's login shell reads has a Toshy block now, read back
+# from the files. The shell is the one in $SHELL, which bash fills from the passwd entry when
+# it is unset. bash reads .bashrc, and as a login shell only the first of .bash_profile,
+# .bash_login and .profile that exists (also when it cannot open that one); a shell not
+# listed here is taken to read .profile.
+user_shell_has_block() {
+    local file
+    local files=("${HOME}/.profile")
+    case "${SHELL##*/}" in
+        bash)
+            files=("${HOME}/.bashrc")
+            for file in "${HOME}/.bash_profile" "${HOME}/.bash_login" "${HOME}/.profile"; do
+                [ -e "${file}" ] && files+=("${file}") && break
+            done ;;
+        zsh)  files=("${HOME}/.zshrc" "${HOME}/.zprofile") ;;
+        fish) files=("${HOME}/.config/fish/config.fish") ;;
+    esac
+    for file in "${files[@]}"; do
+        case "$(block_state "${file}" 2>/dev/null)" in
+            current|edited|old\ *) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+# When files were tried (a question declined tries none) and no file the user's shell reads
+# has the block, the line to add by hand
+# shellcheck disable=SC2016
 show_manual_line_if_needed() {
-    if [ "${FILES_FAILED}" -gt 0 ] &&
-            [ $((FILES_ADDED + FILES_UPDATED + FILES_PRESENT)) -eq 0 ]; then
-        echo "No shell file could be changed. To put ~/.local/bin on PATH, add this line to"
-        echo "your shell's startup file:"
-        # shellcheck disable=SC2016
-        echo '    export PATH="$HOME/.local/bin:$PATH"'
-    fi
+    local file=".profile"
+    local line='export PATH="$HOME/.local/bin:$PATH"'
+    [ $((FILES_FAILED + FILES_ADDED + FILES_UPDATED)) -gt 0 ] || return 0
+    user_shell_has_block && return 0
+    case "${SHELL##*/}" in
+        bash) file=".bashrc" ;;
+        zsh)  file=".zshrc" ;;
+        fish) file=".config/fish/config.fish"; line='set -gx PATH "$HOME/.local/bin" $PATH' ;;
+    esac
+    echo "No startup file that your shell ('${SHELL##*/}') reads has the Toshy PATH block."
+    echo "To put ~/.local/bin on PATH, add this line to '~/${file}' (or to the settings of"
+    echo "the program that manages that file), then open a new terminal:"
+    echo "    ${line}"
 }
 
 # Function to check if ~/.local/bin is currently in PATH (whole entries, with any number of
@@ -1448,7 +1481,7 @@ setup_path() {
             for index in "${!groups_needing_path[@]}"; do
                 apply_group "${groups_needing_path[index]}" "${group_states[index]}"
             done
-            if [ $((FILES_ADDED + FILES_UPDATED)) -gt 0 ]; then
+            if [ $((FILES_ADDED + FILES_UPDATED)) -gt 0 ] && user_shell_has_block; then
                 echo "Restart your terminal or source your shell RC file to refresh commands"
             fi
             show_manual_line_if_needed
