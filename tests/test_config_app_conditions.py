@@ -151,6 +151,8 @@ def test_zed_gets_its_own_shortcuts(config_keymaps):
     for wm_class in ('dev.zed.Zed', 'dev.zed.Zed-Preview', 'dev.zed.Zed-Nightly'):
         for shortcut, target in expected.items():
             assert _sent(config_keymaps, wm_class, shortcut) == C(target), (wm_class, shortcut)
+        # Delete to the start of the line
+        assert _sent(config_keymaps, wm_class, 'RC-Backspace') == [C('Shift-Home'), C('Backspace')], wm_class
     assert _sent(config_keymaps, 'org.gnome.Zedit', 'RC-g') is None
 
 

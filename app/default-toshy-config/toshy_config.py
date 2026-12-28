@@ -5335,8 +5335,9 @@ keymap("Sublime Text", {
     hmp_is_sublime_text(ctx) )
 
 # From Zed's default keymaps for macOS and Linux (v1.33.0). Most of its other Cmd
-# shortcuts work as they are. Don't add Cmd+Backspace as Shift+Home, Backspace: outside of the editor
-# Backspace deletes files or discards changes, and the panels can't be told apart here.
+# shortcuts work as they are. The panels can't be told apart here, so Cmd+Backspace also reaches them:
+# the project and git panels ask before they trash or restore a file (on macOS they don't ask), but the
+# debugger's breakpoint and watch lists remove the selected entry without asking.
 hmp_is_zed                      = matchProps(clas="^dev.zed.Zed.*$")
 keymap("Zed code editor", {
     C("RC-g"):                  C("F3"),                        # Find next
@@ -5349,6 +5350,7 @@ keymap("Zed code editor", {
     C("RC-Alt-Down"):           C("Shift-Alt-Down"),            # Add cursor below
     C("Super-RC-Right"):        C("Shift-Alt-Right"),           # Expand selection
     C("Super-RC-Left"):         C("Shift-Alt-Left"),            # Shrink selection
+    C("RC-Backspace"):         [C("Shift-Home"), C("Backspace")],   # Delete entire line left of cursor
 }, when = lambda ctx:
     cnfg.screen_has_focus and
     ctx_ovl_macos_globals and
