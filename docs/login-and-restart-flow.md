@@ -62,6 +62,10 @@ flowchart TD
 The session monitor starts beside all this and keeps watching. In an ordinary login the login
 kickstart finds nothing to do.
 
+With "Autostart Toshy" switched off (`toshy-services-disable`), none of the services is enabled and
+Toshy does not start at a login. An update keeps it switched off; it only starts the services for
+the session it runs in. `toshy-systemd-setup`, run by hand, enables them again.
+
 ### A restart by hand
 
 `toshy-services-restart` does this:

@@ -7965,7 +7965,8 @@ def setup_systemd_services():
     print(f'\n\n§  Setting up the Toshy systemd services...\n{cnfg.separator}')
     if systemd_services_in_use():
         script_path = os.path.join(program_folder(cnfg.toshy_dir_path), 'scripts', 'bin', 'toshy-systemd-setup.sh')
-        subprocess.run([script_path])
+        # An update leaves "Autostart Toshy" switched off if the user switched it off
+        subprocess.run([script_path, '--keep-autostart-off'])
         print(f'Finished setting up Toshy systemd services.')
     else:
         print(f'System does not seem to be using "systemd" as init system.')

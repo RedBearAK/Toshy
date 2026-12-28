@@ -2,6 +2,9 @@
 
 
 # Set up the Toshy systemd services (session monitor and config).
+#
+# Enables and starts them. With '--keep-autostart-off', which the installer gives, services that
+# are installed and switched off (the "Autostart Toshy" setting) are started, but not enabled.
 
 # Check if the script is being run as root
 if [[ $EUID -eq 0 ]]; then
@@ -50,6 +53,21 @@ echo -e "\nSetting up Toshy service unit files in '$USER_SYSD_PATH'..."
 mkdir -p "$USER_SYSD_PATH"
 mkdir -p "$HOME/.config/autostart"
 
+# Asked before the units are removed. Only a clear answer counts as the user's choice: the two
+# units that stand for "Autostart Toshy" (AUTOSTART_SERVICES in 'autostart_manager.py') are both
+# there and both 'disabled'. Anything else (a first install, a unit that is missing after a
+# removal that stopped halfway, 'linked', 'masked', no answer) enables them as usual.
+AUTOSTART_STAYS_OFF='no'
+if [[ "${1-}" == '--keep-autostart-off' ]]; then
+    AUTOSTART_STAYS_OFF='yes'
+    for service_name in "toshy-config.service" "toshy-session-monitor.service"; do
+        unit_file_state="$(systemctl --user is-enabled "$service_name" 2>/dev/null)"
+        if [[ ! -f "$USER_SYSD_PATH/$service_name" || "$unit_file_state" != 'disabled' ]]; then
+            AUTOSTART_STAYS_OFF='no'
+        fi
+    done
+fi
+
 # Stop, disable, and remove existing unit files
 eval "$LOCAL_BIN_PATH/toshy-systemd-remove"
 
@@ -89,6 +107,23 @@ echo -e "\nIssuing systemctl daemon-reload..."
 
 systemctl --user daemon-reload
 
+service_names=(
+    "toshy-cosmic-dbus.service"
+    "toshy-polo-dbus.service"
+    "toshy-kwin-dbus.service"
+    "toshy-wlroots-dbus.service"
+    "toshy-config.service"
+    "toshy-session-monitor.service"
+)
+
+# Before the look below, which can take some seconds and can be interrupted: units left behind
+# not enabled would look switched off by the user to the next update.
+if [[ "$AUTOSTART_STAYS_OFF" != 'yes' ]]; then
+    for service_name in "${service_names[@]}"; do
+        systemctl --user reenable "$service_name"
+    done
+fi
+
 # The session environment gate ('toshy-session-env.service') holds the services until the
 # user manager has the desktop session's environment, with no time limit. One look by its
 # script first ('tshysvc-session-env --before-start'): unless the session is fully ready, the
@@ -114,7 +149,11 @@ if [[ -x "$SESSION_ENV_SCRIPT" ]]; then
     gate_look_interrupted() {
         [[ -n "$gate_look_pid" ]] && kill -TERM "$gate_look_pid" 2>/dev/null
         echo
-        echo "Interrupted; the Toshy unit files are in place, but the services were not enabled or started (run 'toshy-systemd-setup' again)."
+        # Run by hand, this script would switch autostart on
+        next_command="'toshy-systemd-setup' again"
+        [[ "$AUTOSTART_STAYS_OFF" == 'yes' ]] && next_command="'toshy-services-start'"
+        echo "Interrupted; the Toshy unit files are in place, but the services were not started" \
+                "(run ${next_command})."
         exit "$1"
     }
     trap 'gate_look_interrupted 130' INT
@@ -137,17 +176,7 @@ fi
 
 echo -e "\nStarting Toshy systemd services..."
 
-service_names=(
-    "toshy-cosmic-dbus.service"
-    "toshy-polo-dbus.service"
-    "toshy-kwin-dbus.service"
-    "toshy-wlroots-dbus.service"
-    "toshy-config.service"
-    "toshy-session-monitor.service"
-)
-
 for service_name in "${service_names[@]}"; do
-    systemctl --user reenable "$service_name"
     if [[ "$service_name" == "toshy-session-monitor.service" ]]; then
         systemctl --user start "$service_name"
     else
@@ -192,11 +221,19 @@ echo -e "\nFinished installing Toshy systemd services.\n"
 
 # In a gamescope session ("Game Mode") the units' start condition skipped them, as the session
 # check said before the starts.
-if [[ "$GAMESCOPE_SESSION" == 'yes' ]]; then
+if [[ "$GAMESCOPE_SESSION" == 'yes' && "$AUTOSTART_STAYS_OFF" == 'yes' ]]; then
+    echo -e "Toshy systemd services not started: they do not start in this gamescope" \
+            "session ('Game Mode').\n"
+elif [[ "$GAMESCOPE_SESSION" == 'yes' ]]; then
     echo -e "The config service did not start: this looks like a gamescope session ('Game Mode')." \
             "\nToshy starts at the next login to a desktop session ('toshy-services-log' shows why)."
     echo -e "\nToshy systemd services not started: they do not start in this gamescope" \
             "session ('Game Mode') and start at the next login to a desktop session.\n"
+fi
+
+if [[ "$AUTOSTART_STAYS_OFF" == 'yes' ]]; then
+    echo -e "'Autostart Toshy' stays switched off, as it was. To switch it on, run" \
+            "'toshy-services-enable' or use the tray icon menu.\n"
 fi
 
 # The keymapper's problem with ignoring the first modifier key press after startup
