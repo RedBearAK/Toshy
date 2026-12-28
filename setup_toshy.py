@@ -46,7 +46,8 @@ from toshy_common import gnome_ext_install
 from toshy_common import cosmic_xkb_config
 from toshy_common import desktop_session_startup
 from toshy_common.env_context import (EnvironmentContext, detect_environment, detect_own_session,
-                                        is_gamescope_env, window_mgr_identified)
+                                        is_gamescope_env, own_process_with_program,
+                                        window_mgr_identified)
 from toshy_common.logger import debug, error, warn, info
 from toshy_common.toshy_folders import config_folder, program_folder
 from toshy_installer import polo_helper
@@ -9618,13 +9619,23 @@ def print_install_finished_lines(lb: 'str', closing: 'str'):
 def show_login_start_lines(lb, new_login_first):
     """How Toshy starts on a system without systemd: whether it starts at login, and the command
     that starts it now, or after the next login when it cannot work before that
-    ('new_login_first'). Nothing with systemd, where the services do this, nor when the init
-    system is not known."""
+    ('new_login_first'). Nothing here stops a keymapper that ran before an update, so when one
+    still runs, the lines say that it is the old version. Nothing with systemd, where the
+    services do this, nor when the init system is not known."""
     if cnfg.init_system in (None, '', 'systemd') or not cnfg.login_start_line:
         return
 
     show_wrapped_alert(lb, cnfg.login_start_line)
-    if new_login_first:
+    # The path by which 'toshy-config-stop' and 'toshy-idempotent-autostart' find it too
+    if own_process_with_program('bin/xwaykeyz'):
+        show_wrapped_alert(lb, 'The old version of Toshy is still running.')
+        if new_login_first:
+            show_wrapped_alert(lb, "After the next login, 'toshy-config-restart' starts or "
+                                    "restarts the new one.")
+        else:
+            show_wrapped_alert(lb, "To switch to the new one now, run 'toshy-config-restart'. "
+                                    "Otherwise that happens the next time Toshy starts.")
+    elif new_login_first:
         show_wrapped_alert(lb, "After the next login, 'toshy-config-restart' starts or restarts it.")
     else:
         show_wrapped_alert(lb, "To start or restart it now, run 'toshy-config-restart'.")

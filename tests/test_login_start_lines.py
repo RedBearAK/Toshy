@@ -9,9 +9,11 @@ is stood in for.
 - Whether Toshy starts at login follows the stored preference, and what surely keeps it from that.
 - The command that starts Toshy now is named only when nothing has to happen before that: not
   with a permission change or the Polo helper waiting for the next login.
+- A keymapper of this user that still runs is called the old version, with the command that
+  switches to the new one. The process list is a scratch one, never the machine's.
 - With systemd, or an init system that is not known, the closing says none of it.
 """
-__version__ = '20261226'
+__version__ = '20261228'
 
 import os
 import re
@@ -37,7 +39,12 @@ SWITCHED_OFF = "Toshy does not start at login: 'Autostart Toshy' is switched off
 WILL_NOT = 'Toshy will not start at login'
 START_NOW = "To start or restart it now, run 'toshy-config-restart'."
 START_LATER = "After the next login, 'toshy-config-restart' starts or restarts it."
-ALL_TEXTS = [AT_LOGIN, IF_ENTRIES_RUN, SWITCHED_OFF, WILL_NOT, START_NOW, START_LATER]
+OLD_RUNS = 'The old version of Toshy is still running.'
+SWITCH_NOW = ("To switch to the new one now, run 'toshy-config-restart'. Otherwise that happens the "
+                'next time Toshy starts.')
+SWITCH_LATER = "After the next login, 'toshy-config-restart' starts or restarts the new one."
+ALL_TEXTS = [AT_LOGIN, IF_ENTRIES_RUN, SWITCHED_OFF, WILL_NOT, START_NOW, START_LATER,
+                OLD_RUNS, SWITCH_NOW, SWITCH_LATER]
 ENTRY_NAME = 'Toshy_Config_Autostart.desktop'
 
 
@@ -54,6 +61,17 @@ class _Scene:
         self.autostart = self.home / '.config' / 'autostart'
         self.monkeypatch, self.capsys = monkeypatch, capsys
         self.commands_found = {'pgrep'}
+        self.proc_root = tmp_path / 'proc'
+        env_context = sys.modules[installer.own_process_with_program.__module__]
+        monkeypatch.setattr(env_context, 'PROC_ROOT', str(self.proc_root))
+        self.add_process(os.getpid(), 'python3', 'setup_toshy.py', 'install')
+
+    def add_process(self, pid, *cmdline, uid=os.getuid()):
+        pid_dir = self.proc_root / str(pid)
+        pid_dir.mkdir(parents=True)
+        (pid_dir / 'status').write_text(f'State:\tS (sleeping)\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n')
+        (pid_dir / 'comm').write_text(os.path.basename(cmdline[0])[:15] + '\n')
+        (pid_dir / 'cmdline').write_text(''.join(arg + '\0' for arg in cmdline))
 
     def store_preference(self, value):
         db_path = self.toshy_dir / 'toshy_user_preferences.sqlite'
@@ -168,6 +186,40 @@ def test_no_start_now_when_the_next_login_must_come_first(scene, due):
 
 def test_other_reasons_do_not_keep_toshy_from_starting_now(scene):
     _assert_says(scene.closing(reasons=['path', 'cinnamon']), IF_ENTRIES_RUN, START_NOW)
+
+
+def _add_keymapper(scene, pid, **options):
+    venv_bin = f'{scene.toshy_dir}/.venv/bin'
+    scene.add_process(pid, f'{venv_bin}/python', f'{venv_bin}/xwaykeyz', '-w', '-c',
+                        f'{scene.toshy_dir}/toshy_config.py', **options)
+
+
+@pytest.mark.parametrize('command_name', COMMANDS)
+@pytest.mark.parametrize('preference, login_text', [('True', IF_ENTRIES_RUN), ('False', SWITCHED_OFF)])
+def test_old_keymapper_still_runs(scene, command_name, preference, login_text):
+    scene.store_preference(preference)
+    _add_keymapper(scene, 9004242)
+    _assert_says(scene.closing(command_name), login_text, OLD_RUNS, SWITCH_NOW)
+
+
+@pytest.mark.parametrize('due', [
+    dict(reasons=['group']), dict(polo_relogin=True),
+    dict(command_name='install-user-files', group_warned=True)])
+def test_old_keymapper_when_the_next_login_must_come_first(scene, due):
+    _add_keymapper(scene, 9004242)
+    _assert_says(scene.closing(**due), IF_ENTRIES_RUN, OLD_RUNS, SWITCH_LATER)
+
+
+def test_old_keymapper_with_systemd(scene):
+    _add_keymapper(scene, 9004242)
+    _assert_says(scene.closing(init_system='systemd'))
+
+
+def test_other_processes_are_not_the_old_keymapper(scene):
+    _add_keymapper(scene, 9004242, uid=os.getuid() + 1)
+    scene.add_process(9004243, 'vim', '/home/someone/src/xwaykeyz/README.md')
+    scene.add_process(9004250, 'tail', '-f', '/var/log/xwaykeyz')
+    _assert_says(scene.closing(), IF_ENTRIES_RUN, START_NOW)
 
 
 def test_startup_script_of_antix(scene):
