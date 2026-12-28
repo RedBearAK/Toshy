@@ -149,7 +149,7 @@ def start_config(home, init_name, monkeypatch, monitor_text):
     monitor = os.path.join(home.toshy, 'app', 'scripts', MONITOR_NAME)
     write_program(monitor, monitor_text, executable=False)
     text = read_text(os.path.join(BIN_DIR, 'toshy-config-start.sh'))
-    assert text.count('/proc/1/comm') == 2
+    assert text.count('/proc/1/comm') == 4
     comm_path = os.path.join(home.root, 'init-name')
     write_program(comm_path, init_name + '\n', False)
     script = os.path.join(home.toshy, 'app', 'scripts', 'bin', 'toshy-config-start.sh')
