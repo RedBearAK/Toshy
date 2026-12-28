@@ -668,7 +668,7 @@ toshy-services-log      (shows journalctl output for Toshy services)
 toshy-services-status   (shows the current state of all Toshy services)
 ```
 
-To disable or re-enable the Toshy services (to prevent or restore autostart at login), use the commands below. It should still be possible to start/restart the services with the commands above if they are disabled. Using the "enable" command in turn will not automatically start the services immediately if they are not running (but the services will then autostart at the next login). If the services are enabled they can be stopped at any time with the command above, but the enabled services will start automatically at the next login. (NEW: This can finally also be dealt with in the tray icon menu, by toggling the `Autostart Toshy` item in the "Autostart Options" submenu.)  
+To disable or re-enable the Toshy services (to prevent or restore autostart at login), use the commands below. It should still be possible to start/restart the services with the commands above if they are disabled. Using the "enable" command in turn will not automatically start the services immediately if they are not running (but the services will then autostart at the next login). If the services are enabled they can be stopped at any time with the command above, but the enabled services will start automatically at the next login. Updating Toshy leaves disabled services disabled. (NEW: This can finally also be dealt with in the tray icon menu, by toggling the `Autostart Toshy` item in the "Autostart Options" submenu.)  
 
 ```
 toshy-services-disable  (services can still be started/stopped manually)

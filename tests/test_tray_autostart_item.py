@@ -10,7 +10,7 @@ switch the user makes meanwhile stays as it is shown.
 The item's functions and statements and main() are taken from 'toshy_tray.py' and run on stand-ins,
 with the real 'autostart_manager' on a fake 'systemctl'.
 """
-__version__ = '20261226'
+__version__ = '20261228'
 
 import os
 import ast
@@ -227,8 +227,8 @@ def test_the_setup_script_starts_the_session_monitor_after_enabling_all():
         script = script_file.read()
     names = script.partition('service_names=(')[2].partition(')')[0].replace('"', '').split()
     assert names[-1] == SESSMON and CONFIG in names, names
-    loop = script.partition('for service_name in "${service_names[@]}"; do')[2].partition('\ndone')[0]
-    assert 0 < loop.index('systemctl --user reenable') < loop.index('systemctl --user start'), loop
+    steps = script.partition('service_names=(')[2]
+    assert 0 < steps.index('systemctl --user reenable') < steps.index('systemctl --user start'), steps
 
 
 # End of file #

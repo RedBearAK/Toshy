@@ -45,7 +45,7 @@ first on PATH for 'systemctl', 'ps', 'pkill', 'xhost', 'sleep' and the Python ru
 the scratch home for the commands the scripts call. Every stand-in only appends its name and
 arguments to a log in the scratch folder. Nothing outside it is started, stopped or written.
 """
-__version__ = '20261226'
+__version__ = '20261228'
 
 import os
 import sys
@@ -366,8 +366,8 @@ def test_systemd_setup_starts_without_pauses_and_keeps_the_status_pauses(tmp_pat
     started = COMPANION_UNITS + (CONFIG_UNIT, SESSMON_UNIT)
     shown = COMPANION_UNITS + (SESSMON_UNIT, CONFIG_UNIT)
     expected = [('daemon-reload',)]
-    for unit in started:
-        expected += [('reenable', unit), ('start', unit)]
+    expected += [('reenable', unit) for unit in started]
+    expected += [('start', unit) for unit in started]
     expected += [('status', unit) for unit in shown]
     assert systemctl_steps(calls, {'daemon-reload', 'reenable', 'start', 'status'}) == \
         expected, calls

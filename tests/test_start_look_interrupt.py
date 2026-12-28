@@ -6,7 +6,8 @@ Ctrl+C or SIGTERM while a start command takes its look before the starts
 ('tshysvc-session-env --before-start', under coreutils 'timeout'). 'timeout' puts itself in a
 process group of its own, so the terminal's Ctrl+C reaches only the command's own shell; the
 command must then end at once with status 130 (143 for SIGTERM), one line saying what was
-not done, and no start, stop, reset or enable call.
+not done, and no start, stop, reset or enable call. ('toshy-systemd-setup' has enabled the units
+before its look, so that an interrupted update does not leave them switched off.)
 
   - Each command runs in a session and process group of its own, as at a terminal, with a
     stand-in look that records its pid and sleeps 8 s. Once the look runs, the test sends
@@ -19,7 +20,7 @@ not done, and no start, stop, reset or enable call.
 Everything runs in folders of the tests' own (the 'GateWorld' of 'tests/session_env_standins.py')
 with the stand-in 'systemctl'; signals go only to the test's own children.
 """
-__version__ = '20261224'
+__version__ = '20261228'
 
 import os
 import sys
@@ -42,7 +43,7 @@ INTERRUPTED_LINES = {
     'toshy-services-start.sh': "Interrupted; the Toshy services were not started.",
     'toshy-services-restart.sh': "Interrupted; the Toshy services were not stopped or started.",
     'toshy-systemd-setup.sh': ("Interrupted; the Toshy unit files are in place, but the services "
-                               "were not enabled or started (run 'toshy-systemd-setup' again)."),
+                               "were not started (run 'toshy-systemd-setup' again)."),
     'toshy-systemd-setup-debug.sh': ("Interrupted; the Toshy unit files are in place, but the "
                                      "services were not enabled or started (run "
                                      "'toshy-systemd-setup-debug' again)."),
@@ -142,7 +143,7 @@ def _interrupt(script_name, signum, to_group):
 
 def test_ctrl_c_during_the_look_ends_the_command_at_once():
     """SIGINT to the command's process group while the look sleeps: status 130, the command's
-    own line, no state-changing call, the look gone, well before the look would have ended."""
+    own line, no state-changing call after the look began, the look gone, well before the look would have ended."""
     for script_name, line in INTERRUPTED_LINES.items():
         status, output, took, state_calls, look_alive = _interrupt(script_name, signal.SIGINT,
                                                                    to_group=True)
@@ -151,7 +152,10 @@ def test_ctrl_c_during_the_look_ends_the_command_at_once():
         assert line in output.splitlines(), label
         assert 'Toshy systemd services started' not in output, label
         assert 'restarted' not in output, label
-        assert state_calls == [], (label, state_calls)
+        if script_name == 'toshy-systemd-setup.sh':
+            assert [call[0] for call in state_calls] == ['reenable'] * 6, (label, state_calls)
+        else:
+            assert state_calls == [], (label, state_calls)
         assert not look_alive, label
         assert took < 3, (label, took)
 
