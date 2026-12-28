@@ -349,9 +349,11 @@ This option will force the installer to attempt the install for that distro name
 ./setup_toshy.py install --barebones-config
 ```
 
-This special option will install a "barebones" config file that does no modmapping or keymapping by default (besides a simple example keymap that gives access to a couple of currency symbols, as a demo). The option will also convert an existing Toshy config into a "barebones" config file, but will ask for explicit confirmation. This config will of course not provide any of the features that a normal Toshy config would, other than the ability to use the keymapper in any of the [compatible environments](#currently-working-desktop-environments-or-window-managers).  
+This special option will install a "barebones" config file that does no modmapping or keymapping by default (besides a simple example keymap in `my_keymaps.py`, see below, that gives access to a couple of currency symbols, as a demo). The option will also convert an existing Toshy config into a "barebones" config file, but will ask for explicit confirmation. This config will of course not provide any of the features that a normal Toshy config would, other than the ability to use the keymapper in any of the [compatible environments](#currently-working-desktop-environments-or-window-managers).  
 
 The Toshy installer should try to retain your changes inside any of the editable "slices" of the barebones config file, and avoid replacing your barebones config with a regular Toshy config file, **_even if you don't use the same CLI option the next time you run the installer_**. Submit an issue if it doesn't respect your barebones config. Even if that happens, the previous config file should be in the timestamped backup folder that the installer always creates.  
+
+Your own keymaps can go into `~/.config/toshy/my_keymaps.py`, a nearly empty file that the barebones config loads. The installer creates it if it is missing, and never changes it after that. Everything the barebones config offers can be used in it (`matchProps()`, `notify_context`, `UC()`, `ST()` and so on), without any imports. To get highlighting, help and completion for those names in an editor like VSCode (with its Python extension), open the whole `~/.config/toshy` folder, not just the file. Use `toshy-services-restart` after editing it.  
 
 ```sh
 ./setup_toshy.py install --skip-native
