@@ -28,10 +28,7 @@ pillow
 pygobject
 
 # Standard packages required for the application.
-lockfile
 dbus-python
-systemd-python
-tk
 sv_ttk
 watchdog
 psutil
@@ -39,6 +36,14 @@ psutil
 # Pinning to less than v1.1 on advice of repo maintainer/owner.
 # See https://github.com/sde1000/python-xkbcommon/issues/23
 xkbcommon<1.1
+# Removed: 'lockfile' was never imported by Toshy or the keymapper.
+# lockfile
+# Removed: 'systemd-python' was never imported by Toshy or the keymapper, and
+# had to be compiled during the install.
+# systemd-python
+# Removed: 'tk' on PyPI is TensorKit, a deep learning helper, not Tcl/Tk. The
+# Tk version of the preferences app uses Python's own 'tkinter' (a native package).
+# tk
 
 # Installing 'pywlroots' requires native package 'libxkbcommon-devel' on Fedora.
 # pywlroots

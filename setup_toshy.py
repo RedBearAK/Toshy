@@ -2529,6 +2529,13 @@ distros_with_own_install_path_lst = [
 #
 
 
+# NOTE: The systemd development packages ('systemd-devel', 'libsystemd-dev' and the like) were
+# REMOVED from these lists. Only the 'systemd-python' pip package needed them listed, and it is gone
+# from 'pip_pkgs'. The builds of 'dbus-python' and 'pygobject' need 'libsystemd.pc' or 'libudev.pc'
+# only where the '.pc' files of a listed package lead to them, such as 'dbus-1.pc' of D-Bus 1.16 and
+# later, or 'mount.pc' on Solus and 'devmapper.pc' on Mageia (needed by way of GObject introspection).
+# There the distro's own packages bring them in as a dependency, except on ALT, whose 'pkg-config'
+# is patched to do without them.
 pkg_groups_map = {
 
     # TODO: Verify the correct package for libinput quirks support
@@ -2607,7 +2614,6 @@ pkg_groups_map = {
         'libgtk4-gir',
         'libinput-tools',
         'libnotify',
-        'libsystemd-devel',
         'libwayland-client-devel',
         'libxkbcommon-devel',
         'python3-dev',
@@ -2689,7 +2695,6 @@ pkg_groups_map = {
         'libinput-tools',
         'libjpeg-dev',
         'libnotify-bin',
-        'libsystemd-dev',
         'libwayland-dev',
         'libxkbcommon-dev',
         'python3-dbus',
@@ -2723,7 +2728,6 @@ pkg_groups_map = {
         'python3-devel',
         'python3-pip',
         'python3-tkinter',
-        'systemd-devel',
         'unzip',
         'wayland-devel',
         'wayland-protocols-devel',
@@ -2752,7 +2756,6 @@ pkg_groups_map = {
         'python3-devel',
         'python3-pip',
         'python3-tkinter',
-        'systemd-devel',
         'unzip',
         'wayland-devel',
         'wayland-protocols-devel',
@@ -2797,7 +2800,6 @@ pkg_groups_map = {
         'python311-dbus-python-devel',
         'python311-devel',
         'python311-tk',
-        'systemd-devel',
         'tk',
         'typelib-1_0-Adw-1',
         'typelib-1_0-AyatanaAppIndicator3-0_1',
@@ -2827,7 +2829,6 @@ pkg_groups_map = {
         'python3-devel',
         'python3-pip',
         'python3-tkinter',
-        'systemd-devel',
         'unzip',
         'wayland-devel',
         'wayland-protocols-devel',
@@ -2848,7 +2849,6 @@ pkg_groups_map = {
         'lib64ayatana-appindicator3-gir0.1',
         'lib64cairo-gobject2',
         'lib64python-devel',
-        'lib64systemd-devel',
         'lib64wayland-devel',
         'lib64xkbcommon-devel',
         'libnotify',
@@ -2884,7 +2884,6 @@ pkg_groups_map = {
         # 'python3-devel',
         f'python{py_pkg_ver_str}-tk',
         # 'python3-tk',
-        'systemd-devel',
         'tk',
         'typelib-1_0-Adw-1',
         'typelib-1_0-AyatanaAppIndicator3-0_1',
@@ -2959,7 +2958,6 @@ pkg_groups_map = {
         'python3-devel',
         'python3-pip',
         'python3-tkinter',
-        'systemd-devel',
         'unzip',
         'wayland-devel',
         'wayland-protocols-devel',
@@ -2987,7 +2985,6 @@ pkg_groups_map = {
         # Solus distro quirks handler will check for available packages.
         'python3-dbus-devel',
         'python-gobject-devel',
-        'systemd-devel',
         'unzip',
         'wayland-devel',
         'wayland-protocols-devel',
@@ -3016,7 +3013,6 @@ pkg_groups_map = {
         'python3-devel',
         # f'python{py_pkg_ver_str}-tk',
         'python3-tk',
-        'systemd-devel',
         'tk',
         'typelib-1_0-Adw-1',
         'typelib-1_0-AyatanaAppIndicator3-0_1',
@@ -3044,7 +3040,6 @@ pkg_groups_map = {
         'libinput-tools',
         'libjpeg-dev',
         'libnotify-bin',
-        'libsystemd-dev',
         'libwayland-dev',
         'libxkbcommon-dev',
         'python3-dbus',
@@ -3142,7 +3137,10 @@ pip_pkgs   = [
     # First section are packages needed directly by one or more Toshy components.
 
     "dbus-python",              # Python bindings for D-Bus IPC comms with desktop environments
-    "lockfile",                 # Makes it easier to keep multiple apps/icons from appearing
+    # REMOVED: 'lockfile' (deprecated file locking module). Nothing in Toshy or the keymapper ever
+    # imported it. Toshy's own 'process_manager.py' module keeps a second app/icon from appearing.
+    # "lockfile",
+
     "psutil",                   # For checking running processes (window manager, KVM apps, ect.)
 
     # NOTE:
@@ -3157,8 +3155,14 @@ pip_pkgs   = [
     # "setproctitle",             # Allows changing how the process looks in "top" apps
 
     "sv_ttk",                   # Modern-ish dark/light theme for tkinter GUI preferences app
-    "systemd-python",           # Provides bindings to interact with systemd services and journal
-    "tk",                       # For GUI preferences app
+    # REMOVED: 'systemd-python' (bindings for libsystemd). Nothing in Toshy or the keymapper ever
+    # imported it, and it is always compiled during the install, which needs the systemd headers.
+    # "systemd-python",
+
+    # REMOVED: 'tk' (on PyPI that is TensorKit, a deep learning helper, not Tcl/Tk). The Tk version of
+    # the preferences app and the start splash use Python's own 'tkinter' module, a native package.
+    # "tk",
+
     "watchdog",                 # For setting observers on log files, preferences db file, etc.
 
     # NOTE: Version 1.5 of 'xkbcommon' introduced breaking API changes: XKB_CONTEXT_NO_SECURE_GETENV
@@ -7712,18 +7716,12 @@ def install_pip_packages():
             print(f"IO error occurred:\n\t{str(e)}")
             print('\n\n')
 
-    # Filter out systemd packages if no 'systemctl' present
-    filtered_pip_pkgs   = [
-        pkg for pkg in pip_pkgs
-        if cnfg.systemctl_present or 'systemd' not in pkg
-    ]
-
     commands        = [
         [venv_python_cmd, '-m', 'pip', 'install', '--upgrade', 'pip'],
         [venv_pip_cmd, 'install', '--upgrade', 'wheel'],
         [venv_pip_cmd, 'install', '--upgrade', 'setuptools'],
         [venv_pip_cmd, 'install', '--upgrade', 'pillow'],
-        [venv_pip_cmd, 'install', '--upgrade'] + filtered_pip_pkgs
+        [venv_pip_cmd, 'install', '--upgrade'] + pip_pkgs
     ]
     for command in commands:
         # From '/': 'python -m pip' puts the working folder first on the module path, where a
