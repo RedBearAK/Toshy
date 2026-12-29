@@ -242,7 +242,8 @@ def test_mx_and_antix_get_the_debian_package_list():
     for systemctl_present in (True, False):
         debian_list = _package_list('debian', '13', systemctl_present)
         assert 'python3-dev' in debian_list and 'zenity' in debian_list, debian_list
-        assert ('libsystemd-dev' in debian_list) is systemctl_present, debian_list
+        assert not [pkg for pkg in debian_list if 'systemd' in pkg], debian_list
+        assert ('systemd' in _package_list('arch', '', systemctl_present)) is systemctl_present
         assert _package_list('mxlinux', '13', systemctl_present) == debian_list
         assert _package_list('antix', '13', systemctl_present) == debian_list
     return True
