@@ -210,4 +210,20 @@ def test_full_disk_while_unpacking_is_a_message(tmp_path, monkeypatch, capsys, s
     assert os.listdir(str(tmp_path / 'home' / '.local' / 'share' / 'fonts')) == []
 
 
+@pytest.mark.parametrize('tasks, font_advice, command_advice', [
+    (['the coding font'], True, False),
+    (['the Toshy KWin script', 'refreshing the font cache'], False, True),
+    (['the Toshy KWin script', 'the coding font', 'another step'], True, True),
+    ([], False, False),
+])
+def test_closing_advice_fits_what_was_skipped(capsys, skipped, tasks, font_advice, command_advice):
+    skipped.extend(tasks)
+    installer.print_install_finished_lines('>', 'The end.')
+    text = capsys.readouterr().out
+    assert ("'./setup_toshy.py install-font'" in text) is font_advice
+    assert ('missing commands named above' in text) is command_advice
+    assert ('install complete' in text) is not bool(tasks)
+    assert text.rstrip().endswith('The end.')
+
+
 # End of file #

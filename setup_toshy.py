@@ -484,10 +484,12 @@ def command_is_missing(cmd_lst, env=None):
     return shutil.which(program, path=search_path) is None
 
 
-# Tasks that run_unless_missing() skipped because their command was missing, in order. A
-# task's closing line compares the length before and after, so a run that skipped
-# something does not end with a success line.
+# Tasks that run_unless_missing() skipped because their command was missing, and 'font_task'
+# when the font could not be installed, whatever the reason, in order. A task's closing line
+# compares the length before and after, so a run that skipped something does not end with a
+# success line.
 skipped_tasks_lst               = []
+font_task                       = 'the coding font'
 
 
 def run_unless_missing(call, cmd_lst, task: 'str', **kwargs):
@@ -1552,7 +1554,7 @@ def show_unconfirmed_lines(lb, failed_text, failed_kind):
 def show_task_completed_msg(skipped_count: 'int' = None):
     """Utility function to show a standard message after each major section completes.
     With 'skipped_count' (the length of skipped_tasks_lst when the section started), a
-    section that skipped a step for a missing command says so instead."""
+    section that skipped a step says so instead."""
     skipped = skipped_tasks_since(skipped_count) if skipped_count is not None else []
     if skipped:
         print(fancy_str(f'   >> Task completed, but skipped: {"; ".join(skipped)} <<   ',
@@ -9255,7 +9257,7 @@ def install_coding_font() -> bool:
         # A full disk or a folder that can't be written to, here or where the fonts go
         error(f"\nERROR: Could not install the coding font: {os_err}. The font is optional.")
     if not installed:
-        skipped_tasks_lst.append('the coding font')
+        skipped_tasks_lst.append(font_task)
     return installed
 
 
@@ -9407,7 +9409,7 @@ def download_and_install_coding_font(download_dir: 'str') -> bool:
         if run_unless_missing(subprocess.run, cmd_lst, 'refreshing the font cache',
                                 stdout=DEVNULL, stderr=DEVNULL):
             print(f'Done.', flush=True)
-    except subprocess.CalledProcessError as proc_err:
+    except (OSError, subprocess.CalledProcessError) as proc_err:
         error(f"\nERROR: Problem while attempting to refresh font cache:\n  {proc_err}")
 
     final_folder_path = os.path.join(extract_dir, final_folder_name)
@@ -10036,11 +10038,14 @@ def print_uninstall_closing(skipped_count, nothing_found=False):
 
 def print_install_finished_lines(lb: 'str', closing: 'str'):
     """The install's closing line: 'Toshy install complete.' plus 'closing', or, when any
-    task was skipped in this run for a missing command, the skipped tasks and what to do."""
+    task was skipped in this run, the skipped tasks and what to do."""
     if skipped_tasks_lst:
         print(f'{lb}  Toshy install finished, but skipped: {"; ".join(skipped_tasks_lst)}.')
-        print(f'{lb}  Install the missing commands named above and run the installer again '
-                'to finish those steps.')
+        if any(task != font_task for task in skipped_tasks_lst):
+            print(f'{lb}  Install the missing commands named above and run the installer again '
+                    'to finish those steps.')
+        if font_task in skipped_tasks_lst:
+            print(f"{lb}  To try only the font again, run './setup_toshy.py install-font'.")
         print(f'{lb}  {closing}')
     else:
         print(f'{lb}  Toshy install complete. {closing}')
