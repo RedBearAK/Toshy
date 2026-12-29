@@ -147,4 +147,38 @@ def test_download_folder_goes_when_the_step_breaks_off(tmp_path, monkeypatch):
     assert os.listdir(str(tmp_path)) == []
 
 
+def test_no_folder_for_the_download_is_a_message(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(installer, 'shared_tmp_root', str(tmp_path / 'not-there'))
+    installer.install_coding_font()
+    text = capsys.readouterr().out
+    assert 'Could not install the coding font' in text and 'not-there' in text
+    assert 'The font is optional.' in text
+
+
+def test_full_disk_while_unpacking_is_a_message(tmp_path, monkeypatch, capsys):
+    downloads = tmp_path / 'downloads'
+    downloads.mkdir()
+
+    def run(command, **_options):
+        with zipfile.ZipFile(command[command.index('-o') + 1], 'w') as archive:
+            archive.writestr(f'{FOLDER}/{FOLDER}-Regular.ttf', GOOD_FONT)
+        return SimpleNamespace(returncode=0)
+
+    def full_disk(*_arguments, **_options):
+        raise OSError(28, 'No space left on device')
+
+    monkeypatch.setattr(installer, 'home_dir', str(tmp_path / 'home'))
+    monkeypatch.setattr(installer, 'shared_tmp_root', str(downloads))
+    monkeypatch.setattr(installer.shutil, 'which', lambda name: f'/stand-in/{name}')
+    monkeypatch.setattr(installer.subprocess, 'run', run)
+    monkeypatch.setattr(installer.zipfile.ZipFile, 'extractall', full_disk)
+
+    installer.install_coding_font()
+
+    text = capsys.readouterr().out
+    assert 'Could not install the coding font' in text and 'No space left on device' in text
+    assert os.listdir(str(downloads)) == []
+    assert os.listdir(str(tmp_path / 'home' / '.local' / 'share' / 'fonts')) == []
+
+
 # End of file #

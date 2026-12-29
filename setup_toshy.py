@@ -9243,11 +9243,15 @@ def install_coding_font():
 
     # Not in installer_tmp_dir(), which is mostly '/run/user/<uid>': where AppArmor confines
     # curl (openSUSE Tumbleweed), it may write below '/tmp' but not there.
-    download_dir = tempfile.mkdtemp(prefix='toshy-font-', dir=shared_tmp_root)
     try:
-        download_and_install_coding_font(download_dir)
-    finally:
-        shutil.rmtree(download_dir, ignore_errors=True)
+        download_dir = tempfile.mkdtemp(prefix='toshy-font-', dir=shared_tmp_root)
+        try:
+            download_and_install_coding_font(download_dir)
+        finally:
+            shutil.rmtree(download_dir, ignore_errors=True)
+    except OSError as os_err:
+        # A full disk or a folder that can't be written to, here or where the fonts go
+        error(f"\nERROR: Could not install the coding font: {os_err}. The font is optional.")
 
 
 def download_and_install_coding_font(download_dir: 'str'):
