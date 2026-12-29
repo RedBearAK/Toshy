@@ -47,6 +47,11 @@ if HEADLESS:
     shell.js('Main.overview.hide(); 0')
     wait_for(lambda: shell.js('Main.overview.visible'), False)
 expect('no window at all', win('', ''))
+shell.js('Main.overview.show(); 0')
+expect('overview without a window', win('', '', 'overview'))
+time.sleep(1)
+shell.js('Main.overview.hide(); 0')
+expect('no window, after closing the overview', win('', ''))
 
 client = WaylandClient(shell.wayland)
 
@@ -232,7 +237,7 @@ FOCUS_WINDOW = """(() => { global.get_window_actors().map(a => a.meta_window).fi
     w => w.get_title() === 'main').activate(global.get_current_time()); return 0; })()"""
 activate('main')
 try:
-    shell.js(SHOW_BANNER)
+    shell.js(SHOW_BANNER)       # stays until the test dismisses it
     shown = wait_for(lambda: shell.js('Main.messageTray._notificationState'), BANNER_SHOWN, 10)
     note('notification on the screen', shown == BANNER_SHOWN, 'state %s' % shown)
 except Exception as err:
@@ -261,6 +266,28 @@ try:
         box.open(); global.toshyTestCandidates = box; return 0; })()""", 'global.toshyTestCandidates.hide(); 0')
 except Exception as err:
     note('input method candidates', None, 'not run: %s' % str(err)[:200])
+
+# "... is not responding", with Force Quit and Wait: a part of the shell that takes the keyboard without a mode
+client.hang()
+activate('main')
+got = wait_for(shell.info, win('org.example.Terminal', 'main', 'notification'), 25)
+note('dialog over a program that hangs', got == win('org.example.Terminal', 'main', 'notification'), json.dumps(got))
+if HAVE_KEYS:
+    reached = key_reaches_window()
+    note('dialog over a program that hangs: key and answer agree', reached == (got.get('keyboard') == 'window'),
+         'key reached the window: %s' % reached)
+client.recover()
+
+
+def info_of_live_program():
+    client.pump(0.05)       # the shell asks again while its dialog is open
+    return shell.info()
+
+
+got = wait_for(info_of_live_program, win('org.example.Terminal', 'main'), 15)
+note('dialog over a program that hangs, closed again', got == win('org.example.Terminal', 'main'), json.dumps(got))
+if HAVE_KEYS:
+    note('dialog over a program that hangs, closed again: the program gets the key', key_reaches_window())
 
 # A menu that belongs to the program: the shell grabs the input for it, and the program gets the keys
 if HAVE_KEYS and key_reaches_window():
@@ -297,6 +324,7 @@ def rounds(name, count, off, on):
     window_info = win('org.example.Terminal', 'main')
     dead, wrong, first_error, longest = [], [], '', 0.0
     for number in range(1, count + 1):
+        client.pump()       # answers the shell, which else shows its "not responding" dialog after a while
         off()
         end = time.monotonic() + 5
         while not dbus_error(shell.info) in NO_OBJECT and time.monotonic() < end:
@@ -315,7 +343,8 @@ def rounds(name, count, off, on):
                 time.sleep(0.005)
         if answer != window_info:
             dead.append(number)
-            first_error = first_error or 'state %s, %s' % (shell.state(), answer)
+            first_error = first_error or 'state %s, %s, key focus: %s, key reached the window: %s' % (
+                shell.state(), answer, shell.js('String(global.stage.key_focus)'), HAVE_KEYS and key_reaches_window())
             if len(dead) == 3:
                 break
         else:

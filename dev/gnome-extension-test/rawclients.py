@@ -21,7 +21,8 @@ class WaylandClient:
         self.roundtrip()
         self.compositor = self.bind('wl_compositor', 1)
         self.shm = self.bind('wl_shm', 1)
-        self.wm_base = self.bind('xdg_wm_base', 1, lambda op, data: self.send(self.wm_base, 3, data[:4]))
+        self.unanswered = None      # a list while the program plays dead, see hang()
+        self.wm_base = self.bind('xdg_wm_base', 1, self._ping_event)
         self.keyboard = None
         self.seat = self.bind('wl_seat', 1, self._seat_event)
         self.roundtrip()
@@ -60,6 +61,22 @@ class WaylandClient:
         if op == 0:
             name, size = struct.unpack('<II', data[:8])
             self.globals[data[8:8 + size - 1].decode()] = name
+
+    def _ping_event(self, op, data):
+        if self.unanswered is None:
+            self.send(self.wm_base, 3, data[:4])
+        else:
+            self.unanswered.append(data[:4])
+
+    def hang(self):
+        """Leave the shell's "are you alive" questions without an answer until recover()."""
+        self.unanswered = []
+
+    def recover(self):
+        for serial in self.unanswered or []:
+            self.send(self.wm_base, 3, serial)
+        self.unanswered = None
+        self.roundtrip()
 
     def _seat_event(self, op, data):
         # Asking a seat without a keyboard for one crashes mutter 49 (its keymap file does not exist yet).

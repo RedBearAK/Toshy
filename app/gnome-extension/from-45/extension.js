@@ -75,10 +75,7 @@ class WindowInfoService {
         case undefined:
             return '';      // this release has no such value: Toshy then goes by the window
         case Shell.ActionMode.NORMAL:
-            // A focused notification has no mode of its own (nor has the top bar after
-            // Ctrl+Alt+Tab). GNOME asks the same value for each key press: while a part of the
-            // shell has the key focus, no window gets the key.
-            return global.stage.key_focus ? 'notification' : 'window';
+            return this._shellPartHasFocus() ? 'notification' : 'window';
         case Shell.ActionMode.OVERVIEW:
             return 'overview';
         case Shell.ActionMode.SYSTEM_MODAL:
@@ -88,6 +85,16 @@ class WindowInfoService {
         default:
             return 'shell';
         }
+    }
+
+    // A focused notification has no mode of its own. Nor have the top bar after Ctrl+Alt+Tab and
+    // the "is not responding" dialog, which count as one here. GNOME asks the same value for each
+    // key press: while a part of the shell has the key focus, no window gets the key. A part that
+    // is not on the screen doesn't count: GNOME 51 leaves the focus on the closed overview when
+    // there is no window.
+    _shellPartHasFocus() {
+        const part = global.stage.key_focus;
+        return !!part && part.mapped;
     }
 }
 
