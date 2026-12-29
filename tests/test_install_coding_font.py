@@ -1,11 +1,13 @@
 """
 The installer's font step: it puts the downloaded font files in place and ends with the version
 text stored in the font. A font whose version can't be read is still installed, without the line.
+The download goes to a new private folder under '/tmp', which is gone after the step.
 """
-__version__ = '20261228'
+__version__ = '20261229'
 
 import os
 import sys
+import stat
 import zipfile
 from types import SimpleNamespace
 
@@ -74,24 +76,75 @@ def test_font_step_ends_with_the_version(tmp_path, monkeypatch, capsys, regular,
     fonts = home / '.local' / 'share' / 'fonts'
     fonts.mkdir(parents=True)
     downloads.mkdir()
+    folder_modes = []
 
     def run(command, **_options):
         if '-o' in command:
+            folder = os.path.dirname(command[command.index('-o') + 1])
+            assert os.path.dirname(folder) == str(downloads)
+            folder_modes.append(stat.S_IMODE(os.stat(folder).st_mode))
             with zipfile.ZipFile(command[command.index('-o') + 1], 'w') as archive:
                 archive.writestr(f'{FOLDER}/Name-Bold.ttf', font_bytes((3, 5, 'Bold version')))
                 archive.writestr(f'{FOLDER}/Name-Regular.ttf', regular)
         return SimpleNamespace(returncode=0)
 
     monkeypatch.setattr(installer, 'home_dir', str(home))
-    monkeypatch.setattr(installer, 'installer_tmp_dir', lambda: str(downloads))
+    monkeypatch.setattr(installer, 'shared_tmp_root', str(downloads))
     monkeypatch.setattr(installer.shutil, 'which', lambda name: f'/stand-in/{name}')
     monkeypatch.setattr(installer.subprocess, 'run', run)
 
     installer.install_coding_font()
 
+    assert folder_modes == [0o700]
+    assert os.listdir(str(downloads)) == []
     assert (fonts / FOLDER / 'Name-Regular.ttf').read_bytes() == regular
     last_lines = capsys.readouterr().out.splitlines()[-2:]
     if version:
         assert last_lines == ['Font version line:', f"  '{version}'"]
     else:
         assert last_lines[-1] == '  Restart terminals/browsers to pick up the new font files.'
+
+
+@pytest.mark.parametrize('statuses, outcomes', [
+    ({'curl': 23}, 'curl status 23, wget not installed'),
+    ({'curl': 6, 'wget': 4}, 'curl status 6, wget status 4'),
+    ({'wget': 8}, 'curl not installed, wget status 8'),
+])
+def test_failed_download_names_what_was_tried(tmp_path, monkeypatch, capsys, statuses, outcomes):
+    downloads = tmp_path / 'downloads'
+    downloads.mkdir()
+
+    def run(command, **_options):
+        tool = os.path.basename(command[0])
+        target = command[command.index('-o' if tool == 'curl' else '-O') + 1]
+        with open(target, 'w') as partial_file:
+            partial_file.write('cut off')
+        return SimpleNamespace(returncode=statuses[tool])
+
+    monkeypatch.setattr(installer, 'home_dir', str(tmp_path / 'home'))
+    monkeypatch.setattr(installer, 'shared_tmp_root', str(downloads))
+    monkeypatch.setattr(installer.shutil, 'which',
+                        lambda name: f'/stand-in/{name}' if name in statuses else None)
+    monkeypatch.setattr(installer.subprocess, 'run', run)
+
+    installer.install_coding_font()
+
+    text = capsys.readouterr().out
+    assert f'({outcomes})' in text and 'The font is optional.' in text
+    assert os.listdir(str(downloads)) == []
+    assert not (tmp_path / 'home').exists()
+
+
+def test_download_folder_goes_when_the_step_breaks_off(tmp_path, monkeypatch):
+    def run(_command, **_options):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(installer, 'shared_tmp_root', str(tmp_path))
+    monkeypatch.setattr(installer.shutil, 'which', lambda name: f'/stand-in/{name}')
+    monkeypatch.setattr(installer.subprocess, 'run', run)
+    with pytest.raises(KeyboardInterrupt):
+        installer.install_coding_font()
+    assert os.listdir(str(tmp_path)) == []
+
+
+# End of file #
