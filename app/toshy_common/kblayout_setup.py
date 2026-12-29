@@ -17,7 +17,7 @@ reports the feature unavailable and does nothing, so Toshy keeps loading against
 an older keymapper.
 """
 
-__version__ = '20260703'
+__version__ = '20261228'
 
 import traceback
 
@@ -77,19 +77,20 @@ def start_kblayout_correction() -> bool:
         debug("KBLAYOUT_CORRECTION: disabled; coordinator not started.", ctx="LC")
         return False
 
-    # Deferred so xkbcommon and the gi/D-Bus detection backends load only when
-    # correction is actually enabled, not on every config load.
-    from toshy_common.kblayout_context import KeyboardLayoutContext
-
     number_row = 'glyph' if options['correct_number_row'] else 'positional'
 
     # LAST-DITCH GUARD: start() primes from the ACTIVE layout, so a bad layout
     # in place (a broken symbols file, a name the xkbcommon binding cannot
     # decode, anything the analyzer chokes on) used to raise straight up
-    # through config evaluation and kill the keymapper at startup. Whatever
-    # goes wrong below, the invariant is: a bad layout costs layout
+    # through config evaluation and kill the keymapper at startup. So did an
+    # xkbcommon binding that cannot be loaded with the system's libxkbcommon.
+    # Whatever goes wrong below, the invariant is: a bad layout costs layout
     # correction, never the keyboard.
     try:
+        # Deferred so xkbcommon and the gi/D-Bus detection backends load only
+        # when correction is actually enabled, not on every config load.
+        from toshy_common.kblayout_context import KeyboardLayoutContext
+
         _layout_context = KeyboardLayoutContext(
             apply_correction_map    = _apply_layout_correction,
             number_row              = number_row,
