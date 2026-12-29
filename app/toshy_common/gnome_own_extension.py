@@ -119,7 +119,8 @@ def not_covered_text(copies: 'list', shell_version: 'str') -> 'str':
 def extension_folder(home_dir: 'str') -> 'str':
     """Where GNOME Shell looks for this extension among the user's own."""
     data_home = os.environ.get('XDG_DATA_HOME', '')
-    if not os.path.isabs(data_home):
+    # In a terminal of a snap (an editor's, for one) it is the snap's own folder, not the shell's
+    if not os.path.isabs(data_home) or '/snap/' in data_home:
         data_home = os.path.join(home_dir, '.local', 'share')
     return os.path.join(data_home, 'gnome-shell', 'extensions', OWN_UUID)
 
@@ -368,7 +369,10 @@ def install_own_extension(copies_dir: 'str', home_dir: 'str', session_type: 'str
         say("But extensions are switched off in GNOME, so it does not run.")
         say(ALL_OFF_ADVICE)
         return OwnExtensionReport(ALL_OFF, others)
-    running = state_of(_info_after_change(bus, sleep)) == STATE_ACTIVE
+    info = _info_after_change(bus, sleep)
+    running = state_of(info) == STATE_ACTIVE
+    if state_of(info) == STATE_ERROR:
+        say(f"GNOME Shell could not run it so far ({' '.join(state_text(info).split())}).")
     say("GNOME Shell runs it." if running else "GNOME Shell starts it at the next login.")
     if others:
         say(f"Leaving {quoted_names(others)} as it is: Toshy asks its own extension first.")

@@ -361,7 +361,9 @@ class InstallerSettings:
         self.remind_extensions      = None
         self.enabled_gnome_exts     = None
         self.skip_gnome_exts        = None      # '--skip-gnome-extensions': leave GNOME Shell extensions alone
-        self.gnome_wc_ext_active    = None      # True once GNOME Shell reported a window context extension running
+        # True once GNOME Shell reported a window context extension running, or, where it was not
+        # asked, one was found installed and enabled
+        self.gnome_wc_ext_active    = None
         self.gnome_own_ext_ready    = None      # True when Toshy's own runs, or will from the next login on
         # True when nothing tells the keymapper the window before the login that starts Toshy's own
         self.gnome_ext_relogin_needed = False
@@ -1696,6 +1698,7 @@ def check_gnome_wayland_exts():
     enabled_exts = [ext for ext in installed_exts if ext in all_enabled_exts]
 
     if enabled_exts:
+        cnfg.gnome_wc_ext_active = True     # so that the closing does not say that there is none
         print()
         print("A compatible GNOME shell extension is enabled for GNOME Wayland support. Good.")
         print(f"Enabled extension(s) found:\n  {enabled_exts}")
@@ -1925,8 +1928,8 @@ def warn_of_missing_gnome_exts(wc_missing: 'bool', tray_missing: 'bool'):
 
 def gnome_extensions_reminder_due():
     """True when the end of the install should remind about GNOME extensions: on GNOME Wayland,
-    unless gnome_extensions_step() saw GNOME Shell report a window context extension running, or put
-    Toshy's own in place for the next login."""
+    unless gnome_extensions_step() saw GNOME Shell report a window context extension running, found
+    one enabled where it did not ask the shell, or put Toshy's own in place for the next login."""
     if cnfg.remind_extensions:
         return True
     return (env_ctx.DESKTOP_ENV == 'gnome' and env_ctx.SESSION_TYPE == 'wayland'

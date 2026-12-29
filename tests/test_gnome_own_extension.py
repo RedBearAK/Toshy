@@ -310,6 +310,19 @@ def test_switched_off_by_the_user_stays_off(place, enabled, disabled, version):
         assert place.files()['extension.js'] == '// new copy\n', 'its files are updated all the same'
 
 
+def test_error_in_the_running_shell_is_told(place):
+    own.put_in_place(str(place.copies / 'from-45'), str(place.target))
+    gsettings = FakeGsettings([UUID])
+    for info, wanted in ((info_dict(UUID, 3, True, error='TypeError: x is null\n  at enable\n'),
+                            '  GNOME Shell could not run it so far (error: TypeError: x is null at enable).\n'),
+                            (info_dict(UUID, 3, True), '  GNOME Shell could not run it so far (error).\n')):
+        for _run in range(2):           # on every run, as long as the shell reports it
+            report, text = place.install(FakeShell({UUID: info}), gsettings)
+            assert report.state == own.NEXT_LOGIN and wanted + '  GNOME Shell starts it at the next login.' in text, text
+    for info in ({}, info_dict(UUID, 1, True), info_dict(UUID, 4, True)):
+        assert 'could not run it' not in place.install(FakeShell({UUID: info} if info else {}), gsettings)[1], info
+
+
 def test_removed_folder_is_a_new_start(place):
     gsettings = FakeGsettings(OTHERS, [UUID])
     # The running shell still knows it, and starts it when the setting changes
@@ -369,9 +382,11 @@ def test_no_gsettings(place):
 
 
 def test_data_folder_of_the_user(monkeypatch):
-    monkeypatch.setenv('XDG_DATA_HOME', '/data/share')
-    assert own.extension_folder('/home/someone') == f'/data/share/gnome-shell/extensions/{UUID}'
-    for unusable in ('', 'relative/share'):
+    for usable in ('/data/share', '/data/snapshots/share', '/home/someone/snap-data'):
+        monkeypatch.setenv('XDG_DATA_HOME', usable)
+        assert own.extension_folder('/home/someone') == f'{usable}/gnome-shell/extensions/{UUID}'
+    # In the terminal of an editor's snap, the variable names the snap's own folder
+    for unusable in ('', 'relative/share', '/home/someone/snap/code/207/.local/share'):
         monkeypatch.setenv('XDG_DATA_HOME', unusable)
         assert own.extension_folder('/home/someone') == f'/home/someone/.local/share/gnome-shell/extensions/{UUID}'
 

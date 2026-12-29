@@ -47,6 +47,7 @@ import os
 import sys
 import builtins
 import argparse
+import tempfile
 import subprocess as subprocess_module
 
 sys.dont_write_bytecode = True      # importing the installer must not leave a cache in the repo
@@ -241,6 +242,41 @@ def test_skip_option_and_unreachable_shell_use_old_checks():
         assert len(patched.own_calls) == (0 if skip else 1), 'the option leaves our own alone too'
         if skip:
             assert any("'--skip-gnome-extensions' was given" in line for line in patched.lines), patched.lines
+    return True
+
+
+def test_an_enabled_one_found_in_the_folders_needs_no_reminder():
+    """With the option GNOME Shell is not asked, and the real check of the folders decides:
+    (installed, enabled) -> (attention prompt, reminder at the end)"""
+    own_uuid = installer.gnome_own_extension.OWN_UUID
+    cases = [
+        ([own_uuid], ['dash@example.org', own_uuid], False),
+        ([own_uuid, CALLS], [CALLS, TRAY], False),
+        ([XREMAP], [own_uuid, TRAY], True),         # one is installed, another one is in the list
+        ([], [own_uuid], True),
+        ([own_uuid, XREMAP], [], True),
+    ]
+    saved_home = os.environ.get('HOME')
+    for installed, enabled, missing in cases:
+        with tempfile.TemporaryDirectory(prefix='toshy-gnome-folders-') as home:
+            for uuid in installed:
+                os.makedirs(os.path.join(home, '.local', 'share', 'gnome-shell', 'extensions', uuid))
+            with _Patched('gnome', 'wayland', skip=True) as patched:
+                installer.check_gnome_wayland_exts = patched.saved['check_gnome_wayland_exts']
+                installer.cnfg.enabled_gnome_exts = list(enabled)
+                os.environ['HOME'] = home
+                try:
+                    installer.gnome_extensions_step()
+                finally:
+                    if saved_home is None:
+                        del os.environ['HOME']
+                    else:
+                        os.environ['HOME'] = saved_home
+                reminder = installer.gnome_extensions_reminder_due()
+                assert not installer.cnfg.gnome_ext_relogin_needed and installer.cnfg.reboot_reasons == []
+        label = (installed, enabled, patched.lines)
+        assert ('extension is enabled for GNOME Wayland support. Good.' in ' '.join(patched.lines)) is not missing, label
+        assert ('ask_for_attn_on_info' in patched.names()) is missing and reminder is missing, label
     return True
 
 
@@ -853,6 +889,7 @@ def main():
         test_bridge_until_the_login,
         test_nixos_shell_calls_unzip_by_full_path,
         test_skip_option_and_unreachable_shell_use_old_checks,
+        test_an_enabled_one_found_in_the_folders_needs_no_reminder,
         test_own_session_decides_and_old_checks_run_on_skip,
         test_prompt_only_for_what_is_missing,
         test_end_reminder_follows_the_step,
