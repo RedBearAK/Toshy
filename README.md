@@ -294,7 +294,7 @@ There is a weird bug at times with searching for extensions by name, where you a
 > [!NOTE]  
 > Installer commands and options are now very different from early Toshy releases.  
 > **_CentOS 7 and CentOS Stream 8 users_**: run `./scripts/prep_centos_before_setup.sh` first.  
-> If the prep script doesn't completely work, run it a second time!
+> If the prep script says that the system is not ready, solve what it names and run it again.
 
 1. Verify that your specific distro or basic distro type is [supported](https://github.com/RedBearAK/toshy/wiki/Supported-Linux-distros) (most are now).  
 
