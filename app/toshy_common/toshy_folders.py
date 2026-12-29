@@ -16,7 +16,9 @@ __version__ = '20261226'
 #
 # 'scripts' in the config folder is a link to the program folder's 'scripts'. The installer makes it
 # only for the users' own launchers and habits, from when the scripts were there. Nothing of Toshy's
-# own goes through it ('tests/test_direct_script_paths.py').
+# own goes through it ('tests/test_direct_script_paths.py'). It is deprecated since January 2027 and
+# goes later that year; but commands and units installed by v26.12.5 or older lead through it until
+# an update has made them again, so that has to come right after the new files first.
 #
 # A module that only needs its neighbours finds them from its own path ('__file__') instead.
 #
