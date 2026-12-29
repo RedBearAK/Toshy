@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-__version__ = '20261228'
+__version__ = '20261229'
 
 # Indicator tray icon menu app for Toshy, using pygobject/gi
 TOSHY_PART      = 'tray'   # CUSTOMIZE TO SPECIFIC TOSHY COMPONENT! (gui, tray, config)
@@ -10,6 +10,7 @@ APP_VERSION     = __version__
 # -------- COMMON COMPONENTS --------------------------------------------------
 
 import os
+import sys
 import time
 import shutil
 import threading
@@ -79,17 +80,44 @@ logger.VERBOSE      = False
 # -------- TOSHY TRAY SPECIFIC COMPONENTS -------------------------------------
 ###############################################################################
 
+def exit_without_library(library, package_names, missing_err):
+    """Say why there is no tray icon, in the terminal and as one notification (the tray is mostly
+    started at login, where nobody sees the terminal output), and end. Nothing restarts it."""
+    message = (f"The Toshy tray icon needs {library}, which cannot be loaded here.\n"
+                "Remapping is not affected, and the Toshy Preferences app has the same options.\n"
+                "To stop this message at login, switch off 'Autoload Tray Icon' there.\n"
+                f"Package names to look for: {package_names}.")
+    print(f"{message}\nThe error was: {missing_err}", file=sys.stderr, flush=True)
+    from toshy_common.notification_manager import NotificationManager
+    try:
+        ntfy = NotificationManager('toshy_app_icon_rainbow', title='Toshy Alert (Tray)')
+        ntfy.send_notification(message, urgency='critical')
+    except OSError as ntfy_err:
+        print(f"Could not show this as a notification: {ntfy_err}", file=sys.stderr)
+    sys.exit(1)
+
+
 # What we need for the indicator tray icon and menu
 import gi.repository
-gi.require_version('Gtk', '3.0')
+try:
+    gi.require_version('Gtk', '3.0')
+except ValueError as gtk_err:
+    exit_without_library('GTK 3', "'gtk3', 'gir1.2-gtk-3.0', 'typelib-1_0-Gtk-3_0'", gtk_err)
 
 try:
     gi.require_version('AyatanaAppIndicator3', '0.1')
     from gi.repository import AyatanaAppIndicator3 as AppIndicator3
 except (ValueError, ImportError) as e:
     # debug(f'ImportError: Falling back on AppIndicator3 instead of AyatanaAppIndicator3.')
-    gi.require_version('AppIndicator3', '0.1')
-    from gi.repository import AppIndicator3
+    try:
+        gi.require_version('AppIndicator3', '0.1')
+        from gi.repository import AppIndicator3
+    except (ValueError, ImportError) as indicator_err:
+        exit_without_library(
+            'the AppIndicator library',
+            "'libayatana-appindicator', 'libappindicator-gtk3', "
+            "'gir1.2-ayatanaappindicator3-0.1', 'typelib-1_0-AyatanaAppIndicator3-0_1'",
+            indicator_err)
 
 from gi.repository import Gtk, GLib
 

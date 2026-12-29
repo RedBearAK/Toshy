@@ -7730,6 +7730,28 @@ def clear_PYTHONPATH_for_pip():
         print(f"Cleared PYTHONPATH for the pip steps (was '{old_value}').")
 
 
+def exit_with_pip_install_error(what: 'str', venv_python_cmd: 'str'):
+    """Explain a failed pip command, whose own output is right above, and stop the installer.
+    'what' is what pip was asked to install, as the start of a sentence."""
+    # The venv's Python can be another version than the one that runs the installer
+    try:
+        venv_py_ver = subprocess.check_output(
+            [venv_python_cmd, '-I', '-c', 'import platform; print(platform.python_version())'],
+            universal_newlines=True
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        venv_py_ver = 'unknown'
+    # When a package has no version for a new Python yet, look at the limits in 'pip_pkgs'
+    print()
+    error(f"{what} could not be installed, so Toshy is not set up.")
+    print(f"  Toshy's Python version: '{venv_py_ver}'. The lines from pip above name the package that failed.")
+    print("  - If they mention the network or a timeout, run the installer again.")
+    print("  - If a package failed to build, a system package it needs may be missing, or it may not")
+    print("    support this Python version yet.")
+    print("    Please report those lines at: https://github.com/RedBearAK/toshy/issues/")
+    safe_shutdown(1)
+
+
 def install_pip_packages():
     """Install `pip` packages in the prepped Python virtual environment"""
     print(f'\n\n§  Installing/upgrading Python venv packages...\n{cnfg.separator}')
@@ -7814,13 +7836,12 @@ def install_pip_packages():
         # relative paths, so the folder changes nothing else for them.
         result = subprocess.run(command, cwd='/')
         if result.returncode != 0:
-            error(f'Problem installing/upgrading Python packages. Installer exiting.')
-            safe_shutdown(1)
+            exit_with_pip_install_error('The Python packages', venv_python_cmd)
     if os.path.exists(cnfg.keymapper_tmp_path):
         result = subprocess.run([venv_pip_cmd, 'install', '--upgrade', cnfg.keymapper_tmp_path])
         if result.returncode != 0:
-            error(f'Problem installing/upgrading keymapper utility.')
-            safe_shutdown(1)
+            # pip also gets the keymapper's own dependencies here
+            exit_with_pip_install_error('The keymapper', venv_python_cmd)
     else:
         error(f'Temporary keymapper clone folder missing. Unable to install keymapper.')
         safe_shutdown(1)
@@ -9220,6 +9241,18 @@ def install_coding_font():
 
     print(f'Installing terminal/coding font "FantasqueSansMNoLig Nerd Font": ', flush=True)
 
+    # Not in installer_tmp_dir(), which is mostly '/run/user/<uid>': where AppArmor confines
+    # curl (openSUSE Tumbleweed), it may write below '/tmp' but not there.
+    download_dir = tempfile.mkdtemp(prefix='toshy-font-', dir=shared_tmp_root)
+    try:
+        download_and_install_coding_font(download_dir)
+    finally:
+        shutil.rmtree(download_dir, ignore_errors=True)
+
+
+def download_and_install_coding_font(download_dir: 'str'):
+    """The font step itself. The caller makes and removes 'download_dir'."""
+
     # Install Fantasque Sans Mono Nerd Font
     # (variant with no ligatures, large line height, no "loop K").
     # Created from spinda no-ligatures fork by processing with Nerd Font script.
@@ -9228,7 +9261,7 @@ def install_coding_font():
     # Direct raw host avoids the github.com -> raw.githubusercontent.com redirect hop.
     font_url    = 'https://raw.githubusercontent.com/RedBearAK/FantasqueSansMNoLigNerdFont/main'
     font_link               = f'{font_url}/{font_file}'
-    zip_path                = os.path.join(installer_tmp_dir(), font_file)
+    zip_path                = os.path.join(download_dir, font_file)
 
     print(f'  Downloading… ', end='', flush=True)
 
@@ -9236,7 +9269,8 @@ def install_coding_font():
     wget_path               = shutil.which('wget')
 
     if not curl_path and not wget_path:
-        error("\nERROR: Neither the 'curl' nor 'wget' utils are available. Cannot download font.")
+        error("\nERROR: Neither the 'curl' nor 'wget' utils are available. Cannot download font. "
+                "The font is optional.")
         return
 
     # Flags below are supported by all curl versions we care about. The newer
@@ -9248,7 +9282,9 @@ def install_coding_font():
         '--connect-timeout', '20', '-o', zip_path, font_link,
     ]
 
-    font_downloaded = False
+    font_downloaded         = False
+    curl_outcome            = 'curl not installed'
+    wget_outcome            = 'wget not installed'
 
     if curl_path:
         # curl exits 2 on an unrecognized command-line option, and only then.
@@ -9265,6 +9301,7 @@ def install_coding_font():
                 stdout=DEVNULL, stderr=DEVNULL,
             )
         font_downloaded = curl_result.returncode == 0
+        curl_outcome = f'curl status {curl_result.returncode}'
 
     if not font_downloaded and wget_path:
         wget_result = subprocess.run(
@@ -9273,9 +9310,11 @@ def install_coding_font():
             stdout=DEVNULL, stderr=DEVNULL,
         )
         font_downloaded = wget_result.returncode == 0
+        wget_outcome = f'wget status {wget_result.returncode}'
 
     if not font_downloaded or not os.path.isfile(zip_path):
-        error("\nERROR: Failed to download the coding font. Skipping font install.")
+        error(f"\nERROR: Failed to download the coding font ({curl_outcome}, {wget_outcome}). "
+                f"Skipping font install. The font is optional.")
         return
 
     # Validate the archive before trusting it. A truncated transfer or an
