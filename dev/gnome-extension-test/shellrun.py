@@ -154,7 +154,10 @@ def install_files(copy, versions=None, code_change=None):
     target = os.path.join(EXT_DIR, UUID)
     if os.path.isdir(target):
         shutil.rmtree(target)
-    shutil.copytree(os.path.join(COPIES, copy), target)
+    os.makedirs(target)
+    for name in os.listdir(os.path.join(COPIES, copy)):
+        # The contents only: Python 3.6 fails on attributes that the checkout's files may have
+        shutil.copyfile(os.path.join(COPIES, copy, name), os.path.join(target, name))
     if versions is not None:
         with open(target + '/metadata.json') as handle:
             data = json.load(handle)
