@@ -5,7 +5,8 @@ Check XKB options for settings that conflict with Toshy's modifier remapping.
 toshy_common/xkb_check.py
 
 Detects XKB options like 'compose:rctrl' that reassign modifier keys
-Toshy depends on (especially RIGHT_CTRL, the virtual Cmd key).
+Toshy depends on (especially RIGHT_CTRL, the virtual Cmd key), and layout
+toggles that take the Shift key away from Toshy's Ctrl+Shift shortcuts.
 
 Can be used as a library from the config file:
 
@@ -16,7 +17,7 @@ Can be used as a library from the config file:
 Or run standalone via the 'toshy-xkb-check' command for a detailed report.
 """
 
-__version__ = '20261221'
+__version__ = '20261228'
 
 import os
 import shutil
@@ -30,31 +31,117 @@ from toshy_common.xkb_check_patterns import (
     etc_default_kb_options_rgx,
     gsettings_option_item_rgx,
     gsettings_xkb_options_rgx,
+    option_ctrl_word_rgx,
+    option_other_key_word_rgx,
+    option_words_rgx,
 )
 
 
-# XKB option substrings that indicate a modifier key Toshy depends on
-# is being reassigned to an incompatible function.
+# What a problematic XKB option does to the keys Toshy sends.
 #
 # HIGH severity: RIGHT_CTRL is the virtual Cmd key. Any reassignment
 # breaks all GUI shortcut passthroughs (copy, paste, cut, undo, etc.)
 #
-# MEDIUM severity: LEFT_CTRL is the real Ctrl in terminals. Reassignment
-# would break terminal Ctrl shortcuts even without Toshy involved, but
-# is worth flagging since the user might not realize the connection.
+# MEDIUM severity: LEFT_CTRL is the real Ctrl key, and what Toshy presses for an
+# output with Ctrl while no Ctrl key is held. LEFT_SHIFT is what it presses for an
+# output with Shift. A layout toggle on Ctrl + left Shift takes the Shift away: the
+# terminal then gets Ctrl+C where Toshy sent Ctrl+Shift+C.
 
-MODIFIER_ISSUES = {
-    'rctrl': {
-        'severity':     'HIGH',
-        'key_name':     'Right Ctrl',
-        'toshy_role':   'virtual Cmd key (modifier passthroughs for GUI shortcuts)',
-    },
-    'lctrl': {
-        'severity':     'MEDIUM',
-        'key_name':     'Left Ctrl',
-        'toshy_role':   'real Ctrl key (terminal shortcuts and explicit Ctrl combos)',
-    },
+RIGHT_CTRL_ISSUE = {
+    'severity':     'HIGH',
+    'key_name':     'Right Ctrl',
+    'toshy_role':   'virtual Cmd key (modifier passthroughs for GUI shortcuts)',
+    'effect':       'Shortcuts like copy, paste, cut, select-all, and find WILL fail.',
 }
+LEFT_CTRL_ISSUE = {
+    'severity':     'MEDIUM',
+    'key_name':     'Left Ctrl',
+    'toshy_role':   'real Ctrl key (terminal shortcuts and explicit Ctrl combos)',
+    'effect':       ('Ctrl+Tab, moving and deleting by word, and Ctrl keys in terminals '
+                        '(like Ctrl+C to interrupt) WILL fail.'),
+}
+CTRL_SHIFT_ISSUE = {
+    'severity':     'MEDIUM',
+    'key_name':     'Left Shift, while Ctrl is held',
+    'toshy_role':   'shortcuts with Ctrl+Shift (copy and paste in terminals)',
+    'effect':       'Copy and paste in many terminals WILL fail, and may switch the layout.',
+}
+
+# Options that take a Ctrl key away, with a name that does not say which one. All other
+# options are judged by the words in their name, see 'issues_of_option()'.
+UNTELLING_OPTIONS = {
+    'altwin:ctrl_alt_win':              [RIGHT_CTRL_ISSUE, LEFT_CTRL_ISSUE],
+    'grp:ctrl_select':                  [RIGHT_CTRL_ISSUE, LEFT_CTRL_ISSUE],
+    'grp:lctrl_rctrl_switch':           [RIGHT_CTRL_ISSUE, LEFT_CTRL_ISSUE],
+    'lv3:switch':                       [RIGHT_CTRL_ISSUE],
+}
+
+# Options that move Left Ctrl to Caps Lock. The key chosen as Ctrl works in terminals and
+# with Tab, so they get a note and no warning: only what Toshy itself sends with Left Ctrl
+# fails. (With the 'ctrl:swap_l...' options the chosen key may not give Ctrl under Toshy.)
+CTRL_ON_CAPS_OPTIONS = [
+    'ctrl:grouptoggle_capscontrol',
+    'ctrl:hyper_capscontrol',
+    'ctrl:swapcaps',
+    'ctrl:swapcaps_and_switch_layout',
+    'ctrl:swapcaps_hyper',
+]
+
+
+def _words_of_option(option: str) -> 'tuple[str, list[str]]':
+    """The group of an option and the words of its name: ('grp', ['rctrl', 'toggle'])"""
+    group, _colon, name = option.casefold().partition(':')
+    return group.strip(), option_words_rgx.findall(name)
+
+
+def is_key_combination(option: str) -> bool:
+    """True for a layout switch on Ctrl together with another key, such as
+    'grp:rctrl_rshift_toggle'. Each of the keys keeps its function when used alone."""
+    group, words = _words_of_option(option)
+    ctrl_words = [word for word in words if option_ctrl_word_rgx.fullmatch(word)]
+    other_words = [word for word in words if option_other_key_word_rgx.fullmatch(word)]
+    return group == 'grp' and len(ctrl_words) > 0 and len(ctrl_words + other_words) > 1
+
+
+def issues_of_option(option: str) -> 'list[dict]':
+    """Which keys that Toshy depends on lose their function through this XKB option.
+
+    An unknown option that names a Ctrl key counts as taking it, unless its name says that
+    another key is what changes ('ctrl:menu_rctrl': Menu becomes a Right Ctrl), that only
+    the key's third level changes ('compose:rctrl-altgr'), or that it needs two keys."""
+    group, words = _words_of_option(option)
+    for known_option, issues in UNTELLING_OPTIONS.items():
+        if (group, words) == _words_of_option(known_option):
+            return list(issues)
+
+    if is_key_combination(option):
+        return [CTRL_SHIFT_ISSUE] if 'shift' in words or 'lshift' in words else []
+
+    if group == 'compose' and 'altgr' in words:
+        return []
+    if words and option_other_key_word_rgx.fullmatch(words[0]):
+        return []
+
+    issues = []
+    if 'rctrl' in words or 'rctl' in words:
+        issues.append(RIGHT_CTRL_ISSUE)
+    if 'lctrl' in words or 'lctl' in words:
+        issues.append(LEFT_CTRL_ISSUE)
+    return issues
+
+
+def note_for_option(option: str) -> 'str | None':
+    """The sentence 'toshy-xkb-check' prints about an option that is no issue, but that
+    makes some shortcuts fail or switch the layout. None for all other options."""
+    if issues_of_option(option):
+        return None
+    if _words_of_option(option) in [_words_of_option(known) for known in CTRL_ON_CAPS_OPTIONS]:
+        return (f"The option '{option}' moves Left Ctrl to another key. Shortcuts for which Toshy "
+                f"presses Left Ctrl itself, like Ctrl+Tab and moving by a word, will not work.")
+    if is_key_combination(option):
+        return (f"The option '{option}' switches the layout when its keys are held together. "
+                f"A shortcut that holds the same keys may switch the layout instead.")
+    return None
 
 
 class XKBOptionsCheck:
@@ -262,16 +349,15 @@ class XKBOptionsCheck:
         options = [opt.strip() for opt in options_str.split(',') if opt.strip()]
 
         for option in options:
-            option_lower = option.casefold()
-            for modifier_key, info in MODIFIER_ISSUES.items():
-                if modifier_key in option_lower:
-                    self.findings.append({
-                        'option':       option,
-                        'source':       source,
-                        'severity':     info['severity'],
-                        'key_name':     info['key_name'],
-                        'toshy_role':   info['toshy_role'],
-                    })
+            for issue in issues_of_option(option):
+                self.findings.append({'option': option, 'source': source, **issue})
+            note = note_for_option(option)
+            if note is not None and note not in self.notes:     # not again for a second source
+                self.notes.append(note)
+
+    def get_effects(self) -> 'list[str]':
+        """What the user will notice: one sentence for each kind of issue found."""
+        return list(dict.fromkeys(finding['effect'] for finding in self.findings))
 
     # ── Standalone report ───────────────────────────────────────────────
 
@@ -306,9 +392,10 @@ class XKBOptionsCheck:
 
         elif not self.findings:
             print('  Result: No problematic XKB options detected.')
-            print()
-            print('  All modifier keys used by Toshy appear to have')
-            print('  standard XKB assignments.')
+            if not self.notes:
+                print()
+                print('  All modifier keys used by Toshy appear to have')
+                print('  standard XKB assignments.')
 
         else:
             print(f'  Result: Found {len(self.findings)} issue(s)!')
@@ -323,6 +410,7 @@ class XKBOptionsCheck:
                 print(f'  Found in:     {finding["source"]}')
                 print(f'  Affected key: {finding["key_name"]}')
                 print(f'  Toshy usage:  {finding["toshy_role"]}')
+                print(f'  Effect:       {finding["effect"]}')
                 print()
                 self._print_fix_guidance(finding)
                 print()
@@ -348,6 +436,7 @@ class XKBOptionsCheck:
         """Print source-specific fix instructions for a finding."""
         source = finding['source']
         option = finding['option']
+        is_compose = option.casefold().startswith('compose:')
 
         if source == '/etc/default/keyboard':
             print(f'  Fix: Edit {source} and remove \'{option}\'')
@@ -360,9 +449,12 @@ class XKBOptionsCheck:
             print(f'  ~/.Xmodmap, ~/.xprofile, or /etc/default/keyboard.')
 
         elif 'cosmic' in source.casefold() and 'CosmicComp' in source:
-            print('  Fix: Open COSMIC Settings > Input devices > Keyboard >')
-            print('  Special Character Entry, and change or disable the')
-            print('  Compose key setting. Alternatively, edit the file directly:')
+            if is_compose:
+                print('  Fix: Open COSMIC Settings > Input devices > Keyboard >')
+                print('  Special Character Entry, and change or disable the')
+                print('  Compose key setting. Alternatively, edit the file directly:')
+            else:
+                print('  Fix: Edit this file:')
             print(f'    {source}')
             print(f'  Remove \'{option}\' from the options line, keeping the')
             print('  other options (with none left, write: options: None).')
@@ -370,12 +462,16 @@ class XKBOptionsCheck:
         elif source == 'gsettings (GNOME)':
             print(f'  Fix: Open GNOME Settings > Keyboard, or run:')
             print(f'    gsettings reset org.gnome.desktop.input-sources xkb-options')
-            print(f'  Or use GNOME Tweaks to change the Compose key setting.')
+            if is_compose:
+                print(f'  Or use GNOME Tweaks to change the Compose key setting.')
 
         elif 'kxkbrc' in source:
             print(f'  Fix: Open System Settings > Keyboard > Advanced')
             print(f'  (or Keybindings) and change or disable the')
-            print(f'  Compose key under "Position of Compose Key".')
+            if is_compose:
+                print(f'  Compose key under "Position of Compose Key".')
+            else:
+                print(f'  setting for this option.')
             print(f'  Alternatively, edit the file directly:')
             print(f'    {source}')
             print(f'  Remove the \'{option}\' from the Options= line')
