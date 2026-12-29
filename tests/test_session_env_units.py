@@ -156,6 +156,8 @@ def test_scripts_handle_the_gate_unit():
     assert "'scripts', 'tshysvc-session-env')" in versions_text
     assert '("SysD Svc: Session Env Gate",  session_env_path)' in versions_text
     service_manager_text = _read('toshy_common', 'service_manager.py')
-    assert GATE_UNIT not in service_manager_text, 'a static unit is in no enable list'
+    enable_and_disable = service_manager_text[service_manager_text.index('def enable_services('):]
+    assert 'services_to_disable = [' in enable_and_disable
+    assert GATE_UNIT not in enable_and_disable, 'a static unit is in no enable list'
 
 # End of file #

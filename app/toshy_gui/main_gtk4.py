@@ -158,7 +158,8 @@ class ToshyPreferencesWindow(Gtk.ApplicationWindow):
         self.ntfy = NotificationManager("toshy_app_icon_rainbow", title='Toshy Alert (GTK-4)')
 
         # Service manager
-        self.service_manager = ServiceManager(self.ntfy, "toshy_app_icon_rainbow", "toshy_tray_inactive_color")
+        self.service_manager = ServiceManager(self.ntfy, "toshy_app_icon_rainbow", "toshy_tray_inactive_color",
+                                                "toshy_tray_undefined_color")
 
         # First, create service panel
         self.service_panel = ServicePanel(runtime, self.service_manager, self)
