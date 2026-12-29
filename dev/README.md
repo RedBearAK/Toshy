@@ -15,6 +15,10 @@ a checkout, for example `dev/sync_vendors.sh`.
 | `protocols/` | Wayland protocol files (XML), and the script that generates the Polo modules |
 | `old-experiments/` | Drafts, early versions and backups that nothing uses |
 
+When adding a distro or a package manager, check the names in its list first, with
+`dev/check_outside_changes.py --only <group>`. See
+[How to add support for a new distro type](https://github.com/RedBearAK/toshy/wiki/How-to-add-support-for-a-new-distro-type).
+
 ## Protocol files
 
 The services are in the folder `app`.

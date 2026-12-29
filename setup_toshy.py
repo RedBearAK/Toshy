@@ -2616,6 +2616,9 @@ distros_with_own_install_path_lst = [
 #
 
 
+# To check the names in a new or changed group: dev/check_outside_changes.py --only <group>
+# See https://github.com/RedBearAK/toshy/wiki/How-to-add-support-for-a-new-distro-type
+
 # NOTE: The systemd development packages ('systemd-devel', 'libsystemd-dev' and the like) were
 # REMOVED from these lists. Only the 'systemd-python' pip package needed them listed, and it is gone
 # from 'pip_pkgs'. The builds of 'dbus-python' and 'pygobject' need 'libsystemd.pc' or 'libudev.pc'
