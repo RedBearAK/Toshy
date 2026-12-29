@@ -5,7 +5,7 @@ toshy_common/spotlight_input/spli_resolver.py
 Resolution for the Spotlight/input-switching slots: live readers over
 static defaults via the shared tiering, with standard DT-context logging.
 """
-__version__ = '20261225'
+__version__ = '20261229'
 
 from toshy_common.shortcut_detect import (
     SOURCE_DEFAULTS_TABLE,
@@ -17,6 +17,7 @@ from toshy_common.spotlight_input.spli_defaults import (
     INPUT_DEFAULTS_DCT,
     LAUNCHER_DEFAULTS_DCT,
     LAUNCHER_GNOME_PRE45,
+    LAUNCHER_KDE4,
     LAUNCHER_LXQT_WAYLAND_DCT,
     SLOT_LAUNCHER_UI,
     SLOT_NAMES,
@@ -41,6 +42,8 @@ def _defaults_for(env_ctx) -> dict:
                 launcher_combo = LAUNCHER_GNOME_PRE45
         except (TypeError, ValueError):
             pass
+    if env_ctx.DESKTOP_ENV == 'kde' and str(env_ctx.DE_MAJ_VER) == '4':
+        launcher_combo = LAUNCHER_KDE4
     if env_ctx.DESKTOP_ENV == 'lxqt' and env_ctx.SESSION_TYPE == 'wayland':
         launcher_combo = LAUNCHER_LXQT_WAYLAND_DCT.get(env_ctx.WINDOW_MGR, launcher_combo)
     if launcher_combo:

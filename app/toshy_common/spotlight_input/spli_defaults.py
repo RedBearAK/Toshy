@@ -10,7 +10,7 @@ Defaults are seeded from Toshy's long-standing static per-DE remaps in
 the default config (battle-tested provenance), pending per-DE source
 verification passes.
 """
-__version__ = '20261225'
+__version__ = '20261229'
 
 
 SLOT_LAUNCHER_UI            = 'launcher_ui'
@@ -55,6 +55,9 @@ LAUNCHER_DEFAULTS_DCT = {
 
 # GNOME pre-45 launcher differs.
 LAUNCHER_GNOME_PRE45 = 'Super-s'
+
+# KDE 4: KRunner's key there; nothing is bound to Alt+Space (kde-workspace 4.11).
+LAUNCHER_KDE4 = 'Alt-F2'
 
 # LXQt on Wayland: the compositor owns the shortcuts, and lxqt-wayland-session
 # ships a config for most. The ones that open the menu or the runner with a key

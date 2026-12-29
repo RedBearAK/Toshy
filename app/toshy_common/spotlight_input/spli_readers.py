@@ -5,7 +5,10 @@ toshy_common/spotlight_input/spli_readers.py
 Per-DE readers for launcher and input-source-switching shortcuts. Thin
 domain wrappers over toshy_common.shortcut_detect mechanics.
 """
-__version__ = '20261225'
+__version__ = '20261229'
+
+import os
+import json
 
 from toshy_common.logger import debug, error
 from toshy_common.shortcut_detect import (
@@ -84,6 +87,46 @@ _GNOME_WM_SLOT_KEY_DCT = {
 _GNOME_SHELL_KB_SCHEMA  = 'org.gnome.shell.keybindings'
 _GNOME_MUTTER_SCHEMA    = 'org.gnome.mutter'
 
+# GNOME Classic has no Overview in upstream 3.34 to 45, nor in Red Hat's 3.28
+# and 3.32 (CentOS 7, RHEL 8), so its Applications menu is the launcher there.
+# The mode's own file says whether it has one. The menu's key is in the
+# apps-menu extension's schema since 41, and in the WM keybindings before.
+_GNOME_CLASSIC_MODE_FILE = 'gnome-shell/modes/classic.json'
+_GNOME_CLASSIC_MENU_KEYS = (
+    ('org.gnome.shell.extensions.apps-menu',    'apps-menu-toggle-menu'),
+    (_GNOME_WM_SCHEMA,                          'panel-main-menu'),
+)
+
+
+def _is_classic_without_overview() -> bool:
+    # The same variables, in the same order, as the desktop detection in env_context.
+    session_name = (os.environ.get('XDG_CURRENT_DESKTOP') or
+                    os.environ.get('XDG_SESSION_DESKTOP') or
+                    os.environ.get('DESKTOP_SESSION') or '')
+    if 'gnome-classic' not in session_name.casefold():
+        return False
+    data_dirs = os.environ.get('XDG_DATA_DIRS') or '/usr/local/share:/usr/share'
+    for data_dir in data_dirs.split(':'):
+        if not os.path.isabs(data_dir):
+            continue
+        try:
+            with open(os.path.join(data_dir, _GNOME_CLASSIC_MODE_FILE), encoding='utf-8') as file_obj:
+                mode_dct = json.load(file_obj)
+        except (OSError, ValueError):
+            continue
+        return isinstance(mode_dct, dict) and mode_dct.get('hasOverview') is False
+    return False
+
+
+def _read_gnome_classic_menu() -> dict:
+    for schema_str, key_str in _GNOME_CLASSIC_MENU_KEYS:
+        results_dct = read_gsettings_family(
+            schema_str, {SLOT_LAUNCHER_UI: key_str},
+            notes_dct={SLOT_LAUNCHER_UI: f'GNOME Classic {key_str} (no Overview in this session)'})
+        if results_dct:
+            return results_dct
+    return {}
+
 
 def _read_gnome_launcher() -> dict:
     toggle_raw = gsettings_get(_GNOME_SHELL_KB_SCHEMA, 'toggle-overview')
@@ -126,7 +169,10 @@ def _read_gnome_launcher() -> dict:
 
 def read_gnome(de_maj_ver=None) -> dict:
     results_dct = read_gsettings_family(_GNOME_WM_SCHEMA, _GNOME_WM_SLOT_KEY_DCT)
-    results_dct.update(_read_gnome_launcher())
+    if _is_classic_without_overview():
+        results_dct.update(_read_gnome_classic_menu())
+    else:
+        results_dct.update(_read_gnome_launcher())
     return results_dct
 
 
