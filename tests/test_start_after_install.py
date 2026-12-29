@@ -459,7 +459,13 @@ def test_toshy_outlives_the_installer_and_its_terminal(tmp_path, ending):
         scene.terminal.wait_for('the installer goes on')
         pid = scene.started()['pid']
         assert os.getsid(pid) == pid
-        open_files = [os.readlink(f'/proc/{pid}/fd/{name}') for name in os.listdir(f'/proc/{pid}/fd')]
+        open_files = []
+        for name in os.listdir(f'/proc/{pid}/fd'):
+            try:
+                open_files.append(os.readlink(f'/proc/{pid}/fd/{name}'))
+            except FileNotFoundError:
+                pass                    # closed since the listing: the keymapper is running
+        assert open_files
         assert not [path for path in open_files if 'installer.lock' in path or 'pts' in path], open_files
         scene.terminal.close()
         time.sleep(1)

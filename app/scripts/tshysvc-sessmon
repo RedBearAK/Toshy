@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # -*- mode: sh -*-
 # vim: set ft=sh:
-SCRIPT_VERSION="20261227"
+SCRIPT_VERSION="20261229"
 echo "Toshy Session Monitor Service Version: $SCRIPT_VERSION"
 
 
@@ -187,9 +187,9 @@ find_seated_session() {
 # give the session info and config service a bit of time to stabilize
 sleep 2
 
-# Wait for a login session of this user: 'loginctl session-status' has none to show while
-# nobody has logged in (a lingering user manager starts this unit at boot), after a full
-# logout while a lingering user manager lives on, and while logind does not answer yet. None
+# Wait for a login session of this user: logind has none while nobody has logged in (a
+# lingering user manager starts this unit at boot) and after a full logout while a lingering
+# user manager lives on, and it may not answer yet. None
 # of these is evidence that it can never work in this boot, so the wait has no time limit
 # (the old give-up after 20 s turned into a failed unit every 30 s until someone logged in).
 # The only exits for good are the missing 'loginctl' or 'systemctl' above. A look every 2 s
@@ -225,17 +225,56 @@ now_secs() {
     fi
 }
 
-# One look: status 0 when 'loginctl session-status' shows a session; otherwise its first
-# line of error output (printable characters, at most 200) in SESSION_WAIT_REASON.
+# One look at this user's login session: the one that logind has as the user's display session.
+# Always ask for it by the user's name, never 'loginctl session-status' without an ID. This
+# script used to do that, and took the answer for the user's session. But it is about the
+# CALLER's session. Before systemd 243 (RHEL 8, Debian 10) a user service gets none, or the
+# one that XDG_SESSION_ID in its environment names, which may have ended. Later versions fall back
+# to the display session.
+# Status 0: the ID is in USER_SESSION and what logind says about it in USER_SESSION_PROPS, one
+# 'Name=value' line each. Status 1: there is none; one that is 'closing' (logged out, but a
+# program of it lives on) does not count. Status 2: that could not be read, which is no logout.
+# With 1 and 2 the reason is in SESSION_WAIT_REASON (printable characters, at most 200).
+USER_SESSION=''
+USER_SESSION_PROPS=''
 SESSION_WAIT_REASON=''
-session_shown() {
-    local error_text
-    error_text="$(loginctl session-status 2>&1 >/dev/null)" && return 0
-    error_text="${error_text%%$'\n'*}"
-    error_text="${error_text//[^[:print:]]/}"
-    SESSION_WAIT_REASON="${error_text:0:200}"
+display_session() {
+    local answer sessions status=2
+    USER_SESSION=''
+    USER_SESSION_PROPS=''
+    if ! answer="$(loginctl show-user "$USER" -p Display --value 2>/dev/null)"; then
+        SESSION_WAIT_REASON="$(loginctl show-user "$USER" -p Display --value 2>&1 >/dev/null)"
+        # It also fails when logind does not know the user, who is in no session then.
+        if sessions="$(loginctl list-sessions 2>/dev/null)" \
+                && [[ "${sessions//$'\n'/ } " != *" $USER "* ]]; then
+            status=1
+        fi
+    elif [[ -z "$answer" ]]; then
+        SESSION_WAIT_REASON='the user has no display session'
+        status=1
+    elif [[ ! "$answer" =~ ^[[:alnum:]]+$ ]]; then
+        SESSION_WAIT_REASON="unexpected answer: $answer"
+    else
+        USER_SESSION_PROPS=$'\n'"$(loginctl show-session "$answer" -p State -p Active -p Seat 2>/dev/null)"$'\n'
+        case "$USER_SESSION_PROPS" in
+            *$'\nState=closing\n'*)
+                SESSION_WAIT_REASON="session $answer is closing"
+                status=1
+                ;;
+            *$'\nState='*)
+                USER_SESSION="$answer"
+                return 0
+                ;;
+            *)
+                SESSION_WAIT_REASON="no answer about session $answer"
+                ;;
+        esac
+    fi
+    SESSION_WAIT_REASON="${SESSION_WAIT_REASON%%$'\n'*}"
+    SESSION_WAIT_REASON="${SESSION_WAIT_REASON//[^[:print:]]/}"
+    SESSION_WAIT_REASON="${SESSION_WAIT_REASON:0:200}"
     [[ -n "$SESSION_WAIT_REASON" ]] || SESSION_WAIT_REASON='no error text'
-    return 1
+    return "$status"
 }
 
 SESSION_WAIT_START=0
@@ -280,22 +319,22 @@ stop_config_without_session() {
 wait_for_login_session() {
     local mode="$1"
     local slow_after="$SESSION_WAIT_SLOW_AFTER_SECS"
-    local next_note=30 waited=0 pause_secs=0 stopped_last_look='false'
+    local next_note=30 waited=0 pause_secs=0 look=0 stopped_last_look='false'
     SESSION_WAIT_START="$(now_secs)"
     trap session_wait_stopped TERM
     if [[ "$mode" == 'left' ]]; then
         slow_after=''
         # The state after the stop, if there was one: a stop can end in 'failed'.
         CFG_SERVICE_STATUS="$(systemctl --user is-active toshy-config.service 2>/dev/null)"
-        echo "SESSMON_SVC: No login session of user '${USER}' is left: 'loginctl" \
-                "session-status' shows none ('${SESSION_WAIT_REASON}'). Waiting for the next" \
+        echo "SESSMON_SVC: No login session of user '${USER}' is left" \
+                "('${SESSION_WAIT_REASON}'). Waiting for the next" \
                 "one, looking again every ${SESSION_WAIT_FAST_SECS} s with no time limit." \
                 "'toshy-config.service' is now '${CFG_SERVICE_STATUS:-unknown}'; if it comes up" \
                 "meanwhile, the monitor stops it. What the monitor stopped starts again when" \
                 "a session is active, unless the config is 'failed' then."
     else
-        echo "SESSMON_SVC: Waiting for a login session of user '${USER}': 'loginctl" \
-                "session-status' shows none yet ('${SESSION_WAIT_REASON}'). Looking again every" \
+        echo "SESSMON_SVC: Waiting for a login session of user '${USER}':" \
+                "logind shows none yet ('${SESSION_WAIT_REASON}'). Looking again every" \
                 "${SESSION_WAIT_FAST_SECS} s (every ${SESSION_WAIT_SLOW_SECS} s after" \
                 "${SESSION_WAIT_SLOW_AFTER_SECS} s), with no time limit; the monitor starts" \
                 "watching when one appears."
@@ -313,12 +352,12 @@ wait_for_login_session() {
         wait "$SESSION_WAIT_PAUSE_PID"
         SESSION_WAIT_PAUSE_PID=''
         SESSION_WAIT_PAUSED_SECS=$((SESSION_WAIT_PAUSED_SECS + pause_secs))
-        if session_shown; then
-            break
-        fi
+        display_session
+        look=$?
+        [[ $look -eq 0 ]] && break
         waited=$(( $(now_secs) - SESSION_WAIT_START ))
         (( waited < 0 )) && waited=0
-        if [[ "$mode" == 'left' ]]; then
+        if [[ "$mode" == 'left' && $look -eq 1 ]]; then
             # A config that is up again on look after look is stopped each time, but the stop
             # is logged only the first time and then along with the reminders.
             if [[ "$stopped_last_look" == "true" ]] && (( waited < next_note )); then
@@ -347,10 +386,11 @@ wait_for_login_session() {
             "watching it now."
 }
 
-if ! session_shown; then
+if ! display_session; then
     wait_for_login_session 'start'
 fi
 
+FAILED_LOOKS=0
 while true; do
     sleep 2
 
@@ -363,23 +403,36 @@ while true; do
     # stopped itself would leave Toshy off until a reboot or a start by hand. (The self-stop
     # that stood here did not run: its session count read "0" twice over, "0\n0", when no line
     # named the user, and newer systemd also lists the lingering manager's own session, which
-    # does; the branch below with no session id did the stopping.) The stop covers a config
+    # does; another branch, gone since, did the stopping.) The stop covers a config
     # that is still starting too, and the wait goes on looking for one that comes up later.
-    if ! session_shown; then
-        stop_config_without_session
-        wait_for_login_session 'left'
-    fi
+    # A look that logind did not answer is no logout, so it changes nothing. One such look is not
+    # logged: at a logout, logind can name a session that is gone a moment later.
+    display_session
+    case $? in
+        1)
+            stop_config_without_session
+            wait_for_login_session 'left'
+            ;;
+        2)
+            FAILED_LOOKS=$((FAILED_LOOKS + 1))
+            if [[ $FAILED_LOOKS -eq 2 ]]; then
+                echo "SESSMON_SVC: The login session of user '${USER}' cannot be read" \
+                        "('${SESSION_WAIT_REASON}'). Toshy is left as it is until logind answers;" \
+                        "looking again every 2 s."
+            fi
+            continue
+            ;;
+    esac
+    FAILED_LOOKS=0
 
-    # get the current session ID (number)
-    SESSION_ID="$(loginctl session-status 2>/dev/null | head -n1 | cut -d' ' -f1)"
+    SESSION_ID="$USER_SESSION"
 
     # Check service status
     CFG_SERVICE_STATUS=$(systemctl --user is-active toshy-config.service)
 
     if [[ -n "$SESSION_ID" ]]; then
-        # check the loginctl show-session metadata to see if it's "Active" (yes/no)
-        # and whether it has a seat
-        SESSION_PROPS=$'\n'"$(loginctl show-session "$SESSION_ID" -p Active -p Seat 2>/dev/null)"$'\n'
+        # whether the session is "Active" (yes/no), and whether it has a seat
+        SESSION_PROPS="$USER_SESSION_PROPS"
         SESSION_IS_ACTIVE="no"
         INACTIVE_REASON="session is inactive"
         [[ "$SESSION_PROPS" == *$'\nActive=yes\n'* ]] && SESSION_IS_ACTIVE="yes"
@@ -415,11 +468,6 @@ while true; do
             if [[ "$CFG_SERVICE_STATUS" == "active" ]]; then
                 stop_toshy_services "$INACTIVE_REASON"
             fi
-        fi
-    else
-        # No valid session ID (likely at login screen)
-        if [[ "$CFG_SERVICE_STATUS" == "active" ]]; then
-            stop_toshy_services "no valid session found (login screen?)"
         fi
     fi
 done

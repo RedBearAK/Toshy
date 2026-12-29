@@ -36,7 +36,7 @@ Session facts trimmed from the outputs recorded in a SteamOS guest (Valve's imag
 3.9.10) on 2026-12-22, in the investigation's 'guest-output' folder; each constant names its
 file.
 """
-__version__ = '20261227'
+__version__ = '20261229'
 
 import os
 import sys
@@ -153,11 +153,6 @@ if prog == 'loginctl':
             part('show-session', ''.join(values.get(name, '') + '\n' for name in props_wanted()))
         part('show-session', ''.join(f'{{name}}={{values.get(name, "")}}\n'
                                      for name in props_wanted()))
-    if args == ['session-status']:
-        if not display:
-            sys.exit(1)
-        print(f'{{display}} - toshytester (1000)')
-        sys.exit(0)
     if args[:1] == ['list-sessions']:
         for session_id in sessions:
             print(f'{{session_id}} 1000 toshytester seat0 1 user tty1 no -')
