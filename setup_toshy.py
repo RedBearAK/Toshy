@@ -8232,9 +8232,9 @@ def autostart_systemd_kickstarter():
 
 def autostart_config_nonsystemd():
     """Install (or remove) the desktop entry that starts the config process at login on
-    systems without systemd. The entry runs 'toshy-idempotent-autostart', which does
-    nothing when systemd is the init system or the keymapper is already running, so it
-    is installed on every system when the user preference allows it."""
+    systems without systemd, and on CentOS 7, whose systemd has no user services. The entry
+    runs 'toshy-idempotent-autostart', which does nothing on every other systemd system, or
+    when the keymapper is already running, so it is installed on every system when the user preference allows it."""
     print(f'\n\n§  Setting up config autostart for non-systemd systems...\n{cnfg.separator}')
 
     # Path to the database file

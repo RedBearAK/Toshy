@@ -715,7 +715,7 @@ toshy-config-start
 toshy-config-stop
 ```
 
-In a terminal, `toshy-config-start` starts Toshy in the background, says whether it is running, and gives the prompt back. The terminal can then be closed. On systems with `systemd`, a keymapper started this way may also keep running after a logout. Use `toshy-services-start` to go back to the services, which stop at a logout. The messages go to `~/.local/state/toshy/config-start.log`, which is replaced at each start. With `toshy-config-start --foreground` the keymapper stays in the terminal instead, until you press Ctrl+C or close the terminal.  
+In a terminal, `toshy-config-start` starts Toshy in the background, says whether it is running, and gives the prompt back. The terminal can then be closed. On systems with `systemd` (other than CentOS 7), a keymapper started this way may also keep running after a logout. Use `toshy-services-start` to go back to the services, which stop at a logout. The messages go to `~/.local/state/toshy/config-start.log`, which is replaced at each start. With `toshy-config-start --foreground` the keymapper stays in the terminal instead, until you press Ctrl+C or close the terminal.  
 
 A program that runs `toshy-config-start` without a terminal, such as an autostart entry or a service supervisor, keeps the keymapper as its own process. In a service supervisor use `toshy-config-start --foreground`: a supervisor that was itself started from a text console can pass its terminal on, and would then see the command end and restart it in a loop. A supervisor that always restarts the keymapper also does so while another user has the screen, when Toshy's session monitor has just stopped it.  
 

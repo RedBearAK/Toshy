@@ -16,5 +16,5 @@ Terminal=false
 NoDisplay=false
 # Icon must be copied to ~/.local/share/icons
 Icon=toshy_app_icon_rainbow
-Comment=Login autostart for the Toshy config process on systems without systemd
+Comment=Login autostart for the Toshy config process on systems without systemd user services
 Categories=Utility;

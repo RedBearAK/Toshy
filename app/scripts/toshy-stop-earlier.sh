@@ -88,7 +88,8 @@ toshy_stop_config_start_splash() {
     toshy_stop_own_program 'scripts/toshy-config-start-notice.py' ' -I -u' ' --pid=[0-9]+'
 }
 
-# Stop the session monitor of an earlier config-only start, which exists only without systemd.
+# Stop the session monitor of an earlier config-only start, which exists only without systemd
+# and on CentOS 7.
 toshy_stop_session_monitor() {
     toshy_stop_own_program 'scripts/toshy-session-monitor-no-systemd.py' ' -I -u' \
         ' --pid=[0-9]+( --screen=tty[0-9]+)?'

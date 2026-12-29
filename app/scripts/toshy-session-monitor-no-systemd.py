@@ -130,7 +130,7 @@ def open_log():
 
 
 def is_systemd_in_charge():
-    """Whether systemd is the init system: its own session monitor is used there."""
+    """Whether systemd is the init system: its own session monitor is used there, except on CentOS 7."""
     if os.path.isdir(SYSTEMD_RUN_DIR):
         return True
     try:

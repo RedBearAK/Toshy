@@ -2,8 +2,8 @@ __version__ = '20261229'
 
 # The second question behind "is systemd the init system?": does this systemd lack user services?
 # That is so on CentOS 7, whose systemd package leaves out the user manager: Toshy's services can't
-# work there. No other distro in use is known to do so, so the question is literally "is this
-# CentOS 7?". Ask it only where systemd is the init system.
+# work there. Its relatives of version 7 (RHEL 7) are left out on purpose: nobody is expected to use
+# Toshy on them. So the question is literally "is this CentOS 7?". Ask it only where systemd is the init system.
 #
 # 'scripts/toshy-user-services.sh' is the same rule for the shell scripts;
 # 'tests/test_user_services.py' holds the two equal.
