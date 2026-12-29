@@ -367,7 +367,7 @@ def fn_show_services_log(widget):
     except term_utils.TerminalNotFoundError as term_err:
         # If we reach this, we failed to find a terminal app to use, so show a notification.
         _ntfy_icon_file = icon_file_inverse  # predefined path to icon file
-        _ntfy_msg = term_err
+        _ntfy_msg = str(term_err)
         ntfy.send_notification(_ntfy_msg, _ntfy_icon_file)
 
 
