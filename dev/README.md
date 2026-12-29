@@ -9,10 +9,15 @@ a checkout, for example `dev/sync_vendors.sh`.
 | `reset_dev_beta.sh` | Resets the `dev_beta` branch to `main`, and force-pushes it after a confirmation |
 | `release-prep.sh` | Collects the commits since the last release in `release-prep-files/`, for the release notes |
 | `toshy-wlroots-kblayout-test.sh` | Changes the keyboard layout in Sway or Hyprland, to test `toshy-kblayout-check` |
+| `check_outside_changes.py` | Once a month: which package names, pip packages and GNOME versions changed outside the project, compared with what the installer and the GNOME extension expect. Exit status 0: nothing new, 1: something new, 2: something could not be checked |
 | `gnome-extension-test/` | Runs Toshy's GNOME Shell extension in the shells of 15 GNOME releases, in containers, and checks the source of a new GNOME beta |
 | `polo_build_install_fedora.sh` | Builds and installs the Polo compositor on Fedora, for testing |
 | `protocols/` | Wayland protocol files (XML), and the script that generates the Polo modules |
 | `old-experiments/` | Drafts, early versions and backups that nothing uses |
+
+When adding a distro or a package manager, check the names in its list first, with
+`dev/check_outside_changes.py --only <group>`. See
+[How to add support for a new distro type](https://github.com/RedBearAK/toshy/wiki/How-to-add-support-for-a-new-distro-type).
 
 ## Protocol files
 
