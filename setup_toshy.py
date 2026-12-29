@@ -9236,26 +9236,32 @@ def read_font_version(font_path):
     return ''
 
 
-def install_coding_font():
-    """Utility function to take care of installing the terminal/coding font"""
+def install_coding_font() -> bool:
+    """Utility function to take care of installing the terminal/coding font. False if the font
+    is not in place at the end; the closing messages then name it as skipped."""
 
     print(f'Installing terminal/coding font "FantasqueSansMNoLig Nerd Font": ', flush=True)
 
     # Not in installer_tmp_dir(), which is mostly '/run/user/<uid>': where AppArmor confines
     # curl (openSUSE Tumbleweed), it may write below '/tmp' but not there.
+    installed = False
     try:
         download_dir = tempfile.mkdtemp(prefix='toshy-font-', dir=shared_tmp_root)
         try:
-            download_and_install_coding_font(download_dir)
+            installed = download_and_install_coding_font(download_dir)
         finally:
             shutil.rmtree(download_dir, ignore_errors=True)
     except OSError as os_err:
         # A full disk or a folder that can't be written to, here or where the fonts go
         error(f"\nERROR: Could not install the coding font: {os_err}. The font is optional.")
+    if not installed:
+        skipped_tasks_lst.append('the coding font')
+    return installed
 
 
-def download_and_install_coding_font(download_dir: 'str'):
-    """The font step itself. The caller makes and removes 'download_dir'."""
+def download_and_install_coding_font(download_dir: 'str') -> bool:
+    """The font step itself. The caller makes and removes 'download_dir'. False, after a
+    message, if the font could not be installed."""
 
     # Install Fantasque Sans Mono Nerd Font
     # (variant with no ligatures, large line height, no "loop K").
@@ -9275,7 +9281,7 @@ def download_and_install_coding_font(download_dir: 'str'):
     if not curl_path and not wget_path:
         error("\nERROR: Neither the 'curl' nor 'wget' utils are available. Cannot download font. "
                 "The font is optional.")
-        return
+        return False
 
     # Flags below are supported by all curl versions we care about. The newer
     # '--retry-all-errors' (curl >= 7.71) is added separately so it can be
@@ -9319,13 +9325,13 @@ def download_and_install_coding_font(download_dir: 'str'):
     if not font_downloaded or not os.path.isfile(zip_path):
         error(f"\nERROR: Failed to download the coding font ({curl_outcome}, {wget_outcome}). "
                 f"Skipping font install. The font is optional.")
-        return
+        return False
 
     # Validate the archive before trusting it. A truncated transfer or an
     # unexpected error page must never reach the extractor.
     if not zipfile.is_zipfile(zip_path):
         error("\nERROR: Downloaded font file is not a valid zip archive. Skipping font install.")
-        return
+        return False
 
     print(f'Unzipping… ', end='', flush=True)
 
@@ -9343,7 +9349,7 @@ def download_and_install_coding_font(download_dir: 'str'):
             if first_bad_entry is not None:
                 error(f"\nERROR: Font archive is corrupt (bad entry: '{first_bad_entry}'). "
                         f"Skipping font install.")
-                return
+                return False
 
             # Get the first part of each path in the zip file
             top_dirs = {name.split('/')[0] for name in zip_ref.namelist()}
@@ -9390,7 +9396,7 @@ def download_and_install_coding_font(download_dir: 'str'):
 
     except zipfile.BadZipFile as zip_err:
         error(f"\nERROR: Could not read the font archive: {zip_err}. Skipping font install.")
-        return
+        return False
 
     print(f'Refreshing font cache… ', end='', flush=True)
 
@@ -9413,6 +9419,7 @@ def download_and_install_coding_font(download_dir: 'str'):
     version     = read_font_version(font_files[0]) if font_files else ''
     if version:
         print(f"Font version line:\n  '{version}'")
+    return True
 
 
 def _show_cinnamon_menu_hotkey_reminder():
@@ -11636,9 +11643,9 @@ def main():
     elif args.command == 'install-font':
         print(f'\n§  Installing coding/terminal font...\n{cnfg.separator}')
         skipped_count = len(skipped_tasks_lst)
-        install_coding_font()
+        installed = install_coding_font()
         show_task_completed_msg(skipped_count)
-        safe_shutdown(0)
+        safe_shutdown(0 if installed else 1)
 
     elif args.command == 'uninstall':
         uninstall_toshy()

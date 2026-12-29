@@ -43,6 +43,14 @@ def font_bytes(*records):
 GOOD_FONT = font_bytes((1, 5, 'Mac version'), (3, 1, 'Family name'), (3, 5, VERSION), (3, 6, 'Name-Regular'))
 
 
+@pytest.fixture(autouse=True)
+def skipped(monkeypatch):
+    """The installer's list of skipped tasks, which its closing messages name."""
+    tasks = []
+    monkeypatch.setattr(installer, 'skipped_tasks_lst', tasks)
+    return tasks
+
+
 def test_reads_the_windows_version_text(tmp_path):
     font = tmp_path / 'good.ttf'
     font.write_bytes(GOOD_FONT)
@@ -71,7 +79,7 @@ def test_missing_file_has_no_version(tmp_path):
 
 
 @pytest.mark.parametrize('regular, version', [(GOOD_FONT, VERSION), (b'damaged', None)])
-def test_font_step_ends_with_the_version(tmp_path, monkeypatch, capsys, regular, version):
+def test_font_step_ends_with_the_version(tmp_path, monkeypatch, capsys, regular, version, skipped):
     home, downloads = tmp_path / 'home', tmp_path / 'downloads'
     fonts = home / '.local' / 'share' / 'fonts'
     fonts.mkdir(parents=True)
@@ -93,7 +101,8 @@ def test_font_step_ends_with_the_version(tmp_path, monkeypatch, capsys, regular,
     monkeypatch.setattr(installer.shutil, 'which', lambda name: f'/stand-in/{name}')
     monkeypatch.setattr(installer.subprocess, 'run', run)
 
-    installer.install_coding_font()
+    assert installer.install_coding_font() is True
+    assert skipped == []
 
     assert folder_modes == [0o700]
     assert os.listdir(str(downloads)) == []
@@ -110,7 +119,7 @@ def test_font_step_ends_with_the_version(tmp_path, monkeypatch, capsys, regular,
     ({'curl': 6, 'wget': 4}, 'curl status 6, wget status 4'),
     ({'wget': 8}, 'curl not installed, wget status 8'),
 ])
-def test_failed_download_names_what_was_tried(tmp_path, monkeypatch, capsys, statuses, outcomes):
+def test_failed_download_names_what_was_tried(tmp_path, monkeypatch, capsys, statuses, outcomes, skipped):
     downloads = tmp_path / 'downloads'
     downloads.mkdir()
 
@@ -127,12 +136,30 @@ def test_failed_download_names_what_was_tried(tmp_path, monkeypatch, capsys, sta
                         lambda name: f'/stand-in/{name}' if name in statuses else None)
     monkeypatch.setattr(installer.subprocess, 'run', run)
 
-    installer.install_coding_font()
+    assert installer.install_coding_font() is False
+    assert skipped == ['the coding font']
 
     text = capsys.readouterr().out
     assert f'({outcomes})' in text and 'The font is optional.' in text
     assert os.listdir(str(downloads)) == []
     assert not (tmp_path / 'home').exists()
+
+
+def test_a_bad_archive_is_skipped(tmp_path, monkeypatch, capsys, skipped):
+    def run(command, **_options):
+        with open(command[command.index('-o') + 1], 'w') as error_page:
+            error_page.write('<html>not found</html>')
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(installer, 'shared_tmp_root', str(tmp_path))
+    monkeypatch.setattr(installer.shutil, 'which', lambda name: f'/stand-in/{name}')
+    monkeypatch.setattr(installer.subprocess, 'run', run)
+    assert installer.install_coding_font() is False
+    assert skipped == ['the coding font']
+    installer.show_task_completed_msg(0)
+    text = capsys.readouterr().out
+    assert 'not a valid zip archive' in text and 'skipped: the coding font' in text
+    assert 'Task completed successfully' not in text
 
 
 def test_download_folder_goes_when_the_step_breaks_off(tmp_path, monkeypatch):
@@ -147,15 +174,16 @@ def test_download_folder_goes_when_the_step_breaks_off(tmp_path, monkeypatch):
     assert os.listdir(str(tmp_path)) == []
 
 
-def test_no_folder_for_the_download_is_a_message(tmp_path, monkeypatch, capsys):
+def test_no_folder_for_the_download_is_a_message(tmp_path, monkeypatch, capsys, skipped):
     monkeypatch.setattr(installer, 'shared_tmp_root', str(tmp_path / 'not-there'))
-    installer.install_coding_font()
+    assert installer.install_coding_font() is False
+    assert skipped == ['the coding font']
     text = capsys.readouterr().out
     assert 'Could not install the coding font' in text and 'not-there' in text
     assert 'The font is optional.' in text
 
 
-def test_full_disk_while_unpacking_is_a_message(tmp_path, monkeypatch, capsys):
+def test_full_disk_while_unpacking_is_a_message(tmp_path, monkeypatch, capsys, skipped):
     downloads = tmp_path / 'downloads'
     downloads.mkdir()
 
@@ -173,7 +201,8 @@ def test_full_disk_while_unpacking_is_a_message(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(installer.subprocess, 'run', run)
     monkeypatch.setattr(installer.zipfile.ZipFile, 'extractall', full_disk)
 
-    installer.install_coding_font()
+    assert installer.install_coding_font() is False
+    assert skipped == ['the coding font']
 
     text = capsys.readouterr().out
     assert 'Could not install the coding font' in text and 'No space left on device' in text
