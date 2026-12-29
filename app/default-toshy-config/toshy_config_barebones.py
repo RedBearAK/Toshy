@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '20261226'
+__version__ = '20261228'
 ###############################################################################
 ############################   Welcome to Toshy!   ############################
 ###
@@ -950,17 +950,29 @@ def multitap_config(tap_interval=None, min_tap_delay=None):
 ###################################################################################################
 ###  SLICE_MARK_START: barebones_user_cfg  ###  EDITS OUTSIDE THESE MARKS WILL BE LOST ON UPGRADE
 
-
-# Example keymap that adds British Pound and Euro symbols to any keyboard layout.
-keymap("Currency character overlay", {
-    C("RAlt-Key_4"):            UC(0x00A3),                     # £ British Pound currency symbol
-    C("RAlt-Key_5"):            UC(0x20AC),                     # € Euro currency symbol
-}, when = lambda _: True is True)
-
+# Keymaps can be here, or in the nearly empty file 'my_keymaps.py' beside this one (see below).
 
 
 ###  SLICE_MARK_END: barebones_user_cfg  ###  EDITS OUTSIDE THESE MARKS WILL BE LOST ON UPGRADE
 ###################################################################################################
+
+
+def load_keymaps_file(file_name):
+    """Run a file from the config folder here, as if its text were in this config: it knows every name
+    above. A missing file is named in the log and skipped. An error in it stops the config."""
+    file_path = os.path.join(current_folder_path, file_name)
+    if os.path.splitext(file_name)[0] in sys.modules:
+        debug(f"Not loaded a second time, a slice imports it already: '{file_path}'", ctx="CG")
+    elif os.path.isfile(file_path):
+        include(file_path)
+    else:
+        warn(f"Going on without a keymaps file that is not there: '{file_path}'", ctx="CG")
+
+
+# Your own keymaps, in the file 'my_keymaps.py' beside this one. The slice above comes first: where
+# both have the same shortcut, the slice's is used. A devices_api() call belongs in the
+# 'keymapper_api' slice: in 'my_keymaps.py' it would replace the built-in handheld devices entries.
+load_keymaps_file('my_keymaps.py')
 
 
 keymap("Diagnostics (MultiTap)", {

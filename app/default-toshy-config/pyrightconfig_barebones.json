@@ -1,0 +1,7 @@
+{
+    "include": ["*.py"],
+    "extraPaths": ["app"],
+    "venvPath": ".",
+    "venv": ".venv",
+    "typeCheckingMode": "off"
+}

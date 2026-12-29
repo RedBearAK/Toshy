@@ -9,6 +9,21 @@ toshy_config.py
     the file. Changes outside of them are not carried over.
     After an edit:  toshy-services-restart
 
+my_keymaps.py    (with the "barebones" config file only)
+    A nearly empty file for your own keymaps, which the barebones config file
+    loads. The normal config file does not use it. The installer makes it when
+    it is not there, and an update never changes it.
+    After an edit:  toshy-services-restart
+    To see the names you can use, with help and completion, open this whole
+    folder (~/.config/toshy) in your editor, not only the file.
+
+pyrightconfig.json    (with the "barebones" config file only)
+    Settings for editors that use Pyright or Pylance, such as VSCode. Made when
+    it is not there; yours to change. If VSCode does not know the names, choose
+    the Python in '.venv' with "Python: Select Interpreter". Where Toshy's
+    Python comes from Nix there is no '.venv'; choose this one instead:
+    ~/.local/state/toshy/runtime/bin/python
+
 toshy_user_preferences.sqlite
     Your settings from the Toshy Preferences app, the tray menu and
     'toshy-terminal-menu'. An update keeps them.

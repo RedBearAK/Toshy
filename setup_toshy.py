@@ -7071,6 +7071,31 @@ def new_config_text(default_cfg_path: str) -> 'tuple[str, list[str]]':
         return default_text, []
 
 
+# Made beside a barebones config when they are not there: the file for the user's own keymaps, which
+# that config loads, and settings that let an editor find the names that can be used in it. Each with
+# the name of its clean copy in 'default-toshy-config', which differs so that nobody takes the one
+# for the other.
+barebones_user_files = {
+    'my_keymaps.py':            'my_keymaps_barebones.py',
+    'pyrightconfig.json':       'pyrightconfig_barebones.json',
+}
+
+
+def write_barebones_user_files(new_app_path: str, dest_dir_path: str, slice_was_carried: bool):
+    """Write the files of barebones_user_files into 'dest_dir_path'. With the user's own
+    'barebones_user_cfg' slice in the new config, the example keymap is commented out: the slice has
+    it already, or the user changed it or took it out there."""
+    for name, clean_copy_name in barebones_user_files.items():
+        clean_copy_path = os.path.join(new_app_path, 'default-toshy-config', clean_copy_name)
+        with open(clean_copy_path, encoding='UTF-8') as file:
+            file_text = file.read()
+        if name == 'my_keymaps.py' and slice_was_carried:
+            intro_text, keymap_word, rest_text = file_text.partition('keymap(')
+            example_lines = (keymap_word + rest_text).splitlines()
+            file_text = intro_text + ''.join(f'# {line}\n' for line in example_lines)
+        write_config_text(os.path.join(dest_dir_path, name), file_text)
+
+
 def install_toshy_files():
     """Install Toshy's own files and the new config file into the config folder. Everything else
     in that folder stays as it is."""
@@ -7106,6 +7131,9 @@ def install_toshy_files():
         cfg_text, written_names = new_config_text(
             os.path.join(new_app_path, 'default-toshy-config', default_cfg_name))
         write_config_text(os.path.join(update_dir_path, 'toshy_config.py'), cfg_text)
+        if barebones_word:
+            write_barebones_user_files(new_app_path, update_dir_path,
+                                        'barebones_user_cfg' in written_names)
     except OSError as file_err:         # shutil.Error is one, too
         shutil.rmtree(update_dir_path, ignore_errors=True)
         stop_after_failed_copy('Failed to copy the Toshy files', file_err)
@@ -7118,10 +7146,15 @@ def install_toshy_files():
     old_names = [name for name in old_names if os.path.lexists(os.path.join(toshy_dir_path, name))]
     old_dir_path = os.path.join(update_dir_path, 'old')
     moves = [(os.path.join(toshy_dir_path, name), os.path.join(old_dir_path, name)) for name in old_names]
+    # The user's from the moment they are there: never replaced, whatever has the name. (An older
+    # layout has a 'pyrightconfig.json' of Toshy's own, which goes with the old files.)
+    new_user_names = [name for name in barebones_user_files
+                        if barebones_word and (name in old_names or
+                            not os.path.lexists(os.path.join(toshy_dir_path, name)))]
     # The config file is last: it needs the others, and it is the only one that goes over an old
     # file. No later move can fail then, so that one never has to be put back.
     moves += [(os.path.join(update_dir_path, name), os.path.join(toshy_dir_path, name))
-                for name in ('app', 'scripts', 'README', 'toshy_config.py')]
+                for name in ('app', 'scripts', 'README', *new_user_names, 'toshy_config.py')]
     moves_done = []
     try:
         os.mkdir(old_dir_path)
@@ -7150,6 +7183,11 @@ def install_toshy_files():
     print(f'Installed default {barebones_word}Toshy config file.')
     if written_names:
         print(f"Existing user customizations applied to the new config file.")
+    if barebones_word:
+        my_keymaps_text = message_path(os.path.join(toshy_dir_path, 'my_keymaps.py'))
+        print(f"Made a file for your own keymaps, which the config loads: {my_keymaps_text}"
+                if 'my_keymaps.py' in new_user_names else
+                f"Left your keymaps file as it is; the config loads it: {my_keymaps_text}")
     cnfg.carried_cfg_names = written_names
     report_carried_bytes(written_names)
     show_task_completed_msg()

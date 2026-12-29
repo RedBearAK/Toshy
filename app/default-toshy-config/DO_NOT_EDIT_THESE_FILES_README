@@ -28,3 +28,19 @@ Or, if you were using the "barebones" config file:
 mv ~/.config/toshy/toshy_config.py ~/.config/toshy/toshy_config.py.old
 cp ~/.config/toshy/app/default-toshy-config/toshy_config_barebones.py ~/.config/toshy/toshy_config.py
 toshy-services-restart
+
+
+
+The "barebones" config also loads your own keymaps from this file:
+
+~/.config/toshy/my_keymaps.py
+
+If the problem is in that file, move it out of the way. The config starts without it:
+
+mv ~/.config/toshy/my_keymaps.py ~/.config/toshy/my_keymaps.py.old
+toshy-services-restart
+
+To begin again with a clean copy of it:
+
+cp ~/.config/toshy/app/default-toshy-config/my_keymaps_barebones.py ~/.config/toshy/my_keymaps.py
+toshy-services-restart
