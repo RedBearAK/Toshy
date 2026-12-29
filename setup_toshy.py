@@ -7730,6 +7730,27 @@ def clear_PYTHONPATH_for_pip():
         print(f"Cleared PYTHONPATH for the pip steps (was '{old_value}').")
 
 
+def exit_with_pip_install_error(what: 'str', venv_python_cmd: 'str'):
+    """Explain a failed pip command, whose own output is right above, and stop the installer.
+    'what' is what pip was asked to install, as the start of a sentence."""
+    # The venv's Python can be another version than the one that runs the installer
+    try:
+        venv_py_ver = subprocess.check_output(
+            [venv_python_cmd, '-I', '-c', 'import platform; print(platform.python_version())'],
+            universal_newlines=True
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        venv_py_ver = 'unknown'
+    # When a package has no version for a new Python yet, look at the limits in 'pip_pkgs'
+    print()
+    error(f"{what} could not be installed, so Toshy is not set up.")
+    print(f"  Toshy's Python version: '{venv_py_ver}'. The lines from pip above name the package that failed.")
+    print("  - If they mention the network or a timeout, run the installer again.")
+    print("  - If a package failed to build, it may not support this Python version yet.")
+    print("    Please report those lines at: https://github.com/RedBearAK/toshy/issues/")
+    safe_shutdown(1)
+
+
 def install_pip_packages():
     """Install `pip` packages in the prepped Python virtual environment"""
     print(f'\n\n§  Installing/upgrading Python venv packages...\n{cnfg.separator}')
@@ -7814,13 +7835,12 @@ def install_pip_packages():
         # relative paths, so the folder changes nothing else for them.
         result = subprocess.run(command, cwd='/')
         if result.returncode != 0:
-            error(f'Problem installing/upgrading Python packages. Installer exiting.')
-            safe_shutdown(1)
+            exit_with_pip_install_error('The Python packages', venv_python_cmd)
     if os.path.exists(cnfg.keymapper_tmp_path):
         result = subprocess.run([venv_pip_cmd, 'install', '--upgrade', cnfg.keymapper_tmp_path])
         if result.returncode != 0:
-            error(f'Problem installing/upgrading keymapper utility.')
-            safe_shutdown(1)
+            # pip also gets the keymapper's own dependencies here
+            exit_with_pip_install_error('The keymapper', venv_python_cmd)
     else:
         error(f'Temporary keymapper clone folder missing. Unable to install keymapper.')
         safe_shutdown(1)
