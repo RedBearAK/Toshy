@@ -12,7 +12,7 @@ The protocol modules are the ones of Toshy's COSMIC service, whose folder has th
 protocols. The D-Bus services themselves cannot be imported (they connect and start on import),
 so 'WindowTracker' keeps the same rules as their event handlers in a shorter form.
 """
-__version__ = '20261228'
+__version__ = '20261229'
 
 import os
 import sys
@@ -23,6 +23,7 @@ import socket
 import struct
 import argparse
 
+from toshy_common import gnome_own_extension
 from toshy_common.env_context import (OWN_SESSION_NO_DISPLAY, detect_environment, detect_own_session,
                                         is_gamescope_env, window_mgr_identified)
 from toshy_common.window_check_sources import window_source
@@ -50,11 +51,12 @@ ASK_PAUSE_SECS = 0.5            # between two questions to a source that does no
 # The keymapper's window context classes, and how each one gets the focused window
 WLROOTS_METHOD = 'Wl_Wlroots_WindowContext'
 COSMIC_METHOD = 'Wl_COSMIC_WindowContext'
+GNOME_METHOD = 'Wl_GNOME_WindowContext'
 METHOD_DESCRIPTIONS = {
     WLROOTS_METHOD:                 "its 'wlroots' method",
     COSMIC_METHOD:                  "its COSMIC D-Bus service",
     'Wl_KWin_WindowContext':        "its KWin script and D-Bus service",
-    'Wl_GNOME_WindowContext':       'a GNOME Shell extension',
+    GNOME_METHOD:                   'a GNOME Shell extension',
     'Wl_Cinnamon_WindowContext':    "its Cinnamon extension",
     'Wl_Pantheon_WindowContext':    "the D-Bus interface of Pantheon's window manager",
     'Wl_Polo_WindowContext':        "its Polo D-Bus service",
@@ -484,6 +486,10 @@ def run_check(only_session=False, list_windows=False) -> 'int':
         method = keymapper_method(env_ctx.WINDOW_MGR)
         text, status = verdict(env_ctx, offers, method)
         print(f"{protocol_table(offers)}\n\n{text}\n", flush=True)
+        if method == GNOME_METHOD:
+            copies_dir = os.path.join(TOSHY_DIR, gnome_own_extension.COPIES_FOLDER)
+            print(gnome_own_extension.own_extension_state_text(copies_dir, os.path.expanduser('~')) + '\n',
+                    flush=True)
         if only_session:
             return status
         protocol = usable_protocol(offers, method)

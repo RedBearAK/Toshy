@@ -312,7 +312,7 @@ def proceed(switch_on, install, install_if_needed):
 
 
 def run_step(shell, session_type='wayland', verdicts=None, which=None, wait_s=120, own_session='local_display',
-                confirm=None):
+                confirm=None, **more):
     lines = []
     checker = compat_all(verdicts)
     which = which or (lambda name: f'/usr/bin/{name}')
@@ -322,7 +322,7 @@ def run_step(shell, session_type='wayland', verdicts=None, which=None, wait_s=12
         confirm.shell, confirm.checker, confirm.lines = shell, checker, lines
     report = gei.install_gnome_extensions(session_type, own_session, confirm=confirm, out=lines.append,
                                             bus=shell.bus(), wait_s=wait_s, compat_checker=checker,
-                                            which=which, sleep=shell.sleeps.append)
+                                            which=which, sleep=shell.sleeps.append, **more)
     return report, lines, checker
 
 
@@ -1690,8 +1690,47 @@ def test_run_waiting_deadline_and_status():
     return True
 
 
+def test_bridge_only_where_one_can_run():
+    # 3.36 is the oldest GNOME one of them has a release for. A version that cannot be read is left to the site.
+    versions = [('3.32.2', False), ('3.34.4', False), ('3.36.9', True), ('3.4', False), ('3.38', True), ('40.10', True),
+                ('54.1', True), ('51', True), ('52.alpha', True), ('3.\u00b2', True), ('', True)]
+    installed = [({}, False), ({XREMAP: info_dict(XREMAP, 2, False)}, True), ({CALLS: info_dict(CALLS, 4, True)}, False),
+                    ({XREMAP: info_dict(XREMAP, 3, True), FOCUSED: info_dict(FOCUSED, 6)}, True), ({TRAY: info_dict(TRAY, 2)}, False)]
+    for version, new_enough in versions:
+        for listing, can_switch in installed:
+            assert gei.bridge_possible(version, listing) is (new_enough or can_switch), (version, listing)
+    return True
+
+
+def test_tray_icon_only():
+    """Where Toshy's own extension has the windows, the step for the others leaves theirs alone in
+    every state, and does for the tray icon what it does otherwise."""
+    off, running, broken = (2, False), (1, True), (4, True)
+    for window_states in ({}, {CALLS: off}, {XREMAP: running, FOCUSED: off}, {XREMAP: broken, CALLS: off, FOCUSED: broken}):
+        for tray_states in ({}, {TRAY: running}, {UBUNTU_TRAY: off}, {TRAY: broken}, {TOPICONS: broken, TRAY: off}):
+            results = {}
+            for window_context in (False, True):
+                states = dict(window_states, **tray_states)
+                shell = FakeShell({uuid: info_dict(uuid, *state) for uuid, state in states.items()})
+                confirm = Confirmer(True)
+                report, lines, _checker = run_step(shell, confirm=confirm, window_context=window_context)
+                changes = [call for call in shell.calls if call[0].endswith(('EnableExtension', 'InstallRemoteExtension'))]
+                results[window_context] = [call for call in changes if call[1] not in (XREMAP, CALLS, FOCUSED)]
+                assert report.ran and report.tray_active, (states, lines)
+                if not window_context:
+                    assert results[False] == changes, (states, changes)
+                    assert 'indow context' not in text_of(lines) and 'Xremap' not in text_of(lines), lines
+                    assert all(kind == TRAY_KIND for plan in confirm.plans for part in plan for kind, _name in part)
+                    assert len(confirm.plans) == (0 if tray_states == {TRAY: running} else 1), confirm.plans
+                    assert report.window_context_active is (XREMAP in states and states[XREMAP] == running)
+            assert results[False] == results[True], (window_states, tray_states, results)
+    return True
+
+
 def main():
     test_fns = [
+        test_bridge_only_where_one_can_run,
+        test_tray_icon_only,
         test_reader_on_real_answers,
         test_reader_on_other_shapes,
         test_reader_refuses_broken_text,

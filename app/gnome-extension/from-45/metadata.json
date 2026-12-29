@@ -1,0 +1,15 @@
+{
+    "uuid": "window-info@toshy.app",
+    "name": "Toshy Window Info",
+    "description": "Tells the Toshy keymapper the class and title of the focused window, and whether the overview, a dialog or a menu of the shell has the keyboard. It answers on the session bus only.",
+    "url": "https://github.com/RedBearAK/toshy",
+    "shell-version": [
+        "45",
+        "46",
+        "47",
+        "48",
+        "49",
+        "50",
+        "51"
+    ]
+}

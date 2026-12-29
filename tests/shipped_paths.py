@@ -45,7 +45,7 @@ SHIPPED_DIR = os.path.join(REPO_DIR, 'app')
 # fails 'tests/test_installer_parts.py' until it is added here.
 SHIPPED_NAMES = {
     'assets', 'cinnamon-extension', 'config-folder-README', 'cosmic-dbus-service',
-    'default-toshy-config', 'desktop-files', 'kwin-dbus-service', 'kwin-script',
+    'default-toshy-config', 'desktop-files', 'gnome-extension', 'kwin-dbus-service', 'kwin-script',
     'polo-dbus-service', 'polo-provider', 'remotekeys', 'scripts',
     'systemd-user-service-units', 'toshy_common', 'toshy_gui', 'toshy_tray.py', 'wlroots-dbus-service',
 }

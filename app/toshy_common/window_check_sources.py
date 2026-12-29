@@ -12,7 +12,7 @@ A source has an 'intro', which says where its values come from, and ask(), which
 ask() can be repeated for as long as wanted: a Toshy service, a shell or an X server that went away
 is found again.
 """
-__version__ = '20261225'
+__version__ = '20261229'
 
 import io
 import os
@@ -125,8 +125,8 @@ def window_source(session_type, provider_class):
         return KWinServiceSource()
     if name == 'Wl_GNOME_WindowContext':
         return KeymapperSource(provider_class, 'a GNOME Shell extension',
-                                "No GNOME Shell extension tells Toshy the focused window. One of the extensions\n"
-                                "that the Toshy README names must be installed and enabled.")
+                                "No GNOME Shell extension tells Toshy the focused window. For the state of Toshy's\n"
+                                "own extension, and what to do, run 'toshy-window-check --session'.")
     if session_type == 'x11':
         return KeymapperSource(provider_class, 'the X server',
                                 f"The X server at '{os.environ.get('DISPLAY', '')}' cannot be asked for the window.")

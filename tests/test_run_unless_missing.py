@@ -482,7 +482,8 @@ def test_dwt_quirk_skip_ends_with_skipped_line():
 def _install_banner(skips):
     settings = types.SimpleNamespace(sep_char='=', separator='=' * 8, should_reboot=False,
                                         autostart_tray_icon=False, remind_extensions=False,
-                                        polo_relogin_needed=False, reboot_reasons=[],
+                                        polo_relogin_needed=False, gnome_ext_relogin_needed=False,
+                                        reboot_reasons=[],
                                         dwt_quirk_installed=None, init_system='runit',
                                         uinput_loads_at_boot=None,
                                         login_start_line='')

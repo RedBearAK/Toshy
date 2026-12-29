@@ -1,10 +1,15 @@
-__version__ = '20261219'
+__version__ = '20261229'
 
 # Asks GNOME Shell to install the shell extensions Toshy uses, through the shell's own D-Bus
 # interface 'org.gnome.Shell.Extensions' on the session bus: the method 'InstallRemoteExtension'
 # that the browser connector and Extension Manager use. The shell fetches the release for its own
 # version from extensions.gnome.org, shows its "Install Extension" dialog, and on Install unpacks,
 # loads and enables the extension at once, on Wayland as on X11, with no logout.
+#
+# Toshy has a window context extension of its own ('gnome_own_extension.py', which uses the calls and
+# the GVariant reader here). GNOME Shell starts that one only at a login. Until then one of the others
+# can do its work: this step gets one for that time (the 'bridge'). Once Toshy's own runs, this step
+# leaves the window context extensions alone and takes care only of the tray icon.
 #
 # The installer runs this before any venv exists, on the system Python, so it keeps to the standard
 # library and to Python 3.6 syntax. D-Bus is reached with the 'gdbus' command from GLib: GNOME Shell
@@ -53,7 +58,9 @@ SHELL_BUS_NAME              = 'org.gnome.Shell'
 SHELL_OBJECT_PATH           = '/org/gnome/Shell'
 EXTENSIONS_IFACE            = 'org.gnome.Shell.Extensions'
 
-# The window context extensions the keymapper can use on GNOME Wayland, in the order of the README.
+# The window context extensions of others that the keymapper can use on GNOME Wayland, in the order of
+# the README, for the time until the login that starts Toshy's own extension, and for a GNOME version
+# that Toshy's own does not know.
 # One running is enough: the step offers them in this order only when none of them runs, and stops
 # once one does.
 WINDOW_CONTEXT_EXTENSIONS   = (
@@ -642,7 +649,8 @@ class StepReport:
     caller falls back to its own checks. 'outcomes' maps each UUID handled to a word. 'declined'
     is True when the user chose to leave the extensions as they are at the acknowledgement; then
     'ran' is True, nothing was changed, 'outcomes' is empty, and the two '_active' values say
-    what the look found running."""
+    what the look found running. 'window_context_names' names the window context extensions that
+    run, for a message."""
 
     def __init__(self):
         self.ran = False
@@ -651,6 +659,7 @@ class StepReport:
         self.shell_version = ''
         self.outcomes = {}
         self.window_context_active = False
+        self.window_context_names = []
         self.tray_active = False
 
 
@@ -917,11 +926,11 @@ def tray_running(listing: 'dict') -> 'list':
             if is_present(listing.get(uuid)) and state_of(listing.get(uuid)) == STATE_ACTIVE]
 
 
-def plan_changes(listing: 'dict') -> 'StepPlan':
+def plan_changes(listing: 'dict', window_context=True) -> 'StepPlan':
     """The plan for the listing: the same rules install_gnome_extensions() acts by, applied to
-    what the shell listed, without calling anything."""
+    what the shell listed, without calling anything. 'window_context' False: for the tray icon only."""
     plan = StepPlan()
-    if not window_context_running(listing):
+    if window_context and not window_context_running(listing):
         switch = [name for uuid, name in WINDOW_CONTEXT_EXTENSIONS if can_switch_on(listing.get(uuid))]
         missing = [name for uuid, name in WINDOW_CONTEXT_EXTENSIONS if not is_present(listing.get(uuid))]
         if switch:
@@ -946,10 +955,70 @@ def plan_changes(listing: 'dict') -> 'StepPlan':
     return plan
 
 
+# The oldest GNOME version that one of WINDOW_CONTEXT_EXTENSIONS has a release for
+OLDEST_OTHERS_VERSION       = (3, 36)
+
+
+def bridge_possible(shell_version: 'str', listing: 'dict') -> 'bool':
+    """Whether one of the window context extensions could run until the login that starts Toshy's own:
+    an installed one that can be switched on, or a GNOME version that is not too old for all of them.
+    Whether there is a release for a new GNOME version is known only to extensions.gnome.org."""
+    if any(can_switch_on(listing.get(uuid)) for uuid, _name in WINDOW_CONTEXT_EXTENSIONS):
+        return True
+    numbers = [version_number(part) for part in shell_version.strip().split('.')[:2]]
+    return None in numbers or tuple(numbers) >= OLDEST_OTHERS_VERSION
+
+
+def _window_context_part(step: '_Step', listing: 'dict', report: 'StepReport', out, bridge: 'bool'):
+    """The acting part of install_gnome_extensions() for the window context extensions."""
+    # Window context: one running is enough. When one of them runs, the others are left exactly as
+    # they are (one the user switched off stays off). When none runs, the installed ones are
+    # enabled in the order of WINDOW_CONTEXT_EXTENSIONS until one runs; only when none of them
+    # runs are the missing ones offered, in that order, until one runs.
+    if bridge:
+        out("Window context extensions (one of them is enough until Toshy's own starts at the next login):")
+    else:
+        out("Window context extensions (Toshy needs one of them running on GNOME Wayland):")
+    installed_wc = [(uuid, name) for uuid, name in WINDOW_CONTEXT_EXTENSIONS if is_present(listing.get(uuid))]
+    missing_wc = [(uuid, name) for uuid, name in WINDOW_CONTEXT_EXTENSIONS if not is_present(listing.get(uuid))]
+    active_wc = [(uuid, name) for uuid, name in installed_wc if state_of(listing.get(uuid)) == STATE_ACTIVE]
+    running_name = ''
+    left_alone = []
+    if active_wc:
+        for uuid, name in active_wc:
+            report.outcomes[uuid] = step.ensure(uuid, name, listing.get(uuid))
+        running_name = active_wc[0][1]
+        left_alone = [(uuid, name) for uuid, name in installed_wc if (uuid, name) not in active_wc]
+    else:
+        for index, (uuid, name) in enumerate(installed_wc):
+            report.outcomes[uuid] = step.ensure(uuid, name, listing.get(uuid))
+            if report.outcomes[uuid] in RUNNING_OUTCOMES:
+                running_name = name
+                left_alone = installed_wc[index + 1:]
+                break
+    for uuid, name in left_alone:
+        report.outcomes[uuid] = 'left-alone'
+        out(f"  Leaving '{name}' ('{uuid}') as it is ({state_text(listing.get(uuid))}): "
+            f"'{running_name}' is running, and Toshy needs only one window context extension.")
+    not_needed = missing_wc if running_name else []
+    if not running_name:
+        for index, (uuid, name) in enumerate(missing_wc):
+            report.outcomes[uuid] = step.ensure(uuid, name, None)
+            if report.outcomes[uuid] in RUNNING_OUTCOMES:
+                running_name = name
+                not_needed = missing_wc[index + 1:]
+                break
+    if not_needed:
+        names = ', '.join(f"'{name}'" for _uuid, name in not_needed)
+        out(f"  Not asking for {names}: '{running_name}' is running, and Toshy needs only one "
+            f"window context extension.")
+
+
 def install_gnome_extensions(session_type: 'str', own_session: 'str', confirm, out=print, bus=None,
                                 wait_s=DIALOG_WAIT_SECONDS, compat_checker=check_compatibility,
                                 which=shutil.which, sleep=time.sleep,
-                                unzip_by_full_path=False) -> 'StepReport':
+                                unzip_by_full_path=False, window_context=True,
+                                bridge=False) -> 'StepReport':
     """Make sure one window context extension and one tray icon extension run. When one of a
     kind runs, the others of that kind are left as they are; when none runs, the installed ones
     that are disabled are enabled in order until one runs, and then GNOME Shell is asked to install
@@ -961,7 +1030,10 @@ def install_gnome_extensions(session_type: 'str', own_session: 'str', confirm, o
     raises for a missing tool or bus; the report says whether it ran. 'sleep' is time.sleep()
     (tests replace it). 'unzip_by_full_path' is True where the distro's GNOME Shell calls 'unzip'
     by its full path, so the 'unzip' on PATH does not matter (NixOS; the installer knows the
-    distro).
+    distro). 'window_context' is False where none of the window context extensions here is needed,
+    as Toshy's own runs: then they are neither shown nor changed. 'bridge' is True when one is
+    needed only until the login that starts Toshy's own; on a GNOME that is too old for all of them
+    that is the same as 'window_context' False.
 
     First it only looks: the shell's version, its main switch and its list of extensions, and
     prints which ones run. When that leaves something to switch on or install, it calls
@@ -1020,21 +1092,25 @@ def install_gnome_extensions(session_type: 'str', own_session: 'str', confirm, o
     report.ran = True
 
     out(f"Checking the GNOME Shell extensions Toshy uses (GNOME Shell {shell_version}).")
-    if session_type != 'wayland':
+    if bridge and not bridge_possible(shell_version, listing):
+        window_context = False      # so that the user is not asked about something that cannot be had
+    if window_context and session_type != 'wayland':
         out("  (Toshy needs a window context extension only in a Wayland session. One is offered "
             "now so that a Wayland login works too.)")
     running_wc = [name for _uuid, name in window_context_running(listing)]
     running_tray = [tray_name(uuid, listing.get(uuid)) for uuid in tray_running(listing)]
-    out(f"  Window context extension running: {quoted_names(running_wc) or 'none'}.")
+    if window_context:
+        out(f"  Window context extension running: {quoted_names(running_wc) or 'none'}.")
     out(f"  Tray icon extension running: {quoted_names(running_tray) or 'none'}.")
 
     # Nothing is changed in the shell before the user has read what will happen and said so
-    plan = plan_changes(listing)
+    plan = plan_changes(listing, window_context)
     if not plan.is_empty():
         answer = confirm(list(plan.switch_on), list(plan.install), list(plan.install_if_needed))
         if answer is not True:
             report.declined = True
             report.window_context_active = bool(running_wc)
+            report.window_context_names = running_wc
             report.tray_active = bool(running_tray)
             out("Leaving the GNOME Shell extensions as they are. To get them later, run the "
                 "installer again.")
@@ -1044,10 +1120,11 @@ def install_gnome_extensions(session_type: 'str', own_session: 'str', confirm, o
         fresh_listing = bus.list_extensions().first_value
         if isinstance(fresh_listing, dict):
             listing = fresh_listing
-            if plan_changes(listing).is_empty():
-                report.window_context_active = bool(window_context_running(listing))
+            if plan_changes(listing, window_context).is_empty():
+                report.window_context_names = [name for _uuid, name in window_context_running(listing)]
+                report.window_context_active = bool(report.window_context_names)
                 report.tray_active = bool(tray_running(listing))
-                if report.window_context_active and report.tray_active:
+                if report.tray_active and (report.window_context_active or not window_context):
                     out("The extensions Toshy uses run now, so nothing is changed.")
                 else:
                     out("The extensions changed while the question waited, and nothing is left to "
@@ -1056,44 +1133,8 @@ def install_gnome_extensions(session_type: 'str', own_session: 'str', confirm, o
 
     step = _Step(bus, out, wait_s, report, compat_checker, which, sleep, unzip_by_full_path)
 
-    # Window context: one running is enough. When one of them runs, the others are left exactly as
-    # they are (one the user switched off stays off). When none runs, the installed ones are
-    # enabled in the order of WINDOW_CONTEXT_EXTENSIONS until one runs; only when none of them
-    # runs are the missing ones offered, in that order, until one runs.
-    out("Window context extensions (Toshy needs one of them running on GNOME Wayland):")
-    installed_wc = [(uuid, name) for uuid, name in WINDOW_CONTEXT_EXTENSIONS if is_present(listing.get(uuid))]
-    missing_wc = [(uuid, name) for uuid, name in WINDOW_CONTEXT_EXTENSIONS if not is_present(listing.get(uuid))]
-    active_wc = [(uuid, name) for uuid, name in installed_wc if state_of(listing.get(uuid)) == STATE_ACTIVE]
-    running_name = ''
-    left_alone = []
-    if active_wc:
-        for uuid, name in active_wc:
-            report.outcomes[uuid] = step.ensure(uuid, name, listing.get(uuid))
-        running_name = active_wc[0][1]
-        left_alone = [(uuid, name) for uuid, name in installed_wc if (uuid, name) not in active_wc]
-    else:
-        for index, (uuid, name) in enumerate(installed_wc):
-            report.outcomes[uuid] = step.ensure(uuid, name, listing.get(uuid))
-            if report.outcomes[uuid] in RUNNING_OUTCOMES:
-                running_name = name
-                left_alone = installed_wc[index + 1:]
-                break
-    for uuid, name in left_alone:
-        report.outcomes[uuid] = 'left-alone'
-        out(f"  Leaving '{name}' ('{uuid}') as it is ({state_text(listing.get(uuid))}): "
-            f"'{running_name}' is running, and Toshy needs only one window context extension.")
-    not_needed = missing_wc if running_name else []
-    if not running_name:
-        for index, (uuid, name) in enumerate(missing_wc):
-            report.outcomes[uuid] = step.ensure(uuid, name, None)
-            if report.outcomes[uuid] in RUNNING_OUTCOMES:
-                running_name = name
-                not_needed = missing_wc[index + 1:]
-                break
-    if not_needed:
-        names = ', '.join(f"'{name}'" for _uuid, name in not_needed)
-        out(f"  Not asking for {names}: '{running_name}' is running, and Toshy needs only one "
-            f"window context extension.")
+    if window_context:
+        _window_context_part(step, listing, report, out, bridge)
 
     # Tray icon: one running is enough, and then nothing else is enabled or installed. When none
     # runs, the installed ones in KNOWN_TRAY_EXTENSIONS that are disabled are enabled in that order
@@ -1120,8 +1161,12 @@ def install_gnome_extensions(session_type: 'str', own_session: 'str', confirm, o
                                                         f"'{offer_name}' ('{offer_uuid}')", reinstall=True)
         tray_active = report.outcomes.get(offer_uuid) in RUNNING_OUTCOMES
 
-    report.window_context_active = any(report.outcomes.get(uuid) in RUNNING_OUTCOMES
-                                        for uuid, _name in WINDOW_CONTEXT_EXTENSIONS)
+    if window_context:
+        report.window_context_names = [name for uuid, name in WINDOW_CONTEXT_EXTENSIONS
+                                        if report.outcomes.get(uuid) in RUNNING_OUTCOMES]
+    else:
+        report.window_context_names = running_wc
+    report.window_context_active = bool(report.window_context_names)
     report.tray_active = tray_active
     return report
 

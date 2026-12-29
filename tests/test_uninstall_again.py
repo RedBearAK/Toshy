@@ -244,6 +244,50 @@ def _clean_run_lines(output, errors, exit_code, crash):
     assert errors == [], errors
 
 
+_GSETTINGS = """#!/bin/sh
+# Keeps each key of the one schema in a file beside this one
+store="{root}/gsettings"
+echo "$*" >> "$store/calls"
+case "$1" in
+    list-keys)  ls "$store" ;;
+    get)        cat "$store/$3" ;;
+    set)        printf '%s\\n' "$4" > "$store/$3" ;;
+esac
+"""
+
+
+def test_the_gnome_extension_goes():
+    """On GNOME, and on another desktop when it was left behind there; a neighbour stays."""
+    for desktop_env in ('gnome', 'xfce'):
+        system = ScratchSystem()
+        try:
+            system.install()
+            store = os.path.join(system.root, 'gsettings')
+            os.makedirs(store)
+            for key, text in (('enabled-extensions', "['dash@example.org', 'window-info@toshy.app']"),
+                              ('disabled-extensions', '@as []'), ('favorite-apps', "['window-info@toshy.app']")):
+                with open(os.path.join(store, key), 'w') as key_file:
+                    key_file.write(text + '\n')
+            with open(os.path.join(system.bin, 'gsettings'), 'w') as standin_file:
+                standin_file.write(_GSETTINGS.format(root=system.root))
+            os.chmod(os.path.join(system.bin, 'gsettings'), 0o755)
+            extensions = os.path.join(system.home, '.local', 'share', 'gnome-shell', 'extensions')
+            for uuid in ('dash@example.org', 'window-info@toshy.app'):
+                os.makedirs(os.path.join(extensions, uuid))
+            output, errors, exit_code, crash = run_uninstall(system, desktop_env, 'other')
+            _clean_run_lines(output, errors, exit_code, crash)
+            assert "Removed Toshy's own GNOME Shell extension, 'Toshy Window Info'." in output, output
+            assert os.listdir(extensions) == ['dash@example.org']
+            texts = {}
+            for key in ('enabled-extensions', 'disabled-extensions', 'favorite-apps'):
+                with open(os.path.join(store, key)) as key_file:
+                    texts[key] = key_file.read().strip()
+            assert texts == {'enabled-extensions': "['dash@example.org']", 'disabled-extensions': '@as []',
+                             'favorite-apps': "['window-info@toshy.app']"}, texts
+        finally:
+            system.close()
+
+
 def _outside_home_untouched(system):
     """Nothing was made beside the scratch home but the stand-ins and their log, and no Polo
     folder was looked for elsewhere than in the scratch folder."""
@@ -274,8 +318,8 @@ def test_a_second_uninstall_finds_nothing_and_says_so():
         os.remove(system.log)
         output, errors, exit_code, crash = run_uninstall(system)
         _clean_run_lines(output, errors, exit_code, crash)
-        assert ('Found no Toshy commands, launchers, autostart entries, services or KWin '
-                'script in this home (already uninstalled?). The steps below make sure.'
+        assert ('Found no Toshy commands, launchers, autostart entries, services, KWin '
+                'script or GNOME extension in this home (already uninstalled?). The steps below make sure.'
                 in output), output
         assert 'The Toshy KWin script is not installed: nothing to remove.' in output, output
         for line in _NOT_RUNNING_LINES:
