@@ -52,6 +52,9 @@ xkbcommon<1.1
 anyascii
 appdirs
 evdev
+# Removed: 'i3ipc' was only used by the keymapper to get the focused window in
+# sway sessions. Since version 1.35.0 'xwaykeyz' asks sway's IPC socket itself.
+# i3ipc
 inotify-simple
 ordered-set
 pywayland

@@ -3177,6 +3177,11 @@ pip_pkgs   = [
     "anyascii",                 # Transliterate Unicode to ASCII for non-US layout output fallback
     "appdirs",                  # Get appropriate platform-specific directories for app data/config
     "evdev",                    # Interface with Linux input system for keyboard/mouse event handling
+    # REMOVED: 'i3ipc' (Python interface to the i3/sway IPC socket). The keymapper only used it to get
+    # the focused window in sway sessions, and asks sway's socket itself since xwaykeyz 1.35.0.
+    # Toshy never used it directly, and a problem with it could stop the keymapper on any desktop.
+    # "i3ipc",
+
     "inotify-simple",           # Monitor filesystem events
     "ordered-set",              # Set implementation that preserves insertion order (for key combos)
 
