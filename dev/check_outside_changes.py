@@ -270,6 +270,8 @@ class Downloader:
             self._copy_from(host, url, what, target, limit_s, limit_bytes)
 
     def _copy_from(self, host: str, url: str, what: str, target, limit_s: int, limit_bytes: int) -> None:
+        if self.stopping:
+            raise NotChecked('the run was stopped')
         if self.host_failures.get(host, 0) >= HOST_FAILURES_LIMIT:
             raise NotChecked(f'{host} failed {HOST_FAILURES_LIMIT} times before in this run')
         time.sleep(max(0, self.last_request.get(host, -SAME_HOST_PAUSE_S)
@@ -314,8 +316,6 @@ class Downloader:
     @contextlib.contextmanager
     def unpacked(self, url: str, what: str):
         """A package index as an unpacked stream. The file is removed after use."""
-        if self.stopping:
-            raise NotChecked('the run was stopped')
         handle, path = tempfile.mkstemp(prefix='index-', dir=self.work_dir)
         os.close(handle)
         try:

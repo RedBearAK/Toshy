@@ -691,6 +691,20 @@ def test_what_is_no_longer_looked_at_is_said(world):
         1, ["No longer looked at: Ubuntu 27.04: 'zenity' is missing (in 'ubuntu-based')"])
 
 
+def test_a_stopped_run_asks_no_server_any_more(tmp_path, monkeypatch):
+    def refuse(url, _timeout):
+        raise AssertionError(f'asked for {url!r}')
+    monkeypatch.setattr(outside, 'open_url', refuse)
+    downloader = outside.Downloader(str(tmp_path))
+    downloader.stopping = True
+    with pytest.raises(outside.NotChecked, match='the run was stopped'):
+        downloader.page('https://server.invalid/page', 'a page')
+    with pytest.raises(outside.NotChecked, match='the run was stopped'):
+        with downloader.unpacked('https://server.invalid/index', 'an index'):
+            pass
+    assert os.listdir(str(tmp_path)) == [] and not downloader.host_failures
+
+
 def test_the_total_time_limit_holds_against_a_trickling_server(tmp_path, monkeypatch):
     class Trickle(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
