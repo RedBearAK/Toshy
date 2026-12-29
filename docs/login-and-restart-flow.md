@@ -241,7 +241,7 @@ flowchart TD
 
 - `Toshy_Import_Vars.desktop` waits 3 seconds and hands the session's variables to the user
   manager, for desktops that do not do it completely themselves.
-- `Toshy_Config_Autostart.desktop` is for systems without systemd and does nothing on others.
+- `Toshy_Config_Autostart.desktop` is for systems without systemd, and for CentOS 7, whose systemd has no user services. It does nothing on others.
 - `Toshy_Tray.desktop` starts the tray icon, which shows and controls the services.
 
 ### The commands
@@ -253,7 +253,7 @@ flowchart TD
 | `toshy-services-stop` | Stops everything but the remote keys helper, the monitor first, so that it cannot start something again |
 | `toshy-services-status` | Shows every unit but the remote keys helper, and first what the gate or the KWin companion waits for, if one does |
 | `toshy-services-log` | Follows the log of the Toshy units |
-| `toshy-config-start` | Stops the services and runs the keymapper without systemd. From a terminal, it runs in the background and the terminal can be closed. With systemd it may keep running after a logout, so run `toshy-services-start` afterwards. |
+| `toshy-config-start` | Stops the services and runs the keymapper without systemd. From a terminal, it runs in the background and the terminal can be closed. With systemd (other than on CentOS 7) it may keep running after a logout, so run `toshy-services-start` afterwards. |
 | `toshy-config-restart` | The same, always in the background |
 | `toshy-debug` | Stops the services and runs the keymapper in the terminal with all its messages. Run `toshy-services-start` afterwards. |
 | `toshy-remote-keys on`, `off`, `status`, `check` | Turns the remote keys helper on or off, shows how it stands, or looks whether it can work here (changes nothing) |
@@ -395,6 +395,8 @@ desktop session, and there the login kickstart starts it. The details are in
 [gamescope-sessions.md](gamescope-sessions.md).
 
 ### No systemd
+
+CentOS 7 goes this way too: its systemd has no user services.
 
 There is no gate and no automatic restart. The desktop runs
 `toshy-idempotent-autostart` (on antiX, a block in `~/.desktop-session/startup` does), and that

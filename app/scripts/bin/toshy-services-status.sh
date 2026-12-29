@@ -16,6 +16,13 @@ fi
 # fi
 
 
+show_config_session_monitor() {
+    local session_monitor
+    session_monitor="$(pgrep -u "$UID" -f 'python -I -u .*/toshy-session-monitor-no-systemd\.py --pid=' 2>/dev/null)"
+    echo "Session monitor of 'toshy-config-start': ${session_monitor:+running, process }${session_monitor:-not running}"
+}
+
+
 # Check if systemd is actually the init system
 if [[ $(ps -p 1 -o comm=) == "systemd" ]]; then
     # systemd is the init system, proceed
@@ -23,8 +30,7 @@ if [[ $(ps -p 1 -o comm=) == "systemd" ]]; then
 else
     # systemd is NOT the init system, exit with message
     echo "Init system is not 'systemd'..."
-    session_monitor="$(pgrep -u "$UID" -f 'python -I -u .*/toshy-session-monitor-no-systemd\.py --pid=' 2>/dev/null)"
-    echo "Session monitor of 'toshy-config-start': ${session_monitor:+running, process }${session_monitor:-not running}"
+    show_config_session_monitor
     exit 0
 fi
 
@@ -41,6 +47,7 @@ fi
 # This script is pointless if the system doesn't support "user" systemd services (e.g., CentOS 7)
 if ! systemctl --user list-unit-files &>/dev/null; then
     echo "ERROR: Systemd user services are probably not supported here."
+    show_config_session_monitor
     echo
     exit 1
 fi

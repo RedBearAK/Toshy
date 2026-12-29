@@ -26,12 +26,12 @@ AUTOSTART_SERVICES = [
 
 
 def is_service_enabled(service_name: str, runtime: ToshyRuntime) -> bool:
-    """Check if a systemd user service is enabled. False when systemd is not the init."""
+    """Check if a systemd user service is enabled. False where there are none."""
 
     if shutil.which('systemctl') and runtime.is_systemd:
         pass
     else:
-        # If either 'systemctl' is missing or init is not 'systemd', just return False
+        # If 'systemctl' is missing, or systemd has no user services here or is not the init
         return False
 
     is_enabled_cmd_lst = ["systemctl", "--user", "is-enabled"]
@@ -72,7 +72,7 @@ def set_tray_icon_autostart(enable: bool, runtime: ToshyRuntime):
 
 
 def set_config_autostart(enable: bool, runtime: ToshyRuntime):
-    """Create or remove the config autostart entry for systems without systemd
+    """Create or remove the config autostart entry for systems without systemd user services
     (~/.config/autostart/Toshy_Config_Autostart.desktop), and Toshy's block in the
     antiX desktop-session startup script (~/.desktop-session/startup) when there is one."""
     target_path = os.path.join(runtime.program_dir, 'desktop-files', CONFIG_AUTOSTART_DT_FILE_NAME)

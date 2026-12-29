@@ -116,6 +116,9 @@ def test_install_of_this_checkout_holds_these_files():
         expected = _tree(SHIPPED_DIR)
         assert 'scripts/bootstrap.sh' not in expected and len(expected) > 250, len(expected)
         expected['scripts/bootstrap.sh'] = _tree(os.path.join(REPO_DIR, 'scripts'))['bootstrap.sh']
+        # The installer makes this one executable, for KDE 4
+        entry_name = os.path.join('desktop-files', CONFIG_ENTRY)
+        expected[entry_name] = (expected[entry_name][0], True)
         installed = _tree(app_dir)
         assert set(installed) == set(expected), sorted(set(installed) ^ set(expected))
         assert [name for name in expected if installed[name] != expected[name]] == []

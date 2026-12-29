@@ -119,7 +119,7 @@ def overlay_mask_to_text(mask):
 PREFERENCES = (
     #          name                             default                 from_text (to_text)
     Preference('autoload_tray_icon',            True,                   yes_no),
-    # Start the config process at login on systems without systemd (XDG autostart entry)
+    # Start the config process at login on systems without systemd user services (XDG autostart entry)
     Preference('autostart_config_nonsystemd',   True,                   yes_no),
     Preference('start_splash',                  True,                   yes_no),
     Preference('gui_dark_theme',                True,                   yes_no),    # Older tkinter GUI

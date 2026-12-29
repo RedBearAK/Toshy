@@ -5,8 +5,9 @@
 #
 # Meant to be run from an XDG autostart entry at every login, on every
 # kind of system. It does nothing when systemd is the init system (the
-# systemd user services own startup there, whether enabled or not), and
-# nothing when the keymapper is already running in this login session.
+# systemd user services own startup there, whether enabled or not), except
+# on CentOS 7, where systemd has no user services. And it does nothing
+# when the keymapper is already running in this login session.
 # Otherwise it hands off to 'toshy-config-start', which does the actual
 # (re)start and replaces a keymapper of another session, normally one that has ended.
 
@@ -22,8 +23,14 @@ if [[ -z $USER ]] || [[ -z $HOME ]]; then
     exit 1
 fi
 
+# For toshy_systemd_lacks_user_services(), true on CentOS 7. Without the file, the answer is no.
+script_path="$(readlink -f -- "${BASH_SOURCE[0]}")"
+# shellcheck disable=SC1091
+source "${script_path%/*}/../toshy-user-services.sh" 2>/dev/null
+
 # Same init system test as toshy_common/runtime_utils.py (is_init_systemd)
-if [[ -r /proc/1/comm ]] && [[ "$(< /proc/1/comm)" == "systemd" ]]; then
+if [[ -r /proc/1/comm ]] && [[ "$(< /proc/1/comm)" == "systemd" ]] \
+        && ! toshy_systemd_lacks_user_services 2>/dev/null; then
     echo "Init system is systemd. Leaving startup to the Toshy systemd services."
     exit 0
 fi

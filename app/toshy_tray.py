@@ -926,7 +926,8 @@ autostart_submenu_item = Gtk.MenuItem(label="Autostart Options")
 autostart_submenu = Gtk.Menu()
 
 # "Autostart Toshy" means the systemd user services on systemd, and the
-# config-only process (via an XDG autostart entry) on any other init system.
+# config-only process (via an XDG autostart entry) on any other init system
+# and on CentOS 7 (see 'is_systemd' in 'runtime_utils.py').
 autostart_toshy_item = Gtk.CheckMenuItem(label="Autostart Toshy")
 if runtime.is_systemd:
     autostart_toshy_item.set_active(    toshy_svc_sessmon_unit_enabled and 

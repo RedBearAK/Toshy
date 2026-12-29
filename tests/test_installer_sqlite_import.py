@@ -82,7 +82,11 @@ class _PrefsHome:
     def __enter__(self):
         self.home = tempfile.mkdtemp(prefix='toshy-prefs-test-')
         toshy_dir = os.path.join(self.home, '.config', 'toshy')
-        os.makedirs(os.path.join(program_dir(toshy_dir), 'desktop-files'))
+        desktop_files = os.path.join(program_dir(toshy_dir), 'desktop-files')
+        os.makedirs(desktop_files)
+        self.config_entry = os.path.join(desktop_files, 'Toshy_Config_Autostart.desktop')
+        open(self.config_entry, 'w').close()
+        os.chmod(self.config_entry, 0o640)
         self.db_path = os.path.join(toshy_dir, 'toshy_user_preferences.sqlite')
         if self.prefs is None:
             open(self.db_path, 'w').close()
@@ -181,6 +185,21 @@ def test_readers_without_database_need_no_sqlite3():
     return True
 
 
+def test_config_entry_is_executable_with_either_preference():
+    """KDE 4 runs the entry only then. The other bits of its mode stay, and a missing file is named."""
+    for value, linked in (('true', True), ('false', False), ('True', True)):
+        with _PrefsHome({'autostart_config_nonsystemd': value, 'start_splash': 'true'}) as scratch:
+            installer.autostart_config_nonsystemd()
+            assert os.stat(scratch.config_entry).st_mode & 0o777 == 0o740, (value, scratch.errors)
+            assert os.path.lexists(scratch.link('Toshy_Config_Autostart.desktop')) is linked, value
+            assert scratch.errors == [], scratch.errors
+    with _PrefsHome({'start_splash': 'true'}) as scratch:
+        os.remove(scratch.config_entry)
+        installer.autostart_config_nonsystemd()
+        assert len(scratch.errors) == 1 and 'Toshy_Config_Autostart.desktop' in scratch.errors[0]
+    return True
+
+
 def main():
     tests = [
         test_import_sqlite3_module_present,
@@ -189,6 +208,7 @@ def main():
         test_tray_autostart_defaults_when_sqlite3_missing,
         test_readers_still_read_the_preference_with_sqlite3,
         test_readers_without_database_need_no_sqlite3,
+        test_config_entry_is_executable_with_either_preference,
     ]
     passed = 0
     for test in tests:
