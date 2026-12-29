@@ -224,6 +224,7 @@ On some Wayland environments it takes extra steps to get the per-app or per-app-
     - **Name: 'Window Calls Extended'** (Supports GNOME 41 or later)
     - UUID: `window-calls-extended@hseliger.eu`
     - URL: https://extensions.gnome.org/extension/4974/window-calls-extended/
+    - Note: Its source repository was archived in May 2026, so new GNOME versions may not get a release. For a new install, prefer one of the other two.
     ___
     - **Name: 'Focused Window D-Bus'** (Supports GNOME 43 or later)
     - UUID: `focused-window-dbus@flexagoon.com`
