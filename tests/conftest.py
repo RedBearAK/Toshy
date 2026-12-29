@@ -26,6 +26,9 @@ What the fence does (the mechanics are in 'tests/home_fence.py'):
   - The session. DBUS_SESSION_BUS_ADDRESS and DBUS_SYSTEM_BUS_ADDRESS name sockets that do
     not exist, and DISPLAY, WAYLAND_DISPLAY, SSH_AUTH_SOCK, SUDO_ASKPASS, XDG_CURRENT_DESKTOP,
     KDE_SESSION_VERSION and the other variables in home_fence.SESSION_VARS are removed.
+  - The process list. The lookups of 'env_context' (which window manager, tray or keymapper
+    runs) read a '/proc' that shows only the test process. A child process that a test starts
+    still sees the real one.
   - The PATH guard. A folder 'guard-bin/' is first on PATH, with a refusing stand-in for each
     tool in home_fence.GUARDED_TOOLS ('sudo', 'systemctl', 'gsettings', 'kwriteconfig6',
     'pkill', 'dracut', 'pip', the package managers, ...). A stand-in prints "test fence: a
@@ -181,6 +184,24 @@ def _guard_log_since(offset: 'int') -> 'list[str]':
         return []
     return [f"a test ran the guard's stand-in for the real tool: '{line}'"
             for line in text.splitlines() if line]
+
+
+@pytest.fixture(scope='session')
+def own_process_list(tmp_path_factory):
+    """A '/proc' that lists no process but this one."""
+    proc_root = tmp_path_factory.mktemp('own-process-list')
+    os.symlink(f'/proc/{os.getpid()}', proc_root / str(os.getpid()))
+    return str(proc_root)
+
+
+@pytest.fixture(autouse=True)
+def process_list_fence(own_process_list, monkeypatch):
+    """Code under test finds no program that happens to run on this machine, such as a real
+    keymapper or the stand-in of another test run. A test that needs processes sets a
+    PROC_ROOT of its own."""
+    for name in ('toshy_common.env_context', 'app.toshy_common.env_context'):
+        if getattr(sys.modules.get(name), 'PROC_ROOT', None) == '/proc':
+            monkeypatch.setattr(sys.modules[name], 'PROC_ROOT', own_process_list)
 
 
 @pytest.fixture(autouse=True)

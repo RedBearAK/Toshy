@@ -229,7 +229,7 @@ def test_the_foreground_option_keeps_it_in_the_terminal(make_scene, command):
     assert not os.path.exists(scene.logs)
     scene.type('\x03')
     scene.wait_for('closed by Ctrl+C')
-    scene.wait_for('\nstatus=0=')
+    scene.wait_for('status=0=')     # The terminal may show its '^C' late, right before this
 
 
 @pytest.mark.parametrize('command, delay, app_status', [

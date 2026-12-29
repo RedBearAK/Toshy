@@ -6,7 +6,8 @@ Checks how 'scripts/bootstrap.sh' ends after the setup script: when the setup sc
 purpose with instructions (the SteamOS guidance, exit status 'stopped_with_guidance_status'
 of 'setup_toshy.py'), the bootstrap says so and names the unpacked folder, and exits with
 that status; a real failure (status 1, and 2 as Python gives for a usage error) still ends
-with "Setup script execution failed." and status 1; a run that went through ends as before.
+with "Setup script execution failed." and status 1; a run that went through ends as before, also
+after a Ctrl+C that the setup script outlived.
 Also checks that the installer's SteamOS guidance exits with that status and that the
 bootstrap's copy of the value is the same.
 
@@ -23,7 +24,7 @@ environment, print(), sys.path and sys.prefix are put back right after.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (test functions assert, and return True for the standalone score).
 """
-__version__ = '20261225'
+__version__ = '20261228'
 
 import os
 import re
@@ -56,12 +57,14 @@ BOOTSTRAP_PATH = os.path.join(REPO_DIR, 'scripts', 'bootstrap.sh')
 STOPPED_LINE = 'The Toshy setup script stopped and printed instructions above.'
 FAILED_LINE = 'Setup script execution failed.'
 DONE_LINE = 'Toshy bootstrap installation completed successfully!'
+PAUSED_LINE = 'Installation paused.'
 # Admin: yes; updated: yes; no options; continue; default branch
 ANSWERS = 'y\ny\n\n\n\n'
 
 
-def _run_bootstrap(setup_status):
-    """Run the bootstrap with a stand-in setup script that exits with 'setup_status'.
+def _run_bootstrap(setup_status, before_exit=''):
+    """Run the bootstrap with a stand-in setup script that exits with 'setup_status', after the
+    shell lines 'before_exit'.
     Returns (exit status, combined output, the unpacked Toshy folder or None, setup args)."""
     scratch = tempfile.mkdtemp(prefix='toshy-bootstrap-ending-')
     try:
@@ -76,7 +79,7 @@ def _run_bootstrap(setup_status):
             standin_file.write('#!/bin/sh\n'
                                 f'echo "$@" > \'{args_log}\'\n'
                                 'echo "Stand-in setup script, guidance would be here."\n'
-                                f'exit {setup_status}\n')
+                                f'{before_exit}exit {setup_status}\n')
         os.chmod(setup_standin, 0o755)
         tarball = os.path.join(scratch, 'source.tar.gz')
         with tarfile.open(tarball, 'w:gz') as tar_file:
@@ -147,6 +150,18 @@ def test_success_ends_as_before():
     return True
 
 
+def test_ctrl_c_in_a_setup_that_finished():
+    """Ctrl+C reaches the bootstrap too. When it only ended the wait for Toshy's start, the setup
+    script still ends with 0, and the bootstrap does not call the installation paused."""
+    ctrl_c = "trap : INT\nkill -INT 0\n"
+    status, output, _unpacked, _setup_args = _run_bootstrap(0, before_exit=ctrl_c)
+    assert status == 0 and DONE_LINE in output and PAUSED_LINE not in output, (status, output)
+    status, output, _unpacked, _setup_args = _run_bootstrap(1, before_exit=ctrl_c)
+    assert PAUSED_LINE in output, output
+    assert DONE_LINE not in output and FAILED_LINE not in output, output
+    return True
+
+
 def test_bootstrap_and_installer_share_the_value():
     with open(BOOTSTRAP_PATH, 'r', encoding='utf-8') as script_file:
         script_text = script_file.read()
@@ -192,6 +207,7 @@ def main():
         test_guidance_stop_is_told_apart,
         test_failures_keep_the_failure_message,
         test_success_ends_as_before,
+        test_ctrl_c_in_a_setup_that_finished,
         test_bootstrap_and_installer_share_the_value,
         test_steamos_guidance_exits_with_that_status,
     ]

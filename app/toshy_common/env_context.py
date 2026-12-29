@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261225'
+__version__ = '20261228'
 
 import os
 import re
@@ -181,9 +181,13 @@ class OwnProcessSnapshot:
         """True when a process has 'program_name' as a whole path component at the end of a
         command line argument (the program path), as 'pgrep -f "(/|^)NAME($| )"' would, but as
         literal text. For names longer than the 15 characters the kernel keeps as a name."""
+        return bool(self.pids_with_program(program_name))
+
+    def pids_with_program(self, program_name):
+        """The ids of the processes that has_program() means, as a set of strings."""
         program_rgx = re.compile(r'(?:/|^)' + re.escape(program_name) + r'(?:\Z| )')
-        return any(program_rgx.search(self.cmdline_text(pid_dir))
-                    for pid_dir, _ in self.processes)
+        return {os.path.basename(pid_dir) for pid_dir, _ in self.processes
+                if program_rgx.search(self.cmdline_text(pid_dir))}
 
 
 def own_process_named(names, ignore_case, proc_root=None):
@@ -196,6 +200,29 @@ def own_process_with_program(program_name, proc_root=None):
     """OwnProcessSnapshot.has_program() on a new snapshot; None when the list cannot be read."""
     snapshot = OwnProcessSnapshot.take(proc_root)
     return None if snapshot is None else snapshot.has_program(program_name)
+
+
+def own_pids_with_program(program_name, proc_root=None):
+    """OwnProcessSnapshot.pids_with_program() on a new snapshot; empty when the list cannot be
+    read."""
+    snapshot = OwnProcessSnapshot.take(proc_root)
+    return set() if snapshot is None else snapshot.pids_with_program(program_name)
+
+
+def open_paths(pid, proc_root=None):
+    """The paths of what process 'pid' of this user has open, as a set; empty when that cannot be
+    read."""
+    fd_dir = os.path.join(PROC_ROOT if proc_root is None else proc_root, pid, 'fd')
+    paths = set()
+    try:
+        for fd_name in os.listdir(fd_dir):
+            try:
+                paths.add(os.readlink(os.path.join(fd_dir, fd_name)))
+            except OSError:     # closed since the listing
+                continue
+    except OSError:
+        pass
+    return paths
 
 
 def _matches_whole_name(name_rgx, text):
@@ -1268,6 +1295,27 @@ def detect_own_session(environ=None) -> "str":
     if any(is_set(name) for name in ('WAYLAND_DISPLAY', 'DISPLAY')):
         return OWN_SESSION_LOCAL_DISPLAY
     return OWN_SESSION_NO_DISPLAY
+
+
+def in_another_users_shell(proc_root=None) -> "bool":
+    """
+    Whether a process above this one belongs to a user who is neither this one nor root: a
+    shell that 'su' or 'sudo -u' opened in that user's session, whose display the environment
+    may still name. False when the processes above cannot be read ('hidepid').
+    """
+    proc_root = PROC_ROOT if proc_root is None else proc_root
+    pid = str(os.getpid())
+    for _ in range(100):
+        try:
+            with open(os.path.join(proc_root, pid, 'status'), 'rb') as status_file:
+                fields = dict(line.split(b':', 1) for line in status_file if b':' in line)
+            real_uid = int(fields[b'Uid'].split()[0])
+            pid = str(int(fields[b'PPid']))
+        except (OSError, KeyError, IndexError, ValueError):
+            return False
+        if real_uid not in (0, os.getuid()):
+            return True
+    return False
 
 
 if __name__ == "__main__":

@@ -322,7 +322,7 @@ These are the statuses that one part gives and another part reads. Their one hom
 | 3 | The gate opened without a full ready | Gate | systemd counts it as a success; the config service keeps its first-start pause; the start commands, which ask the gate script, queue the starts; the login kickstart may restart the config service |
 | 4 | The gate was stopped while it waited | Gate | systemd counts it as a clean end |
 | 75 | Too early to tell, start me again | Companions | systemd starts the companion again |
-| 78 | This session is not supported | Keymapper, config | systemd leaves the config service `failed`; the installer and the login kickstart recognize it |
+| 78 | This session is not supported | Keymapper, config | systemd leaves the config service `failed`; the installer (also without systemd) and the login kickstart recognize it |
 | 79 | The Python runtime does not start | Start scripts of the companions, the config service, the start notice and the remote keys helper | systemd leaves the unit `failed`; the start notice closes the splash; the installer says how to repair it. For the remote keys helper it is a failed start like any other. |
 | 80 | This is a gamescope session | Session check and gate script, when a command asks them; inside the session check also for a session it cannot identify | The command says that Toshy does not start here; as a start condition the session check turns it into 1 |
 
@@ -403,6 +403,14 @@ background and becomes the keymapper. Typed in a terminal, or run by `toshy-conf
 (also from the tray icon), it runs itself again in a session of its own, waits until the keymapper
 is ready, and ends. The messages of such a start are in `~/.local/state/toshy/config-start.log`. A
 small program shows the same splash.
+
+The installer runs `toshy-config-restart` when it is done, whether or not Toshy starts at login. It
+does this only in the user's own desktop session (not over ssh, on a text console or in Game Mode),
+and only when the user can open `/dev/uinput` and the input devices: right after a first install
+that often needs a reboot, unless a session manager such as elogind gives the user access at once
+(the `uaccess` tag in Toshy's udev rules). It then watches the keymapper for 5 seconds and looks
+whether it has a keyboard. If all is well, no reboot is asked for. Otherwise the last lines of the
+installer say what to do.
 
 A session monitor of its own (`scripts/toshy-session-monitor-no-systemd.py`) is started with each
 keymapper, and waits for one of these:
