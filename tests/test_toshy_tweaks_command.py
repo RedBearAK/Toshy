@@ -11,7 +11,7 @@ tweak runs. The menu they share is tested in 'test_toshy_tools_command.py'.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261225'
+__version__ = '20261228'
 
 import os
 import sys
@@ -248,9 +248,9 @@ def test_fixer_main_from_any_folder_and_with_failures():
 
 
 def test_fixer_reports_a_failed_write():
-    """One setting that cannot be written: the others are, and the script ends with 1."""
-    for name, fails_on in ((FIXERS[0], 'PreviewSize'), (FIXERS[1], 'ExpandTabWidth'),
-                           (FIXERS[2], 'historyBehavior')):
+    """One setting that cannot be written: the others are, and the script ends with 1.
+    (The one for Konsole is tested in 'test_plasma_konsole_fixer.py'.)"""
+    for name, fails_on in ((FIXERS[0], 'PreviewSize'), (FIXERS[2], 'historyBehavior')):
         for marker, status in ((fails_on, 1), ('no such key', 0)):
             with _Scratch('6') as scratch:
                 writes_path = os.path.join(scratch.root, 'writes')

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034
-VERSION='20261225'
+VERSION='20261228'
 
 
 # One command for the scripts that change settings of the desktop or the computer: a menu in
@@ -21,7 +21,7 @@ TWEAKS=(
     "= KDE Plasma${plasma_note}"
     "plasma-all      | ../plasma-fixer-main.sh           | The next four together"
     "dolphin         | ../plasma-dolphin-fixer.sh        | File manager: tabs, view settings, icon sizes"
-    "konsole         | ../plasma-konsole-fixer.sh        | Terminal: tab bar at the bottom, wide tabs"
+    "konsole         | ../plasma-konsole-fixer.sh        | Terminal: tab bar, Word mode, kitty keyboard"
     "krunner         | ../plasma-krunner-fixer.sh        | Search: fewer sources, no history"
     "task-switcher   | ../plasma-task-switcher-fixer.sh  | Alt+Tab by application, like macOS"
     "app-windows     | ../kglobalaccel-current-app.sh    | Alt+Grave: which switcher it opens (Plasma 6)"
@@ -74,9 +74,15 @@ TEXT
             ;;
         konsole)
             cat <<'TEXT'
-Konsole (konsolerc):
+Konsole (konsolerc, and the default profile):
   - puts the tab bar at the bottom of the window
   - makes the tabs fill the width of the tab bar
+  - turns off Word mode, which can make boxed text look misaligned
+  - turns off the Kitty keyboard protocol, which can bypass Konsole's own key bindings
+  Programs that use that protocol then see keys such as Ctrl+Enter as a plain Enter, and
+  without Word mode a font may no longer show its ligatures.
+  Those two are changed in your default profile only. If that is the built-in one or one
+  of the system, a new profile 'Toshy' with the same other settings becomes the default.
   A Konsole that is running now keeps the old settings, also in windows opened from it,
   until all its windows are closed.
   No undo: the old values are not kept. Konsole's own settings can change them.
