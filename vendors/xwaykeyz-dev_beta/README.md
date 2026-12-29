@@ -50,7 +50,12 @@ Supported standalone, with no Toshy components (the keymapper queries these dire
 Requiring Toshy components (D-Bus services, shell extensions, or KWin scripts that feed window context to the keymapper's providers):
 
 - **Wayland compositors with the `zwlr_foreign_toplevel_manager_v1` interface** (via the Toshy Wlroots D-Bus service): cwc, driftwm, Hyprland, kylin-wlcom (UKUI), labwc, mango, Miracle-WM, Miriway, Niri, phoc (Phosh), pinnacle, Qtile, River, scroll, somewm, Sway, Wayfire, xfwl4 (Xfce 4.22), and other compatible compositors
-- **GNOME 3.38 or later** (needs a third-party shell extension)
+- **GNOME 3.32 or later** (one of these shell extensions; Toshy's own is preferred, and the others are used while it doesn't answer)
+    - Toshy Window Info (`window-info@toshy.app`), GNOME 3.32 or later, installed by Toshy
+    - [Xremap](https://extensions.gnome.org/extension/5060/xremap/) (`xremap@k0kubun.com`), GNOME 3.36 or later
+    - [Window Calls Extended](https://extensions.gnome.org/extension/4974/window-calls-extended/) (`window-calls-extended@hseliger.eu`), GNOME 41 or later
+    - [Focused Window D-Bus](https://extensions.gnome.org/extension/5592/focused-window-d-bus/) (`focused-window-dbus@flexagoon.com`), GNOME 43 or later
+    - While the shell itself has the keyboard, a config can match the window class `gnome-shell-overview` or, with Toshy's extension, also `gnome-shell-dialog`, `gnome-shell-menu` and `gnome-shell-notification`
 - **Plasma 5 and Plasma 6 (KDE)** (Toshy KWin script and D-Bus service)
 - **Cinnamon 6.0 or later** (Toshy custom shell extension)
 - **COSMIC desktop environment** (Toshy D-Bus service)

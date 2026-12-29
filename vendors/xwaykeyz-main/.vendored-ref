@@ -2,5 +2,5 @@
 # The upstream repo is the source of truth; local changes are overwritten on sync.
 url=https://github.com/RedBearAK/xwaykeyz
 branch=main
-sha=18fff6e2f549e267e5f9844e9570313d08ce76cb
-synced=2026-12-29T03:02:09Z
+sha=e088958353a619d616b5c1a86317a569b331f8c2
+synced=2026-12-29T12:16:06Z
