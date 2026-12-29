@@ -24,7 +24,7 @@ Seen in the screencast: Switching from Konsole back to Dolphin also brings the o
 
 Note: the KDE store entry (*Get New Scripts …*) installs the original project, not this fork.
 
-1. Download `application-switcher_v1.8.kwinscript` from this repository.
+1. Download `application-switcher_v1.9.kwinscript` from this repository.
 2. Install it via *System Settings* > *Window Management* > *KWin Scripts* > *Install from File…*.
 3. Enable the script by activating its checkbox, and apply the settings.
 
@@ -55,6 +55,8 @@ If you are intending to have one mode for switching applications and one mode fo
     - Shortcuts > Current application: set your preferred shortcut pair, e.g. Alt+(Shift+)`; All windows: leave empty
 - Task Manager (task bar in the panel):  
   right-click on task bar > Configure Task Manager … > Behavior > Group: By application name; Combine into single button: checked
+
+The [Toshy](https://github.com/RedBearAK/toshy) project has two scripts that apply most of the Task Switcher settings above in one go (with the Thumbnail Grid visualization for the windows of an application). They also turn off "Show selected window" and the delay of the popup, put minimized windows last, and set Alt+(Shift+)Grave for the windows of an application. They work without installing Toshy: download [`plasma-task-switcher-fixer.sh`](https://github.com/RedBearAK/toshy/blob/main/app/scripts/plasma-task-switcher-fixer.sh) and [`plasma-shortcut-keys.sh`](https://github.com/RedBearAK/toshy/blob/main/app/scripts/plasma-shortcut-keys.sh) into the same folder, make both executable, and run the first one. It overwrites your current settings and does not save them.
 
 ### Limitations
 

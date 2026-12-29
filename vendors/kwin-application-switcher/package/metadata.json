@@ -20,7 +20,7 @@
             "KWin/Script",
             "KCModule"
         ],
-        "Version": "1.8",
+        "Version": "1.9",
         "Website": "https://github.com/RedBearAK/kwin-application-switcher"
     },
     "X-Plasma-API": "javascript",

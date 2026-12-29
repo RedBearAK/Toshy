@@ -2,5 +2,5 @@
 # The upstream repo is the source of truth; local changes are overwritten on sync.
 url=https://github.com/RedBearAK/kwin-application-switcher
 branch=main
-sha=cf9aa6f45ccf58c1dba99dac90368ce04b179fc0
-synced=2026-12-12T03:39:05Z
+sha=c25f4d89cb55bfd022a2e1728a420212fec3247d
+synced=2026-12-29T06:23:55Z
