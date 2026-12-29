@@ -67,7 +67,7 @@ CONFIG_ONLY_STOP = ControlText(
     tooltip='Stop only the config service',
 )
 
-SERVICES_NEED_SYSTEMD_TOOLTIP = 'Service controls not available (systemd not detected)'
+SERVICES_NEED_SYSTEMD_TOOLTIP = 'Service controls not available (no systemd user services)'
 
 
 # ---- Autostart settings -----------------------------------------------------
@@ -81,7 +81,7 @@ AUTOSTART_SETTINGS = ControlText(
         'shows when it starts:\n\n'
         '• Autostart Toshy: \n'
         '    Start Toshy in the background at login. On systemd systems this\n'
-        '    enables the Toshy user services. On other init systems it adds\n'
+        '    enables the Toshy user services. Where there are none, it adds\n'
         '    an autostart entry that starts the config process (config-only mode).\n\n'
         '• Autoload Tray Icon: \n'
         '    Show Toshy indicator app in your system tray\n\n'
@@ -96,7 +96,7 @@ AUTOSTART_TOSHY = ControlText(
 )
 
 AUTOSTART_TOSHY_NO_SYSTEMD_TOOLTIP = (
-    'Start the Toshy config process automatically at login (no systemd)')
+    'Start the Toshy config process automatically at login (no systemd user services)')
 
 AUTOLOAD_TRAY_ICON = ControlText(label='Autoload Tray Icon')
 
@@ -133,7 +133,7 @@ SERVICES_LOG = ControlText(
         'Note: This feature REQUIRES systemd.'),
 )
 
-SERVICES_LOG_NEEDS_SYSTEMD_TOOLTIP = 'Services log not available (systemd not detected)'
+SERVICES_LOG_NEEDS_SYSTEMD_TOOLTIP = 'Services log not available (no systemd user services)'
 
 
 # ---- Overlays ---------------------------------------------------------------

@@ -54,6 +54,7 @@ from toshy_common.env_context import (EnvironmentContext, detect_environment, de
                                         OWN_SESSION_LOCAL_DISPLAY)
 from toshy_common.logger import debug, error, warn, info
 from toshy_common.toshy_folders import config_folder, program_folder
+from toshy_common.user_services import systemd_lacks_user_services
 from toshy_installer import polo_helper
 
 logger.FLUSH = True
@@ -1419,10 +1420,11 @@ def verify_display_var_in_user_manager():
 
 
 def systemd_services_in_use():
-    """True when systemd is the init system and 'systemctl' is there: the install then sets
-    up and starts the Toshy systemd services (setup_systemd_services), and its closing checks
-    that they work (verify_toshy_in_session)."""
-    return bool(cnfg.systemctl_present) and cnfg.init_system == 'systemd'
+    """True when systemd is the init system, with user services (it has none on CentOS 7), and
+    'systemctl' is there: the install then sets up and starts the Toshy systemd services
+    (setup_systemd_services), and its closing checks that they work (verify_toshy_in_session)."""
+    return (bool(cnfg.systemctl_present) and cnfg.init_system == 'systemd'
+            and not systemd_lacks_user_services())
 
 
 def verify_toshy_in_session():
@@ -8205,7 +8207,7 @@ def setup_systemd_services():
         subprocess.run([script_path, '--keep-autostart-off'])
         print(f'Finished setting up Toshy systemd services.')
     else:
-        print(f'System does not seem to be using "systemd" as init system.')
+        print('There are no systemd user services here to set up.')
     show_task_completed_msg()
 
 
@@ -8278,7 +8280,7 @@ def autostart_config_nonsystemd():
         cmd_lst                 = ['ln', '-sf', cfg_autostart_dt_file, dest_link_file]
         try:
             subprocess.run(cmd_lst, check=True)
-            print('Toshy config will start at login on systems without systemd.')
+            print('Toshy config will start at login on systems without systemd user services.')
         except subprocess.CalledProcessError as proc_err:
             error(f'Problem while setting up config autostart:\n\t{proc_err}')
             entry_failed        = True
@@ -9644,7 +9646,7 @@ def uninstall_toshy():
                                 'scripts', 'bin', 'toshy-config-stop.sh')
     run_unless_missing(subprocess.run, [toshy_cfg_stop_cmd], 'stopping the Toshy config')
 
-    if cnfg.systemctl_present and cnfg.init_system == 'systemd':
+    if systemd_services_in_use():
         # stop Toshy systemd services if they are running
         toshy_svcs_stop_cmd = installed_or_shipped_script(
                                     os.path.join(home_local_bin, 'toshy-services-stop'),
@@ -9661,7 +9663,7 @@ def uninstall_toshy():
             'scripts', 'bin', 'toshy-systemd-remove.sh')
         run_unless_missing(subprocess.run, [sysd_rm_cmd], 'removing the Toshy services')
     else:
-        print(f'System does not seem to be using "systemd". Skipping removal of services.')
+        print('There are no systemd user services here. Skipping removal of services.')
         # Without systemd, 'toshy-config-start' starts these with 'nohup' and nothing stops them
         stop_nonsystemd_dbus_services()
 
@@ -9773,7 +9775,7 @@ def uninstall_toshy():
     except subprocess.CalledProcessError as proc_err:
         error(f'Problem removing Toshy bin commands apps:\n\t{proc_err}')
 
-    if cnfg.systemctl_present and cnfg.init_system == 'systemd':
+    if systemd_services_in_use():
         reload_user_manager_after_removal()
 
     # Steps that need elevation come last, so a failed elevation cannot stop the steps above.
@@ -10004,10 +10006,13 @@ def start_toshy_without_systemd(permissions_due):
     desktop session, nor when the devices the keymapper needs are not usable there. The devices
     themselves decide that, as with systemd: 'uaccess' can have opened them before a new group
     counts, so a recorded change of permissions ('permissions_due') does not.
-    Returns None with systemd, where the services do this, and when the init system is not known;
+    Returns None with systemd, where the services do this (CentOS 7 has none, so it counts as a
+    system without systemd), and when the init system is not known;
     else, for show_login_start_lines(), one of the 'start_' words, whether a keymapper from before
     still runs, and what went wrong as a sentence, or None."""
-    if cnfg.init_system in (None, '', 'systemd'):
+    if cnfg.init_system in (None, ''):
+        return None
+    if cnfg.init_system == 'systemd' and not systemd_lacks_user_services():
         return None
 
     old_pids = keymapper_pids()

@@ -25,6 +25,9 @@ if [[ -z $USER ]] || [[ -z $HOME ]]; then
 fi
 
 script_path="$(readlink -f -- "${BASH_SOURCE[0]}")"
+# For toshy_systemd_lacks_user_services(), true on CentOS 7. Without the file, the answer is no.
+# shellcheck disable=SC1091
+source "${script_path%/*}/../toshy-user-services.sh" 2>/dev/null
 
 # Run this script again with '--foreground' in a session of its own, wait until its keymapper is
 # ready, and return 0 only then. Closing a terminal sends SIGHUP to the programs of its session,
@@ -70,7 +73,8 @@ start_in_background() {
         if grep -qs 'Ready to process input' "$log_file"; then
             echo "Toshy is running, and keeps running when this terminal is closed."
             # Without systemd, the session monitor started below ends it at the logout.
-            if [[ -r /proc/1/comm ]] && [[ "$(< /proc/1/comm)" == 'systemd' ]]; then
+            if [[ -r /proc/1/comm ]] && [[ "$(< /proc/1/comm)" == 'systemd' ]] \
+                    && ! toshy_systemd_lacks_user_services 2>/dev/null; then
                 echo "It may also keep running after a logout, unlike the Toshy services."
                 echo "To go back to the services: toshy-services-start"
             fi
@@ -172,12 +176,13 @@ if command -v xwaykeyz >/dev/null 2>&1; then
     if [[ -n "${TOSHY_PYTHON:-}" ]] && [[ -f "$start_notice" ]] && [[ -z "$session_return" ]]; then
         ( cd / && exec "${TOSHY_PYTHON}" -I -u "$start_notice" --pid="$$" </dev/null & )
     fi
-    # Without systemd, the session monitor ends the keymapper at the logout, and stops it while
-    # another session is in front. Started like the splash, for the same process id; missing or
-    # failing, it changes nothing either.
+    # Without systemd, and on CentOS 7, the session monitor ends the keymapper at the logout, and
+    # stops it while another session is in front. Started like the splash, for the same process id;
+    # missing or failing, it changes nothing either.
     session_monitor="${TOSHY_PROGRAM_FOLDER}/scripts/toshy-session-monitor-no-systemd.py"
     if [[ -n "${TOSHY_PYTHON:-}" ]] && [[ -f "$session_monitor" ]] \
-            && [[ -r /proc/1/comm ]] && [[ "$(< /proc/1/comm)" != 'systemd' ]]; then
+            && [[ -r /proc/1/comm ]] && { [[ "$(< /proc/1/comm)" != 'systemd' ]] \
+                || toshy_systemd_lacks_user_services 2>/dev/null; }; then
         ( cd / && exec "${TOSHY_PYTHON}" -I -u "$session_monitor" --pid="$$" \
                     ${session_return:+--screen="$session_return"} </dev/null & )
     fi

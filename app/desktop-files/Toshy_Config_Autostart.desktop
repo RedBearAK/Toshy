@@ -2,8 +2,9 @@
 Type=Application
 Name=Toshy Config Autostart
 GenericName=Toshy Config Autostart
-# Starts the Toshy config process at login on systems where systemd is not the init.
-# The command does nothing when systemd is the init system, or when the keymapper
+# Starts the Toshy config process at login on systems where systemd is not the init,
+# and on CentOS 7, where systemd has no user services.
+# The command does nothing on every other systemd system, or when the keymapper
 # is already running in this session, so this entry is safe to leave installed on every system.
 # Full path inside 'sh -c' because the session PATH may not include ~/.local/bin.
 # Written with '~', not '$HOME': systemd's autostart generator turns '$' into a literal

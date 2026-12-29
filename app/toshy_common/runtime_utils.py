@@ -1,4 +1,4 @@
-__version__ = '20261225'
+__version__ = '20261229'
 
 import os
 import re
@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from toshy_common.logger import debug, error
 from toshy_common.pythonpath import prepend_to_pythonpath
 from toshy_common.toshy_folders import config_folder, program_folder
+from toshy_common.user_services import systemd_lacks_user_services
 
 
 # If LC_ALL is unset (as observed on NebiOS 10.2), try to fix so
@@ -111,7 +112,9 @@ def sanitize_text(text):
 @dataclass
 class ToshyRuntime:
     """Container for Toshy runtime configuration and paths. 'config_dir' holds the user's
-    config file and preferences, 'program_dir' Toshy's own files (see 'toshy_folders.py')."""
+    config file and preferences, 'program_dir' Toshy's own files (see 'toshy_folders.py').
+    'is_systemd' is for "do Toshy's services do the start here?": systemd is the init system, and
+    it has user services (not on CentOS 7)."""
     config_dir: str
     program_dir: str
     barebones_config: bool
@@ -251,8 +254,8 @@ def initialize_toshy_runtime():
     # Check for barebones config
     barebones_config = check_barebones_config(toshy_config_dir)
     
-    # Check if systemd is the init system
-    systemd_init = is_init_systemd()
+    # Check if systemd is the init system, and has user services (it has none on CentOS 7)
+    systemd_init = is_init_systemd() and not systemd_lacks_user_services()
     
     # Get commonly needed paths
     home_dir = os.path.expanduser("~")

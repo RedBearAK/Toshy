@@ -2,11 +2,12 @@
 """
 scripts/toshy-session-monitor-no-systemd.py
 
-The session monitor for systems without systemd (with systemd: 'tshysvc-sessmon'). There,
-nothing ends the user's keymapper at a logout, and nothing stops it while another user has the
-screen: it would go on holding the keyboards at the login screen and in the other user's session.
-This ends the keymapper at a logout, and then itself. While another session is in front it stops
-the keymapper, and starts it again when its own session is back.
+The session monitor for systems without systemd (with systemd: 'tshysvc-sessmon'), and for
+CentOS 7, where systemd has no user services. There, nothing ends the user's keymapper at a
+logout, and nothing stops it while another user has the screen: it would go on holding the
+keyboards at the login screen and in the other user's session. This ends the keymapper at a
+logout, and then itself. While another session is in front it stops the keymapper, and starts it
+again when its own session is back.
 
 'toshy-config-start' starts it right before it hands its process over to the keymapper ('exec'),
 with the process id the keymapper will have. So there is one monitor for each keymapper, and it
@@ -44,7 +45,7 @@ monitor. The log: '~/.local/state/toshy/session-monitor.log'.
 Usage: toshy-session-monitor-no-systemd.py --pid=PID [--screen=ttyN]
 '--screen' names a terminal that an earlier monitor has seen in front.
 """
-__version__ = '20261227'
+__version__ = '20261229'
 
 import os
 import sys
@@ -55,11 +56,13 @@ import socket
 import struct
 import subprocess
 
-# The Toshy folder (this file is in its 'scripts' folder), for 'toshy_common.stdio_fence':
+# The Toshy folder (this file is in its 'scripts' folder), for the 'toshy_common' modules:
 # last on the module path, so nothing in it can stand in for a standard module.
 TOSHY_DIR = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 if TOSHY_DIR not in sys.path:
     sys.path.append(TOSHY_DIR)
+
+from toshy_common.user_services import OS_RELEASE_PATH, systemd_lacks_user_services  # noqa: E402
 
 TERM_WAIT_SECS      = 8         # SIGKILL when the keymapper has not ended this long after SIGTERM
 KILL_WAIT_SECS      = 3
@@ -396,7 +399,7 @@ def main(argv):
         pass                        # it leads a group of its own already
     open_log()
     signal.signal(signal.SIGTERM, on_stop)
-    if is_systemd_in_charge():
+    if is_systemd_in_charge() and not systemd_lacks_user_services(OS_RELEASE_PATH):
         log_line('systemd is in charge of the session here; nothing to do')
         return 0
     try:
