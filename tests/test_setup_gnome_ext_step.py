@@ -7,6 +7,9 @@ Tests for how 'setup_toshy.py' uses 'toshy_common/gnome_ext_install.py':
 - gnome_extensions_step() lets the state of Toshy's own extension decide whether the step for the
   others also takes care of the window context, what the user is warned of, and whether a login
   is due;
+- when Toshy's own starts only at the next login, another one is asked for as a bridge until then,
+  with the real step on a stand-in shell: when it is asked for, what is said, and that the login is
+  due only without a bridge;
 - gnome_extensions_step() runs only on GNOME; with '--skip-gnome-extensions' it does not call the
   D-Bus step (so no dialog and no request to extensions.gnome.org) and runs the old checks of the
   installed extension folders instead, as it does when the step was skipped for a missing bus.
@@ -38,7 +41,7 @@ after the import. Not run as root: importing the installer as root makes it exit
 Runnable standalone (accumulates a score in main) and collectable by pytest (bool-returning test
 functions).
 """
-__version__ = '20261225'
+__version__ = '20261229'
 
 import os
 import sys
@@ -167,14 +170,15 @@ def test_only_on_gnome():
 def test_own_extension_decides_about_the_others():
     """What each state of Toshy's own extension leaves to the step for the others, and what is said
     then: (state, others running, the others' step ran) -> (window context left to that step,
-    checks after, needs a login, reasons, reminder at the end)"""
+    checks after, needs a login, reasons, reminder at the end). 'bridge': only until the login."""
     warning, folder_check, tray_check = 'ask_for_attn_on_info', 'check_gnome_wayland_exts', 'check_gnome_indicator_ext'
     xremap = ['Xremap']
     cases = [
         ('running', [], True, False, [], False, [], False),
-        ('next-login', [], True, False, [], True, [], False),
+        ('next-login', [], True, 'bridge', [], True, [], False),
         ('next-login', xremap, True, False, [], False, ['gnome_ext_later'], False),
-        ('next-login', [], False, False, [tray_check], True, [], False),
+        ('next-login', [], False, 'bridge', [tray_check], True, [], False),
+        ('next-login', xremap, False, False, [tray_check], False, ['gnome_ext_later'], False),
         ('switched-off', [], True, False, [warning], False, [], True),
         ('switched-off', xremap, True, False, [], False, [], False),
         ('switched-off', xremap, False, False, [tray_check], False, [], False),
@@ -195,7 +199,10 @@ def test_own_extension_decides_about_the_others():
                 seen = (settings.gnome_ext_relogin_needed, settings.reboot_reasons,
                         installer.gnome_extensions_reminder_due())
                 assert not settings.should_reboot, label
-            assert [kwargs['window_context'] for kwargs in patched.step_kwargs] == [left_to_step], label
+            wanted = (bool(left_to_step), left_to_step == 'bridge')
+            if session == 'x11' and left_to_step == 'bridge':
+                wanted = (False, False)         # a later Wayland login starts Toshy's own
+            assert [(kwargs['window_context'], kwargs['bridge']) for kwargs in patched.step_kwargs] == [wanted], label
             copies_dir = patched.own_calls[0][0]
             assert copies_dir.endswith(os.path.join('app', 'gnome-extension')), copies_dir
             if session == 'wayland':
@@ -571,6 +578,19 @@ def test_prompt_text_and_answers():
         assert installer.ask_gnome_extensions_go_ahead([], [(TRAY_KIND, TRAY_NAME)], []) is True
     text = '\n'.join(console.lines)
     assert 'or Cancel to skip it. Before each' in text and 'window' not in text.casefold(), text
+    # A bridge until the login that starts Toshy's own, alone and with the tray icon extension
+    for install in ([(WC_KIND, 'Xremap')], [(WC_KIND, 'Xremap'), (TRAY_KIND, TRAY_NAME)]):
+        with _Console(_Answers('n')) as console:
+            assert installer.ask_gnome_extensions_go_ahead([], install, [], bridge=True) is False
+        text = ' '.join(console.lines)
+        assert "Toshy's own window context extension only at the next login. Another one can do its work until then" in text
+        assert 'log out and back in (or reboot) before you use Toshy' in text and 'The installer will:' in console.lines
+        assert ('No tray icon extension runs in GNOME Shell.' in console.lines) == (len(install) == 2), text
+        assert 'No window context' not in text and max(len(line) for line in console.lines) <= 80, console.lines
+    # Only the tray icon extension is missing after all: no word of a bridge
+    with _Console(_Answers('y')) as console:
+        assert installer.ask_gnome_extensions_go_ahead([], [(TRAY_KIND, TRAY_NAME)], [], bridge=True) is True
+    assert 'next login' not in ' '.join(console.lines) and 'To fix that, the installer will:' in console.lines
     # One to switch on, one to install, one install only if the switched-on one does not start
     with _Console(_Answers('skip')) as console:
         assert installer.ask_gnome_extensions_go_ahead([(WC_KIND, 'Window Calls Extended')], [(TRAY_KIND, TRAY_NAME)],
@@ -620,8 +640,10 @@ class _ListingBus:
     """A GNOME Shell with the given extensions, for the real step: answers the read-only calls,
     and records the calls that change something (which then succeed)."""
 
-    def __init__(self, listing):
+    def __init__(self, listing, version='48.4', dialog_answers=None):
         self.listing = dict(listing)
+        self.version = version
+        self.dialog_answers = dialog_answers or {}
         self.changes = []
 
     @staticmethod
@@ -629,7 +651,7 @@ class _ListingBus:
         return installer.gnome_ext_install.CallResult(ok=True, value=(value,))
 
     def shell_version(self):
-        return self.result('48.4')
+        return self.result(self.version)
 
     def user_extensions_enabled(self):
         return self.result(True)
@@ -647,31 +669,40 @@ class _ListingBus:
 
     def install_remote(self, uuid, wait_s, on_wait):
         self.changes.append(('install', uuid))
+        if uuid in self.dialog_answers:
+            return self.result(self.dialog_answers[uuid])
         self.listing[uuid] = {'uuid': uuid, 'name': uuid, 'state': 1.0, 'enabled': True}
         return self.result('successful')
 
 
 XREMAP = 'xremap@k0kubun.com'
 CALLS = 'window-calls-extended@hseliger.eu'
+FOCUSED = 'focused-window-dbus@flexagoon.com'
 TRAY = 'appindicatorsupport@rgcjonas.gmail.com'
 
 
-def _run_real_step(run_fn, listing, answers, stubs):
+def _run_real_step(run_fn, listing, answers, stubs, own_state='no-copy', without_release=(), **shell):
     """Run run_fn() on GNOME Wayland with the real gnome_extensions_step() and the real D-Bus
-    step on a _ListingBus. Returns (stubs reached, bus, input stand-in, lines, settings seen)."""
-    bus = _ListingBus(listing)
+    step on a _ListingBus. 'own_state' is the state of Toshy's own extension, 'without_release' the
+    extensions that have no release for this shell. Returns (stubs reached, bus, input stand-in, lines, settings seen)."""
+    bus = _ListingBus(listing, **shell)
+    gei = installer.gnome_ext_install
     real_step = installer.gnome_ext_install.install_gnome_extensions
     real_own_step = installer.gnome_own_extension.install_own_extension
     seen = {}
 
     def step_on_bus(session_type, own_session, confirm, out=print, **kwargs):
         return real_step(session_type, own_session, confirm=confirm, out=out, bus=bus,
-                            compat_checker=lambda uuid, version: (installer.gnome_ext_install.COMPATIBLE, ''),
-                            which=lambda name: f'/usr/bin/{name}', sleep=lambda seconds: None)
+                            compat_checker=compat_checker, which=lambda name: f'/usr/bin/{name}',
+                            sleep=lambda seconds: None, **kwargs)
+
+    def compat_checker(uuid, _version):
+        return (gei.NOT_COMPATIBLE if uuid in without_release else gei.COMPATIBLE), ''
 
     def remember():
         seen['gnome_wc_ext_active'] = installer.cnfg.gnome_wc_ext_active
         seen['reminder_due'] = installer.gnome_extensions_reminder_due()
+        seen['login'] = (installer.cnfg.gnome_ext_relogin_needed, list(installer.cnfg.reboot_reasons))
         seen['skip_gnome_exts'] = installer.cnfg.skip_gnome_exts
         seen['install_options'] = installer.given_options_text('install')
 
@@ -693,7 +724,8 @@ def _run_real_step(run_fn, listing, answers, stubs):
     saved_print = installer.print
     installer.gnome_ext_install.install_gnome_extensions = step_on_bus
     installer.gnome_own_extension.install_own_extension = (
-        lambda *args, **kwargs: installer.gnome_own_extension.OwnExtensionReport('no-copy'))
+        lambda *args, **kwargs: installer.gnome_own_extension.OwnExtensionReport(
+            own_state, [name for _uuid, name in gei.window_context_running(bus.listing)]))
     installer.print = lambda *args, **kwargs: lines.append(' '.join(str(arg) for arg in args))
     installer.input = answers_in
     try:
@@ -704,6 +736,60 @@ def _run_real_step(run_fn, listing, answers, stubs):
         installer.print = saved_print
         del installer.input
     return reached, bus, answers_in, lines, seen
+
+
+def test_bridge_until_the_login():
+    """One other window context extension does the work until the login that starts Toshy's own, and
+    only then: (state of Toshy's own, listing, answers, more) -> (changes, login due, reasons)"""
+    others = [XREMAP, CALLS, FOCUSED]
+    def info(uuid, state):
+        return {uuid: {'uuid': uuid, 'name': uuid, 'state': float(state), 'enabled': state == 1}}
+    tray, xremap_runs, calls_off = info(TRAY, 1), info(XREMAP, 1), info(CALLS, 2)
+    focused_old = info(FOCUSED, 4)              # out of date: it cannot run
+    waits, no_login, bridged = (True, []), (False, []), (False, ['gnome_ext_later'])
+    cases = [
+        # a new install, with and without a tray icon extension
+        ('next-login', {}, ['y'], {}, [('install', XREMAP), ('install', TRAY)], bridged),
+        ('next-login', tray, ['y'], {}, [('install', XREMAP)], bridged),
+        ('next-login', dict(tray, **calls_off), ['yes'], {}, [('enable', CALLS)], bridged),
+        ('next-login', dict(tray, **focused_old), ['y'], {'without_release': [XREMAP]}, [('install', CALLS)], bridged),
+        ('next-login', tray, ['y'], {'dialog_answers': {XREMAP: 'cancelled'}},
+            [('install', XREMAP), ('install', CALLS)], bridged),
+        # no bridge: declined, cancelled, or no release for this GNOME
+        ('next-login', {}, ['n'], {}, [], waits),
+        ('next-login', dict(tray, **calls_off), ['', 'huh', 'skip'], {}, [], waits),
+        ('next-login', tray, ['y'], {'dialog_answers': dict.fromkeys(others, 'cancelled')},
+            [('install', XREMAP), ('install', CALLS), ('install', FOCUSED)], waits),
+        ('next-login', tray, ['y'], {'without_release': others, 'version': '54.0'}, [], waits),
+        # GNOME versions too old for all of them: no question about the window context
+        ('next-login', tray, [], {'version': '3.32.2'}, [], waits),
+        ('next-login', {}, ['y'], {'version': '3.34.4'}, [('install', TRAY)], waits),
+        ('next-login', dict(tray, **calls_off), ['y'], {'version': '3.32.2'}, [('enable', CALLS)], bridged),
+        ('next-login', tray, ['y'], {'version': '3.36.9'}, [('install', XREMAP)], bridged),
+        # no question when a window context extension runs, as in an update of a system that works
+        ('next-login', dict(tray, **xremap_runs), [], {}, [], bridged),
+        ('running', tray, [], {}, [], no_login),
+        ('running', dict(tray, **calls_off), [], {}, [], no_login),
+        ('running', dict(tray, **xremap_runs), [], {}, [], no_login),
+        # nor when the user switched Toshy's own off
+        ('switched-off', tray, [], {}, [], no_login),
+        ('all-off', dict(tray, **calls_off), [], {}, [], no_login),
+    ]
+    for own_state, listing, answers, more, changes, login in cases:
+        label = (own_state, sorted(listing), answers, more)
+        _reached, bus, answers_in, lines, seen = _run_real_step(
+            installer.ask_user_files_questions, listing, answers, {}, own_state=own_state, **more)
+        text = '\n'.join(lines)
+        assert bus.changes == changes, (label, bus.changes)
+        assert answers_in.prompts == [PROMPT_LINE] * len(answers) and answers_in.answers == [], (label, text)
+        assert seen['login'] == login, (label, seen)
+        assert seen['reminder_due'] is (own_state in ('switched-off', 'all-off')), (label, seen)
+        window_asked = bool(answers) and more.get('version') != '3.34.4'
+        assert ('Another one can do its work until then' in text) is window_asked, (label, text)
+        heading = "one of them is enough until Toshy's own starts"
+        assert (heading in text) is (window_asked and answers[-1] in ('y', 'yes')), (label, text)
+        assert 'No window context extension' not in text or own_state in ('switched-off', 'all-off'), (label, text)
+    return True
 
 
 def test_prompt_at_both_call_sites():
@@ -764,6 +850,7 @@ def main():
     test_fns = [
         test_only_on_gnome,
         test_own_extension_decides_about_the_others,
+        test_bridge_until_the_login,
         test_nixos_shell_calls_unzip_by_full_path,
         test_skip_option_and_unreachable_shell_use_old_checks,
         test_own_session_decides_and_old_checks_run_on_skip,

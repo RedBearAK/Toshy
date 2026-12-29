@@ -962,8 +962,11 @@ def test_gnome_extension_waits_for_a_login():
                 closing = _run_closing(_FakeSubprocess(restart_answers=restart_answers), devices)
         finally:
             installer.InstallerSettings = saved_class
-        assert not closing.has_banner(), closing.output_text
-        assert "NOTE: GNOME starts Toshy's own window extension at the next login. Until then" in _alert_text(closing)
+        assert not closing.has_banner() and closing.tray_started(), closing.output_text
+        assert (VERIFIED_LINE in closing.output_text) == (restart_answers == ('0', '0')), closing.output_text
+        text = _alert_text(closing)
+        assert "NOTE: GNOME starts Toshy's own window extension at the next login. Until then" in text, text
+        assert 'After that login you can remove the other one' in text, text
     return True
 
 

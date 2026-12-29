@@ -7,8 +7,9 @@ __version__ = '20261229'
 # loads and enables the extension at once, on Wayland as on X11, with no logout.
 #
 # Toshy has a window context extension of its own ('gnome_own_extension.py', which uses the calls and
-# the GVariant reader here). Where that one is for the running GNOME Shell, this step leaves the
-# window context extensions alone and takes care only of the tray icon.
+# the GVariant reader here). GNOME Shell starts that one only at a login. Until then one of the others
+# can do its work: this step gets one for that time (the 'bridge'). Once Toshy's own runs, this step
+# leaves the window context extensions alone and takes care only of the tray icon.
 #
 # The installer runs this before any venv exists, on the system Python, so it keeps to the standard
 # library and to Python 3.6 syntax. D-Bus is reached with the 'gdbus' command from GLib: GNOME Shell
@@ -58,7 +59,8 @@ SHELL_OBJECT_PATH           = '/org/gnome/Shell'
 EXTENSIONS_IFACE            = 'org.gnome.Shell.Extensions'
 
 # The window context extensions of others that the keymapper can use on GNOME Wayland, in the order of
-# the README, for a GNOME version that Toshy's own extension does not know.
+# the README, for the time until the login that starts Toshy's own extension, and for a GNOME version
+# that Toshy's own does not know.
 # One running is enough: the step offers them in this order only when none of them runs, and stops
 # once one does.
 WINDOW_CONTEXT_EXTENSIONS   = (
@@ -951,13 +953,30 @@ def plan_changes(listing: 'dict', window_context=True) -> 'StepPlan':
     return plan
 
 
-def _window_context_part(step: '_Step', listing: 'dict', report: 'StepReport', out):
+# The oldest GNOME version that one of WINDOW_CONTEXT_EXTENSIONS has a release for
+OLDEST_OTHERS_VERSION       = (3, 36)
+
+
+def bridge_possible(shell_version: 'str', listing: 'dict') -> 'bool':
+    """Whether one of the window context extensions could run until the login that starts Toshy's own:
+    an installed one that can be switched on, or a GNOME version that is not too old for all of them.
+    Whether there is a release for a new GNOME version is known only to extensions.gnome.org."""
+    if any(can_switch_on(listing.get(uuid)) for uuid, _name in WINDOW_CONTEXT_EXTENSIONS):
+        return True
+    numbers = [version_number(part) for part in shell_version.strip().split('.')[:2]]
+    return None in numbers or tuple(numbers) >= OLDEST_OTHERS_VERSION
+
+
+def _window_context_part(step: '_Step', listing: 'dict', report: 'StepReport', out, bridge: 'bool'):
     """The acting part of install_gnome_extensions() for the window context extensions."""
     # Window context: one running is enough. When one of them runs, the others are left exactly as
     # they are (one the user switched off stays off). When none runs, the installed ones are
     # enabled in the order of WINDOW_CONTEXT_EXTENSIONS until one runs; only when none of them
     # runs are the missing ones offered, in that order, until one runs.
-    out("Window context extensions (Toshy needs one of them running on GNOME Wayland):")
+    if bridge:
+        out("Window context extensions (one of them is enough until Toshy's own starts at the next login):")
+    else:
+        out("Window context extensions (Toshy needs one of them running on GNOME Wayland):")
     installed_wc = [(uuid, name) for uuid, name in WINDOW_CONTEXT_EXTENSIONS if is_present(listing.get(uuid))]
     missing_wc = [(uuid, name) for uuid, name in WINDOW_CONTEXT_EXTENSIONS if not is_present(listing.get(uuid))]
     active_wc = [(uuid, name) for uuid, name in installed_wc if state_of(listing.get(uuid)) == STATE_ACTIVE]
@@ -996,7 +1015,8 @@ def _window_context_part(step: '_Step', listing: 'dict', report: 'StepReport', o
 def install_gnome_extensions(session_type: 'str', own_session: 'str', confirm, out=print, bus=None,
                                 wait_s=DIALOG_WAIT_SECONDS, compat_checker=check_compatibility,
                                 which=shutil.which, sleep=time.sleep,
-                                unzip_by_full_path=False, window_context=True) -> 'StepReport':
+                                unzip_by_full_path=False, window_context=True,
+                                bridge=False) -> 'StepReport':
     """Make sure one window context extension and one tray icon extension run. When one of a
     kind runs, the others of that kind are left as they are; when none runs, the installed ones
     that are disabled are enabled in order until one runs, and then GNOME Shell is asked to install
@@ -1008,8 +1028,10 @@ def install_gnome_extensions(session_type: 'str', own_session: 'str', confirm, o
     raises for a missing tool or bus; the report says whether it ran. 'sleep' is time.sleep()
     (tests replace it). 'unzip_by_full_path' is True where the distro's GNOME Shell calls 'unzip'
     by its full path, so the 'unzip' on PATH does not matter (NixOS; the installer knows the
-    distro). 'window_context' is False where Toshy's own extension is the one for this GNOME: then
-    the window context extensions are neither shown nor changed.
+    distro). 'window_context' is False where none of the window context extensions here is needed,
+    as Toshy's own runs: then they are neither shown nor changed. 'bridge' is True when one is
+    needed only until the login that starts Toshy's own; on a GNOME that is too old for all of them
+    that is the same as 'window_context' False.
 
     First it only looks: the shell's version, its main switch and its list of extensions, and
     prints which ones run. When that leaves something to switch on or install, it calls
@@ -1068,6 +1090,8 @@ def install_gnome_extensions(session_type: 'str', own_session: 'str', confirm, o
     report.ran = True
 
     out(f"Checking the GNOME Shell extensions Toshy uses (GNOME Shell {shell_version}).")
+    if bridge and not bridge_possible(shell_version, listing):
+        window_context = False      # so that the user is not asked about something that cannot be had
     if window_context and session_type != 'wayland':
         out("  (Toshy needs a window context extension only in a Wayland session. One is offered "
             "now so that a Wayland login works too.)")
@@ -1106,7 +1130,7 @@ def install_gnome_extensions(session_type: 'str', own_session: 'str', confirm, o
     step = _Step(bus, out, wait_s, report, compat_checker, which, sleep, unzip_by_full_path)
 
     if window_context:
-        _window_context_part(step, listing, report, out)
+        _window_context_part(step, listing, report, out, bridge)
 
     # Tray icon: one running is enough, and then nothing else is enabled or installed. When none
     # runs, the installed ones in KNOWN_TRAY_EXTENSIONS that are disabled are enabled in that order

@@ -1690,6 +1690,18 @@ def test_run_waiting_deadline_and_status():
     return True
 
 
+def test_bridge_only_where_one_can_run():
+    # 3.36 is the oldest GNOME one of them has a release for. A version that cannot be read is left to the site.
+    versions = [('3.32.2', False), ('3.34.4', False), ('3.36.9', True), ('3.4', False), ('3.38', True), ('40.10', True),
+                ('54.1', True), ('51', True), ('52.alpha', True), ('3.\u00b2', True), ('', True)]
+    installed = [({}, False), ({XREMAP: info_dict(XREMAP, 2, False)}, True), ({CALLS: info_dict(CALLS, 4, True)}, False),
+                    ({XREMAP: info_dict(XREMAP, 3, True), FOCUSED: info_dict(FOCUSED, 6)}, True), ({TRAY: info_dict(TRAY, 2)}, False)]
+    for version, new_enough in versions:
+        for listing, can_switch in installed:
+            assert gei.bridge_possible(version, listing) is (new_enough or can_switch), (version, listing)
+    return True
+
+
 def test_tray_icon_only():
     """Where Toshy's own extension has the windows, the step for the others leaves theirs alone in
     every state, and does for the tray icon what it does otherwise."""
@@ -1717,6 +1729,7 @@ def test_tray_icon_only():
 
 def main():
     test_fns = [
+        test_bridge_only_where_one_can_run,
         test_tray_icon_only,
         test_reader_on_real_answers,
         test_reader_on_other_shapes,
