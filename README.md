@@ -377,15 +377,17 @@ On GNOME, the installer asks GNOME Shell to install the shell extensions Toshy u
 ./setup_toshy.py install --app-switcher=yes
 ```
 
-On KDE Plasma, the first install asks whether to install the "Application Switcher" KWin script, which groups windows by application like macOS. This option answers that in advance (`yes` or `no`). The `install-user-files` and `nix-install` commands take it too.  
+On KDE Plasma, the first install asks whether to install the "Application Switcher" KWin script, which groups windows by application like macOS. This option answers that in advance (`yes` or `no`). With `no`, `--fancy-pants` also leaves out the script and its task switcher settings. The `install-user-files` and `nix-install` commands take it too.  
 
-Later updates don't ask. They update the script if it is there, leave it alone if you switched it off in System Settings, and don't install it if it is missing. To install it later (or switch it on again), without a full install:  
+With a `yes`, the installer also sets up the task switcher for the script, as listed under `--fancy-pants` below, and moves the shortcuts for the windows of one application (Alt+Grave) to the "Alternative" task switcher.  
+
+Later updates don't ask. They update the script if it is there, without changing your task switcher settings (unless you use `--fancy-pants`). They leave it alone if you switched it off in System Settings, and don't install it if it is missing. To install it later (or switch it on again), without a full install:  
 
 ```sh
 ./setup_toshy.py apply-tweaks --app-switcher=yes
 ```
 
-Like the question in the installer, this also sets up the task switcher as listed under `--fancy-pants` below, and turns off opening files and folders with a single click.  
+This sets up the task switcher too. To set up only the task switcher again, use `toshy-tweaks task-switcher`.  
 
 Last, but definitely not least, the "extra" install option:  
 
@@ -406,6 +408,8 @@ At the moment this installer option will do the following:
 - KDE: Disables task switcher option "Show selected window"
 - KDE: Sets the task switcher to "Large Icons" (like macOS/GNOME task switcher)
 - KDE: Enables task switcher option "Only one window per application" (makes the task switcher dialog show only a single icon for each application, like macOS/GNOME)
+- KDE: Moves the shortcuts for the windows of one application (Alt+Grave) to the "Alternative" task switcher
+- KDE: Turns off opening files and folders with a single click
 
 Note that any or all of the "--options" for the `install` command can be combined, as they modify independent aspects of what the `install` command will do:  
 

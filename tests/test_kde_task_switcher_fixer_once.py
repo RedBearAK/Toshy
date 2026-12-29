@@ -4,8 +4,9 @@ tests/test_kde_task_switcher_fixer_once.py
 
 Checks apply_tweaks_KDE() in 'setup_toshy.py': when the Application Switcher is wanted, the
 KDE tweak step installs the KWin script, does a KWin reconfigure and then runs
-'scripts/plasma-task-switcher-fixer.sh' once, before the single-click tweak. A second run
-of the fixer would only repeat its work.
+'scripts/plasma-task-switcher-fixer.sh' once, unless the run only updates the script. A second
+run of the fixer would only repeat its work. The single-click tweak comes with '--fancy-pants'
+alone.
 
 Nothing real is touched: the installer's 'this_file_dir' points at a temporary folder holding
 a fake fixer script, PATH holds only a folder with a fake 'kwriteconfig5'/'kwriteconfig6'
@@ -60,7 +61,7 @@ exit 0
 
 
 @contextlib.contextmanager
-def _fake_kde_session(kde_ver, fancy_pants, app_switcher, fixer_rc=0):
+def _fake_kde_session(kde_ver, fancy_pants, app_switcher, fixer_rc=0, switcher_setup=False):
     """Point the installer at a fake fixer script and fake 'kwriteconfig' commands, record the
     KWin script install and the KWin reconfigure, and collect the call log and error lines."""
     work_dir = tempfile.mkdtemp(prefix='toshy-kde-fixer-test-')
@@ -106,6 +107,7 @@ def _fake_kde_session(kde_ver, fancy_pants, app_switcher, fixer_rc=0):
     installer.cnfg = installer.InstallerSettings()
     installer.cnfg.fancy_pants = fancy_pants
     installer.cnfg.app_switcher = app_switcher
+    installer.cnfg.task_switcher_setup = switcher_setup
     printed = io.StringIO()
     try:
         with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(io.StringIO()):
@@ -163,13 +165,23 @@ def test_fancy_pants_on_plasma_6_runs_the_fixer_once():
 
 
 def test_app_switcher_on_plasma_5_runs_the_fixer_once():
-    with _fake_kde_session('5', fancy_pants=False, app_switcher=True) as outcome:
+    with _fake_kde_session('5', fancy_pants=False, app_switcher=True, switcher_setup=True) as outcome:
         _apply_tweaks_in_fake_session()
-    assert _steps(outcome['calls']) == SWITCHER_STEPS, outcome['calls']
+    assert _steps(outcome['calls']) == SWITCHER_STEPS[:-1], outcome['calls']
     kwriteconfig_calls = [call.split()[0] for call in outcome['calls']
                             if call.startswith('kwriteconfig')]
-    assert kwriteconfig_calls == ['kwriteconfig5', 'kwriteconfig5'], outcome['calls']
+    assert kwriteconfig_calls == ['kwriteconfig5'], outcome['calls']
     assert outcome['errors'] == [], outcome['errors']
+    return True
+
+
+def test_update_of_the_switcher_keeps_the_task_switcher_settings():
+    for kde_ver in ('5', '6'):
+        with _fake_kde_session(kde_ver, fancy_pants=False, app_switcher=True) as outcome:
+            _apply_tweaks_in_fake_session()
+        assert _steps(outcome['calls']) == SWITCHER_STEPS[:-2], outcome['calls']
+        assert "Left the task switcher settings as they are. ('toshy-tweaks task-switcher'" in outcome['printed']
+        assert outcome['errors'] == [], outcome['errors']
     return True
 
 
@@ -203,6 +215,7 @@ def main() -> int:
     test_fns = [
         test_fancy_pants_on_plasma_6_runs_the_fixer_once,
         test_app_switcher_on_plasma_5_runs_the_fixer_once,
+        test_update_of_the_switcher_keeps_the_task_switcher_settings,
         test_failing_fixer_reports_once_and_the_step_carries_on,
         test_without_the_switcher_the_fixer_does_not_run,
         test_plasma_4_applies_no_tweaks,

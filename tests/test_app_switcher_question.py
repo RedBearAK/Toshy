@@ -10,9 +10,11 @@ Tests for what the installer does about the Application Switcher KWin script on 
 - Toshy installed before (its command leads to a file, in the layout of v26.12.5 and in today's)
   and the script missing: no question; the printed command is one the installer accepts. After an
   uninstall the config folder is still there and the commands are gone: the question again.
-- Script there: upgraded, unless its key in 'kwinrc' is 'false', or missing on an
-  update; then nothing is installed or set.
-- '--app-switcher' answers in advance in each of these, '--fancy-pants' installs in each of them.
+- Script there: upgraded, without setting up the task switcher again, unless its key in 'kwinrc' is
+  'false', or missing on an update; then nothing is installed.
+- 'SingleClick' is written with '--fancy-pants' alone.
+- '--app-switcher' answers in advance in each of these, '--fancy-pants' installs in each of them,
+  unless '--app-switcher=no' is given with it.
 - With a barebones config, which gets no desktop tweaks, nothing is asked or announced.
 
 Each case runs on Plasma 5 and 6 and through both install paths, "install" and the questions shared
@@ -68,8 +70,11 @@ UPDATE_LINE = ('The KWin script for macOS-like grouped window switching is not i
 OFF_LINE = 'Application Switcher KWin script is switched off in System Settings and stays that way.'
 GOOD_LINE = 'Application Switcher KWin script is installed. Good.'
 
-# What the KDE tweaks step does for the switcher, and the one setting it writes in any case
-ALL_STEPS = ['install switcher', 'fixer', 'SingleClick']
+# What the KDE tweaks step does: with '--fancy-pants', for a script that is new or asked for, and
+# for one that is brought up to date
+FANCY_STEPS = ['install switcher', 'fixer', 'SingleClick']
+NEW_STEPS = ['install switcher', 'fixer']
+UPDATE_STEPS = ['install switcher']
 NO_STEPS = []
 
 RECORDER = '#!/bin/sh\nprintf \'%s %s\\n\' "${0##*/}" "$*" >> "$SWITCHER_TEST_LOG"\n'
@@ -287,14 +292,14 @@ def _switched_off(scene):
 
 
 def test_first_install_asks():
-    for answer, steps in (('', ALL_STEPS), ('y', ALL_STEPS), (' Yes ', ALL_STEPS), ('n', NO_STEPS),
+    for answer, steps in (('', NEW_STEPS), ('y', NEW_STEPS), (' Yes ', NEW_STEPS), ('n', NO_STEPS),
                             ('NO', NO_STEPS)):
         _check(_nothing_there, [answer], steps, absent=[UPDATE_LINE, WRONG_ANSWER])
     return True
 
 
 def test_wrong_answers_ask_again_then_skip():
-    _check(_nothing_there, ['maybe', 'y'], ALL_STEPS, present=[WRONG_ANSWER])
+    _check(_nothing_there, ['maybe', 'y'], NEW_STEPS, present=[WRONG_ANSWER])
     _check(_nothing_there, ['q', '1', 'n'], NO_STEPS, present=[WRONG_ANSWER])
     _check(_nothing_there, ['what', 'yep', 'what'], NO_STEPS, present=[
         'Response invalid. Max attempts reached, so the KWin script is not installed.'])
@@ -336,7 +341,7 @@ def test_unfinished_or_removed_toshy_is_no_earlier_install():
 
     for prepare in (_config_folder_only, _links_lead_nowhere, _uninstalled):
         _check(prepare, ['n'], NO_STEPS, absent=[UPDATE_LINE])
-        _check(prepare, ['y'], ALL_STEPS, absent=[UPDATE_LINE])
+        _check(prepare, ['y'], NEW_STEPS, absent=[UPDATE_LINE])
     return True
 
 
@@ -384,7 +389,7 @@ def test_installed_script_is_upgraded():
         _system_file(scene, 'true')
 
     for prepare in (_switched_on, _unreadable, _dangling_link, _on_for_the_system):
-        _check(prepare, [], ALL_STEPS, present=[GOOD_LINE], absent=[OFF_LINE, UPDATE_LINE])
+        _check(prepare, [], UPDATE_STEPS, present=[GOOD_LINE], absent=[OFF_LINE, UPDATE_LINE])
     return True
 
 
@@ -403,7 +408,16 @@ def test_missing_key_counts_only_on_an_update():
     for prepare in (_no_key, _no_file, _off_for_the_system):
         _check(prepare, [], NO_STEPS, present=[OFF_LINE], absent=[GOOD_LINE, UPDATE_LINE])
     for prepare in (_no_key, _no_file):
-        _check(_new_install(prepare), [], ALL_STEPS, present=[GOOD_LINE], absent=[OFF_LINE])
+        _check(_new_install(prepare), [], NEW_STEPS, present=[GOOD_LINE], absent=[OFF_LINE])
+    return True
+
+
+def test_script_left_by_an_uninstall_gets_the_task_switcher_again():
+    def _script_only(scene):
+        scene.add_toshy(commands=())
+        scene.add_switcher('[Plugins]\napplicationswitcherEnabled=true\n')
+
+    _check(_script_only, [], NEW_STEPS, present=[GOOD_LINE], absent=[OFF_LINE, UPDATE_LINE])
     return True
 
 
@@ -417,14 +431,15 @@ def test_switched_off_script_is_left_alone():
 
     for prepare in (_switched_off, _off_in_xdg_config_home):
         _check(prepare, [], NO_STEPS, absent=[GOOD_LINE, UPDATE_LINE], present=[
-            OFF_LINE, '(After you switch it on there, the next Toshy update also updates it.)'])
+            OFF_LINE, '(After you switch it on there, the next Toshy update also updates it, and',
+            "'toshy-tweaks task-switcher' sets up the task switcher for it.)"])
     return True
 
 
 def test_option_answers_in_advance():
     for prepare, no_words in ((_nothing_there, 'not installed'), (_toshy_only, 'not installed'),
                                 (_switched_on, 'left as it is'), (_switched_off, 'left as it is')):
-        _check(prepare, [], ALL_STEPS, app_switcher_wanted=True, present=[
+        _check(prepare, [], NEW_STEPS, app_switcher_wanted=True, present=[
             "Application Switcher KWin script: will be installed and switched on ('--app-switcher=yes')."])
         _check(prepare, [], NO_STEPS, app_switcher_wanted=False, present=[
             f"Application Switcher KWin script: {no_words} ('--app-switcher=no')."])
@@ -433,9 +448,26 @@ def test_option_answers_in_advance():
 
 def test_fancy_pants_installs_in_every_case():
     for prepare in (_nothing_there, _toshy_only, _switched_on, _switched_off):
-        for wanted in (None, True, False):
-            _check(prepare, [], ALL_STEPS, fancy_pants=True, app_switcher_wanted=wanted,
+        for wanted in (None, True):
+            _check(prepare, [], FANCY_STEPS, fancy_pants=True, app_switcher_wanted=wanted,
                     absent=[OFF_LINE, UPDATE_LINE])
+    return True
+
+
+def test_option_no_wins_over_fancy_pants():
+    for prepare, no_words in ((_nothing_there, 'not installed'), (_toshy_only, 'not installed'),
+                                (_switched_on, 'left as it is'), (_switched_off, 'left as it is')):
+        _check(prepare, [], ['SingleClick'], fancy_pants=True, app_switcher_wanted=False, present=[
+            f"Application Switcher KWin script: {no_words} ('--app-switcher=no')."])
+    for plasma_version in PLASMA_VERSIONS:
+        for words, expected in ((['--fancy-pants'], FANCY_STEPS), (['--app-switcher=no'], NO_STEPS),
+                                (['--fancy-pants', '--app-switcher=no'], ['SingleClick']),
+                                (['--app-switcher=yes', '--fancy-pants'], FANCY_STEPS)):
+            with _Scene() as scene:
+                _switched_on(scene)
+                scene.settings(plasma_version)
+                steps = _run_apply_tweaks(scene, words)
+                assert steps == expected, (plasma_version, words, steps)
     return True
 
 
@@ -477,7 +509,7 @@ def test_option_on_four_commands():
                 except _Reached:
                     pass
                 tweaks_only = command == 'apply-tweaks'
-                assert seen == [(None, expected) if tweaks_only else (expected, None)], (command, words, seen)
+                assert seen == [(expected, expected if tweaks_only else None)], (command, words, seen)
                 assert installer.cnfg.given_options == (
                     [] if expected is None else [('--app-switcher', 'yes' if expected else 'no')]), words
     args = argparse.Namespace(app_switcher='no', fancy_pants=True)
@@ -492,15 +524,20 @@ def _run_printed_command(scene, text):
     assert len(command_lines) == 1, text
     words = shlex.split(command_lines[0])
     script_index = [os.path.basename(word) for word in words].index('setup_toshy.py')
+    assert words[script_index + 1] == 'apply-tweaks', words
+    return words[:script_index + 1], _run_apply_tweaks(scene, words[script_index + 2:])
+
+
+def _run_apply_tweaks(scene, option_words):
+    """Run "apply-tweaks" with these options through main(). Returns the steps of the KDE tweaks."""
     steps = []
     scene.patch('get_environment_info', lambda: None)
-    scene.patch('polo_helper_step', lambda *_args, **_kwargs: None)
     scene.patch('safe_shutdown', lambda _status: None)
     scene.patch('apply_desktop_tweaks', lambda: steps.extend(scene.tweak_steps()))
-    sys.argv = words[script_index:]
+    sys.argv = ['setup_toshy.py', 'apply-tweaks'] + option_words
     with contextlib.redirect_stdout(io.StringIO()):
         installer.main()
-    return words[:script_index + 1], steps
+    return steps
 
 
 def test_printed_command_installs_the_script():
@@ -511,7 +548,7 @@ def test_printed_command_installs_the_script():
             _asked, text = scene.questions(route, [])
             scene.settings(plasma_version)
             words, steps = _run_printed_command(scene, text)
-            assert words == [installer.this_file_path] and steps == ALL_STEPS, (words, steps)
+            assert words == [installer.this_file_path] and steps == NEW_STEPS, (words, steps)
     return True
 
 
@@ -528,7 +565,7 @@ def test_printed_command_on_nixos():
             scene.settings(plasma_version)
             words, steps = _run_printed_command(scene, text)
             python_path = os.path.join(runtime_dir or os.path.join(scene.home, 'runtime-link'), 'bin', 'python')
-            assert words == [python_path, './setup_toshy.py'] and steps == ALL_STEPS, (words, steps)
+            assert words == [python_path, './setup_toshy.py'] and steps == NEW_STEPS, (words, steps)
     return True
 
 

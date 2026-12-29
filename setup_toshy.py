@@ -339,6 +339,9 @@ class InstallerSettings:
         self.app_switcher           = None      # Install/upgrade Application Switcher KWin script
         # None: decide by what is there, True/False: pre-answered on the command line ('--app-switcher').
         self.app_switcher_wanted    = None
+        # Also set up the task switcher for that script: when it is new or was asked for, not when an
+        # update only brings it up to date.
+        self.task_switcher_setup    = None
 
         # Install the root-owned Polo window information helper (MATE on Polo, asked up front).
         # None: not asked (not relevant, or no admin rights), True: user agreed, False: user declined.
@@ -1957,14 +1960,19 @@ def check_kde_app_switcher():
     """
     Decide whether this run installs or upgrades the Application Switcher KWin script, which
     enables grouped-application-windows task switching in KDE/KWin environments (sets
-    'cnfg.app_switcher', used by apply_tweaks_KDE()).
+    'cnfg.app_switcher', and 'cnfg.task_switcher_setup' when the task switcher settings go with
+    it; apply_tweaks_KDE() uses both).
 
     An installed script is upgraded, unless it is switched off in System Settings: installing it
-    would switch it on again. A missing one is offered only when Toshy was not installed before;
-    on an update it is not offered again, and the command that installs it is printed.
-    '--app-switcher' decides without this.
+    would switch it on again. On an update the task switcher settings are left alone. A missing
+    script is offered only when Toshy was not installed before; on an update it is not offered
+    again, and the command that installs it is printed. '--app-switcher' decides without this.
     """
     if not env_ctx.DESKTOP_ENV == 'kde':
+        return
+
+    # '--fancy-pants' installs the script, unless '--app-switcher=no' says otherwise
+    if cnfg.fancy_pants and cnfg.app_switcher_wanted is not False:
         return
 
     # With a barebones config no desktop tweaks are applied, this script included
@@ -1978,7 +1986,7 @@ def check_kde_app_switcher():
     script_installed = os.path.exists(script_path)
 
     if cnfg.app_switcher_wanted is not None:
-        cnfg.app_switcher = cnfg.app_switcher_wanted
+        cnfg.app_switcher = cnfg.task_switcher_setup = cnfg.app_switcher_wanted
         print()
         if cnfg.app_switcher:
             print("Application Switcher KWin script: will be installed and switched on "
@@ -1992,18 +2000,22 @@ def check_kde_app_switcher():
         print()
         if app_switcher_switched_off():
             print("Application Switcher KWin script is switched off in System Settings and stays that way.")
-            print("(After you switch it on there, the next Toshy update also updates it.)")
+            print("(After you switch it on there, the next Toshy update also updates it, and")
+            print("'toshy-tweaks task-switcher' sets up the task switcher for it.)")
             return
         print("Application Switcher KWin script is installed. Good.")
         # Reinstall/upgrade the Application Switcher KWin script to make sure it is current
         cnfg.app_switcher = True
+        # The uninstall leaves the script but takes back a task switcher setting it needs
+        # (remove_tweaks_KDE()), so a new install sets the task switcher up again.
+        cnfg.task_switcher_setup = not toshy_commands_installed()
     elif toshy_commands_installed():
         print()
         print("The KWin script for macOS-like grouped window switching is not installed. "
                 "Updates leave it out.")
         print_app_switcher_command()
     else:
-        cnfg.app_switcher = ask_app_switcher_install()
+        cnfg.app_switcher = cnfg.task_switcher_setup = ask_app_switcher_install()
 
 
 def ask_cosmic_compose_removal(user_path: 'str', source_path: 'str') -> 'bool':
@@ -8968,11 +8980,18 @@ def apply_tweaks_KDE():
     # Run reconfigure command
     do_kwin_reconfigure()
 
-    if cnfg.fancy_pants or cnfg.app_switcher:
+    # '--app-switcher=no' keeps the script and its settings out of '--fancy-pants'
+    fancy_switcher = cnfg.fancy_pants and cnfg.app_switcher_wanted is not False
+
+    if fancy_switcher or cnfg.app_switcher:
 
         install_app_switcher_kwin_script()
 
         do_kwin_reconfigure()
+
+    # The task switcher settings and shortcuts that go with the script. An update leaves them as
+    # they are: the user may have chosen others since.
+    if fancy_switcher or cnfg.task_switcher_setup:
 
         fix_task_switcher_cmd = [
             shipped_path('scripts', 'plasma-task-switcher-fixer.sh')]
@@ -8980,6 +8999,13 @@ def apply_tweaks_KDE():
             subprocess.run(fix_task_switcher_cmd, check=True)
         except subprocess.CalledProcessError as proc_err:
             error(f'Problem fixing the Plasma task switcher via script.\n\t{proc_err}')
+
+    elif cnfg.app_switcher:
+        print("Left the task switcher settings as they are. ('toshy-tweaks task-switcher' sets "
+                "them up for the script again.)")
+
+    # The script does not need this one
+    if cnfg.fancy_pants:
 
         # Disable single click to open/launch files/folders:
         # kwriteconfig5 --file kdeglobals --group KDE --key SingleClick false
@@ -10217,7 +10243,7 @@ def run_install_sequence(cnfg: InstallerSettings):
         cosmic_compose_key_step()
 
         app_switcher_kwin_compat = env_ctx.DESKTOP_ENV == 'kde' and env_ctx.DE_MAJ_VER in ['5', '6']
-        if app_switcher_kwin_compat and not cnfg.fancy_pants:
+        if app_switcher_kwin_compat:
             # Need to limit this check to the versions of KDE Plasma
             # that are actually compatible with the KWin script (5/6).
             check_kde_app_switcher()
@@ -10309,7 +10335,7 @@ def ask_user_files_questions():
     cosmic_compose_key_step()
 
     app_switcher_kwin_compat = env_ctx.DESKTOP_ENV == 'kde' and env_ctx.DE_MAJ_VER in ['5', '6']
-    if app_switcher_kwin_compat and not cnfg.fancy_pants:
+    if app_switcher_kwin_compat:
         # Need to limit this check to the versions of KDE Plasma
         # that are actually compatible with the KWin script (5/6).
         check_kde_app_switcher()
@@ -11055,7 +11081,8 @@ def main():
 
     app_switcher_help           = (
         'KDE Plasma: install and switch on the KWin script for macOS-like grouped window '
-        'switching ("yes"), or leave it as it is ("no"), without asking.'
+        'switching, and set up the task switcher for it ("yes"), or leave both as they are ("no", '
+        'also with "--fancy-pants"), without asking.'
     )
 
     subparser_install           = subparsers.add_parser(
@@ -11242,7 +11269,8 @@ def main():
         '--app-switcher',
         choices=['yes', 'no'],
         help='KDE Plasma: "yes" also installs and switches on the KWin script for macOS-like '
-                'grouped window switching, "no" (the default) leaves it as it is.'
+                'grouped window switching and sets up the task switcher for it, "no" leaves both as '
+                'they are (the default, but for "--fancy-pants").'
     )
 
     subparser_remove_tweaks     = subparsers.add_parser(
@@ -11403,7 +11431,8 @@ def main():
         if args.fancy_pants:
             cnfg.fancy_pants = True
         if args.app_switcher:
-            cnfg.app_switcher = args.app_switcher == 'yes'
+            cnfg.app_switcher_wanted = args.app_switcher == 'yes'
+            cnfg.app_switcher = cnfg.task_switcher_setup = cnfg.app_switcher_wanted
         get_environment_info()
         apply_desktop_tweaks()
         if cnfg.should_reboot:
