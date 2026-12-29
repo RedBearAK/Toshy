@@ -51,12 +51,9 @@ reply = bus.call_blocking(*service, 'GetActiveWindow', '', (), timeout=5)
 print(json.dumps({key: [type(value).__name__, value] for key, value in reply.items()}))
 '''
 
-# One query of a vendored keymapper's provider: its answer, and the error lines it logged. The
-# sway and i3 provider's 'i3ipc' is a stand-in; everything the KWin provider uses is real.
+# One query of a vendored keymapper's provider: its answer, and the error lines it logged.
 PROVIDER_CODE = r'''
-import sys, json, types
-sys.modules['i3ipc'] = types.ModuleType('i3ipc')
-sys.modules['i3ipc'].Con = object
+import sys, json
 sys.path.insert(0, sys.argv[1])
 from xwaykeyz.lib import window_context
 assert window_context.__file__.startswith(sys.argv[1]), window_context.__file__

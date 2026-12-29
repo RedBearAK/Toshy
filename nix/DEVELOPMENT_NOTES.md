@@ -83,8 +83,8 @@ workarounds, not just their attribute names.
 **Symptom:** With a pinned python-xlib 0.31 in xwaykeyz's dependency list,
 the environment still reported 0.33 present.
 
-**Misunderstanding:** The pin was correct but incomplete: i3ipc (one of the
-keymapper's own dependencies) declares nixpkgs' python-xlib as *its*
+**Misunderstanding:** The pin was correct but incomplete: i3ipc (then one of
+the keymapper's own dependencies) declares nixpkgs' python-xlib as *its*
 dependency, so the standard 0.33 rode into the environment alongside the
 pinned 0.31 and shadowed it. Standalone pinned derivations only bind where
 they are referenced; transitive dependents keep pulling the standard one.

@@ -545,7 +545,7 @@ You will find these distro groupings in the Wiki article:
     - **Plasma 5 (KDE)** - _[uses custom KWin script and D-Bus service]_
     - **Plasma 6 (KDE)** - _[uses custom KWin script and D-Bus service]_
     - **Qtile** - _[via `wlroots` method]_
-    - **Sway** - _[currently uses `ipc` Python module]_
+    - **Sway** - _[via its IPC socket]_
     - **UKUI (Ubuntu Kylin)** - _[via `wlroots` method for `kylin-wlcom`]_
     - **Xfce 4.22 or later** - _[via `wlroots` method for `xfwl4`]_
     - **Wayland compositors with `zwlr_foreign_toplevel_manager_v1` interface**

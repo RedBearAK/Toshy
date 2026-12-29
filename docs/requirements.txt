@@ -52,7 +52,6 @@ xkbcommon<1.1
 anyascii
 appdirs
 evdev
-i3ipc
 inotify-simple
 ordered-set
 pywayland
