@@ -937,7 +937,7 @@ reboot_reason_lines             = {
     'cinnamon':     ('ALERT: The Cinnamon menu hotkey (Ctrl+Escape, for Cmd+Space) takes',
                         'effect after you log out and back in (or reboot).'),
     'polo':         ('ALERT: Polo starts the window information helper at login. Log out',
-                        'and back in (or reboot) for app-specific shortcuts to work.'),
+                        'and back in (or reboot) for Toshy to remap keys.'),
 }
 # The reasons the reboot marker stands for: a later run before the reboot shows them again.
 marker_reboot_reasons           = ('group', 'udev', 'marker')
@@ -1659,7 +1659,7 @@ def get_enabled_gnome_extensions():
 def check_gnome_wayland_exts():
     """
     Check for installed/enabled shell extensions compatible with the keymapper,
-    for supporting app-specific remapping in Wayland+GNOME sessions.
+    for supporting remapping in Wayland+GNOME sessions.
     """
     if env_ctx.DESKTOP_ENV != 'gnome':
         return
@@ -1692,7 +1692,7 @@ def check_gnome_wayland_exts():
         print("A shell extension is installed for GNOME Wayland support, but it is not enabled:")
         print(f"  {installed_exts}")
         print("Enable any of the compatible GNOME shell extensions for GNOME Wayland support.")
-        print("Without this, app-specific keymapping will NOT work in a GNOME Wayland session.")
+        print("Without this, Toshy will NOT remap any keys in a GNOME Wayland session.")
         print("  (See 'Requirements' section in the Toshy README.)")
         ask_for_attn_on_info()
     else:
@@ -1701,7 +1701,7 @@ def check_gnome_wayland_exts():
         print()
         print("No compatible shell extensions for GNOME Wayland session support were found...")
         print("Install any of the compatible GNOME shell extensions for GNOME Wayland support.")
-        print("Without this, app-specific keymapping will NOT work in a GNOME Wayland session.")
+        print("Without this, Toshy will NOT remap any keys in a GNOME Wayland session.")
         print("  (See 'Requirements' section in the Toshy README.)")
         ask_for_attn_on_info()
 
@@ -1854,7 +1854,7 @@ def gnome_extensions_step():
     print()
     if wc_missing:
         print("No window context extension is running in this GNOME Wayland session.")
-        print("Without one, app-specific keymapping will NOT work in a GNOME Wayland session.")
+        print("Without one, Toshy will NOT remap any keys in a GNOME Wayland session.")
     if not report.tray_active:
         print("No tray icon extension is running, so the Toshy icon will NOT appear in the top bar.")
     print("  (See 'Requirements' section in the Toshy README.)")
@@ -8037,7 +8037,7 @@ def setup_kwin_dbus_script():
             skipped_tasks_lst.append('the Toshy KWin script')
             show_task_completed_msg(skipped_count)
             return
-        error("The KWin script is needed for app-specific shortcuts outside X11 (session type: "
+        error("Without the KWin script Toshy does not remap any keys outside X11 (session type: "
                 f"{env_ctx.SESSION_TYPE!a}). Install the package that provides {missing_text}, "
                 "then run the installer again.")
         safe_shutdown(1)

@@ -210,7 +210,7 @@ A short list of native packages (and their automatic dependencies) will be insta
 
 ### Specific requirements for certain DEs/WMs
 
-On some Wayland environments it takes extra steps to get the per-app or per-app-group (e.g., "terminals") specific keymapping to work. Special methods need to be used to grab the window context info, and sometimes that means installing something external to Toshy.  
+On some Wayland environments it takes extra steps to get the per-app or per-app-group (e.g., "terminals") specific keymapping to work. Special methods need to be used to grab the window context info, and sometimes that means installing something external to Toshy. Without the window context info, Toshy does not remap any keys in a Wayland session.  
 
 - **`Wayland+Plasma`** sessions used to have a small glitch where you had to change the focused window once after the Toshy KWin script was installed, or after the Toshy services restarted, to get the app-specific remapping to start working. Toshy now has KWin load its KWin script each time its KWin D-Bus service starts (and after a restart of KWin), and the script reports the window that is already active. If that does not get a window to Toshy, a pop-up dialog that "kickstarts" the KWin script may still appear briefly as a fallback, after login or after a restart of the Toshy services.  
 

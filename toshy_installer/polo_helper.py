@@ -197,7 +197,7 @@ def check_polo_window_info():
     print()
     print(cnfg.separator)
     print("Polo (the MATE Wayland compositor) shows the focused window's name and title only")
-    print("to trusted programs. To make app-specific shortcuts work there, the installer can:")
+    print("to trusted programs, and Toshy needs them to remap keys there. The installer can:")
     print("  - install a small Toshy helper and a copy of two Python libraries (pywayland, cffi)")
     print("    root-owned under '/usr/local'")
     print("  - add an autostart entry that lets Polo start the helper at login")
@@ -210,7 +210,7 @@ def check_polo_window_info():
         cnfg.polo_window_info_wanted = True
     elif result.casefold() in ['n', 'no']:
         cnfg.polo_window_info_wanted = False
-        print("Skipping Polo window information support. App-specific shortcuts will be limited.")
+        print("Skipping Polo window information support. Toshy will NOT remap any keys in Polo.")
     else:
         error("Invalid input. Run the installer and try again.")
         safe_shutdown(1)
