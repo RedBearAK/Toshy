@@ -290,12 +290,12 @@ this order:
    and links it.
 5. `./setup_toshy.py nix-install`, which asks for the sudo password.
 
-`nix-install` asks two questions in the Plasma desktop: whether to install a KWin script
-for macOS-like grouped window switching (Enter installs it), and whether your user can
-run admin commands (answer `y`; the sudo password follows). If its closing lines say
-that `~/.local/bin` is not in PATH in this session, open a new terminal window for the
-`toshy-*` commands. Logging out is only the fallback, and on SteamOS it leads to Game
-Mode.
+The first `nix-install` asks two questions in the Plasma desktop: whether to install a KWin
+script for macOS-like grouped window switching (Enter installs it; later runs don't ask
+this), and whether your user can run admin commands (answer `y`; the sudo password
+follows). If its closing lines say that `~/.local/bin` is not in PATH in this session,
+open a new terminal window for the `toshy-*` commands. Logging out is only the fallback,
+and on SteamOS it leads to Game Mode.
 
 Steps 2 and 5 are the ones that use sudo. The scaffold also prints the branch and revision of
 the Toshy folder it runs from: the runtime (the flake's Toshy input) and the user files

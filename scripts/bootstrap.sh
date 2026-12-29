@@ -70,6 +70,7 @@ show_install_options() {
     echo_unbuffered "  --no-dbus-python          Avoid installing dbus-python pip package"
     echo_unbuffered "  --dev-keymapper[=REF]     Install dev keymapper (branch, tag, or commit SHA)"
     echo_unbuffered "  --fancy-pants             See README for more info on this option"
+    echo_unbuffered "  --app-switcher=yes|no     KDE Plasma: install the window switcher script, or leave it as it is"
     echo_unbuffered
 }
 

@@ -337,6 +337,8 @@ class InstallerSettings:
         self.use_dev_keymapper      = None
 
         self.app_switcher           = None      # Install/upgrade Application Switcher KWin script
+        # None: decide by what is there, True/False: pre-answered on the command line ('--app-switcher').
+        self.app_switcher_wanted    = None
 
         # Install the root-owned Polo window information helper (MATE on Polo, asked up front).
         # None: not asked (not relevant, or no admin rights), True: user agreed, False: user declined.
@@ -1865,46 +1867,143 @@ def gnome_extensions_reminder_due():
             and not cnfg.gnome_wc_ext_active)
 
 
-def check_kde_app_switcher():
-    """
-    Utility function to check for the Application Switcher KWin script that enables
-    grouped-application-windows task switching in KDE/KWin environments.
-    """
-    if not env_ctx.DESKTOP_ENV == 'kde':
-        return
-
-    script_path = os.path.expanduser('~/.local/share/kwin/scripts/applicationswitcher')
-
-    if os.path.exists(script_path):
-        print()
-        print("Application Switcher KWin script is installed. Good.")
-        # Reinstall/upgrade the Application Switcher KWin script to make sure it is current
-        cnfg.app_switcher = True
-    else:
-        print()
-        result = input(
-            "Install a KWin script that enables macOS-like grouped window switching? [Y/n]: ")
-        if result.casefold() in ['y', 'yes', '']:
-            cnfg.app_switcher = True
-        elif result.casefold() not in ['n', 'no']:
-            error("Invalid input. Run the installer and try again.")
-            safe_shutdown(1)
+# How often a [Y/n] question asks again after an answer it does not take; then nothing is changed.
+DEFAULT_YES_ANSWER_TRIES        = 3
 
 
-# How often the Compose key question asks again after an answer it does not take; then the
-# settings are left as they are.
-COSMIC_COMPOSE_ANSWER_TRIES     = 3
-
-
-def cosmic_compose_answer(response: 'str'):
-    """The Compose key question's answer: True for Enter, 'y' or 'yes' (remove it), False for
-    'n' or 'no' (any case, blanks around ignored), None for anything else (ask again)."""
+def default_yes_answer(response: 'str'):
+    """The answer to a [Y/n] question: True for Enter, 'y' or 'yes', False for 'n' or 'no' (any
+    case, blanks around ignored), None for anything else (ask again)."""
     word = response.strip().casefold()
     if word in ('', 'y', 'yes'):
         return True
     if word in ('n', 'no'):
         return False
     return None
+
+
+def toshy_commands_installed():
+    """Whether an earlier install of Toshy is in place in this home: the command 'toshy-config-start'
+    leads to a file. Every version since the first release makes that link (with "install",
+    "install-user-files" and "nix-install") and the uninstall removes it, while the config folder
+    stays. It is made late in an install, so one that failed at the native or pip packages does
+    not count. Ask before this run installs its own commands."""
+    return os.path.exists(os.path.join(home_local_bin, 'toshy-config-start'))
+
+
+def app_switcher_switched_off() -> 'bool':
+    """Whether the installed Application Switcher KWin script is switched off in System Settings.
+    Its "Enabled" key in 'kwinrc' is 'false' then, or gone: newer versions of KDE's KCMUtils remove
+    a key that equals the plugin's default, and KWin takes this script without a key as off. The
+    install always writes the key, so on an update a missing one means that it was switched off;
+    in a new install it does not count. KWin also reads the system's 'kwinrc' files, for a key
+    that the user's file does not have. A user's file that cannot be read is not off."""
+    xdg_config_home = os.environ.get('XDG_CONFIG_HOME', '')
+    config_home = (xdg_config_home if os.path.isabs(xdg_config_home)
+                    else os.path.join(home_dir, '.config'))
+    kwinrc_path = os.path.join(config_home, 'kwinrc')
+    if os.path.lexists(kwinrc_path) and not (os.path.isfile(kwinrc_path)
+                                                and os.access(kwinrc_path, os.R_OK)):
+        return False
+    config_dirs = [path for path in os.environ.get('XDG_CONFIG_DIRS', '').split(':')
+                    if os.path.isabs(path)] or ['/etc/xdg']
+    for file_path in [kwinrc_path] + [os.path.join(path, 'kwinrc') for path in config_dirs]:
+        enabled_value = kde_config_value(file_path, 'Plugins', 'applicationswitcherEnabled')
+        if enabled_value is not None:
+            return enabled_value.strip().casefold() == 'false'
+    return toshy_commands_installed()
+
+
+def print_app_switcher_command():
+    """Print the command that installs only the Application Switcher KWin script (and the settings
+    that go with it) later. On NixOS there may be no 'python3' in PATH, and 'toshy-reinstall' runs
+    this file from a folder that it removes again."""
+    options_text = 'apply-tweaks --app-switcher=yes'
+    if env_ctx.DISTRO_ID != 'nixos':
+        print('To install it, run:')
+        print(f'    {this_file_word()} {options_text}')
+        return
+    runtime_dir_path = os.environ.get('TOSHY_RUNTIME_DIR') or runtime_link_state()[0]
+    python_word = shell_word(os.path.join(runtime_dir_path, 'bin', 'python'))
+    print('To install it, run this from a folder with the Toshy source:')
+    print(f'    {python_word} ./{this_file_name} {options_text}')
+
+
+def ask_app_switcher_install() -> 'bool':
+    """Ask whether to install the Application Switcher KWin script. Returns True to install it
+    (Enter accepts), False for a no, when there is no answer to read, or after too many
+    answers it does not take."""
+    for _attempt in range(DEFAULT_YES_ANSWER_TRIES):
+        print()
+        try:
+            response = input(
+                "Install a KWin script that enables macOS-like grouped window switching? [Y/n]: ")
+        except EOFError:
+            print()
+            print("No answer could be read, so the KWin script is not installed")
+            print("('--app-switcher=yes' or '=no' answers this question in advance).")
+            return False
+        answer = default_yes_answer(response)
+        if answer is not None:
+            return answer
+        print()
+        error("Response invalid. Valid responses are 'y' or 'n' (or Enter for 'y').")
+    print()
+    error("Response invalid. Max attempts reached, so the KWin script is not installed.")
+    return False
+
+
+def check_kde_app_switcher():
+    """
+    Decide whether this run installs or upgrades the Application Switcher KWin script, which
+    enables grouped-application-windows task switching in KDE/KWin environments (sets
+    'cnfg.app_switcher', used by apply_tweaks_KDE()).
+
+    An installed script is upgraded, unless it is switched off in System Settings: installing it
+    would switch it on again. A missing one is offered only when Toshy was not installed before;
+    on an update it is not offered again, and the command that installs it is printed.
+    '--app-switcher' decides without this.
+    """
+    if not env_ctx.DESKTOP_ENV == 'kde':
+        return
+
+    # With a barebones config no desktop tweaks are applied, this script included
+    # (apply_desktop_tweaks()), so there is nothing to ask or to announce.
+    if cnfg.barebones_config or (
+            os.path.isfile(os.path.join(cnfg.toshy_dir_path, 'toshy_config.py'))
+            and is_barebones_config_file()):
+        return
+
+    script_path = os.path.expanduser('~/.local/share/kwin/scripts/applicationswitcher')
+    script_installed = os.path.exists(script_path)
+
+    if cnfg.app_switcher_wanted is not None:
+        cnfg.app_switcher = cnfg.app_switcher_wanted
+        print()
+        if cnfg.app_switcher:
+            print("Application Switcher KWin script: will be installed and switched on "
+                    "('--app-switcher=yes').")
+        else:
+            print(f"Application Switcher KWin script: {'left as it is' if script_installed else 'not installed'} "
+                    "('--app-switcher=no').")
+        return
+
+    if script_installed:
+        print()
+        if app_switcher_switched_off():
+            print("Application Switcher KWin script is switched off in System Settings and stays that way.")
+            print("(After you switch it on there, the next Toshy update also updates it.)")
+            return
+        print("Application Switcher KWin script is installed. Good.")
+        # Reinstall/upgrade the Application Switcher KWin script to make sure it is current
+        cnfg.app_switcher = True
+    elif toshy_commands_installed():
+        print()
+        print("The KWin script for macOS-like grouped window switching is not installed. "
+                "Updates leave it out.")
+        print_app_switcher_command()
+    else:
+        cnfg.app_switcher = ask_app_switcher_install()
 
 
 def ask_cosmic_compose_removal(user_path: 'str', source_path: 'str') -> 'bool':
@@ -1928,7 +2027,7 @@ def ask_cosmic_compose_removal(user_path: 'str', source_path: 'str') -> 'bool':
     print("To use a Compose key, choose another key afterwards in COSMIC Settings: Input devices >")
     print("Keyboard > Special Character Entry > Compose key (the Menu key is free with Toshy).")
     print()
-    for _attempt in range(COSMIC_COMPOSE_ANSWER_TRIES):
+    for _attempt in range(DEFAULT_YES_ANSWER_TRIES):
         try:
             response = input("Remove the Compose key from Right Ctrl? [Y/n]: ")
         except EOFError:
@@ -1936,7 +2035,7 @@ def ask_cosmic_compose_removal(user_path: 'str', source_path: 'str') -> 'bool':
             print("No answer could be read, so COSMIC's keyboard settings are left as they are")
             print("('--remove-cosmic-compose-key=yes' or '=no' answers this question in advance).")
             return False
-        answer = cosmic_compose_answer(response)
+        answer = default_yes_answer(response)
         if answer is not None:
             return answer
         print()
@@ -10392,8 +10491,8 @@ def run_user_files_sequence(cnfg: InstallerSettings):
 
 # Options that "install", "install-user-files" and "nix-install" all take, so that advice
 # naming one of these commands after another can carry them over.
-SHARED_INSTALL_OPTIONS = ('--barebones-config', '--fancy-pants', '--skip-gnome-extensions',
-                            '--remove-cosmic-compose-key')
+SHARED_INSTALL_OPTIONS = ('--barebones-config', '--fancy-pants', '--app-switcher',
+                            '--skip-gnome-extensions', '--remove-cosmic-compose-key')
 # The option of the two commands that compare the runtime's revision with this folder's
 # (check_runtime_revision()), carried over between those two only.
 REVISION_CHECK_OPTIONS = ('--allow-revision-mismatch',)
@@ -10417,6 +10516,8 @@ def given_cli_options(args):
         given_options.append(('--dev-keymapper', None if dev_keymapper is True else dev_keymapper))
     if getattr(args, 'fancy_pants', False):
         given_options.append(('--fancy-pants', None))
+    if getattr(args, 'app_switcher', None):
+        given_options.append(('--app-switcher', args.app_switcher))
     if getattr(args, 'skip_gnome_extensions', False):
         given_options.append(('--skip-gnome-extensions', None))
     if getattr(args, 'polo_window_info', None):
@@ -10952,6 +11053,11 @@ def main():
     subparsers = parser.add_subparsers(dest='command', help='Available commands')
 
 
+    app_switcher_help           = (
+        'KDE Plasma: install and switch on the KWin script for macOS-like grouped window '
+        'switching ("yes"), or leave it as it is ("no"), without asking.'
+    )
+
     subparser_install           = subparsers.add_parser(
         'install',
         help='Install Toshy (see options to modify install actions)'
@@ -10990,6 +11096,11 @@ def main():
         '--fancy-pants',
         action='store_true',
         help='See README for more info on this option.'
+    )
+    subparser_install.add_argument(
+        '--app-switcher',
+        choices=['yes', 'no'],
+        help=app_switcher_help
     )
     subparser_install.add_argument(
         '--skip-gnome-extensions',
@@ -11041,6 +11152,11 @@ def main():
         help='See README for more info on this option.'
     )
     subparser_user_files.add_argument(
+        '--app-switcher',
+        choices=['yes', 'no'],
+        help=app_switcher_help
+    )
+    subparser_user_files.add_argument(
         '--skip-gnome-extensions',
         action='store_true',
         help='Do not ask GNOME Shell to install or enable the GNOME Shell extensions Toshy uses.'
@@ -11080,6 +11196,11 @@ def main():
         help='See README for more info on this option.'
     )
     subparser_nix_install.add_argument(
+        '--app-switcher',
+        choices=['yes', 'no'],
+        help=app_switcher_help
+    )
+    subparser_nix_install.add_argument(
         '--skip-gnome-extensions',
         action='store_true',
         help='Do not ask GNOME Shell to install or enable the GNOME Shell extensions Toshy uses.'
@@ -11116,6 +11237,12 @@ def main():
         '--fancy-pants',
         action='store_true',
         help='See README for more info on this option.'
+    )
+    subparser_apply_tweaks.add_argument(
+        '--app-switcher',
+        choices=['yes', 'no'],
+        help='KDE Plasma: "yes" also installs and switches on the KWin script for macOS-like '
+                'grouped window switching, "no" (the default) leaves it as it is.'
     )
 
     subparser_remove_tweaks     = subparsers.add_parser(
@@ -11194,6 +11321,9 @@ def main():
         if args.fancy_pants:
             cnfg.fancy_pants = True
 
+        if args.app_switcher:
+            cnfg.app_switcher_wanted = args.app_switcher == 'yes'
+
         if args.skip_gnome_extensions:
             cnfg.skip_gnome_exts = True
 
@@ -11208,6 +11338,9 @@ def main():
 
         if args.fancy_pants:
             cnfg.fancy_pants = True
+
+        if args.app_switcher:
+            cnfg.app_switcher_wanted = args.app_switcher == 'yes'
 
         if args.skip_gnome_extensions:
             cnfg.skip_gnome_exts = True
@@ -11229,6 +11362,9 @@ def main():
 
         if args.fancy_pants:
             cnfg.fancy_pants = True
+
+        if args.app_switcher:
+            cnfg.app_switcher_wanted = args.app_switcher == 'yes'
 
         if args.skip_gnome_extensions:
             cnfg.skip_gnome_exts = True
@@ -11266,6 +11402,8 @@ def main():
     elif args.command == 'apply-tweaks':
         if args.fancy_pants:
             cnfg.fancy_pants = True
+        if args.app_switcher:
+            cnfg.app_switcher = args.app_switcher == 'yes'
         get_environment_info()
         apply_desktop_tweaks()
         if cnfg.should_reboot:

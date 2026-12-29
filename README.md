@@ -373,6 +373,20 @@ One pitfall that is hard to avoid in this process is installing packages that do
 
 On GNOME, the installer asks GNOME Shell to install the shell extensions Toshy uses, with a dialog for each one (see [**Managing shell extensions in GNOME**](#managing-shell-extensions-in-gnome)). This option turns that step off, including its question and its request to extensions.gnome.org. The `install-user-files` and `nix-install` commands take it too.  
 
+```sh
+./setup_toshy.py install --app-switcher=yes
+```
+
+On KDE Plasma, the first install asks whether to install the "Application Switcher" KWin script, which groups windows by application like macOS. This option answers that in advance (`yes` or `no`). The `install-user-files` and `nix-install` commands take it too.  
+
+Later updates don't ask. They update the script if it is there, leave it alone if you switched it off in System Settings, and don't install it if it is missing. To install it later (or switch it on again), without a full install:  
+
+```sh
+./setup_toshy.py apply-tweaks --app-switcher=yes
+```
+
+Like the question in the installer, this also sets up the task switcher as listed under `--fancy-pants` below, and turns off opening files and folders with a single click.  
+
 Last, but definitely not least, the "extra" install option:  
 
 ```sh
