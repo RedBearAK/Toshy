@@ -8234,7 +8234,8 @@ def autostart_config_nonsystemd():
     """Install (or remove) the desktop entry that starts the config process at login on
     systems without systemd, and on CentOS 7, whose systemd has no user services. The entry
     runs 'toshy-idempotent-autostart', which does nothing on every other systemd system, or
-    when the keymapper is already running, so it is installed on every system when the user preference allows it."""
+    when the keymapper is already running, so it is installed on every system when the user
+    preference allows it."""
     print(f'\n\n§  Setting up config autostart for non-systemd systems...\n{cnfg.separator}')
 
     # Path to the database file
@@ -8274,6 +8275,14 @@ def autostart_config_nonsystemd():
     dest_link_file              = os.path.join(autostart_dir_path, cfg_autostart_dt_file_name)
 
     entry_failed                = False
+
+    # KDE 4 (CentOS 7) refuses an autostart entry outside its own folders that is not executable,
+    # and it looks at the file behind the link. Also done with the preference off: the tray menu
+    # and the preferences apps can make the link later.
+    try:
+        os.chmod(cfg_autostart_dt_file, os.stat(cfg_autostart_dt_file).st_mode | 0o100)
+    except OSError as mode_err:
+        error(f"Could not make the autostart entry executable, which KDE 4 needs:\n\t{mode_err}")
 
     if autostart_preference is True:
         ensure_XDG_autostart_dir_exists()
