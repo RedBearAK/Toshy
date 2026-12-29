@@ -71,6 +71,7 @@ from tests.shipped_paths import SHIPPED_DIR     # noqa: E402
 from toshy_common import dialog_helper
 from toshy_common import runtime_utils
 from toshy_common import terminal_utils
+from toshy_common import xkb_check
 
 CONFIG_DIR = os.path.join(SHIPPED_DIR, 'default-toshy-config')
 CONFIG_FILES = ('toshy_config.py', 'toshy_config_barebones.py')
@@ -1321,12 +1322,16 @@ def test_context_dialog_in_a_non_utf8_locale():
     return True
 
 
-MAIN_XKB_DIALOG_TEXT = (
+XKB_EFFECTS = [xkb_check.RIGHT_CTRL_ISSUE['effect'], xkb_check.LEFT_CTRL_ISSUE['effect']]
+XKB_DIALOG_TEXT = (
     'WARNING: XKB configuration issue detected!\n'
     '\n'
-    'Your system has XKB options that reassign modifier\n'
-    'keys Toshy depends on. This WILL cause shortcuts\n'
-    'like copy, paste, cut, select-all, and find to FAIL.\n'
+    'Your system has XKB options that interfere with\n'
+    'modifier keys Toshy depends on.\n'
+    '\n'
+    'Shortcuts like copy, paste, cut, select-all, and find WILL fail.\n'
+    'Ctrl+Tab, moving and deleting by word, and Ctrl keys in terminals '
+    '(like Ctrl+C to interrupt) WILL fail.\n'
     '\n'
     'Run this command in a terminal for details:\n'
     '\n'
@@ -1350,8 +1355,8 @@ MAIN_CINNAMON_REMINDER_TEXT = (
 
 
 def test_xkb_warning_same_as_main():
-    """The XKB warning: main's tool (the config's zenity-gtk, qarma, zenity), options and
-    text; on main the icon option came last, the helper puts it after the kind (zenity reads
+    """The XKB warning: main's tool (the config's zenity-gtk, qarma, zenity) and options;
+    on main the icon option came last, the helper puts it after the kind (zenity reads
     options in any order). With qarma, the helper adds '--no-markup' (main's qarma showed the
     plain text as rich text, joining its lines) and '--selectable-labels' where offered."""
     for stand_ins, _added_argument in SAME_AS_MAIN_SETS:
@@ -1359,12 +1364,12 @@ def test_xkb_warning_same_as_main():
             for tool_name, help_text in stand_ins.items():
                 _write_stand_in(tools_dir, tool_name, help_text)
             dialog_helper.prepare_dialog_tools()
-            namespace = {'dialog_helper': dialog_helper}
+            namespace = {'dialog_helper': dialog_helper, '_xkb_effects': XKB_EFFECTS}
             exec(compile(_xkb_section(), os.path.join(CONFIG_DIR, 'toshy_config.py'), 'exec'),
                  namespace)
             call = _wait_for_calls(tools_dir)[0]
             zenity_cmd, _is_qarma, zenity_icon_option = _main_zenity_choice()
-            main_argv = _main_xkb_argv(zenity_cmd, zenity_icon_option, MAIN_XKB_DIALOG_TEXT)
+            main_argv = _main_xkb_argv(zenity_cmd, zenity_icon_option, XKB_DIALOG_TEXT)
             head_argv = [os.path.join(tools_dir, call['tool'])] + call['args']
             if call['tool'] == 'qarma':
                 assert '--no-markup' in head_argv, head_argv
@@ -1377,7 +1382,7 @@ def test_xkb_warning_same_as_main():
 
 def test_xkb_warning_zenity_before_qarma():
     """Where qarma and zenity are both installed, the XKB warning now differs from main on
-    purpose: main used qarma, the helper uses zenity, with main's zenity options and text."""
+    purpose: main used qarma, the helper uses zenity, with main's zenity options."""
     for stand_ins in ZENITY_BEFORE_QARMA_SETS:
         with _scratch() as (scratch_dir, tools_dir), _only_on_path(tools_dir), _captured_logs():
             for tool_name, help_text in stand_ins.items():
@@ -1385,7 +1390,7 @@ def test_xkb_warning_zenity_before_qarma():
             main_cmd, main_is_qarma, _main_icon = _main_zenity_choice()
             assert main_is_qarma and main_cmd == os.path.join(tools_dir, 'qarma'), main_cmd
             dialog_helper.prepare_dialog_tools()
-            namespace = {'dialog_helper': dialog_helper}
+            namespace = {'dialog_helper': dialog_helper, '_xkb_effects': XKB_EFFECTS}
             exec(compile(_xkb_section(), os.path.join(CONFIG_DIR, 'toshy_config.py'), 'exec'),
                  namespace)
             call = _wait_for_calls(tools_dir)[0]
@@ -1394,7 +1399,7 @@ def test_xkb_warning_zenity_before_qarma():
             icon_option = ('--icon=toshy_app_icon_rainbow'
                            if stand_ins['zenity'] == HELP_ZENITY_FOUR
                            else '--icon-name=toshy_app_icon_rainbow')
-            main_zenity_argv = _main_xkb_argv(zenity_path, icon_option, MAIN_XKB_DIALOG_TEXT)
+            main_zenity_argv = _main_xkb_argv(zenity_path, icon_option, XKB_DIALOG_TEXT)
             head_argv = [zenity_path] + call['args']
             assert head_argv[:2] == main_zenity_argv[:2], (head_argv, main_zenity_argv)
             assert sorted(head_argv[2:]) == sorted(main_zenity_argv[2:]), (head_argv,

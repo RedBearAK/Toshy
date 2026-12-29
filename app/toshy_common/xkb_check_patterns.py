@@ -34,4 +34,12 @@ gsettings_option_item_rgx = re.compile(
     r"'([^']*)'"
 )
 
+# The words in the name of an XKB option, without a layout number at the end:
+# 'swap_ralt_rctl' gives 'swap', 'ralt', 'rctl'; 'rctrl_toggle!2' gives 'rctrl', 'toggle'.
+option_words_rgx = re.compile(r'[a-z][a-z0-9]*')
+
+# Words that name a Ctrl key, or another key that can be held or pressed with it
+option_ctrl_word_rgx = re.compile(r'[lr]?(?:ctrl|ctl)')
+option_other_key_word_rgx = re.compile(r'[lr]?(?:shift|alt|win)|menu|caps|space')
+
 # End of file #

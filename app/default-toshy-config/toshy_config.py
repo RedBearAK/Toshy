@@ -1744,6 +1744,7 @@ _xkb_has_issues                 = _xkb_checker.check_for_issues()
 
 if _xkb_has_issues:
     _xkb_sep = '!' * 72
+    _xkb_effects = _xkb_checker.get_effects()
     print()     # blank line in logging
     error(f'\n'
         f'{_xkb_sep}\n'
@@ -1751,9 +1752,9 @@ if _xkb_has_issues:
         f'\n'
         f'  WARNING: XKB configuration issue detected!\n'
         f'\n'
-        f'  Your system has XKB options that reassign modifier keys\n'
-        f'  Toshy depends on. This WILL cause shortcuts like\n'
-        f'  Cmd+C, Cmd+V, Cmd+X, Cmd+A, Cmd+F, etc. to FAIL.\n'
+        f'  Your system has XKB options that interfere with modifier\n'
+        f'  keys Toshy depends on.\n'
+        + ''.join(f'  {_effect}\n' for _effect in _xkb_effects) +
         f'\n'
         f'  Run this command for details and fix instructions:\n'
         f'\n'
@@ -1765,7 +1766,7 @@ if _xkb_has_issues:
 
     ntfy.send_notification(
         message     = 'XKB config issue detected! '
-                        'Modifier key shortcuts will not work correctly. '
+                        'Some shortcuts will not work correctly. '
                         'Run "toshy-xkb-check" in a terminal for details.',
         urgency     = 'critical',
     )
@@ -1773,9 +1774,10 @@ if _xkb_has_issues:
     _xkb_dialog_text = (
         'WARNING: XKB configuration issue detected!\n'
         '\n'
-        'Your system has XKB options that reassign modifier\n'
-        'keys Toshy depends on. This WILL cause shortcuts\n'
-        'like copy, paste, cut, select-all, and find to FAIL.\n'
+        'Your system has XKB options that interfere with\n'
+        'modifier keys Toshy depends on.\n'
+        '\n'
+        + ''.join(f'{_effect}\n' for _effect in _xkb_effects) +
         '\n'
         'Run this command in a terminal for details:\n'
         '\n'
