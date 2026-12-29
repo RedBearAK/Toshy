@@ -301,8 +301,21 @@ if HAVE_KEYS and key_reaches_window():
         note("program's own popup menu: the program gets the key", key_reaches_window())
     popup.close()
     time.sleep(0.5)
+    # 3.32 and 3.34 often leave the window without keys then, also without the extension, until the focus moves
+    other = client.window(b'other', b'org.example.Other')
+    time.sleep(0.3)
+    other.close()
+    time.sleep(0.3)
 activate('main')
 expect('window after all of that', win('org.example.Terminal', 'main'))
+
+
+def note_key(when):
+    if HAVE_KEYS:
+        note(when + ': the program gets the key', key_reaches_window())
+
+
+note_key('window after all of that')
 
 # --- 4. Lock screen, switching the extension off and on ---------------------------------------------------------
 shell.js("Main.sessionMode.pushMode('unlock-dialog'); 0")
@@ -310,11 +323,13 @@ time.sleep(1.5)
 note('lock screen mode: no answer', dbus_error(shell.info) in NO_OBJECT, dbus_error(shell.info))
 shell.js("Main.sessionMode.popMode('unlock-dialog'); 0")
 expect('unlocked: answers again', win('org.example.Terminal', 'main'), 10)
+note_key('unlocked')
 set_enabled([])
 time.sleep(1.5)
 note('switched off: no answer', dbus_error(shell.info) in NO_OBJECT, dbus_error(shell.info))
 enable_in_settings()
 expect('switched on again', win('org.example.Terminal', 'main'), 10)
+note_key('switched on again')
 
 
 
@@ -356,7 +371,10 @@ def rounds(name, count, off, on):
 rounds('switching off and on', 300, lambda: set_enabled([]), enable_in_settings)
 rounds('locking and unlocking', 300, lambda: shell.js("Main.sessionMode.pushMode('unlock-dialog'); 0"),
        lambda: shell.js("Main.sessionMode.popMode('unlock-dialog'); 0"))
-expect('answers after the rounds', win('org.example.Terminal', 'main'))
+if not expect('answers after the rounds', win('org.example.Terminal', 'main')):
+    shell.stop()
+    finish('full_test.json')
+    raise SystemExit(1)
 
 # --- 5. Time per call -------------------------------------------------------------------------------------------
 service = dbus.Interface(shell.bus.get_object('org.gnome.Shell', OBJECT_PATH, introspect=False), IFACE)
