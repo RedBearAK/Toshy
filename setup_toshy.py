@@ -8512,9 +8512,11 @@ def start_tray_icon():
     tray_icon_cmd = [os.path.join(home_dir, '.local', 'bin', 'toshy-tray')]
     try:
         # In a session of its own, so that Ctrl+C in the installer or closing the terminal does not
-        # end it. Its output is suppressed because it might confuse the user.
-        subprocess.Popen(tray_icon_cmd, close_fds=True, stdout=DEVNULL, stderr=DEVNULL,
-                            start_new_session=True)
+        # end it. Its output is suppressed because it might confuse the user. With the user's own
+        # PATH: its menu opens programs, and the installer's PATH has only standard folders
+        # (Trinity's programs are in '/opt/trinity/bin').
+        subprocess.Popen(tray_icon_cmd, env=dict(os.environ, PATH=original_PATH_str), close_fds=True,
+                            stdout=DEVNULL, stderr=DEVNULL, start_new_session=True)
     except OSError as os_err:
         error(f'Problem while starting the tray icon:\n\t{os_err}')
         return False
