@@ -26,9 +26,10 @@ entries below are the direct product of that gap between "read about it" and
 systemd-python instead` on first real evaluation.
 
 **Misunderstanding:** The runtime expression was written from memory of
-nixpkgs attribute names. The Python systemd bindings had been `systemd` for
-years; nixpkgs renamed the attribute to `systemd-python` (matching the PyPI
-project name) in late 2025 and turned the old name into a throwing alias.
+nixpkgs attribute names. The Python systemd bindings (then part of the
+environment, since removed as unused) had been `systemd` for years; nixpkgs
+renamed the attribute to `systemd-python` (matching the PyPI project name)
+in late 2025 and turned the old name into a throwing alias.
 
 **Correction and lesson:** Fixed the name. Then audited every attribute
 against nixpkgs master directly (probing the actual derivation files) and

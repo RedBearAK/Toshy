@@ -3142,7 +3142,10 @@ pip_pkgs   = [
     # First section are packages needed directly by one or more Toshy components.
 
     "dbus-python",              # Python bindings for D-Bus IPC comms with desktop environments
-    "lockfile",                 # Makes it easier to keep multiple apps/icons from appearing
+    # REMOVED: 'lockfile' (deprecated file locking module). Nothing in Toshy or the keymapper ever
+    # imported it. Toshy's own 'process_manager.py' module keeps a second app/icon from appearing.
+    # "lockfile",
+
     "psutil",                   # For checking running processes (window manager, KVM apps, ect.)
 
     # NOTE:
@@ -3157,8 +3160,14 @@ pip_pkgs   = [
     # "setproctitle",             # Allows changing how the process looks in "top" apps
 
     "sv_ttk",                   # Modern-ish dark/light theme for tkinter GUI preferences app
-    "systemd-python",           # Provides bindings to interact with systemd services and journal
-    "tk",                       # For GUI preferences app
+    # REMOVED: 'systemd-python' (bindings for libsystemd). Nothing in Toshy or the keymapper ever
+    # imported it, and it is always compiled during the install, which needs the systemd headers.
+    # "systemd-python",
+
+    # REMOVED: 'tk' (on PyPI that is TensorKit, a deep learning helper, not Tcl/Tk). The Tk version of
+    # the preferences app and the start splash use Python's own 'tkinter' module, a native package.
+    # "tk",
+
     "watchdog",                 # For setting observers on log files, preferences db file, etc.
 
     # NOTE: Version 1.5 of 'xkbcommon' introduced breaking API changes: XKB_CONTEXT_NO_SECURE_GETENV
@@ -7712,18 +7721,12 @@ def install_pip_packages():
             print(f"IO error occurred:\n\t{str(e)}")
             print('\n\n')
 
-    # Filter out systemd packages if no 'systemctl' present
-    filtered_pip_pkgs   = [
-        pkg for pkg in pip_pkgs
-        if cnfg.systemctl_present or 'systemd' not in pkg
-    ]
-
     commands        = [
         [venv_python_cmd, '-m', 'pip', 'install', '--upgrade', 'pip'],
         [venv_pip_cmd, 'install', '--upgrade', 'wheel'],
         [venv_pip_cmd, 'install', '--upgrade', 'setuptools'],
         [venv_pip_cmd, 'install', '--upgrade', 'pillow'],
-        [venv_pip_cmd, 'install', '--upgrade'] + filtered_pip_pkgs
+        [venv_pip_cmd, 'install', '--upgrade'] + pip_pkgs
     ]
     for command in commands:
         # From '/': 'python -m pip' puts the working folder first on the module path, where a

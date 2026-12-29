@@ -161,12 +161,10 @@ let
 
   pythonEnv = pythonPinned.withPackages (ps: with ps; [
     dbus-python
-    lockfile
     pillow
     psutil
     pygobject3
     sv-ttk
-    systemd-python
     tkinter
     watchdog
     xkbcommon
