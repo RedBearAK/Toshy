@@ -78,7 +78,7 @@ check_and_install_scl_repos() {
     if [ "$scl_repo_missing" = true ]; then
         echo "SCL repositories are missing, installing..."
         sudo yum install -y centos-release-scl
-        update_centos_repos_to_vault  # Call update function again if we install new repos
+        check_and_update_repos_to_vault  # Call update function again if we install new repos
     else
         echo "SCL repositories are already installed."
     fi
