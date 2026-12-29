@@ -3,8 +3,8 @@
 tests/test_sessmon_session_wait.py
 
 The session monitor's wait for a login session ('scripts/tshysvc-sessmon'). A lingering user
-manager starts the monitor at boot, before anyone logs in, when 'loginctl session-status' has
-no session to show. The monitor waits for one with no time limit: a look every 2 s, every 5 s
+manager starts the monitor at boot, before anyone logs in, when logind has no display session
+for the user. The monitor waits for one with no time limit: a look every 2 s, every 5 s
 after 2 minutes, one line at the start naming what it waits for, reminders after 30 s and
 2 minutes and then every 10 minutes, one line when a session appears, and a clean end at once
 on a stop. Only a missing 'loginctl' (or 'systemctl') is an exit for good.
@@ -15,7 +15,7 @@ forward (the monitor reads it with TOSHY_SESSMON_TEST_ONLY set) and ends the mon
 SIGTERM to its exact pid at its first pause after the wait. The stop test runs the monitor
 as a real child with the real clock and the real 'sleep', and sends it a real SIGTERM.
 """
-__version__ = '20261224'
+__version__ = '20261229'
 
 import os
 import sys
@@ -41,14 +41,17 @@ echo "$*" >> "$WORLD/loginctl.log"
 appear_at="$(cat "$WORLD/appear_at")"
 now=0
 [ -f "$WORLD/clock" ] && read -r now < "$WORLD/clock"
-if [ "$1" = "session-status" ]; then
-    if [ "$appear_at" != "never" ] && [ "$now" -ge "$appear_at" ]; then
-        echo "c4 - toshytester (1000)"
+there=''
+[ "$appear_at" != "never" ] && [ "$now" -ge "$appear_at" ] && there=yes
+case "$*" in
+    "show-user toshytester -p Display --value")
+        [ -n "$there" ] && echo c4 || echo
         exit 0
-    fi
-    echo "Could not get properties: Caller does not belong to any known session." >&2
-    exit 1
-fi
+        ;;
+    "show-session c4 -p State -p Active -p Seat")
+        [ -n "$there" ] && printf 'Seat=seat0\\nActive=yes\\nState=active\\n' && exit 0
+        ;;
+esac
 exit 1
 '''
 
@@ -155,21 +158,21 @@ def test_waits_fifteen_minutes_for_a_session():
     assert status in (143, -15), (status, lines, err)
     said = _wait_lines(lines)
     assert said == [
-        "SESSMON_SVC: Waiting for a login session of user 'toshytester': 'loginctl "
-        "session-status' shows none yet ('Could not get properties: Caller does not belong to "
-        "any known session.'). Looking again every 2 s (every 5 s after 120 s), with no time "
+        "SESSMON_SVC: Waiting for a login session of user 'toshytester': logind "
+        "shows none yet ('the user has no display session'). Looking again every 2 s (every 5 s after 120 s), with no time "
         "limit; the monitor starts watching when one appears.",
         "SESSMON_SVC: Still waiting after 30 s for a login session of user 'toshytester' "
-        "('Could not get properties: Caller does not belong to any known session.').",
+        "('the user has no display session').",
         "SESSMON_SVC: Still waiting after 120 s for a login session of user 'toshytester' "
-        "('Could not get properties: Caller does not belong to any known session.').",
+        "('the user has no display session').",
         "SESSMON_SVC: Still waiting after 720 s for a login session of user 'toshytester' "
-        "('Could not get properties: Caller does not belong to any known session.').",
+        "('the user has no display session').",
         "SESSMON_SVC: A login session of user 'toshytester' appeared after 900 s; watching "
         "it now."], said
     # The first-start pause, 60 looks 2 s apart, 156 looks 5 s apart, the watching loop's.
     assert sleeps == ['2'] + ['2'] * 60 + ['5'] * 156 + ['2'], (len(sleeps), sleeps[:3])
-    assert looks.count('session-status') == 1 + 60 + 156, looks.count('session-status')
+    assert looks == (['show-user toshytester -p Display --value'] * (1 + 60 + 156) +
+                     ['show-session c4 -p State -p Active -p Seat']), looks[-3:]
 
 
 def test_session_at_once():

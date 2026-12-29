@@ -22,7 +22,7 @@ session ('toshy-runtime-env.sh' in the test's HOME) answers "not a gamescope ses
 the session asked about. The stop test runs the monitor as a real child with the real 'sleep'
 and the real clock, and sends it a real SIGTERM by its exact pid.
 """
-__version__ = '20261227'
+__version__ = '20261229'
 
 import os
 import sys
@@ -56,11 +56,10 @@ STOPS = (['stop toshy-config.service'] + [f'stop {unit}' for unit in COMPANIONS]
 STARTS = (['reset-failed ' + ' '.join(COMPANIONS)] +
           [f'restart {unit}' for unit in COMPANIONS] + ['restart toshy-config.service'])
 
-NO_SESSION_TEXT = 'Could not get properties: Caller does not belong to any known session.'
+NO_SESSION_TEXT = 'the user has no display session'
 
 # The session shown at the clock's time: the timeline's lines are 'from to id active user'
-# (from inclusive, to exclusive); only this user's sessions are shown, as 'loginctl
-# session-status' run from a user service shows none of another user's (a greeter's).
+# (from inclusive, to exclusive); another user's (a greeter's) is never this user's.
 LOGINCTL_STANDIN = '''#!/bin/sh
 echo "$*" >> "$WORLD/loginctl.log"
 now=0
@@ -76,17 +75,14 @@ while read -r from to sid act owner; do
     fi
 done < "$WORLD/timeline"
 case "$1" in
-    session-status)
-        if [ -n "$shown" ]; then
-            echo "$shown - toshytester (1000)"
-            exit 0
-        fi
-        echo "Could not get properties: Caller does not belong to any known session." >&2
-        exit 1
+    show-user)
+        [ "$*" = "show-user toshytester -p Display --value" ] || exit 1
+        echo "$shown"
+        exit 0
         ;;
     show-session)
         if [ -n "$shown" ] && [ "$2" = "$shown" ]; then
-            printf 'Seat=seat0\\nActive=%s\\n' "$active"
+            printf 'Seat=seat0\\nActive=%s\\nState=active\\n' "$active"
             exit 0
         fi
         exit 1
@@ -292,8 +288,8 @@ def _session(start, stop, sid, active='yes', owner=USER_NAME):
 
 
 def _left_line(config_state):
-    return (f"SESSMON_SVC: No login session of user '{USER_NAME}' is left: 'loginctl "
-            f"session-status' shows none ('{NO_SESSION_TEXT}'). Waiting for the next one, "
+    return (f"SESSMON_SVC: No login session of user '{USER_NAME}' is left "
+            f"('{NO_SESSION_TEXT}'). Waiting for the next one, "
             f"looking again every 2 s with no time limit. 'toshy-config.service' is now "
             f"'{config_state}'; if it comes up meanwhile, the monitor stops it. What the "
             "monitor stopped starts again when a session is active, unless the config is "

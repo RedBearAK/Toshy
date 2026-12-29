@@ -16,7 +16,7 @@ The world is the one of 'test_sessmon_logout_linger.py' with a 'loginctl' of its
 says which session logind shows as the user's at which time ('shown'), and which sessions of the
 user there are, with their seat, state and 'Active' ('sessions').
 """
-__version__ = '20261227'
+__version__ = '20261229'
 
 import os
 import sys
@@ -49,15 +49,15 @@ broken() {
     return 1
 }
 case "$1" in
-    session-status)
-        while read -r from to sid; do
-            during "$from" "$to" && echo "$sid - toshytester (1000)" && exit 0
-        done < "$WORLD/shown"
-        echo "Could not get properties: Caller does not belong to any known session." >&2
-        exit 1
-        ;;
     show-user)
         [ "$2" = "toshytester" ] || exit 1
+        if [ "$4" = "Display" ]; then
+            while read -r from to sid; do
+                during "$from" "$to" && echo "$sid" && exit 0
+            done < "$WORLD/shown"
+            echo
+            exit 0
+        fi
         broken show-user && exit 1
         broken no-sessions && echo && exit 0
         [ -f "$WORLD/muted" ] && broken "$(cat "$WORLD/muted")" && echo && exit 0
@@ -129,7 +129,12 @@ def test_desktop_logout_with_a_seatless_login_left():
         shown = [(90, 140, 'c4'), (140, 170, seatless[0][2]), (170, END, 'c9')]
         sessions = [_desktop(90, 140, 'c4'), *seatless, _desktop(170, END, 'c9')]
         said, changes, _, judged = _run(shown, sessions, end_at=182)
-        assert said == [SEATLESS_LINE], (name, said)
+        assert said[0] == SEATLESS_LINE, (name, said)
+        if 'program left' in name:
+            # From then on nobody is logged in: the monitor waits for the next login
+            assert "is left ('session 31 is closing')" in said.pop(1), (name, said)
+            assert 'appeared after 20 s' in said.pop(1), (name, said)
+        assert len(said) == 1, (name, said)
         assert changes == ([(140, change) for change in STOPS] +
                            [(170, change) for change in STARTS]), (name, changes)
         assert judged == ['c4', 'c9'], (name, judged)
@@ -148,17 +153,17 @@ def test_closing_desktop_session_does_not_count():
 
 def test_desktop_session_shown_beside_seatless_logins():
     """The usual case with ssh logins before and after the desktop login: logind shows the
-    desktop session, nothing is stopped, and the monitor asks 'loginctl' no more than twice for
-    the session and once for its properties on each look."""
+    desktop session, nothing is stopped, and the monitor asks 'loginctl' once for the session and
+    once for its properties on each look."""
     said, changes, calls, judged = _run(
         [(90, END, 'c4')],
         [_seatless(90, END, '3'), _desktop(90, END, 'c4'), _seatless(111, 127, '31'),
          _seatless(118, END, '36')], end_at=150)
     assert said == [] and changes == [], (said, changes)
     assert judged == ['c4'], judged
-    assert not [call for call in calls if 'show-user' in call], calls
     looks = [call.partition(' ')[2] for call in calls if call.startswith('128 ')]
-    assert looks == ['session-status', 'session-status', 'show-session c4 -p Active -p Seat'], looks
+    assert looks == ['show-user toshytester -p Display --value',
+                     'show-session c4 -p State -p Active -p Seat'], looks
 
 
 def test_seatless_login_shown_while_a_session_at_the_seat_runs():

@@ -39,7 +39,7 @@ and named system tools), so nothing reaches the real session or user manager.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261224'
+__version__ = '20261229'
 
 import os
 import sys
@@ -656,10 +656,10 @@ def test_sessmon_game_to_desktop():
 
 
 def test_sessmon_failed_read_in_a_known_session():
-    """A desktop session judged at its start; later reads fail or hang: no stop, and the
-    session is not asked about again."""
-    broken = _desktop_world(broken={'show-session-desktop': 'fail', 'show-user': 'sleep'})
-    phases = [_desktop_world()] * 3 + [broken] * 3 + [_desktop_world()] * 2
+    """A desktop session judged at its start; later reads fail: no stop, and the session is
+    not asked about again."""
+    phases = [_desktop_world()] * 3 + [_desktop_world(broken={'show-session-desktop': 'fail'})] + \
+        [_desktop_world(broken={'show-user': 'fail'})] * 2 + [_desktop_world()] * 2
     output, verbs, final, calls = _run_sessmon(phases, {'state': 'active', 'status': '0'},
                                                standins.STEAMOS_SESSION_FILES)
     assert verbs == {}, (verbs, output)

@@ -204,8 +204,9 @@ flowchart TD
   - the display session has become a gamescope session.
 - **It starts them again** when a session is active, if it was the one that stopped them. It
   does not start a config service that you stopped by hand or that had failed.
-- **Which session it looks at:** the one that `loginctl session-status` shows. If that one has no
-  seat, logind calls it active at all times, so the monitor looks for a session of the user that
+- **Which session it looks at:** the user's display session, as logind names it
+  (`loginctl show-user`, property `Display`). One that is closing counts as logged out. If the
+  display session has no seat, logind calls it active at all times, so the monitor looks for a session of the user that
   has a seat and goes by that one. If the user's sessions cannot be read, nothing is stopped for that reason.
 - **A desktop without a seat**, for example one started over ssh and used through virtual keyboards,
   keeps Toshy as long as the monitor has not seen the user log in at the machine. After a login and
