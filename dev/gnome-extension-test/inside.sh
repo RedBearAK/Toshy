@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Runs in the container: private home, runtime folder and buses, an X server for the shells that need one.
 # Usage: inside.sh <test file>
 export HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/xdg-run XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME LANG=C.UTF-8 LC_ALL=C.UTF-8
