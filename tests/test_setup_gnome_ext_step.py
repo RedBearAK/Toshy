@@ -4,6 +4,9 @@ tests/test_setup_gnome_ext_step.py
 
 Tests for how 'setup_toshy.py' uses 'toshy_common/gnome_ext_install.py':
 
+- gnome_extensions_step() lets the state of Toshy's own extension decide whether the step for the
+  others also takes care of the window context, what the user is warned of, and whether a login
+  is due;
 - gnome_extensions_step() runs only on GNOME; with '--skip-gnome-extensions' it does not call the
   D-Bus step (so no dialog and no request to extensions.gnome.org) and runs the old checks of the
   installed extension folders instead, as it does when the step was skipped for a missing bus.
@@ -82,9 +85,12 @@ def _restore_settings(saved):
 
 class _Patched:
     """Replaces installer attributes and the desktop values for one test, records the calls of
-    the replaced functions, and puts everything back after."""
+    the replaced functions, and puts everything back after. 'own_state' is the state that the step
+    for Toshy's own extension reports; without it, as on a GNOME that has no copy of it."""
 
-    def __init__(self, desktop, session, report=None, skip=None, distro=None):
+    def __init__(self, desktop, session, report=None, skip=None, distro=None, own_state='no-copy', others=()):
+        self.own_report = installer.gnome_own_extension.OwnExtensionReport(own_state, others)
+        self.own_calls = []
         self.desktop = desktop
         self.session = session
         self.distro = distro
@@ -98,6 +104,7 @@ class _Patched:
         self.saved = {name: getattr(installer, name) for name in
                         ('check_gnome_wayland_exts', 'check_gnome_indicator_ext', 'ask_for_attn_on_info')}
         self.saved_step = installer.gnome_ext_install.install_gnome_extensions
+        self.saved_own_step = installer.gnome_own_extension.install_own_extension
         self.saved_env = installer.env_ctx
         self.saved_cnfg = _fresh_settings()
         self.saved_print = installer.print      # the installer's own print(), a module global
@@ -114,6 +121,11 @@ class _Patched:
             self.step_kwargs.append(kwargs)
             return self.report
         installer.gnome_ext_install.install_gnome_extensions = fake_step
+
+        def fake_own_step(*args, **kwargs):
+            self.own_calls.append(args)
+            return self.own_report
+        installer.gnome_own_extension.install_own_extension = fake_own_step
         installer.print = lambda *args, **kwargs: self.lines.append(' '.join(str(arg) for arg in args))
         return self
 
@@ -127,6 +139,7 @@ class _Patched:
         for name, value in self.saved.items():
             setattr(installer, name, value)
         installer.gnome_ext_install.install_gnome_extensions = self.saved_step
+        installer.gnome_own_extension.install_own_extension = self.saved_own_step
         installer.env_ctx = self.saved_env
         _restore_settings(self.saved_cnfg)
         return False
@@ -147,7 +160,50 @@ def test_only_on_gnome():
     for desktop in ('kde', 'cinnamon', 'budgie'):
         with _Patched(desktop, 'wayland', make_report()) as patched:
             installer.gnome_extensions_step()
-        assert patched.calls == [], (desktop, patched.calls)
+        assert patched.calls == [] and patched.own_calls == [], (desktop, patched.calls)
+    return True
+
+
+def test_own_extension_decides_about_the_others():
+    """What each state of Toshy's own extension leaves to the step for the others, and what is said
+    then: (state, others running, the others' step ran) -> (window context left to that step,
+    checks after, needs a login, reasons, reminder at the end)"""
+    warning, folder_check, tray_check = 'ask_for_attn_on_info', 'check_gnome_wayland_exts', 'check_gnome_indicator_ext'
+    xremap = ['Xremap']
+    cases = [
+        ('running', [], True, False, [], False, [], False),
+        ('next-login', [], True, False, [], True, [], False),
+        ('next-login', xremap, True, False, [], False, ['gnome_ext_later'], False),
+        ('next-login', [], False, False, [tray_check], True, [], False),
+        ('switched-off', [], True, False, [warning], False, [], True),
+        ('switched-off', xremap, True, False, [], False, [], False),
+        ('switched-off', xremap, False, False, [tray_check], False, [], False),
+        ('all-off', [], False, False, [warning, tray_check], False, [], True),
+        ('no-copy', [], True, True, [warning], False, [], True),
+        ('no-copy', xremap, True, True, [], False, [], False),
+        ('failed', [], True, True, [warning], False, [], True),
+        ('failed', [], False, True, [folder_check, tray_check], False, [], True),
+        ('no-shell', [], False, True, [folder_check, tray_check], False, [], True),
+    ]
+    for state, others, ran, left_to_step, after, needs_login, reasons, reminder in cases:
+        label = (state, others, ran)
+        for session in ('wayland', 'x11'):
+            report = make_report(ran=ran, window_context=bool(others))
+            with _Patched('gnome', session, report, own_state=state, others=others) as patched:
+                installer.gnome_extensions_step()
+                settings = installer.cnfg
+                seen = (settings.gnome_ext_relogin_needed, settings.reboot_reasons,
+                        installer.gnome_extensions_reminder_due())
+                assert not settings.should_reboot, label
+            assert [kwargs['window_context'] for kwargs in patched.step_kwargs] == [left_to_step], label
+            copies_dir = patched.own_calls[0][0]
+            assert copies_dir.endswith(os.path.join('app', 'gnome-extension')), copies_dir
+            if session == 'wayland':
+                assert patched.names()[1:] == after, (label, patched.names())
+                assert seen == (needs_login, reasons, reminder), (label, seen)
+            else:       # nothing about windows on X11
+                assert patched.names()[1:] == [name for name in after if name == tray_check], (label, patched.names())
+                assert seen == (False, [], False), (label, seen)
     return True
 
 
@@ -175,6 +231,7 @@ def test_skip_option_and_unreachable_shell_use_old_checks():
             installer.gnome_extensions_step()
             assert installer.cnfg.gnome_wc_ext_active is None
         assert patched.names() == expected, (skip, session, patched.names())
+        assert len(patched.own_calls) == (0 if skip else 1), 'the option leaves our own alone too'
         if skip:
             assert any("'--skip-gnome-extensions' was given" in line for line in patched.lines), patched.lines
     return True
@@ -505,9 +562,15 @@ def test_prompt_text_and_answers():
     assert max(len(line) for line in console.lines) <= 80, console.lines       # the separator's width
     assert "  - install 'Xremap' (window context)" in console.lines, console.lines
     assert f"  - install '{TRAY_NAME}' (tray icon)" in console.lines
+    assert 'the next one in the list' in text
     assert '"Install Extension" dialog for each install' in text and 'extensions.gnome.org' in text
     assert "extension's ID and the GNOME Shell version" in text
     assert console.answers.prompts == [PROMPT_LINE] and console.errors == []
+    # Only the tray icon extension, as with Toshy's own for the windows: no word of the others
+    with _Console(_Answers('y')) as console:
+        assert installer.ask_gnome_extensions_go_ahead([], [(TRAY_KIND, TRAY_NAME)], []) is True
+    text = '\n'.join(console.lines)
+    assert 'or Cancel to skip it. Before each' in text and 'window' not in text.casefold(), text
     # One to switch on, one to install, one install only if the switched-on one does not start
     with _Console(_Answers('skip')) as console:
         assert installer.ask_gnome_extensions_go_ahead([(WC_KIND, 'Window Calls Extended')], [(TRAY_KIND, TRAY_NAME)],
@@ -598,6 +661,7 @@ def _run_real_step(run_fn, listing, answers, stubs):
     step on a _ListingBus. Returns (stubs reached, bus, input stand-in, lines, settings seen)."""
     bus = _ListingBus(listing)
     real_step = installer.gnome_ext_install.install_gnome_extensions
+    real_own_step = installer.gnome_own_extension.install_own_extension
     seen = {}
 
     def step_on_bus(session_type, own_session, confirm, out=print, **kwargs):
@@ -628,12 +692,15 @@ def _run_real_step(run_fn, listing, answers, stubs):
     lines = []
     saved_print = installer.print
     installer.gnome_ext_install.install_gnome_extensions = step_on_bus
+    installer.gnome_own_extension.install_own_extension = (
+        lambda *args, **kwargs: installer.gnome_own_extension.OwnExtensionReport('no-copy'))
     installer.print = lambda *args, **kwargs: lines.append(' '.join(str(arg) for arg in args))
     installer.input = answers_in
     try:
         reached = _run_with_stubs(run_then_remember, stubs)
     finally:
         installer.gnome_ext_install.install_gnome_extensions = real_step
+        installer.gnome_own_extension.install_own_extension = real_own_step
         installer.print = saved_print
         del installer.input
     return reached, bus, answers_in, lines, seen
@@ -696,6 +763,7 @@ def test_prompt_at_both_call_sites():
 def main():
     test_fns = [
         test_only_on_gnome,
+        test_own_extension_decides_about_the_others,
         test_nixos_shell_calls_unzip_by_full_path,
         test_skip_option_and_unreachable_shell_use_old_checks,
         test_own_session_decides_and_old_checks_run_on_skip,

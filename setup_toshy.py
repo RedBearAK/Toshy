@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261228'                        # CLI option "--version" will print this out.
+__version__ = '20261229'                        # CLI option "--version" will print this out.
 
 import os
 # The environment of the user's shell, before anything here changes it (PATH, CFLAGS, ...), for
@@ -46,6 +46,7 @@ harden_stdio()      # first, before any output: no message can raise UnicodeEnco
 from toshy_common import logger
 from toshy_common import dialog_helper
 from toshy_common import gnome_ext_install
+from toshy_common import gnome_own_extension
 from toshy_common import cosmic_xkb_config
 from toshy_common import desktop_session_startup
 from toshy_common.env_context import (EnvironmentContext, detect_environment, detect_own_session,
@@ -358,8 +359,11 @@ class InstallerSettings:
         self.tweak_applied          = None
         self.remind_extensions      = None
         self.enabled_gnome_exts     = None
-        self.skip_gnome_exts        = None      # '--skip-gnome-extensions': do not ask GNOME Shell to install any
+        self.skip_gnome_exts        = None      # '--skip-gnome-extensions': leave GNOME Shell extensions alone
         self.gnome_wc_ext_active    = None      # True once GNOME Shell reported a window context extension running
+        self.gnome_own_ext_ready    = None      # True when Toshy's own runs, or will from the next login on
+        # True when nothing tells the keymapper the window before the login that starts Toshy's own
+        self.gnome_ext_relogin_needed = False
         self.dwt_quirk_installed    = None      # True when this run installed the quirk
         self.should_reboot          = None
         # Why a reboot (or a new login) is due, words of reboot_reason_lines in the order they
@@ -939,6 +943,11 @@ reboot_reason_lines             = {
                         'effect after you log out and back in (or reboot).'),
     'polo':         ('ALERT: Polo starts the window information helper at login. Log out',
                         'and back in (or reboot) for Toshy to remap keys.'),
+    'gnome_ext':    ("ALERT: GNOME starts Toshy's window extension at login. Log out",
+                        'and back in (or reboot) for Toshy to remap keys.'),
+    # Instead of 'gnome_ext', when another window context extension runs meanwhile
+    'gnome_ext_later': ("ALERT: GNOME starts Toshy's own window extension at the next login.",
+                        'Until then Toshy uses the extension that runs now.'),
 }
 # The reasons the reboot marker stands for: a later run before the reboot shows them again.
 marker_reboot_reasons           = ('group', 'udev', 'marker')
@@ -1666,7 +1675,8 @@ def check_gnome_wayland_exts():
     if env_ctx.DESKTOP_ENV != 'gnome':
         return
 
-    wayland_ctx_extensions = [uuid for uuid, _name in gnome_ext_install.WINDOW_CONTEXT_EXTENSIONS]
+    wayland_ctx_extensions = [gnome_own_extension.OWN_UUID] + [
+        uuid for uuid, _name in gnome_ext_install.WINDOW_CONTEXT_EXTENSIONS]
 
     # Check for installed extensions
     user_ext_dir = os.path.expanduser('~/.local/share/gnome-shell/extensions')
@@ -1702,7 +1712,8 @@ def check_gnome_wayland_exts():
         print(cnfg.separator)
         print()
         print("No compatible shell extensions for GNOME Wayland session support were found...")
-        print("Install any of the compatible GNOME shell extensions for GNOME Wayland support.")
+        print("Toshy brings its own. To install it, run the Toshy installer in a terminal inside")
+        print("the GNOME session, without '--skip-gnome-extensions'.")
         print("Without this, Toshy will NOT remap any keys in a GNOME Wayland session.")
         print("  (See 'Requirements' section in the Toshy README.)")
         ask_for_attn_on_info()
@@ -1797,8 +1808,11 @@ def ask_gnome_extensions_go_ahead(switch_on, install, install_if_needed):
         print(f"  - install '{name}' ({kind}) if '{switched_names[0]}' does not start")
     if install or install_if_needed:
         print('GNOME Shell shows its own "Install Extension" dialog for each install: click')
-        print("Install there to confirm it, or Cancel to skip it (after a cancelled window")
-        print("context extension, the next one in the list, if any, is offered). Before each")
+        if gnome_ext_install.KIND_WINDOW_CONTEXT in planned_kinds:
+            print("Install there to confirm it, or Cancel to skip it (after a cancelled window")
+            print("context extension, the next one in the list, if any, is offered). Before each")
+        else:
+            print("Install there to confirm it, or Cancel to skip it. Before each")
         print("install, the installer sends the extension's ID and the GNOME Shell version to")
         print("extensions.gnome.org, to check that a release for this version exists.")
     print()
@@ -1816,48 +1830,76 @@ def ask_gnome_extensions_go_ahead(switch_on, install, install_if_needed):
 
 
 def gnome_extensions_step():
-    """On GNOME, ask GNOME Shell over D-Bus to make one window context extension and one tray
-    icon extension run (enabling an installed one when none of its kind runs, else installing one,
-    with GNOME Shell's dialog), then warn about what is still not running. The step first only
-    looks; when it would change something, ask_gnome_extensions_go_ahead() asks the user first,
-    and an 'n' there leaves the shell as it is, with the warning based on what the look found.
-    Skipped with '--skip-gnome-extensions'. When the installer runs over ssh or has no display of
-    its own (detect_own_session(): nobody here could answer a dialog), or GNOME Shell cannot be
-    reached (no 'gdbus', no session bus), the checks of the installed extension folders run
-    instead, as before."""
+    """On GNOME, put Toshy's own window context extension in place and switch it on, which needs no
+    question, dialog or network (gnome_own_extension.install_own_extension()). Then ask GNOME Shell
+    over D-Bus to make one tray icon extension run and, only where Toshy's own is not for this
+    GNOME or could not be put in place, one window context extension of others (enabling an
+    installed one when none of its kind runs, else installing one, with GNOME Shell's dialog). Then
+    warn about what is still missing. The step for the others first only looks; when it would
+    change something, ask_gnome_extensions_go_ahead() asks the user first, and an 'n' there leaves
+    the shell as it is, with the warning based on what the look found.
+    Skipped as a whole with '--skip-gnome-extensions'. When the installer runs over ssh or has no
+    display of its own (detect_own_session(): nobody here could answer a dialog), or GNOME Shell
+    cannot be reached (no 'gdbus', no session bus), the checks of the installed extension folders
+    run instead, as before."""
     if env_ctx.DESKTOP_ENV != 'gnome':
         return
 
     print()
+    own_ext = gnome_own_extension.OwnExtensionReport(gnome_own_extension.NO_SHELL)
     report = None
     if cnfg.skip_gnome_exts:
-        print("Not asking GNOME Shell to install extensions ('--skip-gnome-extensions' was given).")
+        print("Not installing or switching on GNOME Shell extensions, Toshy's own included "
+                "('--skip-gnome-extensions' was given).")
     else:
+        own_session = detect_own_session()
+        own_ext = gnome_own_extension.install_own_extension(
+            shipped_path(gnome_own_extension.COPIES_FOLDER), home_dir, env_ctx.SESSION_TYPE, own_session,
+            out=print)
         # NixOS's GNOME Shell calls 'unzip' by its store path, so 'unzip' on PATH does not matter
         on_nixos = env_ctx.DISTRO_ID in distro_groups_map['nixos-based']
-        report = gnome_ext_install.install_gnome_extensions(env_ctx.SESSION_TYPE, detect_own_session(),
+        report = gnome_ext_install.install_gnome_extensions(env_ctx.SESSION_TYPE, own_session,
                                                             confirm=ask_gnome_extensions_go_ahead,
-                                                            out=print, unzip_by_full_path=on_nixos)
+                                                            out=print, unzip_by_full_path=on_nixos,
+                                                            window_context=not own_ext.covers)
+
+    on_wayland = env_ctx.SESSION_TYPE == 'wayland'
+    cnfg.gnome_own_ext_ready = own_ext.ready
+    if on_wayland and own_ext.state == gnome_own_extension.NEXT_LOGIN:
+        if own_ext.others_running:
+            # Not through add_reboot_reason(): Toshy works meanwhile, so this is a note, no banner
+            cnfg.reboot_reasons.append('gnome_ext_later')
+        else:
+            cnfg.gnome_ext_relogin_needed = True
 
     if report is None or not report.ran:
-        if env_ctx.SESSION_TYPE == 'wayland':
+        if on_wayland and own_ext.covers:
+            if own_ext.state == gnome_own_extension.RUNNING or own_ext.others_running:
+                cnfg.gnome_wc_ext_active = True
+            elif not own_ext.ready:
+                warn_of_missing_gnome_exts(wc_missing=True, tray_missing=False)
+        elif on_wayland:
             check_gnome_wayland_exts()
         check_gnome_indicator_ext()
         return
 
     # After an 'n' at the acknowledgement, what the look found running
-    cnfg.gnome_wc_ext_active = report.window_context_active
-    wc_missing = env_ctx.SESSION_TYPE == 'wayland' and not report.window_context_active
-    if not wc_missing and report.tray_active:
-        return
+    cnfg.gnome_wc_ext_active = (report.window_context_active
+                                or own_ext.state == gnome_own_extension.RUNNING)
+    wc_missing = on_wayland and not cnfg.gnome_wc_ext_active and not own_ext.ready
+    if wc_missing or not report.tray_active:
+        warn_of_missing_gnome_exts(wc_missing, not report.tray_active)
 
+
+def warn_of_missing_gnome_exts(wc_missing: 'bool', tray_missing: 'bool'):
+    """Say what does not work without the extensions that are missing, and have the user confirm."""
     print()
     print(cnfg.separator)
     print()
     if wc_missing:
         print("No window context extension is running in this GNOME Wayland session.")
         print("Without one, Toshy will NOT remap any keys in a GNOME Wayland session.")
-    if not report.tray_active:
+    if tray_missing:
         print("No tray icon extension is running, so the Toshy icon will NOT appear in the top bar.")
     print("  (See 'Requirements' section in the Toshy README.)")
     ask_for_attn_on_info()
@@ -1865,11 +1907,17 @@ def gnome_extensions_step():
 
 def gnome_extensions_reminder_due():
     """True when the end of the install should remind about GNOME extensions: on GNOME Wayland,
-    unless gnome_extensions_step() saw GNOME Shell report a window context extension running."""
+    unless gnome_extensions_step() saw GNOME Shell report a window context extension running, or put
+    Toshy's own in place for the next login."""
     if cnfg.remind_extensions:
         return True
     return (env_ctx.DESKTOP_ENV == 'gnome' and env_ctx.SESSION_TYPE == 'wayland'
-            and not cnfg.gnome_wc_ext_active)
+            and not cnfg.gnome_wc_ext_active and not cnfg.gnome_own_ext_ready)
+
+
+gnome_extensions_reminder_text  = ("ALERT: No GNOME Shell extension tells Toshy the focused window, and "
+                                    "Wayland+GNOME needs one!\nSee 'Managing shell extensions in GNOME' "
+                                    "in the Toshy README.")
 
 
 # How often a [Y/n] question asks again after an answer it does not take; then nothing is changed.
@@ -9640,8 +9688,8 @@ def uninstall_toshy():
 
     pieces_found = toshy_pieces_in_home()
     if not pieces_found:
-        print("Found no Toshy commands, launchers, autostart entries, services or KWin script "
-                "in this home (already uninstalled?). The steps below make sure.")
+        print("Found no Toshy commands, launchers, autostart entries, services, KWin script or "
+                "GNOME extension in this home (already uninstalled?). The steps below make sure.")
 
     remove_desktop_tweaks()     # also removes the Polo helper from Polo's trusted components
 
@@ -9716,6 +9764,11 @@ def uninstall_toshy():
 
     if env_ctx.WINDOW_MGR == 'kwin_wayland':
         unload_kwin_script_by_path()
+
+    # Toshy's own GNOME Shell extension, wherever it was left behind
+    for problem_text in gnome_own_extension.remove_own_extension(
+            home_dir, on_gnome=env_ctx.DESKTOP_ENV == 'gnome', out=print):
+        error(problem_text)
 
     # try to remove the KDE D-Bus service autostart file
     # autostart_dir_path  = os.path.join(home_dir, '.config', 'autostart')
@@ -9822,9 +9875,9 @@ def uninstall_toshy():
 def toshy_pieces_in_home():
     """The paths in the home that the uninstall removes and that are there now: the 'toshy-*'
     commands in '~/.local/bin' (dangling links included), the Toshy autostart entries, app
-    launchers, icons and systemd user units, the KWin script folder, and the antiX startup
-    script when it holds the Toshy block. Not the '~/.config/toshy' folder, which the
-    uninstall keeps."""
+    launchers, icons and systemd user units, the KWin script folder, the folder of the GNOME Shell
+    extension, and the antiX startup script when it holds the Toshy block. Not the
+    '~/.config/toshy' folder, which the uninstall keeps."""
     local_share = os.path.join(home_dir, '.local', 'share')
     patterns = [os.path.join(home_local_bin, 'toshy-*'),
                 os.path.join(autostart_dir_path, 'Toshy_*.desktop'),
@@ -9836,7 +9889,8 @@ def toshy_pieces_in_home():
                 os.path.join(local_share, 'icons', 'hicolor', 'scalable', 'apps',
                                 'toshy_tray_*.svg'),
                 os.path.join(home_dir, '.config', 'systemd', 'user', 'toshy-*.service'),
-                os.path.join(local_share, 'kwin', 'scripts', 'toshy-dbus-notifyactivewindow')]
+                os.path.join(local_share, 'kwin', 'scripts', 'toshy-dbus-notifyactivewindow'),
+                gnome_own_extension.extension_folder(home_dir)]
     found = []
     for pattern in patterns:
         found.extend(glob.glob(glob.escape(os.path.dirname(pattern)) + os.sep
@@ -10025,9 +10079,9 @@ def start_toshy_without_systemd(permissions_due):
         return None
 
     old_pids = keymapper_pids()
-    if cnfg.polo_relogin_needed:
+    if cnfg.polo_relogin_needed or cnfg.gnome_ext_relogin_needed:
         # The keymapper would run without knowing the windows until the login that starts Polo's
-        # helper, and that login starts Toshy too
+        # helper or GNOME's extension, and that login starts Toshy too
         return start_login_first, bool(old_pids), None
     if not in_own_desktop_session():
         return (start_login_first if permissions_due else start_elsewhere), bool(old_pids), None
@@ -10143,6 +10197,8 @@ def finish_install_with_reboot_check():
     # Added after the check above, so that working device permissions cannot cancel it.
     if cnfg.polo_relogin_needed:
         add_reboot_reason('polo')
+    if cnfg.gnome_ext_relogin_needed:
+        add_reboot_reason('gnome_ext')
 
     if cnfg.should_reboot:
         # create reboot reminder temp file, in case installer is run again before a reboot
@@ -10198,11 +10254,8 @@ def finish_install_with_reboot_check():
         print(cnfg.separator)
         print()
 
-    def print_gnome_extensions_alert():
-        print(f'You MUST install GNOME EXTENSIONS if using Wayland+GNOME! See Toshy README.')
-
     if gnome_extensions_reminder_due():
-        print_gnome_extensions_alert()
+        print(gnome_extensions_reminder_text)
 
 
 def run_install_sequence(cnfg: InstallerSettings):
@@ -10544,6 +10597,9 @@ def run_user_files_sequence(cnfg: InstallerSettings):
     if input_group_warned:
         print(f'{lb}  >>  Once group membership and udev rules are in place, you must')
         print(f'{lb}  >>  log out and back in (or reboot) before Toshy can work.')
+    if cnfg.gnome_ext_relogin_needed:
+        for reason_line in reason_line_texts(['gnome_ext']):
+            print(f'{lb}  >>  {reason_line}')
     if tray_restarted:
         print(f'{lb}  Tray icon has been (re)started with the updated files.')
     elif cnfg.autostart_tray_icon:
@@ -10557,7 +10613,7 @@ def run_user_files_sequence(cnfg: InstallerSettings):
     print()
 
     if gnome_extensions_reminder_due():
-        print(f'You MUST install GNOME EXTENSIONS if using Wayland+GNOME! See Toshy README.')
+        print(gnome_extensions_reminder_text)
 
     safe_shutdown(0)
 
@@ -11179,7 +11235,7 @@ def main():
     subparser_install.add_argument(
         '--skip-gnome-extensions',
         action='store_true',
-        help='Do not ask GNOME Shell to install or enable the GNOME Shell extensions Toshy uses.'
+        help="Do not install or enable the GNOME Shell extensions Toshy uses, Toshy's own included."
     )
     subparser_install.add_argument(
         '--remove-cosmic-compose-key',
@@ -11233,7 +11289,7 @@ def main():
     subparser_user_files.add_argument(
         '--skip-gnome-extensions',
         action='store_true',
-        help='Do not ask GNOME Shell to install or enable the GNOME Shell extensions Toshy uses.'
+        help="Do not install or enable the GNOME Shell extensions Toshy uses, Toshy's own included."
     )
     subparser_user_files.add_argument(
         '--remove-cosmic-compose-key',
@@ -11277,7 +11333,7 @@ def main():
     subparser_nix_install.add_argument(
         '--skip-gnome-extensions',
         action='store_true',
-        help='Do not ask GNOME Shell to install or enable the GNOME Shell extensions Toshy uses.'
+        help="Do not install or enable the GNOME Shell extensions Toshy uses, Toshy's own included."
     )
     subparser_nix_install.add_argument(
         '--remove-cosmic-compose-key',

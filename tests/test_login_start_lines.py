@@ -93,7 +93,7 @@ class _Scene:
         return folder / 'startup'
 
     def closing(self, command_name='install', init_system='runit', reasons=(), marker=False,
-                polo_relogin=False, group_warned=False):
+                polo_relogin=False, gnome_relogin=False, group_warned=False):
         """The '>>' lines of the closing as one text, after the real login entry step"""
         which = shutil.which
         stand_ins = {
@@ -117,6 +117,7 @@ class _Scene:
             installer.cnfg = cnfg = installer.InstallerSettings()
             cnfg.toshy_dir_path = str(self.toshy_dir)
             cnfg.init_system = init_system
+            cnfg.gnome_ext_relogin_needed = gnome_relogin
             installer.autostart_config_nonsystemd()
             for reason_word in reasons:
                 installer.add_reboot_reason(reason_word)
@@ -181,9 +182,17 @@ def test_nothing_with_systemd_or_an_unknown_init_system(scene, command_name, ini
 
 @pytest.mark.parametrize('due', [
     dict(reasons=['group']), dict(reasons=['path', 'udev', 'path']), dict(marker=True),
-    dict(polo_relogin=True), dict(command_name='install-user-files', group_warned=True)])
+    dict(polo_relogin=True), dict(gnome_relogin=True), dict(command_name='install-user-files', group_warned=True)])
 def test_the_next_login_must_come_first(scene, due):
     _assert_says(scene.closing(**due), IF_ENTRIES_RUN, START_LATER)
+
+
+@pytest.mark.parametrize('command_name', COMMANDS)
+def test_gnome_starts_its_extension_at_login(scene, command_name):
+    wanted = "GNOME starts Toshy's window extension at login. Log out and back in"
+    for init_system in ('systemd', 'runit'):
+        assert wanted in scene.closing(command_name, init_system=init_system, gnome_relogin=True)
+        assert wanted not in scene.closing(command_name, init_system=init_system)
 
 
 def test_other_reasons_do_not_wait_for_the_next_login(scene):

@@ -232,6 +232,43 @@ def test_gnome_through_the_keymapper(bench, command, tmp_path):             # no
     view.interrupt()
 
 
+EXTENSIONS_CODE = r'''
+import dbus, dbus.service, dbus.mainloop.glib
+from gi.repository import GLib
+
+
+class Shell(dbus.service.Object):
+    @dbus.service.method('org.freedesktop.DBus.Properties', in_signature='ss', out_signature='v')
+    def Get(self, _interface, name):
+        return {'ShellVersion': '49.10', 'UserExtensionsEnabled': True}[name]
+
+    @dbus.service.method('org.gnome.Shell.Extensions', in_signature='s', out_signature='a{sv}')
+    def GetExtensionInfo(self, uuid):
+        return {'uuid': uuid, 'state': 2.0, 'enabled': False, 'description': "it's \"quoted\""}
+
+
+dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+bus = dbus.SessionBus()
+shell = Shell(bus, '/org/gnome/Shell')
+bus.request_name('org.gnome.Shell')
+print('SHELL up', flush=True)
+GLib.MainLoop().run()
+'''
+
+
+@pytest.mark.skipif(not os.path.exists('/usr/bin/gdbus'), reason="needs the 'gdbus' command")
+def test_state_of_toshys_own_gnome_extension(bench, command, tmp_path):     # noqa: F811
+    text = command('wayland', 'gnome-shell', '--session').read_to_end()
+    assert "'window-info@toshy.app'): its state is not known" in text, text
+    shell_path = tmp_path / 'shell.py'
+    shell_path.write_text(EXTENSIONS_CODE)
+    bench.child(Child, str(shell_path)).wait_for('SHELL up')
+    text = command('wayland', 'gnome-shell', '--session').read_to_end()
+    assert "'window-info@toshy.app'), is switched off" in text, text
+    assert 'gnome-extensions enable window-info@toshy.app' in text, text
+    assert 'window-info' not in command('wayland', 'kwin_wayland', '--session').read_to_end()
+
+
 @pytest.mark.parametrize('session_type, window_mgr, options, wanted, unwanted', [
     ('wayland', 'kwin_wayland', ['--list'], "'--list' cannot list", 'Followed until'),
     ('wayland', 'gnome-shell', ['--list'], "'--list' cannot list", 'Followed until'),

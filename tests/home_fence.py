@@ -653,7 +653,7 @@ SNAPSHOT_FOLDERS = (
     ('.local/bin',                              ('toshy', 'tshysvc'),   ()),
     ('.local/share/applications',               ('toshy', 'Toshy'),     ()),
     ('.local/share/kwin/scripts',               ('toshy',),             ()),
-    ('.local/share/gnome-shell/extensions',     ('toshy', 'Toshy', 'xremap'), ()),
+    ('.local/share/gnome-shell/extensions',     ('toshy', 'Toshy', 'window-info', 'xremap'), ()),
     ('.local/state/toshy',                      None,                   ()),
 )
 SNAPSHOT_FILES = ('.config/kwinrc', '.config/kglobalshortcutsrc')

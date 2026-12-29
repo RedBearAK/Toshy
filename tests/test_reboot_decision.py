@@ -329,7 +329,7 @@ class _Closing:
 
 
 def _run_closing(fake_subprocess, devices, reasons=(), quirk_installed=None,
-                 marker_present=False, polo_relogin=False, session_type='wayland',
+                 marker_present=False, polo_relogin=False, gnome_relogin=False, session_type='wayland',
                  init_system='systemd', systemctl_present=True):
     """Run finish_install_with_reboot_check() with the reasons recorded as the install steps
     record them, the stand-ins in place and print() captured. 'init_system' other than
@@ -366,6 +366,7 @@ def _run_closing(fake_subprocess, devices, reasons=(), quirk_installed=None,
             installer.cnfg.remind_extensions = False
             installer.cnfg.dwt_quirk_installed = quirk_installed
             installer.cnfg.systemctl_present = systemctl_present
+            installer.cnfg.gnome_ext_relogin_needed = gnome_relogin
             installer.cnfg.init_system = init_system
             for reason_word in reasons:
                 installer.add_reboot_reason(reason_word)
@@ -941,6 +942,31 @@ def test_polo_reason_survives_the_skip():
     return True
 
 
+def test_gnome_extension_waits_for_a_login():
+    """The keymapper runs, but nothing tells it the window before the login: the banner stays, as
+    for Polo. With another extension at work meanwhile it is a note, also when the check fails."""
+    for restart_answers in (('0', '0'), ('1', '3')):
+        with _Devices() as devices:
+            closing = _run_closing(_FakeSubprocess(restart_answers=restart_answers), devices, gnome_relogin=True)
+        assert closing.has_banner() and closing.marker_calls == [], closing.output_text
+        assert "GNOME starts Toshy's window extension at login. Log out and back in" in _alert_text(closing)
+
+        saved_class = installer.InstallerSettings
+        class NotedSettings(saved_class):
+            def __init__(self):
+                super().__init__()
+                self.reboot_reasons = ['gnome_ext_later']
+        installer.InstallerSettings = NotedSettings
+        try:
+            with _Devices() as devices:
+                closing = _run_closing(_FakeSubprocess(restart_answers=restart_answers), devices)
+        finally:
+            installer.InstallerSettings = saved_class
+        assert not closing.has_banner(), closing.output_text
+        assert "NOTE: GNOME starts Toshy's own window extension at the next login. Until then" in _alert_text(closing)
+    return True
+
+
 def test_passed_check_keeps_relogin_reasons_as_notes():
     """The check passes: the permission reasons go (and the marker with them), the PATH and
     Cinnamon reasons stay as notes in the no-reboot ending, without a banner, in the order
@@ -1252,6 +1278,7 @@ def main() -> int:
         test_reasons_together,
         test_marker_from_earlier_run,
         test_polo_reason_survives_the_skip,
+        test_gnome_extension_waits_for_a_login,
         test_passed_check_keeps_relogin_reasons_as_notes,
         test_reason_lines_without_a_reason,
         test_touchpad_in_udev_db,

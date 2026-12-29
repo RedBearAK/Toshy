@@ -138,7 +138,8 @@ starts and returns; they go on by themselves once the gate opens.
 - **Restarts:** after a failure, 5 seconds later, at most 25 starts in 300 seconds. Status 79 (no
   usable Python runtime) is not retried.
 - **Who needs one:** the keymapper on KWin, COSMIC, Polo and most wlroots compositors. On GNOME
-  it asks a shell extension; on Cinnamon, Pantheon, sway and Hyprland it has its own way to ask.
+  it asks a shell extension, Toshy's own first; on Cinnamon, Pantheon, sway and Hyprland it has
+  its own way to ask.
 - **On KWin** the companion loads a small script into KWin, which reports the focused window.
   Until the first report has come, the companion says that it has no window yet. If the script
   cannot be loaded directly, or reports no window within 15 seconds, a helper checks it, installs

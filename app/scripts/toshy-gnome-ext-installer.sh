@@ -6,12 +6,15 @@
 # another desktop). An extension unpacked this way is loaded by GNOME Shell only at the next login,
 # so this script switches it on for that login and says so.
 #
-# Installs one window context extension, as Toshy needs only one: none when one of the three is
-# installed already and supports the installed GNOME Shell, else the first missing one in the list
-# that has a release for it. Installs the tray icon extension when no known tray icon extension is
-# installed that supports it. An extension already installed (in the user's folder or a system
-# folder) is left alone; one whose release does not support this GNOME Shell (left behind by a
-# GNOME upgrade) is reported and does not count.
+# Toshy's own window context extension is not on extensions.gnome.org: the Toshy installer puts it in
+# place, and this script only sees whether it is there.
+#
+# Installs one window context extension, as Toshy needs only one: none when Toshy's own or one of
+# the three others is installed already and supports the installed GNOME Shell, else the first
+# missing one in the list that has a release for it. Installs the tray icon extension when no known
+# tray icon extension is installed that supports it. An extension already installed (in the user's
+# folder or a system folder) is left alone; one whose release does not support this GNOME Shell
+# (left behind by a GNOME upgrade) is reported and does not count.
 #
 # Needs: bash, curl, python3 (for the JSON), gnome-shell, gnome-extensions (GNOME 3.34 and later).
 #
@@ -20,8 +23,11 @@
 # may hide a return code/error value. (Prevent Shellcheck warning SC2155.)
 
 
+OWN_EXTENSION="window-info@toshy.app|Toshy Window Info"
+
 # "<UUID>|<name>" for the window context extensions, in the order of the README
 WINDOW_CONTEXT_EXTENSIONS=(
+    "${OWN_EXTENSION}"
     "xremap@k0kubun.com|Xremap"
     "window-calls-extended@hseliger.eu|Window Calls Extended"
     "focused-window-dbus@flexagoon.com|Focused Window D-Bus"
@@ -112,9 +118,10 @@ in_enabled_setting() {
 }
 
 
+# Also true for one that a running GNOME Shell will know only from the next login on
 is_enabled() {
     local uuid="$1"
-    enabled_extensions | grep -qxF -- "${uuid}"
+    enabled_extensions | grep -qxF -- "${uuid}" || in_enabled_setting "${uuid}"
 }
 
 
@@ -394,7 +401,8 @@ main() {
             case "${pass}" in
                 enabled)    { supported_extension_dir "${uuid}" "${gnome_version}" >/dev/null && is_enabled "${uuid}"; } || continue ;;
                 installed)  supported_extension_dir "${uuid}" "${gnome_version}" >/dev/null || continue ;;
-                missing)    installed_extension_dir "${uuid}" >/dev/null && continue ;;
+                missing)    [[ "${entry}" == "${OWN_EXTENSION}" ]] && continue
+                            installed_extension_dir "${uuid}" >/dev/null && continue ;;
             esac
             if ensure_extension "${uuid}" "${name}" "${gnome_version}"; then
                 wc_ok=1
@@ -434,7 +442,9 @@ main() {
         echo "Log out and back in to start the extensions installed now."
     fi
     if [[ ${wc_ok} -eq 0 ]]; then
-        echo "No window context extension that supports GNOME Shell '${gnome_version}' is installed. Install one of these by hand:"
+        echo "No window context extension that supports GNOME Shell '${gnome_version}' is installed."
+        echo "The Toshy installer, run inside the GNOME session, installs Toshy's own if it has one for this version."
+        echo "Or install one of these by hand:"
         echo "  - https://extensions.gnome.org/extension/5060/xremap/"
         echo "  - https://extensions.gnome.org/extension/4974/window-calls-extended/"
         echo "  - https://extensions.gnome.org/extension/5592/focused-window-d-bus/"
