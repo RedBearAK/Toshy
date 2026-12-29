@@ -54,10 +54,18 @@ check_and_update_repos_to_vault() {
     then
         echo "Refreshing YUM cache..."
         sudo yum clean all
-        sudo yum makecache
-        echo "YUM cache has been refreshed."
+        if sudo yum makecache; then
+            lists_loaded=true
+            echo "YUM cache has been refreshed."
+        else
+            lists_loaded=false
+        fi
     fi
 }
+
+# The last YUM 'makecache' decides, and a failed one of DNF also counts. A success of DNF does not
+# make up for YUM: on CentOS 7 it ignores repos that can't be reached, and still reports success.
+lists_loaded=true
 
 # Call once before trying to install SCL repos
 check_and_update_repos_to_vault
@@ -113,8 +121,29 @@ if command -v dnf &> /dev/null
 then
     echo "Refreshing DNF cache..."
     sudo dnf clean all
-    sudo dnf makecache
-    echo "DNF cache has been refreshed."
+    if sudo dnf makecache; then
+        echo "DNF cache has been refreshed."
+    else
+        lists_loaded=false
+    fi
+fi
+
+problems=()
+$lists_loaded || problems+=("The package lists could not be loaded from the repos.")
+# The main installer can't start without Python, and installs packages with DNF
+for needed_cmd in python3 dnf; do
+    if ! command -v "$needed_cmd" &> /dev/null; then
+        problems+=("The command '$needed_cmd' is missing. To install it: sudo yum install $needed_cmd")
+    fi
+done
+
+if [ "${#problems[@]}" -gt 0 ]; then
+    echo ""
+    echo "Your CentOS system is NOT ready for installing Toshy yet:"
+    printf '  - %s\n' "${problems[@]}"
+    echo "Look for the cause in the messages above, solve it, and run this script again."
+    echo ""
+    exit 1
 fi
 
 echo "Your CentOS system is fully prepped for installing Toshy."
