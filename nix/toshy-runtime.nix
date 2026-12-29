@@ -41,9 +41,10 @@
 let
   # Version pins are applied as a package-set overlay so that EVERY package
   # in the set resolves to the pinned versions, including transitive
-  # dependents (i3ipc depends on python-xlib; without the overlay, the
-  # standard 0.33 rides into the environment alongside the pinned 0.31 and
-  # shadows it, which is exactly what tester logs showed).
+  # dependents (i3ipc, a dependency until the keymapper asked sway's socket
+  # itself, depends on python-xlib; without the overlay, the standard 0.33
+  # rode into the environment alongside the pinned 0.31 and shadowed it,
+  # which is exactly what tester logs showed).
   pythonPinned = python3.override {
     packageOverrides = pyFinal: pyPrev: {
 
@@ -133,7 +134,6 @@ let
       appdirs
       dbus-python
       evdev
-      i3ipc
       inotify-simple
       ordered-set
       pywayland

@@ -43,7 +43,7 @@ The keymapper needs to know the focused window's application class and title to 
 Supported standalone, with no Toshy components (the keymapper queries these directly):
 
 - **X11/Xorg sessions** (any window manager, via `Xlib`)
-- **Sway** (via `i3ipc`)
+- **Sway** (via its IPC socket)
 - **Hyprland** (via its IPC command socket)
 - **Pantheon** (via D-Bus queries to the DE's own Gala WM)
 
@@ -146,7 +146,7 @@ When the config asks `environ_api()` for a session type and window manager pair 
 
 ## Configuration
 
-By default the configuration is read from `~/.config/xwaykeyz/config.py` (override with `-c`). The configuration file is Python. For a small example see [`example/config.py`](https://github.com/RedBearAK/xwaykeyz/blob/main/example/config.py); for a very large real-world example see the [Toshy config](https://github.com/RedBearAK/toshy/blob/main/default-toshy-config/toshy_config.py).
+By default the configuration is read from `~/.config/xwaykeyz/config.py` (override with `-c`). The configuration file is Python. For a small example see [`example/config.py`](https://github.com/RedBearAK/xwaykeyz/blob/main/example/config.py); for a very large real-world example see the [Toshy config](https://github.com/RedBearAK/toshy/blob/main/app/default-toshy-config/toshy_config.py).
 
 The configuration API at a glance:
 
