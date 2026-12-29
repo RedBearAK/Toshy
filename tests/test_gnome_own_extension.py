@@ -448,6 +448,31 @@ def test_state_text(place, info, folder, version, main_switch, wanted):
     assert max(len(line) for line in text.splitlines()) <= 100, text
 
 
+def test_state_text_while_another_one_runs(place):
+    """Before the login that starts Toshy's own, Toshy works if one of the others runs."""
+    own.put_in_place(str(place.copies / 'from-45'), str(place.target))
+    xremap, calls = 'xremap@k0kubun.com', 'window-calls-extended@hseliger.eu'
+    runs, off = 1, 2
+    cases = [
+        ({xremap: runs}, "Until then Toshy works with 'Xremap'."),
+        ({xremap: off, calls: runs}, "Until then Toshy works with 'Window Calls Extended'."),
+        ({calls: runs, 'dash@example.org': runs, xremap: runs}, 'Until then Toshy works with one of the others that run now.'),
+        ({xremap: off, 'dash@example.org': runs}, None),
+    ]
+    for states, wanted in cases:
+        shell = FakeShell({uuid: info_dict(uuid, state) for uuid, state in states.items()})
+        text = own.own_extension_state_text(str(place.copies), place.home, bus=shell.bus())
+        if wanted:
+            assert wanted in text and 'is installed\nand takes over at the next login' in text, text
+            assert 'Log out' not in text and 'not loaded' not in text, text
+        else:
+            assert 'has not loaded it yet' in text and 'Until then' not in text, text
+        assert max(len(line) for line in text.splitlines()) <= 100, text
+    # The list cannot be read: the plain advice
+    shell = FakeShell({xremap: info_dict(xremap, 1)}, list_error=(1, b'', b'Error: no list\n'))
+    assert 'has not loaded it yet' in own.own_extension_state_text(str(place.copies), place.home, bus=shell.bus())
+
+
 def test_state_text_by_the_setting_alone(place):
     """GNOME 3.32 has no property for the main switch, and lists every extension as off then."""
     def text(**settings):

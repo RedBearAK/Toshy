@@ -453,6 +453,12 @@ def own_extension_state_text(copies_dir: 'str', home_dir: 'str', bus=None, setti
                 f"One of the other extensions that the Toshy README names can do its work.")
     if not info:
         if os.path.isdir(extension_folder(home_dir)):
+            listing = bus.list_extensions().first_value
+            others = window_context_running(listing) if isinstance(listing, dict) else []
+            if others:
+                other_one = f"'{others[0][1]}'" if len(others) == 1 else 'one of the others that run now'
+                return (f"{start}, is installed\nand takes over at the next login. "
+                        f"Until then Toshy works with {other_one}.")
             return (f"{start}, is installed,\nbut GNOME Shell has not loaded it yet. "
                     f"Log out and back in to start it.")
         return f"{start}, is not installed.\nRun 'toshy-reinstall', then log out and back in."

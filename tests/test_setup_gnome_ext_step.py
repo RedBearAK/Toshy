@@ -215,6 +215,24 @@ def test_own_extension_decides_about_the_others():
     return True
 
 
+def test_closing_note_names_the_other_one():
+    """Only when it is one: (others running, names in the report or None if its step did not run)"""
+    longest = max((name for _uuid, name in installer.gnome_ext_install.WINDOW_CONTEXT_EXTENSIONS), key=len)
+    cases = [(['Xremap'], ['Xremap'], 'Xremap'), ([], [longest], longest), (['Focused Window D-Bus'], None, 'Focused Window D-Bus'),
+                (['Xremap', longest], ['Xremap', longest], None), (['Xremap', longest], None, None)]
+    for others, names, named in cases:
+        report = make_report(ran=names is not None, window_context=bool(names))
+        report.window_context_names = names or []
+        with _Patched('gnome', 'wayland', report, own_state='next-login', others=others):
+            installer.gnome_extensions_step()
+            assert installer.cnfg.reboot_reasons == ['gnome_ext_later'], (others, names)
+            lines = installer.reason_line_texts(installer.cnfg.reboot_reasons)
+        wanted = f"uses '{named}'." if named else 'uses the other one that runs now.'
+        assert wanted in ' '.join(lines) and max(len(line) for line in lines) <= 72, lines
+        assert lines[0] == "ALERT: GNOME starts Toshy's own window extension at the next login."
+    return True
+
+
 def test_nixos_shell_calls_unzip_by_full_path():
     # NixOS's GNOME Shell calls 'unzip' by its store path: the installer says so to the step, which
     # then does not look for 'unzip' on PATH. Other distros, Nix on them included, do not.
@@ -614,6 +632,7 @@ def test_prompt_text_and_answers():
         assert installer.ask_gnome_extensions_go_ahead([], [(TRAY_KIND, TRAY_NAME)], []) is True
     text = '\n'.join(console.lines)
     assert 'or Cancel to skip it. Before each' in text and 'window' not in text.casefold(), text
+    assert "Before each install, the installer sends the extension's ID" in text.replace('\n', ' '), text
     # A bridge until the login that starts Toshy's own, alone and with the tray icon extension
     for install in ([(WC_KIND, 'Xremap')], [(WC_KIND, 'Xremap'), (TRAY_KIND, TRAY_NAME)]):
         with _Console(_Answers('n')) as console:
@@ -738,6 +757,7 @@ def _run_real_step(run_fn, listing, answers, stubs, own_state='no-copy', without
     def remember():
         seen['gnome_wc_ext_active'] = installer.cnfg.gnome_wc_ext_active
         seen['reminder_due'] = installer.gnome_extensions_reminder_due()
+        seen['later_text'] = ' '.join(installer.reason_line_texts(['gnome_ext_later']))
         seen['login'] = (installer.cnfg.gnome_ext_relogin_needed, list(installer.cnfg.reboot_reasons))
         seen['skip_gnome_exts'] = installer.cnfg.skip_gnome_exts
         seen['install_options'] = installer.given_options_text('install')
@@ -820,6 +840,13 @@ def test_bridge_until_the_login():
         assert answers_in.prompts == [PROMPT_LINE] * len(answers) and answers_in.answers == [], (label, text)
         assert seen['login'] == login, (label, seen)
         assert seen['reminder_due'] is (own_state in ('switched-off', 'all-off')), (label, seen)
+        # The closing note names the one that runs
+        if login == bridged:
+            running = [name for _uuid, name in installer.gnome_ext_install.window_context_running(bus.listing)]
+            assert len(running) == 1, label
+            assert f"Until then Toshy uses '{running[0]}'. After that login you can remove that one" in seen['later_text']
+        else:
+            assert 'uses the other one that runs now' in seen['later_text'], (label, seen)
         window_asked = bool(answers) and more.get('version') != '3.34.4'
         assert ('Another one can do its work until then' in text) is window_asked, (label, text)
         heading = "one of them is enough until Toshy's own starts"
@@ -887,6 +914,7 @@ def main():
         test_only_on_gnome,
         test_own_extension_decides_about_the_others,
         test_bridge_until_the_login,
+        test_closing_note_names_the_other_one,
         test_nixos_shell_calls_unzip_by_full_path,
         test_skip_option_and_unreachable_shell_use_old_checks,
         test_an_enabled_one_found_in_the_folders_needs_no_reminder,

@@ -649,7 +649,8 @@ class StepReport:
     caller falls back to its own checks. 'outcomes' maps each UUID handled to a word. 'declined'
     is True when the user chose to leave the extensions as they are at the acknowledgement; then
     'ran' is True, nothing was changed, 'outcomes' is empty, and the two '_active' values say
-    what the look found running."""
+    what the look found running. 'window_context_names' names the window context extensions that
+    run, for a message."""
 
     def __init__(self):
         self.ran = False
@@ -658,6 +659,7 @@ class StepReport:
         self.shell_version = ''
         self.outcomes = {}
         self.window_context_active = False
+        self.window_context_names = []
         self.tray_active = False
 
 
@@ -1108,6 +1110,7 @@ def install_gnome_extensions(session_type: 'str', own_session: 'str', confirm, o
         if answer is not True:
             report.declined = True
             report.window_context_active = bool(running_wc)
+            report.window_context_names = running_wc
             report.tray_active = bool(running_tray)
             out("Leaving the GNOME Shell extensions as they are. To get them later, run the "
                 "installer again.")
@@ -1118,7 +1121,8 @@ def install_gnome_extensions(session_type: 'str', own_session: 'str', confirm, o
         if isinstance(fresh_listing, dict):
             listing = fresh_listing
             if plan_changes(listing, window_context).is_empty():
-                report.window_context_active = bool(window_context_running(listing))
+                report.window_context_names = [name for _uuid, name in window_context_running(listing)]
+                report.window_context_active = bool(report.window_context_names)
                 report.tray_active = bool(tray_running(listing))
                 if report.tray_active and (report.window_context_active or not window_context):
                     out("The extensions Toshy uses run now, so nothing is changed.")
@@ -1158,10 +1162,11 @@ def install_gnome_extensions(session_type: 'str', own_session: 'str', confirm, o
         tray_active = report.outcomes.get(offer_uuid) in RUNNING_OUTCOMES
 
     if window_context:
-        report.window_context_active = any(report.outcomes.get(uuid) in RUNNING_OUTCOMES
-                                            for uuid, _name in WINDOW_CONTEXT_EXTENSIONS)
+        report.window_context_names = [name for uuid, name in WINDOW_CONTEXT_EXTENSIONS
+                                        if report.outcomes.get(uuid) in RUNNING_OUTCOMES]
     else:
-        report.window_context_active = bool(running_wc)
+        report.window_context_names = running_wc
+    report.window_context_active = bool(report.window_context_names)
     report.tray_active = tray_active
     return report
 

@@ -367,6 +367,8 @@ class InstallerSettings:
         self.gnome_own_ext_ready    = None      # True when Toshy's own runs, or will from the next login on
         # True when nothing tells the keymapper the window before the login that starts Toshy's own
         self.gnome_ext_relogin_needed = False
+        # The name of the only other one that runs until that login, for the closing note
+        self.gnome_ext_meanwhile    = None
         self.dwt_quirk_installed    = None      # True when this run installed the quirk
         self.should_reboot          = None
         # Why a reboot (or a new login) is due, words of reboot_reason_lines in the order they
@@ -953,6 +955,11 @@ reboot_reason_lines             = {
                         'Until then Toshy uses the other one that runs now. After that login',
                         'you can remove the other one, if you want.'),
 }
+# Instead of the lines of 'gnome_ext_later', when the other extension can be named
+gnome_ext_later_named_lines     = (
+    "ALERT: GNOME starts Toshy's own window extension at the next login.",
+    "Until then Toshy uses '{name}'. After that login you",
+    'can remove that one, if you want.')
 # The reasons the reboot marker stands for: a later run before the reboot shows them again.
 marker_reboot_reasons           = ('group', 'udev', 'marker')
 # Added to the 'path' line on SteamOS, where the logout it offers as the fallback ends the
@@ -984,6 +991,9 @@ def reason_line_texts(reason_words):
         reason_lines = reboot_reason_lines.get(reason_word, permissions_reboot_line)
         if reason_word == 'path' and on_steamos:
             reason_lines = reason_lines + steamos_logout_line
+        other_name = getattr(cnfg, 'gnome_ext_meanwhile', None)
+        if reason_word == 'gnome_ext_later' and other_name:
+            reason_lines = [text.format(name=other_name) for text in gnome_ext_later_named_lines]
         for reason_line in reason_lines:
             if reason_line not in shown_lines:
                 shown_lines.append(reason_line)
@@ -1825,9 +1835,10 @@ def ask_gnome_extensions_go_ahead(switch_on, install, install_if_needed, bridge=
         if gnome_ext_install.KIND_WINDOW_CONTEXT in planned_kinds:
             print("Install there to confirm it, or Cancel to skip it (after a cancelled window")
             print("context extension, the next one in the list, if any, is offered). Before each")
+            print("install, the installer sends the extension's ID and the GNOME Shell version to")
         else:
-            print("Install there to confirm it, or Cancel to skip it. Before each")
-        print("install, the installer sends the extension's ID and the GNOME Shell version to")
+            print("Install there to confirm it, or Cancel to skip it. Before each install, the")
+            print("installer sends the extension's ID and the GNOME Shell version to")
         print("extensions.gnome.org, to check that a release for this version exists.")
     print()
     for _attempt in range(GNOME_EXT_ANSWER_TRIES):
@@ -1890,6 +1901,9 @@ def gnome_extensions_step():
         if report.window_context_active if report.ran else own_ext.others_running:
             # Not through add_reboot_reason(): Toshy works meanwhile, so this is a note, no banner
             cnfg.reboot_reasons.append('gnome_ext_later')
+            other_names = report.window_context_names if report.ran else own_ext.others_running
+            if len(other_names) == 1:
+                cnfg.gnome_ext_meanwhile = other_names[0]
         else:
             cnfg.gnome_ext_relogin_needed = True
 
