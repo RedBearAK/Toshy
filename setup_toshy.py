@@ -9097,6 +9097,32 @@ def remove_tweaks_KDE():
         print(f'Disabled "Only one window per application" task switcher option.')
 
 
+def read_font_version(font_path):
+    """Return the version text stored in a TrueType font file, or an empty string if it has none"""
+    try:
+        with open(font_path, 'rb') as font_file:
+            data = font_file.read()
+
+        def number(offset, size=2):
+            return int.from_bytes(data[offset:offset + size], 'big')
+
+        # The table list: 16 bytes for each table (tag, checksum, offset, length)
+        for entry in range(12, 12 + 16 * number(4), 16):
+            if data[entry:entry + 4] != b'name':
+                continue
+            table           = number(entry + 8, 4)
+            strings         = table + number(table + 4)
+            for record in range(table + 6, table + 6 + 12 * number(table + 2), 12):
+                # Text number 5 is the version, on platform 3 (Windows) always in UTF-16
+                if number(record) == 3 and number(record + 6) == 5:
+                    start   = strings + number(record + 10)
+                    text    = data[start:start + number(record + 8)].decode('utf-16-be')
+                    return text if text.isprintable() else ''
+    except (OSError, ValueError):
+        pass
+    return ''
+
+
 def install_coding_font():
     """Utility function to take care of installing the terminal/coding font"""
 
@@ -9247,6 +9273,11 @@ def install_coding_font():
     print(f"Installed font into location:\n  '{final_folder_path}'")
     print(  "If font files were updated, running apps keep using the old version.\n"
             "  Restart terminals/browsers to pick up the new font files.")
+
+    font_files  = sorted(glob.glob(os.path.join(glob.escape(final_folder_path), '*-Regular.ttf')))
+    version     = read_font_version(font_files[0]) if font_files else ''
+    if version:
+        print(f"Font version line:\n  '{version}'")
 
 
 def _show_cinnamon_menu_hotkey_reminder():
