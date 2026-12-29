@@ -155,7 +155,7 @@ def _build_services_section(cnfg, menu_ctx: MenuContext):
         return items_lst
 
     systemd_ok      = menu_ctx.is_systemd
-    systemd_reason  = '' if systemd_ok else 'Service controls need systemd (not detected).'
+    systemd_reason  = '' if systemd_ok else 'Service controls need systemd user services (none here).'
     busy_ok         = not menu_ctx.busy
     busy_reason     = '' if busy_ok else 'Another service action is still running.'
 
@@ -358,7 +358,7 @@ def _build_tools_section(menu_ctx: MenuContext):
         action='show_services_log',
         enabled=(menu_ctx.is_systemd and gui_ok),
         disabled_reason=(gui_reason or
-                         'Services log needs systemd (not detected).'),
+                         'Services log needs systemd user services (none here).'),
         indent=1,
         help_title='Show Services Log',
         help_text=('Follow the output of the Toshy services in a new '
