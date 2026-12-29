@@ -852,7 +852,7 @@ REASON_TEXTS = {
     'cinnamon': ['ALERT: The Cinnamon menu hotkey (Ctrl+Escape, for Cmd+Space) takes',
                  'effect after you log out and back in (or reboot).'],
     'polo':     ['ALERT: Polo starts the window information helper at login. Log out',
-                 'and back in (or reboot) for app-specific shortcuts to work.'],
+                 'and back in (or reboot) for Toshy to remap keys.'],
 }
 
 
