@@ -23,8 +23,10 @@ app
     Toshy itself. Do not edit files in there; an update replaces them.
 
 scripts
-    A link to 'app/scripts', where Toshy's scripts were in older versions. It
-    is there for launchers of your own that use it; Toshy does not need it.
+    A link to 'app/scripts', where Toshy's scripts were in older versions. Toshy
+    does not need it, and an update later in 2027 will remove it. If a launcher
+    or shortcut of your own uses it, change that to 'app/scripts', or better to
+    one of the 'toshy-*' commands.
 
 .venv
     The Python environment that Toshy runs in (not there on every system).
