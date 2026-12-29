@@ -8,12 +8,11 @@ import re
 import json
 import errno
 import time
-import i3ipc
 import socket
+import struct
 
 from codecs import register_error      # a fixed handler name; no codec lookups here
 from random import randint
-from i3ipc import Con
 
 # Removing the typing import to avoid trouble with Python 3.15+
 # from typing import Dict, Optional
@@ -196,6 +195,33 @@ def wait_for_dbus_object(session_bus, bus_name, object_path, service_desc, dbus_
                 f"CTX_WAIT: {service_desc[:1].upper()}{service_desc[1:]} answered on D-Bus at "
                 f"{where} after {waited} s; remapping starts.", flush=True)
         return proxy
+
+
+# Pause between attempts to connect while a compositor's connection queue is full
+SOCKET_CONNECT_RETRY_SECONDS    = 0.002
+
+
+def _connect_within_deadline(sock, path, set_remaining_timeout):
+    """
+    Connect a Unix socket that has a time limit; every provider that talks to a
+    compositor's socket connects through this. The compositors' connection
+    queues are short (sway asks for 3, Hyprland for 10), so a few programs that
+    ask at the same moment fill them. On a socket with a timeout, connect() then
+    fails at once with EAGAIN instead of waiting, and leaves the socket as it
+    was. That is not a hung compositor, so it is tried again until there is room.
+
+    set_remaining_timeout(sock) is called before each attempt. It gives the
+    socket what is left of the query's time, and ends the attempts by raising
+    socket.timeout when nothing is left. Other errors of connect() are the
+    caller's. The caller closes the socket.
+    """
+    while True:
+        set_remaining_timeout(sock)
+        try:
+            sock.connect(path)
+            return
+        except BlockingIOError:
+            time.sleep(SOCKET_CONNECT_RETRY_SECONDS)
 
 
 class WindowContextProviderInterface(abc.ABC):
@@ -712,17 +738,56 @@ class Wl_Wlroots_WindowContext(WindowContextProviderInterface):
         return {"wm_class": self.app_id, "wm_name": self.title, "wndw_ctxt_error": False}
 
 
+class _SwayNotAnswering(Exception):
+    """A sway IPC socket exists but takes no connection, or gives no whole reply, in time."""
+
+
 class Wl_sway_WindowContext(WindowContextProviderInterface):
-    """Window context provider object for Wayland+sway environments"""
+    """
+    Window context provider object for Wayland+sway environments.
+
+    Asks sway's own IPC socket for the window tree, the way 'swaymsg -t get_tree'
+    does, with a new connection for each query, and takes the focused window
+    from it. Nothing is opened at start-up, so the keymapper starts even when
+    the socket is not there yet, and finds it once it appears. The reply is
+    untrusted bytes: decoded leniently, and anything that is not a sway IPC
+    message with a JSON object of a sane size is an error, never a guess that
+    no window has focus. Values from outside (the socket path, OS errors, the
+    reply) reach log lines only through ascii().
+    """
+
+    # The protocol of i3 and sway (sway-ipc(7)): the magic text, then the payload's
+    # length and the message type in the byte order of the machine, then the payload.
+    _IPC_MAGIC = b'i3-ipc'
+    _IPC_HEADER = struct.Struct('=6sII')
+    _IPC_GET_TREE = 4
+    # Seconds a whole query (connect, send, read) may take. A healthy one takes a
+    # few milliseconds at most; sway answers from its event loop, between frames.
+    _IPC_TIMEOUT_SECONDS = 0.2
+    # Seconds after sway did not answer (a query ran out of time, or its socket
+    # refused the connection) during which the provider answers with the error
+    # context at once, without touching the socket. A hung compositor then costs
+    # one timeout per back-off period, not one per key press. A connection queue
+    # that is full for a moment is no reason: see _connect_within_deadline().
+    _IPC_BACKOFF_SECONDS = 3.0
+    # Longest payload used, in bytes; a longer one is unusable, like one that is not
+    # JSON. The tree holds every window, at one to two kilobytes each.
+    _MAX_IPC_PAYLOAD_BYTES = 2 * 1024 * 1024
+    # The socket's name holds sway's process ID, and the keymapper's environment the name
+    # from when it was started
+    _NEW_SOCKET_HINT = 'if sway was started again since, restart the keymapper'
+    # Answer while no window has the keyboard: a layer-shell surface (a launcher), a
+    # lock screen, a disabled output, an empty workspace, or a container of windows
+    _NO_WINDOW = {"wm_class": "sway-no-focused-window", "wm_name": "sway-no-focused-window",
+                    "wndw_ctxt_error": False}
 
     def __init__(self):
-
-        # Create the connection object
-        self.cnxn_obj           = None
-        self._establish_connection()
-
-        self.wm_class           = None
-        self.wm_name            = None
+        # Kind of the problem last logged, None while queries work
+        self.problem_kind   = None
+        # time.monotonic() before which no query is tried after a timeout
+        self.backoff_until  = 0.0
+        # Monotonic time by which the query in progress must be done
+        self.query_deadline = 0.0
 
     @classmethod
     def get_supported_environments(cls):
@@ -732,39 +797,132 @@ class Wl_sway_WindowContext(WindowContextProviderInterface):
             ('wayland', 'swaywm'),
         ]
 
-    def _establish_connection(self):
-        """Establish a connection to sway IPC via i3ipc. Retry indefinitely if unsuccessful."""
-        while True:
+    def _report_problem(self, kind, detail):
+        """Log a problem when its kind differs from the last one logged, not on every query."""
+        if kind != self.problem_kind:
+            error(f'CTX_SWAY: No window context from sway, keys pass through unmapped '
+                    f'until this is resolved.\n\t{detail}')
+            # Recorded only once the line is out: a log call that raised is tried again
+            self.problem_kind = kind
+        return NO_CONTEXT_WAS_ERROR
+
+    def _set_remaining_timeout(self, sock):
+        """Give the socket what is left of the query's time; raise socket.timeout when none is."""
+        remaining = self.query_deadline - time.monotonic()
+        if remaining <= 0:
+            raise socket.timeout('the query ran out of time')
+        sock.settimeout(remaining)
+
+    def _recv_exactly(self, sock, size):
+        """Read size bytes. Raises EOFError when sway closes the connection before that."""
+        chunks = []
+        while size > 0:
+            self._set_remaining_timeout(sock)
+            chunk = sock.recv(min(65536, size))
+            if not chunk:
+                raise EOFError('sway closed the connection before the end of its reply')
+            chunks.append(chunk)
+            size -= len(chunk)
+        return b''.join(chunks)
+
+    def _query_tree(self, path):
+        """
+        Return the payload of sway's answer to GET_TREE, as bytes. Raises
+        _SwayNotAnswering when the socket does not take the connection or the
+        whole reply does not arrive in time, ValueError when the answer is not a
+        usable sway IPC message, EOFError when it is cut off, OSError otherwise.
+        """
+        self.query_deadline = time.monotonic() + self._IPC_TIMEOUT_SECONDS
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             try:
-                self.cnxn_obj = i3ipc.Connection(auto_reconnect=True)
-                debug(f'CTX_SWAY: Connection object created.')
-                break
-            # i3ipc.Connection() class may return generic Exception, or ConnectionError
-            except (ConnectionError, Exception) as cnxn_err:
-                error(f'ERROR: Problem connecting to sway IPC via i3ipc:\n\t{cnxn_err}')
-                time.sleep(3)
+                _connect_within_deadline(sock, path, self._set_remaining_timeout)
+                self._set_remaining_timeout(sock)
+                sock.sendall(self._IPC_HEADER.pack(self._IPC_MAGIC, 0, self._IPC_GET_TREE))
+                header = self._recv_exactly(sock, self._IPC_HEADER.size)
+                magic, length, message_type = self._IPC_HEADER.unpack(header)
+                if magic != self._IPC_MAGIC or message_type != self._IPC_GET_TREE:
+                    raise ValueError(f'the reply starts with {header!a}, which is not the start '
+                                     f'of a window tree')
+                if length > self._MAX_IPC_PAYLOAD_BYTES:
+                    raise ValueError(f'the reply announces {length} bytes, more than the limit '
+                                     f'of {self._MAX_IPC_PAYLOAD_BYTES} bytes')
+                return self._recv_exactly(sock, length)
+            except socket.timeout:
+                raise _SwayNotAnswering(
+                    f'no whole reply within {self._IPC_TIMEOUT_SECONDS * 1000:.0f} ms')
+            except ConnectionRefusedError:
+                raise _SwayNotAnswering(f'connection refused; {self._NEW_SOCKET_HINT}')
+
+    @staticmethod
+    def _find_focused(tree):
+        """The node of the tree that has the focus, None when there is none."""
+        pending = [tree]
+        while pending:
+            node = pending.pop()
+            if not isinstance(node, dict):
+                continue
+            if node.get('focused') is True:
+                return node
+            for children in (node.get('nodes'), node.get('floating_nodes')):
+                if isinstance(children, list):
+                    pending.extend(children)
+        return None
 
     def get_active_wdw_ctx_sway_ipc(self):
-        """Get sway window context via i3ipc Python module methods."""
+        """Get sway window context using the IPC socket."""
+        # sway sets both to the same path
+        path = os.environ.get('SWAYSOCK') or os.environ.get('I3SOCK')
+        if not path:
+            # Never pick a socket by searching for one: it could be another session's
+            # or a nested sway's, which would give wrong window info.
+            return self._report_problem('variable',
+                "'SWAYSOCK' is not set in the keymapper's environment. Start the keymapper from "
+                "inside the sway session, or let sway's config export the variable to systemd "
+                "('exec systemctl --user import-environment SWAYSOCK') and restart the keymapper.")
+        if time.monotonic() < self.backoff_until:
+            return NO_CONTEXT_WAS_ERROR     # logged when the back-off started
+
         try:
-            tree                    = self.cnxn_obj.get_tree()
-        except ConnectionResetError as cnxn_err:
-            debug(f"IPC connection was reset (sway).\t\n{cnxn_err}")
-            return NO_CONTEXT_WAS_ERROR
-        focused_wdw             = tree.find_focused()
-        if not focused_wdw:
-            debug("CTX_SWAY: No window has focus (a layer-shell surface, a lock screen "
-                    "or a disabled output), general remaps apply.")
-            return {"wm_class": "sway-no-focused-window", "wm_name": "sway-no-focused-window",
-                    "wndw_ctxt_error": False}
+            payload = self._query_tree(path)
+        except _SwayNotAnswering as not_answering:
+            self.backoff_until = time.monotonic() + self._IPC_BACKOFF_SECONDS
+            return self._report_problem('not answering',
+                f'sway is not answering on {path!a} ({not_answering}); trying again every '
+                f'{self._IPC_BACKOFF_SECONDS:.0f} s until it answers.')
+        except (ValueError, EOFError) as reply_err:
+            return self._report_problem('reply', f'sway IPC socket {path!a}: {reply_err}.')
+        except OSError as conn_err:
+            return self._report_problem('socket',
+                f'sway IPC socket {path!a} cannot be used: '
+                f'{(conn_err.strerror or str(conn_err))!a}; {self._NEW_SOCKET_HINT}.')
 
-        # self.wm_class           = focused_wdw.app_id or 'sway-ctx-error' # doesn't get app class for XWayland app
-        self.wm_class           = focused_wdw.app_id or focused_wdw.window_class or 'sway-ctx-error'
+        try:
+            tree = json.loads(payload.decode('utf-8', 'replace'))
+        except (ValueError, RecursionError):
+            # RecursionError: nested deeper than the parser's recursion limit
+            tree = None
+        if not isinstance(tree, dict):
+            return self._report_problem('reply',
+                f'sway IPC socket {path!a} sent a window tree that is not a usable JSON object '
+                f'({len(payload)} bytes): {payload[:80]!a}')
 
-        self.wm_name            = focused_wdw.name or 'sway-ctx-error' # use fallback for window_title below if necessary
-        # self.wm_name            = focused_wdw.name or focused_wdw.window_title or 'sway-ctx-error'
+        if self.problem_kind is not None:
+            info(f'CTX_SWAY: Window context from sway IPC socket {path!a} works again.')
+            self.problem_kind = None
 
-        return {"wm_class": self.wm_class, "wm_name": self.wm_name, "wndw_ctxt_error": False}
+        focused = self._find_focused(tree)
+        # Only a window's node has an 'app_id' (null for an XWayland window). The focus can
+        # also be on a workspace without windows, or on a container the user selected.
+        if focused is None or 'app_id' not in focused:
+            debug("CTX_SWAY: No window has focus, general remaps apply.", ctx='CX')
+            return self._NO_WINDOW
+
+        xwayland_properties = focused.get('window_properties')
+        if not isinstance(xwayland_properties, dict):
+            xwayland_properties = {}
+        wm_class = focused.get('app_id') or xwayland_properties.get('class') or 'sway-ctx-error'
+        wm_name = focused.get('name') or 'sway-ctx-error'
+        return {"wm_class": wm_class, "wm_name": wm_name, "wndw_ctxt_error": False}
 
     def get_window_context(self):
         """Return window context to KeyContext"""
@@ -798,12 +956,13 @@ class Wl_Hyprland_WindowContext(WindowContextProviderInterface):
     # about 0.3 ms against a stand-in server; Hyprland answers from its event loop
     # between frames, so 200 ms leaves a busy compositor a dozen 60 Hz frames.
     _IPC_TIMEOUT_SECONDS = 0.2
-    # Seconds after Hyprland did not answer (a query timed out, or its socket
-    # refused the connection or had a full connection queue) during which the
-    # provider answers with the error context at once, without touching the
-    # socket. A hung compositor then costs one timeout per back-off period, not
-    # one per key press. (A missing socket file costs about 60 microseconds per
-    # query and needs no back-off.)
+    # Seconds after Hyprland did not answer (a query ran out of time, or its
+    # socket refused the connection) during which the provider answers with the
+    # error context at once, without touching the socket. A hung compositor then
+    # costs one timeout per back-off period, not one per key press. A connection
+    # queue that is full for a moment is no reason: see
+    # _connect_within_deadline(). (A missing socket file costs about 60
+    # microseconds per query and needs no back-off.)
     _IPC_BACKOFF_SECONDS = 3.0
     # Longest reply used, in bytes; a longer one is unusable, like one that is
     # not JSON. A native Wayland title fits in one wire message of a few
@@ -872,9 +1031,10 @@ class Wl_Hyprland_WindowContext(WindowContextProviderInterface):
         """
         Return a new socket connected to the first command socket path that
         accepts, and that path. Raises _HyprlandNotAnswering when a socket
-        file exists but refuses the connection, has a full connection queue
-        or does not connect in time (and none accepts); OSError naming every
-        path tried otherwise ('found' only when no socket file exists at all).
+        file exists but refuses the connection (and none accepts) or does not
+        connect in time; OSError naming every path tried otherwise ('found'
+        only when no socket file exists at all). A full connection queue is
+        waited out until the query's time, which all paths share, is over.
         """
         missing = []
         failures = []
@@ -883,8 +1043,7 @@ class Wl_Hyprland_WindowContext(WindowContextProviderInterface):
         for path in self._socket_paths(signature):
             sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             try:
-                self._set_remaining_timeout(sock)
-                sock.connect(path)
+                _connect_within_deadline(sock, path, self._set_remaining_timeout)
                 return sock, path
             except socket.timeout:
                 sock.close()
@@ -894,11 +1053,9 @@ class Wl_Hyprland_WindowContext(WindowContextProviderInterface):
                 sock.close()
                 if conn_err.errno in (errno.ENOENT, errno.ENOTDIR):
                     missing.append(path)
-                elif conn_err.errno in (errno.ECONNREFUSED, errno.EAGAIN, errno.EWOULDBLOCK):
+                elif conn_err.errno == errno.ECONNREFUSED:
                     if not_answering is None:
-                        cause = ('connection refused' if conn_err.errno == errno.ECONNREFUSED
-                                 else 'its connection queue is full')
-                        not_answering = f'Hyprland is not answering on {path!a} ({cause})'
+                        not_answering = f'Hyprland is not answering on {path!a} (connection refused)'
                 else:
                     failures.append(f'{path!a} ({(conn_err.strerror or str(conn_err))!a})')
         if not_answering:
