@@ -396,6 +396,8 @@ desktop session, and there the login kickstart starts it. The details are in
 
 ### No systemd
 
+CentOS 7 goes this way too: its systemd has no user services.
+
 There is no gate and no automatic restart. The desktop runs
 `toshy-idempotent-autostart` (on antiX, a block in `~/.desktop-session/startup` does), and that
 runs `toshy-config-start` unless the keymapper is running already in this session (one from

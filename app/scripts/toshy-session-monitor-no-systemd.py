@@ -27,7 +27,8 @@ The display server is the process that listens on the session's display socket (
 compositor, or the X server), as the kernel names it for a connection to that socket. A screen
 lock, a text console, a suspend or a stopped session bus do not end it. Both processes are held
 by a handle of the kernel (pidfd), so another process that gets the same id later is never
-mistaken for one of them.
+mistaken for one of them. On CentOS 7 the kernel and Python are too old for that: there the open
+'/proc' folder of the process is the handle, and the monitor looks at it every second.
 
 "In front" is a matter of the virtual terminals: each session, login screen and text console has
 its own, and '/sys/class/tty/tty0/active' names the one that is shown (elogind makes the "Active"
@@ -36,7 +37,8 @@ in its command line ('vt7'), or its controlling terminal. When neither tells, or
 only the logout is watched for. And a terminal that has never been in front since the monitor
 started is not believed to be the right one: nothing is stopped until it has been.
 
-The kernel wakes the monitor for each of these changes, so waiting takes no processor time.
+With a pidfd the kernel wakes the monitor for each of these changes, so waiting takes no
+processor time.
 
 It runs as the user, and nothing else depends on it. What cannot be found out for certain is
 written to the log and nothing is done: the keymapper then runs on, as it does without a
@@ -50,6 +52,7 @@ __version__ = '20261229'
 import os
 import sys
 import time
+import errno
 import select
 import signal
 import socket
@@ -72,6 +75,7 @@ AWAY_SECS           = 1
 BACK_SECS           = 2
 START_AGAIN_SECS    = 10        # the pause after a start command that could not be run
 LOOK_AGAIN_SECS     = 30        # the longest wait without a look, should an event be missed
+LOOK_WITHOUT_PIDFD_SECS = 1     # between two looks at a process that has no pidfd
 CONNECT_SECS        = 5         # the most the display server gets to accept a connection
 IDENTITY_LOOKS      = 20
 # The keymapper's process is the start script until it becomes the keymapper
@@ -151,18 +155,50 @@ class Process:
 
     def __init__(self, pid):
         self.pid = pid
+        self.handle, self.proc_folder = None, None
         try:
             self.handle = os.pidfd_open(pid)
-        except (OSError, AttributeError) as err:    # AttributeError: Python older than 3.9
-            raise Unsure(f"no handle for process {pid} ({err})") from None
+        except (OSError, AttributeError) as err:
+            # AttributeError: Python older than 3.9. ENOSYS: Linux older than 5.3
+            if isinstance(err, OSError) and err.errno != errno.ENOSYS:
+                raise Unsure(f"no handle for process {pid} ({err})") from None
+            try:
+                self.proc_folder = os.open(f'/proc/{pid}', os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+            except OSError as os_err:
+                raise Unsure(f"no handle for process {pid} ({os_err})") from None
 
     def ended(self, wait_secs=0):
         """Whether it has ended, waiting up to 'wait_secs' for that."""
-        return bool(select.select([self.handle], [], [], wait_secs)[0])
+        if self.handle is not None:
+            return bool(select.select([self.handle], [], [], wait_secs)[0])
+        deadline = time.monotonic() + wait_secs
+        while not self.ended_by_proc_folder():
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.1)
+        return True
+
+    def ended_by_proc_folder(self):
+        """The open folder stays the one of this process, also when another gets its id."""
+        try:
+            stat_file = os.open('stat', os.O_RDONLY | os.O_CLOEXEC, dir_fd=self.proc_folder)
+            try:
+                text = os.read(stat_file, 4096)
+            finally:
+                os.close(stat_file)
+        except (ProcessLookupError, FileNotFoundError):
+            return True
+        except OSError:
+            return False                # not known: the keymapper is left alone
+        # The state follows the command name, which is in parentheses and may hold anything
+        return text.rpartition(b')')[2].split()[:1] in ([b'Z'], [b'X'])
 
     def send(self, signum):
         try:
-            signal.pidfd_send_signal(self.handle, signum)
+            if self.handle is not None:
+                signal.pidfd_send_signal(self.handle, signum)
+            elif not self.ended():
+                os.kill(self.pid, signum)
         except ProcessLookupError:
             pass
 
@@ -372,9 +408,11 @@ class Monitor:
     def wait(self, wait_secs):
         """Wait for one of the two processes to end or another screen in front."""
         poller = select.poll()
-        poller.register(self.server.handle, select.POLLIN)
-        if not self.stopped_here:
-            poller.register(self.keymapper.handle, select.POLLIN)
+        for process in [self.server] if self.stopped_here else [self.server, self.keymapper]:
+            if process.handle is not None:
+                poller.register(process.handle, select.POLLIN)
+            else:
+                wait_secs = min(wait_secs, LOOK_WITHOUT_PIDFD_SECS)
         if self.screen.active_fd is not None:
             poller.register(self.screen.active_fd, select.POLLPRI)
         poller.poll(wait_secs * 1000)
