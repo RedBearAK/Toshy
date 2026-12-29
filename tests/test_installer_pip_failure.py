@@ -73,8 +73,9 @@ def test_failed_pip_command_is_explained(tmp_path, monkeypatch, capsys, fails_at
     assert f'{what} could not be installed, so Toshy is not set up.' in text
     assert f"'{VENV_VERSION}'" in text
     for part in ('lines from pip above', 'network or a timeout', 'run the installer again',
-                 'may not support this Python version yet', '/toshy/issues/'):
+                 'a system package it needs may be missing', 'support this Python version yet', '/toshy/issues/'):
         assert text.count(part) == 1, (part, text)
+    # That option would leave a missing system package missing
     assert '--skip-native' not in text
 
 

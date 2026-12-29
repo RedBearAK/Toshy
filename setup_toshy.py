@@ -7746,7 +7746,8 @@ def exit_with_pip_install_error(what: 'str', venv_python_cmd: 'str'):
     error(f"{what} could not be installed, so Toshy is not set up.")
     print(f"  Toshy's Python version: '{venv_py_ver}'. The lines from pip above name the package that failed.")
     print("  - If they mention the network or a timeout, run the installer again.")
-    print("  - If a package failed to build, it may not support this Python version yet.")
+    print("  - If a package failed to build, a system package it needs may be missing, or it may not")
+    print("    support this Python version yet.")
     print("    Please report those lines at: https://github.com/RedBearAK/toshy/issues/")
     safe_shutdown(1)
 
