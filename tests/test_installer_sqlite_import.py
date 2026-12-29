@@ -106,6 +106,8 @@ class _PrefsHome:
                                     ' '.join(str(arg) for arg in args)),
                                 show_task_completed_msg=lambda: None)
         self.patch.__enter__()
+        # Else it names another folder than this home's '.config', which gets the entries too
+        self.saved_config_home = os.environ.pop('XDG_CONFIG_HOME', None)
         self.saved_module = sys.modules.get('sqlite3')
         if self.hide_sqlite3:
             sys.modules['sqlite3'] = None       # makes 'import sqlite3' raise ImportError
@@ -115,6 +117,8 @@ class _PrefsHome:
         if self.hide_sqlite3:
             sys.modules['sqlite3'] = self.saved_module
         self.patch.__exit__(*exc_info)
+        if self.saved_config_home is not None:
+            os.environ['XDG_CONFIG_HOME'] = self.saved_config_home
         shutil.rmtree(self.home, ignore_errors=True)
         return False
 

@@ -13,7 +13,8 @@ module installs, checks and removes three things for it:
 
   - the root-owned files:   '/usr/local/libexec/toshy-provider' (the helper) and
                             '/usr/local/lib/toshy-provider' (its copy of pywayland and cffi)
-  - the autostart entry:    '~/.config/autostart/Toshy_Polo_Window_Info.desktop', per user
+  - the autostart entry:    '~/.config/autostart/Toshy_Polo_Window_Info.desktop', per user (and a
+                            copy where 'autostart_folders.py' names other folders)
   - the trusted entry:      the helper's name in Polo's GSettings list, per user
 
 The installer uses only the names in __all__ below, always through the module
@@ -55,11 +56,12 @@ touches only folders it has opened and checked itself.
 What the module needs from the installer comes in through set_up(), and only there. It never
 imports 'setup_toshy': that file runs as '__main__', so an import would run a second copy of it
 with settings of its own. It must load on Python 3.6 or later before Toshy's venv exists, so it
-imports only the standard library, 'toshy_common.logger' and 'toshy_common.toshy_folders'.
+imports only the standard library, 'toshy_common.logger', 'toshy_common.toshy_folders' and
+'toshy_common.autostart_folders'.
 print() is the installer's own, which flushes: 'setup_toshy.py' puts it in place of the built-in
 one.
 """
-__version__ = '20261225'
+__version__ = '20261229'
 
 import os
 import re
@@ -78,6 +80,7 @@ import importlib.util
 from subprocess import DEVNULL, PIPE
 
 from toshy_common.logger import debug, error
+from toshy_common.autostart_folders import autostart_folders
 from toshy_common.toshy_folders import program_folder
 
 # What 'setup_toshy.py' may use (see above). 'tests/test_installer_parts.py' holds both sides to it.
@@ -2251,6 +2254,31 @@ def polo_change_trusted(add):
     return 'changed', ''
 
 
+def polo_other_autostart_paths():
+    """The helper's entry in the user's other autostart folders: a session whose XDG_CONFIG_HOME
+    is not '~/.config' reads its entries there ('toshy_common/autostart_folders.py')"""
+    return [os.path.join(folder, polo_autostart_file_name) for folder in autostart_folders()[1:]]
+
+
+def polo_sync_other_autostart_entries():
+    """Make the helper's entry in the user's other autostart folders the same as the one in
+    'autostart_dir_path': a copy of it when that one is ours, else none. Prints only problems."""
+    other_paths = polo_other_autostart_paths()
+    if not other_paths:
+        return
+    main_path   = os.path.join(autostart_dir_path, polo_autostart_file_name)
+    is_ours     = polo_autostart_entry_state()[0] == 'ours'
+    for other_path in other_paths:
+        try:
+            if os.path.lexists(other_path):
+                os.remove(other_path)
+            if is_ours:
+                os.makedirs(os.path.dirname(other_path), exist_ok=True)
+                shutil.copyfile(main_path, other_path)
+        except OSError as file_err:
+            error(f"Problem with the autostart entry {other_path!a}: {polo_os_error_desc(file_err)}")
+
+
 def polo_helper_step(install_now, install_offered):
     """The Polo part of a command, run once per command: install the helper when 'install_now'
     and the user agreed with admin rights, otherwise judge the installed one; then set this
@@ -2266,11 +2294,13 @@ def polo_helper_step(install_now, install_offered):
         autostart_path  = os.path.join(autostart_dir_path, polo_autostart_file_name)
         trusted, _      = polo_trusted_entry_state()
         if not (any(os.path.lexists(paths[key]) for key in ('libexec_dir', 'lib_dir'))
-                or os.path.lexists(autostart_path) or trusted is not False):
+                or any(map(os.path.lexists, [autostart_path, *polo_other_autostart_paths()]))
+                or trusted is not False):
             return
         print(f'\n\n§  Checking the installed Polo window information helper...\n{cnfg.separator}')
         status = polo_helper_status(paths)
     polo_reconcile_entries(status, answer, install_offered)
+    polo_sync_other_autostart_entries()
 
 
 def polo_reconcile_entries(status, answer, install_offered):
@@ -2624,16 +2654,19 @@ def uninstall_polo_window_info():
     are handled at the end of the uninstall by polo_ask_remove_helper_folders() and
     polo_remove_helper_folders(), so that a failed elevation cannot stop the rest of the
     uninstall. The trusted components entry is removed by remove_desktop_tweaks()."""
-    dest_path       = os.path.join(autostart_dir_path, polo_autostart_file_name)
-    if not os.path.lexists(dest_path):
+    dest_paths      = [os.path.join(autostart_dir_path, polo_autostart_file_name),
+                        *polo_other_autostart_paths()]
+    dest_paths      = [dest_path for dest_path in dest_paths if os.path.lexists(dest_path)]
+    if not dest_paths:
         return
 
     print(f'\n\n§  Removing the Polo window information helper autostart entry...\n{cnfg.separator}')
-    try:
-        os.remove(dest_path)
-        print(f"Removed autostart entry '{dest_path}'.")
-    except OSError as file_err:
-        error(f"Problem removing autostart entry '{dest_path}':\n\t{file_err}")
+    for dest_path in dest_paths:
+        try:
+            os.remove(dest_path)
+            print(f"Removed autostart entry '{dest_path}'.")
+        except OSError as file_err:
+            error(f"Problem removing autostart entry '{dest_path}':\n\t{file_err}")
 
 
 # The helper is signalled only after its folders are gone: while its files are in place, Polo

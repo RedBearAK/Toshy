@@ -883,7 +883,7 @@ def fn_save_autoload_tray_icon_setting(widget):
     cnfg.autoload_tray_icon    = autoload_tray_icon_bool
     cnfg.save_settings()
     load_autoload_tray_icon_setting()
-    # create or remove the symlink ~/.config/autostart/Toshy_Tray.desktop
+    # create or remove the symlink 'Toshy_Tray.desktop' in the user's autostart folders
     autostart_manager.set_tray_icon_autostart(autoload_tray_icon_bool, runtime)
 
 
@@ -946,7 +946,7 @@ def fn_save_autostart_config_setting(widget):
     cnfg.autostart_config_nonsystemd    = autostart_config_bool
     cnfg.save_settings()
     load_autostart_config_setting()
-    # create or remove the symlink ~/.config/autostart/Toshy_Config_Autostart.desktop
+    # create or remove the symlink 'Toshy_Config_Autostart.desktop' in the user's autostart folders
     autostart_manager.set_config_autostart(autostart_config_bool, runtime)
 
 

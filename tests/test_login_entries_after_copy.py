@@ -136,6 +136,8 @@ class _Update:
         self.saved['env_ctx'] = installer.env_ctx
         installer.env_ctx = installer.env_ctx.replace(DISTRO_ID='fedora', DESKTOP_ENV='xfce')
         self.saved_cnfg = getattr(installer, 'cnfg', _MISSING)
+        # Else it names another folder than this home's '.config', which gets the entries too
+        self.saved_config_home = os.environ.pop('XDG_CONFIG_HOME', None)
         self.new_run()
         return self
 
@@ -167,6 +169,8 @@ class _Update:
         return found
 
     def __exit__(self, *exc_info):
+        if self.saved_config_home is not None:
+            os.environ['XDG_CONFIG_HOME'] = self.saved_config_home
         for name, value in self.saved.items():
             setattr(installer, name, value)
         if self.saved_cnfg is _MISSING:

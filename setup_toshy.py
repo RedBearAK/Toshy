@@ -50,6 +50,7 @@ from toshy_common import gnome_ext_install
 from toshy_common import gnome_own_extension
 from toshy_common import cosmic_xkb_config
 from toshy_common import desktop_session_startup
+from toshy_common.autostart_folders import autostart_folders
 from toshy_common.env_context import (EnvironmentContext, detect_environment, detect_own_session,
                                         in_another_users_shell, is_gamescope_env, open_paths,
                                         own_pids_with_program, window_mgr_identified,
@@ -171,6 +172,7 @@ app_dirs = get_linux_app_dirs(app_name)
 home_dir                = os.path.expanduser('~')
 
 # This was being defined several times in different functions, for some reason. Moved to global.
+# The first of the user's autostart folders. Entries go to all of them: link_autostart_entry().
 autostart_dir_path      = os.path.join(home_dir, '.config', 'autostart')
 
 trash_dir               = os.path.join(home_dir, '.local', 'share', 'Trash')
@@ -8279,15 +8281,44 @@ def import_sqlite3_module():
         return None
 
 
-def ensure_XDG_autostart_dir_exists():
-    """Utility function to make sure XDG autostart directory exists"""
-    # autostart_dir_path      = os.path.join(home_dir, '.config', 'autostart')
-    if not os.path.isdir(autostart_dir_path):
+def ensure_XDG_autostart_dir_exists(dir_path: 'str | None' = None):
+    """Utility function to make sure an XDG autostart directory exists, without 'dir_path' the
+    one in '~/.config'"""
+    dir_path = dir_path or autostart_dir_path
+    if not os.path.isdir(dir_path):
         try:
-            os.makedirs(autostart_dir_path, exist_ok=True)
+            os.makedirs(dir_path, exist_ok=True)
         except OSError as file_err:
             # Not a reason to stop the install: a caller's own command fails then and is reported
-            error(f"Problem trying to make sure '{autostart_dir_path}' exists.\n\t{file_err}")
+            error(f"Problem trying to make sure '{dir_path}' exists.\n\t{file_err}")
+
+
+def link_autostart_entry(target_path: 'str', what: 'str'):
+    """Link the desktop entry 'target_path' into each of this user's autostart folders. Returns
+    the paths of the links that could not be made, after reporting them."""
+    failed_links = []
+    for folder in autostart_folders(home_dir):
+        ensure_XDG_autostart_dir_exists(folder)
+        link_path = os.path.join(folder, os.path.basename(target_path))
+        try:
+            subprocess.run(['ln', '-sf', target_path, link_path], check=True)
+        except (subprocess.CalledProcessError, OSError) as proc_err:
+            error(f'Problem while setting up {what}:\n\t{proc_err}')
+            failed_links.append(link_path)
+    return failed_links
+
+
+def remove_autostart_entry(file_name: 'str', what: 'str'):
+    """Remove the desktop entry 'file_name' from each of this user's autostart folders. True when
+    none is left."""
+    all_removed = True
+    for folder in autostart_folders(home_dir):
+        try:
+            subprocess.run(['rm', '-f', os.path.join(folder, file_name)], check=True)
+        except (subprocess.CalledProcessError, OSError) as proc_err:
+            error(f'Problem removing {what}:\n\t{proc_err}')
+            all_removed = False
+    return all_removed
 
 
 def cleanup_legacy_kwin_dbus_autostart():
@@ -8324,19 +8355,11 @@ def autostart_systemd_kickstarter():
     """Install the desktop file that will make sure the systemd services are restarted
     after a short logout-login sequence, when systemd fails to stop the user services"""
 
-    ensure_XDG_autostart_dir_exists()
-
     svcs_kick_dt_file_name  = 'Toshy_Systemd_Service_Kickstart.desktop'
     toshy_dt_files_path     = os.path.join(program_folder(cnfg.toshy_dir_path), 'desktop-files')
     svcs_kick_dt_file       = os.path.join(toshy_dt_files_path, svcs_kick_dt_file_name)
-    # autostart_dir_path      = os.path.join(home_dir, '.config', 'autostart')
-    dest_link_file          = os.path.join(autostart_dir_path, svcs_kick_dt_file_name)
 
-    cmd_lst                 = ['ln', '-sf', svcs_kick_dt_file, dest_link_file]
-    try:
-        subprocess.run(cmd_lst, check=True)
-    except subprocess.CalledProcessError as proc_err:
-        error(f'Problem while setting up systemd kickstarter:\n\t{proc_err}')
+    link_autostart_entry(svcs_kick_dt_file, 'systemd kickstarter')
 
 
 def autostart_config_nonsystemd():
@@ -8381,9 +8404,7 @@ def autostart_config_nonsystemd():
     cfg_autostart_dt_file_name  = 'Toshy_Config_Autostart.desktop'
     toshy_dt_files_path         = os.path.join(program_folder(cnfg.toshy_dir_path), 'desktop-files')
     cfg_autostart_dt_file       = os.path.join(toshy_dt_files_path, cfg_autostart_dt_file_name)
-    dest_link_file              = os.path.join(autostart_dir_path, cfg_autostart_dt_file_name)
-
-    entry_failed                = False
+    failed_links                = []
 
     # KDE 4 (CentOS 7) refuses an autostart entry outside its own folders that is not executable,
     # and it looks at the file behind the link. Also done with the preference off: the tray menu
@@ -8394,21 +8415,11 @@ def autostart_config_nonsystemd():
         error(f"Could not make the autostart entry executable, which KDE 4 needs:\n\t{mode_err}")
 
     if autostart_preference is True:
-        ensure_XDG_autostart_dir_exists()
-        cmd_lst                 = ['ln', '-sf', cfg_autostart_dt_file, dest_link_file]
-        try:
-            subprocess.run(cmd_lst, check=True)
+        failed_links            = link_autostart_entry(cfg_autostart_dt_file, 'config autostart')
+        if not failed_links:
             print('Toshy config will start at login on systems without systemd user services.')
-        except subprocess.CalledProcessError as proc_err:
-            error(f'Problem while setting up config autostart:\n\t{proc_err}')
-            entry_failed        = True
-    else:
-        cmd_lst                 = ['rm', '-f', dest_link_file]
-        try:
-            subprocess.run(cmd_lst, check=True)
-            print("Toshy config autostart is disabled by user preference. Entry removed.")
-        except subprocess.CalledProcessError as proc_err:
-            error(f'Problem removing config autostart entry:\n\t{proc_err}')
+    elif remove_autostart_entry(cfg_autostart_dt_file_name, 'config autostart entry'):
+        print("Toshy config autostart is disabled by user preference. Entry removed.")
 
     # antiX's desktop-session runs no XDG autostart entries unless the user turns them on,
     # but runs the user's '~/.desktop-session/startup' script: add or remove Toshy's block there.
@@ -8426,9 +8437,9 @@ def autostart_config_nonsystemd():
                                     'in the settings of desktop-session.')
     elif not no_startup_block:
         cnfg.login_start_line = 'Toshy is set to start at login.'
-    elif entry_failed:
+    elif failed_links:
         cnfg.login_start_line = (f"Toshy will not start at login: the autostart entry "
-                                    f"'{dest_link_file}' could not be made.")
+                                    f"'{failed_links[-1]}' could not be made.")
     else:
         cnfg.login_start_line = ('Toshy is set to start at login, if your desktop runs autostart '
                                     'entries.')
@@ -8479,21 +8490,17 @@ def autostart_tray_icon():
             error(f"Could not read tray icon autostart preference from database:\n\t{db_err}")
             print("Defaulting to enabling autostart of tray icon.")
 
+    tray_dt_file_name           = 'Toshy_Tray.desktop'
     if autostart_preference is True:
-        tray_dt_file_name       = 'Toshy_Tray.desktop'
         home_apps_path          = os.path.join(home_dir, '.local', 'share', 'applications')
         tray_dt_file_path       = os.path.join(home_apps_path, tray_dt_file_name)
-        home_autostart_path     = os.path.join(home_dir, '.config', 'autostart')
-        tray_link_file_path     = os.path.join(home_autostart_path, tray_dt_file_name)
-        try:
-            ensure_XDG_autostart_dir_exists()
-            cmd_lst                 = ['ln', '-sf', tray_dt_file_path, tray_link_file_path]
-            subprocess.run(cmd_lst, check=True)
+        if not link_autostart_entry(tray_dt_file_path, 'tray icon autostart'):
             print(f'Toshy tray icon should appear in system tray at each login.')
-        except subprocess.CalledProcessError as proc_err:
-            error(f'Problem while setting up tray icon autostart:\n\t{proc_err}')
     else:
         cnfg.autostart_tray_icon = False    # to disable setup from starting the tray icon
+        # It may have been switched off where only some of the folders were known
+        if len(autostart_folders(home_dir)) > 1:
+            remove_autostart_entry(tray_dt_file_name, 'tray icon autostart entry')
         print("Toshy tray icon autostart is disabled by user preference. Skipping.")
 
     show_task_completed_msg()
@@ -9860,34 +9867,10 @@ def uninstall_toshy():
             home_dir, on_gnome=env_ctx.DESKTOP_ENV == 'gnome', out=print):
         error(problem_text)
 
-    # try to remove the KDE D-Bus service autostart file
-    # autostart_dir_path  = os.path.join(home_dir, '.config', 'autostart')
-    dbus_svc_dt_file    = os.path.join(autostart_dir_path, 'Toshy_KWin_DBus_Service.desktop')
-    dbus_svc_rm_cmd     = ['rm', '-f', dbus_svc_dt_file]
-    try:
-        # do not pass as list (brackets) since it is already a list
-        subprocess.run(dbus_svc_rm_cmd, check=True)
-    except subprocess.CalledProcessError as proc_err:
-        error(f'Problem removing Toshy KWin D-Bus service autostart:\n\t{proc_err}')
-
-    # try to remove the systemd services kickstart autostart file
-    # autostart_dir_path  = os.path.join(home_dir, '.config', 'autostart')
-    svcs_kick_dt_file   = os.path.join(autostart_dir_path, 'Toshy_Systemd_Service_Kickstart.desktop')
-    svcs_kick_rm_cmd    = ['rm', '-f', svcs_kick_dt_file]
-    try:
-        # do not pass as list (brackets) since it is already a list
-        subprocess.run(svcs_kick_rm_cmd, check=True)
-    except subprocess.CalledProcessError as proc_err:
-        error(f'Problem removing Toshy systemd services kickstart autostart:\n\t{proc_err}')
-
-    # try to remove the non-systemd config autostart file
-    cfg_autostart_dt_file   = os.path.join(autostart_dir_path, 'Toshy_Config_Autostart.desktop')
-    cfg_autostart_rm_cmd    = ['rm', '-f', cfg_autostart_dt_file]
-    try:
-        # do not pass as list (brackets) since it is already a list
-        subprocess.run(cfg_autostart_rm_cmd, check=True)
-    except subprocess.CalledProcessError as proc_err:
-        error(f'Problem removing Toshy config autostart entry:\n\t{proc_err}')
+    remove_autostart_entry('Toshy_KWin_DBus_Service.desktop', 'Toshy KWin D-Bus service autostart')
+    remove_autostart_entry('Toshy_Systemd_Service_Kickstart.desktop',
+                            'Toshy systemd services kickstart autostart')
+    remove_autostart_entry('Toshy_Config_Autostart.desktop', 'Toshy config autostart entry')
 
     # remove Toshy's block from antiX's desktop-session startup script
     report_desktop_session_startup(*desktop_session_startup.sync_startup_block(False, home_dir))
@@ -9898,14 +9881,7 @@ def uninstall_toshy():
     stop_tray_cmd = ['pkill', '-u', str(os.getuid()), '-f', tray_pattern]
     stop_by_pkill(stop_tray_cmd, 'the tray icon process')
 
-    # remove the tray icon autostart file
-    old_tray_autostart_file     = os.path.join(autostart_dir_path, 'Toshy_Tray.desktop')
-    tray_autostart_rm_cmd       = ['rm', '-f', old_tray_autostart_file]
-    try:
-        # do not pass as list (brackets) since it is already a list
-        subprocess.run(tray_autostart_rm_cmd, check=True)
-    except subprocess.CalledProcessError as proc_err:
-        error(f'Problem removing Toshy tray icon autostart:\n\t{proc_err}')
+    remove_autostart_entry('Toshy_Tray.desktop', 'Toshy tray icon autostart')
 
     # run the desktopapps-remove script
     apps_rm_cmd = installed_or_shipped_script(
@@ -9970,7 +9946,7 @@ def toshy_pieces_in_home():
     '~/.config/toshy' folder, which the uninstall keeps."""
     local_share = os.path.join(home_dir, '.local', 'share')
     patterns = [os.path.join(home_local_bin, 'toshy-*'),
-                os.path.join(autostart_dir_path, 'Toshy_*.desktop'),
+                *(os.path.join(folder, 'Toshy_*.desktop') for folder in autostart_folders(home_dir)),
                 os.path.join(local_share, 'applications', 'Toshy_*.desktop'),
                 os.path.join(local_share, 'applications', 'app.toshy.*.desktop'),
                 os.path.join(local_share, 'icons', 'toshy_app_icon_*.svg'),

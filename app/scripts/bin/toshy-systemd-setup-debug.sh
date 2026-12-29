@@ -118,6 +118,12 @@ print_info "  SYSD_UNIT_PATH: $SYSD_UNIT_PATH"
 
 export PATH="$LOCAL_BIN_PATH:$PATH"
 
+# The user's autostart folders, in TOSHY_AUTOSTART_FOLDERS
+script_path="$(readlink -f -- "${BASH_SOURCE[0]}")"
+# shellcheck disable=SC1091
+source "${script_path%/*}/../toshy-autostart-folders.sh" || exit 1
+toshy_autostart_folders
+
 echo
 echo "================================================================================"
 print_info "Setting up Toshy service unit files in '$USER_SYSD_PATH'..."
@@ -129,7 +135,7 @@ print_info "Creating necessary directories..."
 mkdir -p "$USER_SYSD_PATH"
 check_cmd "Creating systemd user directory"
 
-mkdir -p "$HOME/.config/autostart"
+mkdir -p "${TOSHY_AUTOSTART_FOLDERS[@]}"
 check_cmd "Creating autostart directory"
 
 # Check if source directory exists
@@ -244,8 +250,10 @@ fi
 # Copy desktop entry file
 if [[ -f "$DESKTOP_ENTRY_FILE" ]]; then
     print_info "Copying desktop entry file..."
-    cp -f "$DESKTOP_ENTRY_FILE" "$HOME/.config/autostart/"
-    check_cmd "  cp Toshy_Import_Vars.desktop"
+    for autostart_folder in "${TOSHY_AUTOSTART_FOLDERS[@]}"; do
+        cp -f "$DESKTOP_ENTRY_FILE" "$autostart_folder/"
+        check_cmd "  cp Toshy_Import_Vars.desktop to '$autostart_folder'"
+    done
 fi
 
 sleep $DELAY

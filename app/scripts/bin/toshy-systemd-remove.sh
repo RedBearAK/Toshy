@@ -40,6 +40,12 @@ USER_SYSD_PATH="$HOME/.config/systemd/user"
 
 export PATH="$LOCAL_BIN_PATH:$PATH"
 
+# The user's autostart folders, in TOSHY_AUTOSTART_FOLDERS
+script_path="$(readlink -f -- "${BASH_SOURCE[0]}")"
+# shellcheck disable=SC1091
+source "${script_path%/*}/../toshy-autostart-folders.sh" || exit 1
+toshy_autostart_folders
+
 echo -e "\nRemoving Toshy systemd services...\n"
 
 # Not among them: the units of 'toshy-remote-keys'. Their being there is the user's choice, and
@@ -93,9 +99,11 @@ if [ -f "$USER_SYSD_PATH/$gate_unit" ]; then
     rm -f "$USER_SYSD_PATH/$gate_unit"
 fi
 
-if [ -f "$HOME/.config/autostart/Toshy_Import_Vars.desktop" ]; then
-    rm -f "$HOME/.config/autostart/Toshy_Import_Vars.desktop"
-fi
+for autostart_folder in "${TOSHY_AUTOSTART_FOLDERS[@]}"; do
+    if [ -f "$autostart_folder/Toshy_Import_Vars.desktop" ]; then
+        rm -f "$autostart_folder/Toshy_Import_Vars.desktop"
+    fi
+done
 
 # No pauses: 'stop' returns when the unit's processes have ended, and 'disable' when its
 # links are gone and the manager has reloaded.
