@@ -2817,7 +2817,6 @@ pkg_groups_map = {
     'fedora-based': [
         'cairo-devel',
         'cairo-gobject-devel',
-        'dbus-daemon',
         'dbus-devel',
         'evtest',
         'gcc',
@@ -2845,7 +2844,6 @@ pkg_groups_map = {
     'fedora-immutables': [
         'cairo-devel',
         'cairo-gobject-devel',
-        'dbus-daemon',
         'dbus-devel',
         'evtest',
         'gcc',
@@ -2945,7 +2943,6 @@ pkg_groups_map = {
     # TODO: Verify the correct package for libinput quirks support
     'mandriva-based': [
         'cairo-devel',
-        'dbus-daemon',
         'dbus-devel',
         'git',
         'gobject-introspection-devel',
@@ -2975,7 +2972,6 @@ pkg_groups_map = {
     # But this needs to use the versioned package names because we are checking with 'rpm -q'.
     'microos-based': [
         'cairo-devel',
-        'dbus-1-daemon',
         'dbus-1-devel',
         'gcc',
         'git',
@@ -3049,7 +3045,6 @@ pkg_groups_map = {
     'rhel-based': [
         'cairo-devel',
         'cairo-gobject-devel',
-        'dbus-daemon',
         'dbus-devel',
         'gcc',
         'git',
@@ -3103,7 +3098,6 @@ pkg_groups_map = {
     # rpm -q --provides packagename | grep -i pkgconfig
     'tumbleweed-based': [
         'cairo-devel',
-        'dbus-1-daemon',
         'dbus-1-devel',
         'gcc',
         'git',
@@ -3227,7 +3221,6 @@ remove_pkgs_for_distro_id_map = {
     # ('distro_id', '22'): ['pkg1', 'pkg2', ...],
     # ('distro_id', None): ['pkg1', 'pkg2', ...],
     ('centos', '7'): [
-        'dbus-daemon',
         'gnome-shell-extension-appindicator',
         'libinput-utils',
     ],
@@ -3242,6 +3235,9 @@ pip_pkgs   = [
     # First section are packages needed directly by one or more Toshy components.
 
     "dbus-python",              # Python bindings for D-Bus IPC comms with desktop environments
+    # NOTE: Do not pin 'dbus-python' below 1.4.0. Version 1.3.2 does not build without the command
+    # 'dbus-run-session'. From August 2023 on, the package with that command ('dbus-daemon', on
+    # openSUSE 'dbus-1-daemon') was in some native package lists for this reason alone.
     # REMOVED: 'lockfile' (deprecated file locking module). Nothing in Toshy or the keymapper ever
     # imported it. Toshy's own 'process_manager.py' module keeps a second app/icon from appearing.
     # "lockfile",
