@@ -46,6 +46,7 @@ Supported standalone, with no Toshy components (the keymapper queries these dire
 - **Sway** (via its IPC socket)
 - **Hyprland** (via its IPC command socket)
 - **Pantheon** (via D-Bus queries to the DE's own Gala WM)
+- **Cutefish 1.0 or later** (via D-Bus queries to a debug service of the DE's own compositor, which may change without notice)
 
 Requiring Toshy components (D-Bus services, shell extensions, or KWin scripts that feed window context to the keymapper's providers):
 
