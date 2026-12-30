@@ -566,6 +566,7 @@ def test_the_tweak_says_why_it_does_nothing(cutefish, tmp_path, monkeypatch):
     cutefish.has(None)
     status, text = _tweak(monkeypatch, tmp_path)
     assert status == 1 and 'toshy-tweaks cutefish-keys' in text and 'Keyboard page' in text
+    assert "restart Toshy with 'toshy-services-restart'" in text
 
 
 def _start(notices):
@@ -585,6 +586,10 @@ def test_a_start_in_the_mode_command_warns(cutefish, tmp_path, monkeypatch):
         for command in ('toshy-tweaks cutefish-keys', 'toshy-services-stop', 'toshy-services-disable'):
             assert command in words, (command, words)
     assert '"Ctrl" as the shortcut key on the Keyboard page' in text and text.count('(EE)') == 1
+    # The tweak first; after the other way the config has to read the Launchpad's key again
+    in_order = [text.index(words) for words in ("run 'toshy-tweaks cutefish-keys'", '"Ctrl"', "'toshy-services-restart'",
+                                                "Cutefish's own remapping")]
+    assert in_order == sorted(in_order), text
     assert len(notice['message']) <= 187        # what the four lines of Cutefish's notifications hold
     # A service that keeps failing: each start is logged, and only the first shows a notification
     notice_path = tmp_path / cutefish_keyboard.NOTICE_FILE

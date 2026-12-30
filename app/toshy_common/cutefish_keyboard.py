@@ -54,6 +54,8 @@ LAUNCHPAD_FILE          = 'cutefish-launchpad-key'
 
 TWEAK_COMMAND           = 'toshy-tweaks cutefish-keys'
 SETTINGS_WORDS          = "choose \"Ctrl\" as the shortcut key on the Keyboard page of Cutefish's Settings"
+# The config reads the Launchpad's key when it starts, and in the mode 'command' there is none
+RESTART_WORDS           = "then restart Toshy with 'toshy-services-restart'"
 TURN_OFF_COMMANDS       = ('toshy-services-stop', 'toshy-services-disable')    # now, and at the next logins
 CANNOT_ASK              = 'Cutefish cannot be asked from here (an ssh login, or no Cutefish session)'
 
@@ -112,7 +114,8 @@ def _set_pc_mode(again_command) -> 'bool':
         return True
     by_hand_text = (f"Toshy needs the mode 'pc'. In a terminal of the Cutefish desktop, run:\n"
                     f"    {again_command}\n"
-                    f"Or {SETTINGS_WORDS}.")
+                    f"Or {SETTINGS_WORDS},\n"
+                    f"{RESTART_WORDS}.")
     if mode is None:
         error(f"Cutefish's keyboard mode was not changed: {CANNOT_ASK}.")
         print(by_hand_text)
@@ -307,7 +310,8 @@ def _check_mode(send_notification):
         return
     error(f"Cutefish is remapping the keys too, so shortcuts will be wrong. Choose one of the two:\n"
             f"       Toshy's remapping: run '{TWEAK_COMMAND}',\n"
-            f"         or {SETTINGS_WORDS}\n"
+            f"         or {SETTINGS_WORDS},\n"
+            f"         {RESTART_WORDS}\n"
             f"       Cutefish's own remapping: turn Toshy off with '{' ; '.join(TURN_OFF_COMMANDS)}'")
     if _notice_is_due():
         # Has to fit the four lines of Cutefish's notifications
