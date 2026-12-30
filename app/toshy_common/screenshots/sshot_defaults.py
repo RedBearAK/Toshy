@@ -22,7 +22,7 @@ macOS shortcut reference (verified against Apple support docs, 2026-08):
     Shift+Cmd+5             interactive screenshot/recording toolbar
     + Control (any above)   destination becomes clipboard instead of file
 """
-__version__ = '20261225'
+__version__ = '20261229'
 
 
 
@@ -267,6 +267,21 @@ COSMIC_DEFAULTS_DCT = {
 LXQT_DEFAULTS_DCT = {
     SLOT_FULLSCREEN_TO_FILE:        'Print',
     SLOT_FULLSCREEN_TO_CLIPBOARD:   'Print',
+}
+
+# Cutefish 1.0 and later (its own compositor), in the keyboard mode 'pc' that
+# the Toshy installer sets (cutefish-compositor
+# src/accelerators/accelerator_table.h, 2026-12): start-capture-mode, the
+# tool; take-screenshot; take-partial-screenshot. The actions that go to the
+# clipboard have no key in that mode, so their slots mirror the file slots.
+# There is none for a window. Not in a table by desktop name: older versions,
+# which run KWin, have the same one.
+CUTEFISH_COMPOSITOR_DEFAULTS_DCT = {
+    SLOT_INTERACTIVE_UI:            'Print',
+    SLOT_FULLSCREEN_TO_FILE:        'Shift-Print',
+    SLOT_AREA_TO_FILE:              'Shift-Super-Print',
+    SLOT_FULLSCREEN_TO_CLIPBOARD:   'Shift-Print',
+    SLOT_AREA_TO_CLIPBOARD:         'Shift-Super-Print',
 }
 
 CMD_FALLBACKS_DCT = {

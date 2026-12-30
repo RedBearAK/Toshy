@@ -33,7 +33,7 @@ resolve_outputs() is the resolution step behind them; it takes one
 EnvironmentContext (toshy_common.env_context), not loose values, and is
 used by the keymap builder and the diagnostic commands.
 """
-__version__ = '20261225'
+__version__ = '20261229'
 
 
 from toshy_common.env_context import EnvironmentContext
@@ -53,6 +53,7 @@ from toshy_common.shortcut_detect.sc_det_accel_rgx import _rgx_combo_valid
 from toshy_common.screenshots.sshot_defaults import (
     CINNAMON_DEFAULTS_DCT,
     COSMIC_DEFAULTS_DCT,
+    CUTEFISH_COMPOSITOR_DEFAULTS_DCT,
     DEEPIN_DEFAULTS_DCT,
     GENERIC_DEFAULTS_DCT,
     GNOME_42_DEFAULTS_DCT,
@@ -177,8 +178,8 @@ def _coerce_maj_ver(de_maj_ver) -> 'int | None':
 def resolve_outputs(env_ctx, combo_fn=None) -> dict:
     """Resolve all slots for the given desktop environment.
 
-    env_ctx: the EnvironmentContext in effect (DESKTOP_ENV and DE_MAJ_VER
-    are read; DE_MAJ_VER may be None when not known).
+    env_ctx: the EnvironmentContext in effect (DESKTOP_ENV, DE_MAJ_VER and
+    WINDOW_MGR are read; the last two may be None when not known).
     combo_fn: the keymapper's combo parser (C), when the caller has it.
     Every resolved combo is run through it and downgraded to unresolved
     (loudly) if the keymapper rejects the string, so the resolution log
@@ -192,6 +193,8 @@ def resolve_outputs(env_ctx, combo_fn=None) -> dict:
 
     live_dct = _run_reader(env_ctx.DESKTOP_ENV, maj_ver)
     table_dct, table_source = _defaults_for(env_ctx.DESKTOP_ENV, maj_ver)
+    if (env_ctx.WINDOW_MGR or '').strip().lower() == 'cutefish-compositor':
+        table_dct, table_source = CUTEFISH_COMPOSITOR_DEFAULTS_DCT, SOURCE_DEFAULTS_TABLE
 
     results_dct = resolve_slot_tiers(SLOT_NAMES, live_dct, table_dct, table_source)
 
