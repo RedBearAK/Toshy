@@ -10,7 +10,7 @@ __version__ = '20261229'
 import os
 import json
 
-from toshy_common import cutefish_shortcuts
+from toshy_common import cutefish_service
 from toshy_common.logger import debug, error
 from toshy_common.shortcut_detect import (
     STATUS_DISABLED,
@@ -283,23 +283,21 @@ def read_lxqt() -> dict:
 # another. Read at each start of the config, which waits for the answer.
 _CUTEFISH_ANSWER_LIMIT_SECS = 3
 _CUTEFISH_MODIFIERS = (
-    (cutefish_shortcuts.SHIFT,      'Shift'),
-    (cutefish_shortcuts.CONTROL,    'C'),
-    (cutefish_shortcuts.ALT,        'Alt'),
-    (cutefish_shortcuts.META,       'Super'),
+    (cutefish_service.SHIFT,      'Shift'),
+    (cutefish_service.CONTROL,    'C'),
+    (cutefish_service.ALT,        'Alt'),
+    (cutefish_service.META,       'Super'),
 )
 
 
 def read_cutefish() -> dict:
-    shortcuts = cutefish_shortcuts.read_shortcuts(_CUTEFISH_ANSWER_LIMIT_SECS)
-    keys_dct = (shortcuts or {}).get(cutefish_shortcuts.LAUNCHPAD_ACTION)
-    if keys_dct is None:
-        debug("SPOTL: The key of Cutefish's Launchpad could not be read; using the default.", ctx='DT')
+    shortcuts = cutefish_service.read_shortcuts(_CUTEFISH_ANSWER_LIMIT_SECS)
+    keys_dct = (shortcuts or {}).get(cutefish_service.LAUNCHPAD_ACTION)
+    if not keys_dct:
+        # No key is also the answer in the keyboard mode 'command', which has none for it
+        debug("SPOTL: No key of Cutefish's Launchpad is known; using the default.", ctx='DT')
         return {}
     note_str = "Cutefish's Launchpad"
-    if not keys_dct:
-        error("SPOTL: Cutefish's Launchpad has no key; Cmd+Space has nothing to emit.", ctx='DT')
-        return {SLOT_LAUNCHER_UI: (STATUS_DISABLED, None, '', note_str)}
     known_bits = sum(bit for bit, _ in _CUTEFISH_MODIFIERS)
     for (_, modifiers), keysym_name in keys_dct.items():
         key_name = keyname_from_keysym(keysym_name)

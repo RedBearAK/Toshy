@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2034
-VERSION='20261228'
+VERSION='20261229'
 
 
 # One command for the scripts that change settings of the desktop or the computer: a menu in
@@ -13,6 +13,8 @@ VERSION='20261228'
 
 plasma_note=""
 [[ -z "${KDE_SESSION_VERSION:-}" ]] && plasma_note=" (this session is not Plasma)"
+cutefish_note=""
+[[ "${XDG_CURRENT_DESKTOP:-}" == [Cc]utefish ]] || cutefish_note=" (this session is not Cutefish)"
 
 # To add a tweak, add a row here and its text in 'describe_tweak'. A row is
 #   name | file, relative to the folder of this script | what it is about, in plain words
@@ -25,6 +27,8 @@ TWEAKS=(
     "krunner         | ../plasma-krunner-fixer.sh        | Search: fewer sources, no history"
     "task-switcher   | ../plasma-task-switcher-fixer.sh  | Alt+Tab by application, like macOS"
     "app-windows     | ../kglobalaccel-current-app.sh    | Alt+Grave: which switcher it opens (Plasma 6)"
+    "= Cutefish${cutefish_note}"
+    "cutefish-keys   | ../toshy-cutefish-keys.sh        | Stop Cutefish remapping the keys too (1.0 and later)"
     "= Apple hardware (may ask for the administrator password)"
     "fnmode          | toshy-fnmode.sh                   | Function keys or media keys first (keyboard)"
     "touchbar        | toshy-touchbar.sh                 | What the Touch Bar shows (until a restart)"
@@ -126,6 +130,18 @@ Switching between the windows of one application (shortcuts of KWin, Plasma 6 on
   other, apart from such other keys. 'task-switcher' includes 'swap'.
 TEXT
             ;;
+        cutefish-keys)
+            cat <<'TEXT'
+Keyboard settings of Cutefish 1.0 and later, as the Toshy installer sets them:
+  - shortcut key "Ctrl" (the keyboard mode 'pc'), so that Cutefish stops remapping the keys
+    that Toshy remaps
+  - the Launchpad opens with Super+Escape (Cmd+Space with Toshy) in place of tapping Super,
+    unless you have set another key for it
+  This applies at once. If something changed, Toshy's config service is restarted.
+  To undo it, use the Keyboard and Shortcuts pages of Cutefish's Settings. Uninstalling Toshy
+  puts back what was set before Toshy first changed it.
+TEXT
+            ;;
         fnmode)
             cat <<'TEXT'
 Function keys of keyboards that use the 'hid_apple' driver:
@@ -175,6 +191,13 @@ before_run() {
             ;;
         startup-sound)
             value_question="Volume such as 50%, or mute, unmute, reset, info (Enter to cancel): "
+            ;;
+        cutefish-keys)
+            if [[ -n "${cutefish_note}" ]]; then
+                echo "The tweak '${name}' is for Cutefish, and this session is not Cutefish" \
+                    "(XDG_CURRENT_DESKTOP is '${XDG_CURRENT_DESKTOP:-}')." >&2
+                return 1
+            fi
             ;;
         *)
             if [[ -z "${KDE_SESSION_VERSION:-}" ]]; then

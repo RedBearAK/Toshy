@@ -24,13 +24,13 @@ here from the start, but for 'cnfg', which exists only when the installer runs: 
 
 A test that replaces nothing a split-off module reads can use 'setup_toshy' directly.
 """
-__version__ = '20261229'
+__version__ = '20261225'
 
 import builtins
 import importlib
 
 # The modules split off from 'setup_toshy.py'.
-INSTALLER_PARTS = ['toshy_installer.polo_helper', 'toshy_installer.cutefish_keyboard']
+INSTALLER_PARTS = ['toshy_installer.polo_helper']
 
 # Names that 'setup_toshy.py' creates only when it runs as a script.
 SET_WHEN_RUN = ('cnfg', 'native_pkg_installer')

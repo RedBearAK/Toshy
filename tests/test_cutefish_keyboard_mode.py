@@ -2,9 +2,10 @@
 """
 tests/test_cutefish_keyboard_mode.py
 
-The installer's change of Cutefish's keyboard mode to 'pc' and of its Launchpad's key, and the way
-back at uninstall ('toshy_installer/cutefish_keyboard.py'), and where the installer calls them. And
-the config's reading of the Launchpad's key ('toshy_common/cutefish_shortcuts.py').
+Toshy's change of Cutefish's keyboard mode to 'pc' and of its Launchpad's key, and the way back at
+uninstall ('toshy_common/cutefish_keyboard.py' and 'cutefish_service.py'); where the installer and
+the tweak 'cutefish-keys' use them; the warning when the config starts in the mode 'command'; and
+the config's reading of the Launchpad's key.
 
 The D-Bus tools are stand-ins in a temporary folder that is the whole PATH. They keep the mode and
 the shortcuts in a file, write down each call, and answer in the form of the real 'busctl', 'gdbus'
@@ -25,10 +26,10 @@ from tests import shipped_paths     # noqa: E402, F401 (puts Toshy's folders on 
 
 from tests.test_setup_polo_provider import installer, _StandIn     # noqa: E402
 from toshy_common.env_context import WM_UNIDENTIFIED_BY_LOGIC     # noqa: E402
-from toshy_common.cutefish_shortcuts import SUPER_TAP, TOSHY_LAUNCHPAD_KEY           # noqa: E402
+from toshy_common import cutefish_keyboard                         # noqa: E402
+from toshy_common.cutefish_service import SUPER_TAP, TOSHY_LAUNCHPAD_KEY           # noqa: E402
 from toshy_common.env_context import EnvironmentContext            # noqa: E402
 from toshy_common.spotlight_input import SLOT_LAUNCHER_UI, resolve_outputs           # noqa: E402
-from toshy_installer import cutefish_keyboard                      # noqa: E402
 
 TOOL_TEXT = '''#!{python}
 import json, os, sys
@@ -148,10 +149,10 @@ class Cutefish:
         return output.getvalue()
 
     def install(self):
-        return self.run(cutefish_keyboard.set_pc_mode)
+        return self.run(cutefish_keyboard._set_pc_mode)
 
     def uninstall(self):
-        return self.run(cutefish_keyboard.restore_mode, './setup_toshy.py remove-tweaks')
+        return self.run(cutefish_keyboard._restore_mode, './setup_toshy.py remove-tweaks')
 
 
 @pytest.fixture
@@ -189,13 +190,13 @@ def test_a_mode_the_user_sets_later_stays(cutefish):
     cutefish.has('other-mode')
     assert "left at 'other-mode'" in cutefish.uninstall()
     assert (cutefish.mode, cutefish.remembered) == ('other-mode', None)
-    # Changed between two installs: the later choice is the one to go back to
+    # Changed while Toshy is installed, and set again: the way back is to the first mode
     cutefish.has('command')
     cutefish.install()
     cutefish.has('other-mode')
-    cutefish.install()
+    assert "puts 'command' back" in cutefish.install()
     cutefish.uninstall()
-    assert cutefish.mode == 'other-mode'
+    assert cutefish.mode == 'command'
 
 
 def test_pc_before_the_first_install_stays(cutefish):
@@ -265,11 +266,11 @@ def test_a_mode_that_cannot_be_saved_is_not_changed(cutefish):
 
 
 def _move(cutefish):
-    return cutefish.run(lambda command: cutefish_keyboard.move_launchpad_key())
+    return cutefish.run(lambda command: cutefish_keyboard._move_launchpad_key())
 
 
 def _restore(cutefish):
-    return cutefish.run(cutefish_keyboard.restore_launchpad_key, './setup_toshy.py remove-tweaks')
+    return cutefish.run(cutefish_keyboard._restore_launchpad_key, './setup_toshy.py remove-tweaks')
 
 
 @pytest.mark.parametrize('tool', ['busctl', 'gdbus', 'dbus-send'])
@@ -370,7 +371,8 @@ def test_cmd_space_sends_the_key_that_is_set(cutefish):
             return resolve_outputs(session)[SLOT_LAUNCHER_UI].combo
 
     for keys, combo in (([SUPER_TAP], 'Super'), ([TOSHY_LAUNCHPAD_KEY], 'Super-Esc'), ([(0x20, 12)], 'Alt-Super-Space'),
-                        ([(0x20, 16), (0x20, 3)], 'Shift-C-Space'), ([], None)):
+                        ([(0x20, 16), (0x20, 3)], 'Shift-C-Space'),
+                        ([], 'Super-Esc')):       # as in the mode 'command', which has no key for it
         cutefish.has('pc', launchpad=keys)
         assert launcher() == combo, keys
     # No answer: the key that the installer sets
@@ -380,21 +382,28 @@ def test_cmd_space_sends_the_key_that_is_set(cutefish):
 
 class _Settings:
     venv_path = '/nonexistent'
+    toshy_dir_path = '/nonexistent'
     separator = '-' * 20
     barebones_config = fancy_pants = tweak_applied = None
     polo_entries_reconciled = True
 
 
-def _installer_step(step, barebones=False, reloads=None, **environment):
+@pytest.fixture(autouse=True)
+def reloads(monkeypatch):
+    """How often the running config was told to start again."""
+    calls = []
+    monkeypatch.setattr(cutefish_keyboard, '_reload_running_config', lambda: calls.append('reload'))
+    return calls
+
+
+def _installer_step(step, barebones=False, **environment):
     """What the installer's step prints on this desktop, with everything but Cutefish's part replaced."""
-    reloads = [] if reloads is None else reloads
     others = {name: lambda *args, **kwargs: None for name in (
         'apply_tweaks_Cinnamon', 'apply_tweaks_GNOME', 'apply_tweaks_KDE', 'remove_tweaks_Cinnamon',
         'remove_tweaks_GNOME', 'remove_tweaks_KDE', 'show_task_completed_msg')}
     output = io.StringIO()
     with _StandIn(cnfg=_Settings(), env_ctx=installer.EnvironmentContext(**environment),
                     is_barebones_config_file=lambda: barebones,
-                    reload_config_for_launchpad_key=lambda: reloads.append(step),
                     polo_gsettings_schema_installed=lambda: False, **others):
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
             getattr(installer, step)()
@@ -424,11 +433,116 @@ def test_the_installer_changes_it_on_the_new_cutefish_only(cutefish):
         assert (cutefish.mode, cutefish.launchpad) == ('command', [SUPER_TAP]), changes
 
 
-def test_the_running_config_is_restarted_only_after_a_change(cutefish):
-    reloads = []
-    for step in ('apply_desktop_tweaks', 'apply_desktop_tweaks', 'remove_desktop_tweaks', 'remove_desktop_tweaks'):
-        _installer_step(step, reloads=reloads, **NEW_CUTEFISH)
-    assert reloads == ['apply_desktop_tweaks', 'remove_desktop_tweaks']
+def test_the_running_config_is_restarted_only_after_a_change(cutefish, reloads):
+    for step, wanted in (('apply', 1), ('apply', 0), ('remove', 1), ('remove', 0)):
+        _installer_step(f'{step}_desktop_tweaks', **NEW_CUTEFISH)
+        assert len(reloads) == wanted, step
+        reloads.clear()
+    # The user's own key, and only the mode is wrong
+    cutefish.has('command', launchpad=[(0x20, 8)])
+    _installer_step('apply_desktop_tweaks', **NEW_CUTEFISH)
+    assert reloads == ['reload']
+
+
+def test_the_hint_names_the_installed_command_when_there_is_one(cutefish, tmp_path, monkeypatch):
+    monkeypatch.setattr(_Settings, 'toshy_dir_path', str(tmp_path / 'toshy'))
+    installed = [tmp_path / 'toshy' / 'app' / 'scripts' / 'toshy-cutefish-keys.sh',
+                    tmp_path / 'home' / '.local' / 'bin' / 'toshy-tweaks']
+    cutefish.has(None)
+    with _StandIn(home_dir=str(tmp_path / 'home')):
+        for path in installed:
+            assert 'apply-tweaks' in _installer_step('apply_desktop_tweaks', **NEW_CUTEFISH)
+            path.parent.mkdir(parents=True)
+            path.write_text('')
+        text = _installer_step('apply_desktop_tweaks', **NEW_CUTEFISH)
+    assert 'toshy-tweaks cutefish-keys' in text and 'apply-tweaks' not in text
+
+
+def _tweak(monkeypatch, tmp_path, window_mgr='cutefish-compositor', config_text='SLICE_MARK'):
+    """Exit status and output of the tweak 'cutefish-keys' in this session."""
+    from toshy_common import env_context
+    monkeypatch.setattr(env_context, 'detect_environment', lambda: EnvironmentContext(WINDOW_MGR=window_mgr))
+    monkeypatch.setattr(cutefish_keyboard, 'config_folder', lambda: str(tmp_path))
+    (tmp_path / 'toshy_config.py').write_text(config_text)
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+        status = cutefish_keyboard.main()
+    return status, output.getvalue()
+
+
+def test_the_tweak_does_what_the_installer_does(cutefish, tmp_path, monkeypatch, reloads):
+    monkeypatch.setattr(cutefish_keyboard, '_keymapper_lacks_cutefish', lambda python_path: False)
+    _installer_step('apply_desktop_tweaks', **NEW_CUTEFISH)
+    # The user chooses the other mode in the settings; the Launchpad's key in 'pc' is still ours
+    cutefish.has('command', launchpad=[TOSHY_LAUNCHPAD_KEY])
+    reloads.clear()
+    status, text = _tweak(monkeypatch, tmp_path)
+    assert (status, cutefish.mode, reloads) == (0, 'pc', ['reload']), text
+    assert _tweak(monkeypatch, tmp_path)[0] == 0 and reloads == ['reload']
+    _installer_step('remove_desktop_tweaks', **NEW_CUTEFISH)
+    assert (cutefish.mode, cutefish.launchpad) == ('command', [SUPER_TAP])
+
+
+def test_the_tweak_says_why_it_does_nothing(cutefish, tmp_path, monkeypatch):
+    barebones_text = "###  SLICE_MARK_START: barebones_user_cfg  ###  EDITS OUTSIDE"
+    for settings, words in (({'window_mgr': 'kwin_x11'}, 'not Cutefish 1.0'), ({'window_mgr': None}, 'not Cutefish 1.0'),
+                            ({'config_text': barebones_text}, 'barebones')):
+        status, text = _tweak(monkeypatch, tmp_path, **settings)
+        assert (status, words in text, cutefish.mode) == (1, True, 'command'), (settings, text)
+    monkeypatch.setattr(cutefish_keyboard, '_keymapper_lacks_cutefish', lambda python_path: True)
+    status, text = _tweak(monkeypatch, tmp_path)
+    assert (status, 'does not\nsupport' in text, cutefish.mode) == (1, True, 'command')
+    monkeypatch.setattr(cutefish_keyboard, '_keymapper_lacks_cutefish', lambda python_path: False)
+    cutefish.has(None)
+    status, text = _tweak(monkeypatch, tmp_path)
+    assert status == 1 and 'toshy-tweaks cutefish-keys' in text and 'Keyboard page' in text
+
+
+def _start(notices):
+    """What the config logs when it starts; its notifications go to 'notices'."""
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        cutefish_keyboard.start_mode_check(lambda **notice: notices.append(notice)).join(timeout=30)
+    return output.getvalue()
+
+
+def test_a_start_in_the_mode_command_warns(cutefish, tmp_path, monkeypatch):
+    monkeypatch.setenv('XDG_RUNTIME_DIR', str(tmp_path))
+    notices = []
+    text = _start(notices)
+    (notice,) = notices
+    for words in (text, notice['message']):
+        for command in ('toshy-tweaks cutefish-keys', 'toshy-services-stop', 'toshy-services-disable'):
+            assert command in words, (command, words)
+    assert '"Ctrl" as the shortcut key on the Keyboard page' in text and text.count('(EE)') == 1
+    assert len(notice['message']) <= 187        # what the four lines of Cutefish's notifications hold
+    # A service that keeps failing: each start is logged, and only the first shows a notification
+    notice_path = tmp_path / cutefish_keyboard.NOTICE_FILE
+    for _ in range(3):
+        assert 'toshy-tweaks' in _start(notices)
+        assert len(notices) == 1
+    a_minute_ago = notice_path.stat().st_mtime - 60
+    os.utime(notice_path, (a_minute_ago, a_minute_ago))
+    _start(notices)
+    assert len(notices) == 2
+    assert cutefish.mode == 'command' and not [call for call in cutefish.calls() if 'setShortcutConvention' in call]
+
+
+def test_a_start_in_any_other_state_is_silent(cutefish, tmp_path, monkeypatch):
+    monkeypatch.setenv('XDG_RUNTIME_DIR', str(tmp_path))
+    notices = []
+    for settings in ({'mode': 'pc'}, {'mode': 'other-mode'}, {'mode': None}, {'mode': 'command', 'answer': 'u 7'}):
+        cutefish.has(**settings)
+        assert (_start(notices), notices) == ('', []), settings
+    cutefish.tools()
+    assert (_start(notices), notices) == ('', [])
+
+
+def test_the_report_names_the_mode(cutefish):
+    for mode, words in (('pc', "'pc' (as Toshy needs it)"), ('command', "run 'toshy-tweaks cutefish-keys'"),
+                        ('other-mode', "'other-mode' (not known to Toshy)"), (None, 'could not be read')):
+        cutefish.has(mode)
+        assert words in cutefish_keyboard.mode_report()
 
 
 def test_a_keymapper_without_cutefish_leaves_the_keyboard_alone(cutefish, tmp_path, monkeypatch):

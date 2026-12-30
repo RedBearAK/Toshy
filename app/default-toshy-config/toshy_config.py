@@ -220,7 +220,7 @@ harden_stdio()      # first, before any output: no message can raise UnicodeEnco
 
 # Local imports after path has been set
 from toshy_common.builtin_input_devices import builtin_devices_to_ignore, merged_device_list
-from toshy_common                       import dialog_helper
+from toshy_common                       import cutefish_keyboard, dialog_helper
 from toshy_common.env_context           import detect_environment, unidentified_env_parts
 from toshy_common.kblayout_setup        import current_layout_name, start_kblayout_correction
 from toshy_common.machine_context       import get_machine_id_hash
@@ -1741,6 +1741,11 @@ def notify_context():
         # Optionally, also send a system notification:
         # ntfy.send_notification(message)
     return _notify_context
+
+
+# Cutefish 1.0 and later: a warning if its own remapping of the keys is on. Does not wait for the answer.
+if WINDOW_MGR == 'cutefish-compositor':
+    cutefish_keyboard.start_mode_check(ntfy.send_notification)
 
 
 ###  XKB OPTIONS CHECK  ###

@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
-toshy_common/cutefish_shortcuts.py
+toshy_common/cutefish_service.py
 
-Cutefish 1.0 and later: asks the shortcuts service of its compositor ('org.cutefish.Shortcuts1')
-which keys its actions have. The installer changes the Launchpad's key with it, and the config
-reads that key when it loads, so that Cmd+Space sends what opens the Launchpad now.
+Cutefish 1.0 and later: reads and changes the keyboard settings of its compositor over D-Bus. What
+Toshy sets there, and when, is in 'cutefish_keyboard.py'.
 
-The service answers for the keyboard mode that is set. Each mode has its own keys.
+  'org.cutefish.Keyboard1'      the keyboard mode, 'command' or 'pc'
+  'org.cutefish.Shortcuts1'     which keys the desktop's actions have in the mode that is set; the
+                                config reads the Launchpad's key here when it loads, so that
+                                Cmd+Space sends what opens the Launchpad now
 
 It must load on Python 3.6 or later before Toshy's venv exists, so it imports only the standard
 library.
@@ -20,7 +22,25 @@ import subprocess
 
 from subprocess import DEVNULL, PIPE
 
-SERVICE_NAME            = 'org.cutefish.Shortcuts1'     # the interface has the same name
+# The compositor as 'env_context' names it. The desktop's name alone is not enough: older
+# versions of Cutefish have the same one, and run KWin.
+CUTEFISH_COMPOSITOR     = 'cutefish-compositor'
+
+# The interfaces have the same names
+MODE_SERVICE            = 'org.cutefish.Keyboard1'
+MODE_PATH               = '/org/cutefish/Keyboard1'
+MODE_PROPERTY           = 'shortcutConvention'
+SET_MODE_METHOD         = 'setShortcutConvention'
+PROPERTIES_GET          = 'org.freedesktop.DBus.Properties.Get'
+# What stands before and after the mode in each D-Bus tool's answer to the property's reading
+MODE_ANSWER_FORMS       = {
+    'busctl':       ('s "', '"'),
+    'gdbus':        ("(<'", "'>,)"),
+    'dbus-send':    ('variant ', ''),
+}
+MAX_MODE_CHARS          = 40
+
+SERVICE_NAME            = 'org.cutefish.Shortcuts1'
 SERVICE_PATH            = '/org/cutefish/Shortcuts1'
 LAUNCHPAD_ACTION        = 'toggle-app-list'
 
@@ -48,6 +68,51 @@ def run_dbus_tool(cmd_lst, limit=CALL_TIMEOUT_SECONDS) -> 'str | None':
     except (OSError, subprocess.SubprocessError):
         return None
     return result.stdout if result.returncode == 0 else None
+
+
+def mode_or_none(text) -> 'str | None':
+    """The text if it can be the name of a keyboard mode. It comes from another program or a
+    file, and goes into a command and into messages."""
+    if text and len(text) <= MAX_MODE_CHARS and all(char.isalnum() and ord(char) < 128 or char in '-_'
+                                                    for char in text) and text[0].isalpha():
+        return text
+    return None
+
+
+def _mode_commands(tool) -> 'tuple[list[str], list[str]]':
+    """The start of the command that reads the mode, and of the one that sets it, for a D-Bus tool."""
+    if tool == 'busctl':
+        return ([tool, '--user', 'get-property', MODE_SERVICE, MODE_PATH, MODE_SERVICE, MODE_PROPERTY],
+                [tool, '--user', 'call', MODE_SERVICE, MODE_PATH, MODE_SERVICE, SET_MODE_METHOD, 's'])
+    if tool == 'gdbus':
+        start_lst = [tool, 'call', '--session', '--dest', MODE_SERVICE, '--object-path', MODE_PATH, '--method']
+        return (start_lst + [PROPERTIES_GET, MODE_SERVICE, MODE_PROPERTY],
+                start_lst + [f'{MODE_SERVICE}.{SET_MODE_METHOD}'])
+    start_lst = ['dbus-send', '--session', '--print-reply=literal', f'--dest={MODE_SERVICE}', MODE_PATH]
+    return (start_lst + [PROPERTIES_GET, f'string:{MODE_SERVICE}', f'string:{MODE_PROPERTY}'],
+            start_lst + [f'{MODE_SERVICE}.{SET_MODE_METHOD}'])
+
+
+def read_mode(limit=CALL_TIMEOUT_SECONDS) -> 'str | None':
+    """The keyboard mode that is set, or None if Cutefish could not be asked."""
+    tool = dbus_tool()
+    output = run_dbus_tool(_mode_commands(tool)[0], limit) if tool else None
+    if output is None:
+        return None
+    before, after = MODE_ANSWER_FORMS[tool]
+    text = output.strip()
+    if not (text.startswith(before) and text.endswith(after)):
+        return None
+    return mode_or_none(text[len(before):len(text) - len(after)].strip())
+
+
+def set_mode(mode) -> 'bool':
+    """True if Cutefish has the mode afterwards. Read back, not taken from the call's answer."""
+    tool = dbus_tool()
+    if tool is None:
+        return False
+    run_dbus_tool(_mode_commands(tool)[1] + [f'string:{mode}' if tool == 'dbus-send' else mode])
+    return read_mode() == mode
 
 
 def _call(method, *args, limit=CALL_TIMEOUT_SECONDS) -> 'dict | None':

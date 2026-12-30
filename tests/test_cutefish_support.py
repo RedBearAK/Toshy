@@ -136,7 +136,7 @@ class Config:
         wanted = WANTED_NAMES | WANTED_KEYMAPS
         blocks = [node for node in tree.body if isinstance(node, ast.If)
                     and 'cutefish-compositor' in ast.unparse(node.test)]
-        assert len(blocks) == 3
+        assert len(blocks) == 4
         nodes = [node for node in tree.body if _name_of(node) in wanted or node in blocks]
         assert {_name_of(node) for node in nodes} - {None} == wanted
         self.config = {name: getattr(config_api, name) for name in dir(config_api) if name[0] != '_'}
@@ -146,6 +146,9 @@ class Config:
                             DESKTOP_ENV='cutefish', cnfg=SimpleNamespace(screen_has_focus=True),
                             ctx_ovl_finder_mods=True, ctx_ovl_terminal_ergo=True, ctx_ovl_macos_globals=True,
                             ctx_kbd_is_chromebook=False, ctx_app_is_remote=False, ctx_vscode_in_terminal=False)
+        self.mode_checks = []
+        self.config.update(ntfy=SimpleNamespace(send_notification='the sender'),
+                            cutefish_keyboard=SimpleNamespace(start_mode_check=self.mode_checks.append))
         self.guards = []
         self.config['timeouts'] = lambda **rule: self.guards.append(rule)
         registered = len(config_api._KEYMAPS)
@@ -195,6 +198,14 @@ def test_super_is_held_back_so_that_the_launchpad_stays_closed(cutefish):
     for wm_class, held_back in (('featherpad', True), ('', True), ('cutefish-terminal', False)):
         assert guard['when'](SimpleNamespace(wm_class=wm_class, wm_name='any title')) is held_back, wm_class
     assert Config('kwin_x11').guards == []
+
+
+def test_the_start_checks_the_keyboard_mode_there_only(cutefish):
+    assert cutefish.mode_checks == ['the sender']
+    assert Config('kwin_x11').mode_checks == Config(None).mode_checks == []
+    # The installer leaves the mode alone with the barebones config, so that one does not check it
+    with open(os.path.join(os.path.dirname(CONFIG_PATH), 'toshy_config_barebones.py'), encoding='utf-8') as barebones:
+        assert 'cutefish' not in barebones.read().lower()
 
 
 def test_shortcuts_in_terminals(cutefish):

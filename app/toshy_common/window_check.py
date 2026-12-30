@@ -23,7 +23,7 @@ import socket
 import struct
 import argparse
 
-from toshy_common import gnome_own_extension
+from toshy_common import cutefish_keyboard, gnome_own_extension
 from toshy_common.env_context import (OWN_SESSION_NO_DISPLAY, detect_environment, detect_own_session,
                                         is_gamescope_env, window_mgr_identified)
 from toshy_common.window_check_sources import window_source
@@ -466,7 +466,10 @@ def run_check(only_session=False, list_windows=False) -> 'int':
     env_ctx = detect_environment()
     print(f"\nSession type:    {env_ctx.SESSION_TYPE}"
             f"\nDesktop:         {env_ctx.DESKTOP_ENV}"
-            f"\nWindow manager:  {env_ctx.WINDOW_MGR}\n", flush=True)
+            f"\nWindow manager:  {env_ctx.WINDOW_MGR}", flush=True)
+    if env_ctx.WINDOW_MGR == cutefish_keyboard.CUTEFISH_COMPOSITOR:
+        print(f"Keyboard mode:   {cutefish_keyboard.mode_report()}")
+    print(flush=True)
     if env_ctx.SESSION_TYPE == 'x11':
         return check_x11(only_session, list_windows)
     if is_gamescope_env(env_ctx.DESKTOP_ENV, env_ctx.WINDOW_MGR):
