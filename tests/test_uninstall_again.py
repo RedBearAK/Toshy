@@ -172,9 +172,10 @@ class _Patched:
 _ENV_NAMES = ('HOME', 'USER', 'PATH', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME', 'XDG_DATA_HOME')
 
 
-def run_uninstall(system, desktop_env='kde', window_mgr='kwin_wayland'):
+def run_uninstall(system, desktop_env='kde', window_mgr='kwin_wayland', later_answer='n', settings=None):
     """Run uninstall_toshy() against 'system' and return (output, error texts, exit code,
-    exception text or None). Every answer is 'n' after the first 'y'."""
+    exception text or None). Every answer is 'later_answer' after the first 'y'. 'settings' are
+    more values for 'cnfg'."""
     answers = iter(['y'])
     errors = []
     printed = io.StringIO()
@@ -194,7 +195,7 @@ def run_uninstall(system, desktop_env='kde', window_mgr='kwin_wayland'):
         cnfg=types.SimpleNamespace(separator='=' * 8, systemctl_present=True,
                                    init_system='systemd', toshy_dir_path=system.toshy,
                                    user_name='toshytester', valid_KDE_vers=['6', '5', '4', '3'],
-                                   barebones_config=False, priv_elev_cmd='sudo'),
+                                   barebones_config=False, priv_elev_cmd='sudo', **(settings or {})),
         env_ctx=types.SimpleNamespace(DESKTOP_ENV=desktop_env, DE_MAJ_VER='6', SESSION_TYPE='wayland',
                                       WINDOW_MGR=window_mgr,
                                       DISTRO_ID='opensuse-tumbleweed'),
@@ -214,7 +215,7 @@ def run_uninstall(system, desktop_env='kde', window_mgr='kwin_wayland'):
                           XDG_CONFIG_HOME=os.path.join(system.home, '.config'),
                           XDG_DATA_HOME=os.path.join(system.home, '.local', 'share'))
         os.environ.pop('XDG_STATE_HOME', None)
-        builtins.input = lambda prompt='': (printed.write(prompt + '\n'), next(answers, 'n'))[1]
+        builtins.input = lambda prompt='': (printed.write(prompt + '\n'), next(answers, later_answer))[1]
         with _Patched(**stubs), contextlib.redirect_stdout(printed):
             try:
                 installer.uninstall_toshy()

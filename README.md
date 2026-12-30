@@ -398,6 +398,12 @@ Later updates don't ask. They update the script if it is there, without changing
 
 This sets up the task switcher too. To set up only the task switcher again, use `toshy-tweaks task-switcher`.  
 
+```sh
+./setup_toshy.py install --end-services-at-logout=yes
+```
+
+systemd keeps a user's background services running for 10 seconds after a logout, so a quick login to another desktop can meet leftovers of the one before. The installer asks once whether they should end right at logout instead, for all users of the computer, and this option answers that in advance (`yes` or `no`). Services that should go on after a logout need lingering (`loginctl enable-linger`). It does not ask on systems with a Game Mode, where the services have to survive the switch to Desktop Mode. To change it later without a full install, use it with `apply-tweaks`.  
+
 Last, but definitely not least, the "extra" install option:  
 
 ```sh

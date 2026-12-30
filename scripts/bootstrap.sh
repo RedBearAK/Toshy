@@ -72,6 +72,8 @@ show_install_options() {
     echo_unbuffered "  --fancy-pants             See README for more info on this option"
     echo_unbuffered "  --app-switcher=yes|no     KDE Plasma: install the window switcher script and set up the"
     echo_unbuffered "                            task switcher for it, or leave both as they are"
+    echo_unbuffered "  --end-services-at-logout=yes|no"
+    echo_unbuffered "                            End users' background services right at logout, or 10 s later"
     echo_unbuffered
 }
 

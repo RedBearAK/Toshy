@@ -59,6 +59,7 @@ from toshy_common import cutefish_keyboard
 from toshy_common.logger import debug, error, warn, info
 from toshy_common.toshy_folders import config_folder, program_folder
 from toshy_common.user_services import AUTOSTART_SERVICES, systemd_lacks_user_services
+from toshy_installer import logout_delay
 from toshy_installer import polo_helper
 from toshy_installer import trinity_shortcuts
 
@@ -260,6 +261,10 @@ py_interp_ver_tup       = (py_ver_mjr, py_ver_mnr)
 py_pkg_ver_str          = f'{py_ver_mjr}{py_ver_mnr}'
 
 
+# In the order of preference
+known_privilege_elevation_cmds  = ["sudo", "doas", "run0", "sudo-rs"]
+
+
 class InstallerSettings:
     """Set up variables for necessary information to be used by all functions"""
 
@@ -361,6 +366,10 @@ class InstallerSettings:
         # None: ask, True/False: pre-answered on the command line ('--remove-cosmic-compose-key').
         self.cosmic_compose_removal_wanted = None
 
+        # End a user's background services right at logout (asked up front).
+        # None: ask, True/False: pre-answered on the command line ('--end-services-at-logout').
+        self.logout_delay_wanted    = None
+
         self.tweak_applied          = None
         self.remind_extensions      = None
         self.enabled_gnome_exts     = None
@@ -439,8 +448,6 @@ class InstallerSettings:
 
     def detect_elevation_command(self):
         """Detect the appropriate privilege elevation command"""
-        # Order of preference for elevation commands
-        known_privilege_elevation_cmds = ["sudo", "doas", "run0", "sudo-rs"]
         print()
         print(f"Checking for the following commands:\n  {known_privilege_elevation_cmds}")
 
@@ -2283,6 +2290,84 @@ def cosmic_compose_key_step():
         print("COSMIC applies the change at once; no logout is needed.")
 
 
+def ask_logout_delay():
+    """Ask whether the background services of a user end right at logout. Returns True (Enter
+    accepts) or False, or None when there is no answer to read or after too many answers it does
+    not take: nothing is changed then, and the next run asks again."""
+    print()
+    print(cnfg.separator)
+    print("Toshy can reduce systemd's logout delay from 10 seconds to zero, for all users.")
+    print('This can prevent problems between logins, especially between desktop environments.')
+    print()
+    for _attempt in range(DEFAULT_YES_ANSWER_TRIES):
+        try:
+            response = input('End background services right at logout? [Y/n]: ')
+        except EOFError:
+            print()
+            print('No answer could be read, so background services still end 10 seconds after a logout')
+            print(f"('{logout_delay.OPTION}=yes' or '=no' answers this question in advance).")
+            return None
+        answer = default_yes_answer(response)
+        if answer is not None:
+            return answer
+        print()
+        error("Response invalid. Valid responses are 'y' or 'n' (or Enter for 'y').")
+        print()
+    error('Response invalid. Max attempts reached, so background services still end 10 seconds '
+            'after a logout.')
+    return None
+
+
+def run_elevated(cmd_lst, **kwargs):
+    """subprocess.run() with admin rights, for the installer's parts. List-form, to keep the doas
+    'persist' ticket valid (see comment in file_contains_uinput in setup_uinput_module)."""
+    call_attn_to_pwd_prompt_if_needed()
+    return subprocess.run([cnfg.priv_elev_cmd] + cmd_lst, **kwargs)
+
+
+def decide_logout_delay():
+    """Before elevation: what this run does about the time that background services keep after a
+    logout, with the question when it is open. For set_up_logout_delay()."""
+    return logout_delay.decide(cnfg.init_system, cnfg.logout_delay_wanted, ask_logout_delay)
+
+
+def set_up_logout_delay(decision):
+    """Do what decide_logout_delay() returned. Needs admin rights, unless there is nothing to do."""
+    if decision == logout_delay.NOTHING:
+        return
+    print(f'\n\n§  Setting when background services end after a logout...\n{cnfg.separator}')
+    logout_delay.carry_out(decision, run_elevated)
+    show_task_completed_msg()
+
+
+def ask_logout_delay_removal() -> 'bool':
+    """For the uninstall: ask whether to remove the file that ends background services right at
+    logout, when it is there. A user without admin rights can say no."""
+    if not logout_delay.file_is_there():
+        return False
+    print('Toshy set the background services of all users to end right at logout.')
+    for _attempt in range(DEFAULT_YES_ANSWER_TRIES):
+        try:
+            answer = default_yes_answer(input("Go back to systemd's 10 seconds after a logout? [Y/n]: "))
+        except EOFError:
+            print()
+            break
+        if answer is not None:
+            if answer:
+                return True
+            break
+        error("Response invalid. Valid responses are 'y' or 'n' (or Enter for 'y').")
+    print_logout_delay_removal_commands()
+    return False
+
+
+def print_logout_delay_removal_commands():
+    """How an admin removes the setting by hand, when the uninstall leaves it."""
+    print('Background services of all users still end right at logout. To go back, an admin can run:')
+    for command_text in logout_delay.remove_commands():
+        print(f'    {command_text}')
+
+
 def ask_admin_capability():
     """Ask the admin-capability question early in the install, prep-only or nix-install
     sequence (hoisted out of elevate_privileges), unless the answer
@@ -2380,10 +2465,9 @@ def ask_admin_capability():
         safe_shutdown(1)
 
 
-def elevate_privileges():
-    """Establish the privilege elevation ticket. The capability question itself
-    is asked earlier by ask_admin_capability() (or latched from bootstrap), so
-    reaching this function means the user claimed admin capability."""
+def get_elevation_ticket():
+    """Establish the privilege elevation ticket. Returns None, or the CalledProcessError when
+    the elevation command refused."""
 
     cnfg.detect_elevation_command()     # Get the actual command for elevated privileges
 
@@ -2407,6 +2491,16 @@ def elevate_privileges():
         print('\nUsing elevated privileges...')
         cnfg.first_priv_elev_done = True
     except subprocess.CalledProcessError as proc_err:
+        return proc_err
+    return None
+
+
+def elevate_privileges():
+    """Establish the privilege elevation ticket, or end the installer. The capability question
+    itself is asked earlier by ask_admin_capability() (or latched from bootstrap), so
+    reaching this function means the user claimed admin capability."""
+
+    if get_elevation_ticket() is not None:
         print()
         prep_cmd_name = None
         if cnfg.prep_only or cnfg.nix_install:
@@ -2420,6 +2514,23 @@ def elevate_privileges():
             print('Try answering "n" to admin question next time.')
             print('(On a reinstall, "toshy-reinstall --custom" asks it.)')
         safe_shutdown(1)
+
+
+def elevate_for_uninstall() -> 'bool':
+    """Admin rights for the last steps of the uninstall. False, with the reason printed, when this
+    user has none: the uninstall then goes on to its end without those steps."""
+    if not any(shutil.which(cmd) for cmd in known_privilege_elevation_cmds):
+        error('No command for admin rights was found (sudo, doas or run0).')
+        return False
+    try:
+        if get_elevation_ticket() is None:
+            return True
+    except OSError as run_err:
+        error(f"Could not run '{cnfg.priv_elev_cmd}': {run_err!a}")
+        return False
+    print()
+    error(f"'{cnfg.priv_elev_cmd}' gave no admin rights.")
+    return False
 
 
 #####################################################################################################
@@ -10005,7 +10116,7 @@ def uninstall_toshy():
         reload_user_manager_after_removal()
 
     # Steps that need elevation come last, so a failed elevation cannot stop the steps above.
-    # One elevation serves both when both answers are yes.
+    # One elevation serves all of them.
     polo_folders_to_remove = polo_helper.polo_ask_remove_helper_folders()
     if env_ctx.DISTRO_ID == 'nixos':
         # The NixOS module owns the rules file, in a read-only store path.
@@ -10014,10 +10125,26 @@ def uninstall_toshy():
         response_rm_udev_rules = 'n'
     else:
         response_rm_udev_rules = input('Remove the Toshy "udev/uinput" rules file? [y/N]: ')
-    if polo_folders_to_remove or response_rm_udev_rules.lower() == 'y':
-        elevate_privileges()
+    remove_logout_delay = ask_logout_delay_removal()
+    logout_delay.forget_no()
+    if polo_folders_to_remove or remove_logout_delay or response_rm_udev_rules.lower() == 'y':
+        if not elevate_for_uninstall():
+            if remove_logout_delay:
+                print_logout_delay_removal_commands()
+            if response_rm_udev_rules.lower() == 'y':
+                print('The Toshy "udev" rules file stays. To remove it, an admin can run:')
+                print("    sudo rm '/etc/udev/rules.d/70-toshy-keymapper-input.rules'")
+                print('    sudo udevadm control --reload-rules')
+            if polo_folders_to_remove:
+                print('The Polo helper folders stay. A user with admin rights can remove them '
+                        'with this uninstall.')
+            polo_folders_to_remove = None
+            remove_logout_delay = False
+            response_rm_udev_rules = 'n'
     if polo_folders_to_remove:
         polo_helper.polo_remove_helper_folders(polo_folders_to_remove)
+    if remove_logout_delay and not logout_delay.remove(run_elevated):
+        print_logout_delay_removal_commands()
     if response_rm_udev_rules.lower() == 'y':
         # define the udev rules file path
         udev_rules_file = '/etc/udev/rules.d/70-toshy-keymapper-input.rules'
@@ -10517,6 +10644,13 @@ def run_install_sequence(cnfg: InstallerSettings):
 
         polo_helper.check_polo_window_info()
 
+    logout_delay_decision = logout_delay.NOTHING
+    if not cnfg.unprivileged_user:
+        logout_delay_decision = decide_logout_delay()
+    elif cnfg.logout_delay_wanted is not None:
+        print()
+        print(f"'{logout_delay.OPTION}' has no effect without admin rights.")
+
     if not cnfg.unprivileged_user:
         elevate_privileges()
 
@@ -10538,6 +10672,8 @@ def run_install_sequence(cnfg: InstallerSettings):
         if not cnfg.prep_only:
             # We don't need to check the user group for admin doing prep-only command.
             verify_user_groups()
+
+        set_up_logout_delay(logout_delay_decision)
 
     if cnfg.prep_only:
         print()
@@ -10827,6 +10963,8 @@ def given_cli_options(args):
         given_options.append(('--polo-window-info', args.polo_window_info))
     if getattr(args, 'remove_cosmic_compose_key', None):
         given_options.append(('--remove-cosmic-compose-key', args.remove_cosmic_compose_key))
+    if getattr(args, 'end_services_at_logout', None):
+        given_options.append((logout_delay.OPTION, args.end_services_at_logout))
     if getattr(args, 'allow_revision_mismatch', False):
         given_options.append(('--allow-revision-mismatch', None))
     return given_options
@@ -11362,6 +11500,11 @@ def main():
         'also with "--fancy-pants"), without asking.'
     )
 
+    logout_delay_help           = (
+        'End the background services of all users of this computer right at logout ("yes"), or '
+        '10 seconds later, as systemd does by default ("no"), without asking.'
+    )
+
     subparser_install           = subparsers.add_parser(
         'install',
         help='Install Toshy (see options to modify install actions)'
@@ -11405,6 +11548,11 @@ def main():
         '--app-switcher',
         choices=['yes', 'no'],
         help=app_switcher_help
+    )
+    subparser_install.add_argument(
+        logout_delay.OPTION,
+        choices=['yes', 'no'],
+        help=logout_delay_help
     )
     subparser_install.add_argument(
         '--skip-gnome-extensions',
@@ -11550,6 +11698,13 @@ def main():
                 'they are (the default, but for "--fancy-pants").'
     )
 
+    subparser_apply_tweaks.add_argument(
+        logout_delay.OPTION,
+        choices=['yes', 'no'],
+        help='Change when the background services of all users end after a logout: right away '
+                '("yes") or after 10 seconds, as systemd does by default ("no"). Needs admin rights.'
+    )
+
     subparser_remove_tweaks     = subparsers.add_parser(
         'remove-tweaks',
         help='Remove desktop environment tweaks only, no install '
@@ -11566,6 +11721,11 @@ def main():
         help='Do only prep steps that require admin privileges, no install'
     )
 
+    subparser_prep_only.add_argument(
+        logout_delay.OPTION,
+        choices=['yes', 'no'],
+        help=logout_delay_help
+    )
     subparser_prep_only.add_argument(
         '--admin-capable',
         choices=['yes', 'no'],
@@ -11592,6 +11752,8 @@ def main():
         cnfg.prep_only = True
         if args.admin_capable:
             cnfg.admin_capable_answer = 'y' if args.admin_capable == 'yes' else 'n'
+        if args.end_services_at_logout:
+            cnfg.logout_delay_wanted = args.end_services_at_logout == 'yes'
 
         run_install_sequence(cnfg)
         safe_shutdown(0)    # redundant, but that's OK
@@ -11634,6 +11796,10 @@ def main():
 
         if args.remove_cosmic_compose_key:
             cnfg.cosmic_compose_removal_wanted = args.remove_cosmic_compose_key == 'yes'
+
+        if args.end_services_at_logout:
+            cnfg.logout_delay_wanted = args.end_services_at_logout == 'yes'
+
         run_install_sequence(cnfg)
         safe_shutdown(0)    # redundant, but that's OK
 
@@ -11713,6 +11879,12 @@ def main():
         get_environment_info()
         apply_cutefish_tweaks()
         apply_desktop_tweaks()
+        if args.end_services_at_logout:
+            cnfg.logout_delay_wanted = args.end_services_at_logout == 'yes'
+            logout_delay_decision = decide_logout_delay()
+            if logout_delay_decision != logout_delay.NOTHING:
+                elevate_privileges()
+                set_up_logout_delay(logout_delay_decision)
         if cnfg.should_reboot:
             lb = cnfg.sep_char * 2      # shorter variable name for left border chars
             show_reboot_prompt()
