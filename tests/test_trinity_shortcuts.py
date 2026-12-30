@@ -304,7 +304,8 @@ def test_tools_missing_or_failing():
     with _trinity() as home:
         home.environ.update(TDEDIR='/nonexistent', PATH=home.bin_dir)
         output = home.add() + home.remove()
-        assert output.count('were not found') == 2 and not home.calls('k'), output
+        assert output.count('were not found') == 2, output
+        assert not home.calls('kreadconfig') and not home.calls('kwriteconfig'), output
         assert home.skipped == ['the Trinity shortcuts', 'removing the Trinity shortcuts']
     with _trinity(failing=['kreadconfig']) as home:
         home.write('konsolerc', '[Shortcuts]\nedit_copy=F6\n')
