@@ -59,6 +59,7 @@ from toshy_common.logger import debug, error, warn, info
 from toshy_common.toshy_folders import config_folder, program_folder
 from toshy_common.user_services import systemd_lacks_user_services
 from toshy_installer import polo_helper
+from toshy_installer import trinity_shortcuts
 
 logger.FLUSH = True
 
@@ -9229,6 +9230,16 @@ def remove_tweaks_KDE():
         print(f'Disabled "Only one window per application" task switcher option.')
 
 
+def apply_tweaks_Trinity():
+    """Utility function to add desktop tweaks to Trinity"""
+    trinity_shortcuts.add_shortcuts(note_skipped=skipped_tasks_lst.append)
+
+
+def remove_tweaks_Trinity():
+    """Utility function to remove the tweaks applied to Trinity"""
+    trinity_shortcuts.remove_shortcuts(note_skipped=skipped_tasks_lst.append)
+
+
 def read_font_version(font_path):
     """Return the version text stored in a TrueType font file, or an empty string if it has none"""
     try:
@@ -9546,6 +9557,11 @@ def apply_desktop_tweaks(polo_install_offered=True):
         apply_tweaks_KDE()
         cnfg.tweak_applied = True
 
+    if env_ctx.DESKTOP_ENV == 'trinity':
+        print(f'Applying Trinity desktop tweaks...')
+        apply_tweaks_Trinity()
+        cnfg.tweak_applied = True
+
     # General (not DE specific) "fancy pants" additions:
     if cnfg.fancy_pants:
         print(f'Initiating DE-agnostic Fancy-Pants option(s)...')
@@ -9591,6 +9607,10 @@ def remove_desktop_tweaks():
     if env_ctx.DESKTOP_ENV == 'cinnamon':
         print(f'Removing Cinnamon desktop tweaks...')
         remove_tweaks_Cinnamon()
+
+    if env_ctx.DESKTOP_ENV == 'trinity':
+        print(f'Removing Trinity desktop tweaks...')
+        remove_tweaks_Trinity()
 
     if skipped_tasks_since(skipped_count):
         print('Removed the known desktop tweaks applied by installer that could be removed.')
