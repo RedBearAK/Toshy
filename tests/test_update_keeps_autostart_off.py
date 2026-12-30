@@ -203,6 +203,41 @@ def test_anything_but_both_units_switched_off_enables(tmp_path, unit_states, old
     assert STAYS_OFF_LINE not in printed
 
 
+@pytest.mark.parametrize('unit_states', [
+    {}, ALL_ON, ALL_OFF, {CONFIG: 'disabled'}, {**ALL_OFF, SESSMON: 'enabled'}, {**ALL_OFF, CONFIG: 'masked'},
+    {**ALL_ON, CONFIG: 'disabled', SESSMON: 'disabled'},
+], ids=['first-install', 'all-on', 'all-off', 'config-alone', 'monitor-on', 'config-masked', 'the-two-off'])
+def test_the_installer_and_the_script_agree_on_off(tmp_path, monkeypatch, unit_states):
+    """The installer asks before the script runs, for what depends on the answer (Cutefish's keyboard mode)."""
+    install = ScratchInstall(tmp_path, unit_states)
+    monkeypatch.setenv('PATH', install.env['PATH'])
+    monkeypatch.setattr(installer, 'home_dir', install.home)
+    monkeypatch.setattr(installer, 'systemd_services_in_use', lambda: True)
+    is_off = installer.autostart_is_switched_off()
+    printed, _started = install.set_up('--keep-autostart-off')
+    assert is_off == (STAYS_OFF_LINE in printed), printed
+    assert is_off == ({unit_states.get(CONFIG), unit_states.get(SESSMON)} == {'disabled'})
+
+
+def test_without_an_answer_units_or_systemd_the_installer_knows_too(tmp_path, monkeypatch):
+    install = ScratchInstall(tmp_path, ALL_OFF)
+    monkeypatch.setattr(installer, 'home_dir', install.home)
+    monkeypatch.setenv('PATH', str(tmp_path / 'nothing-here'))
+    monkeypatch.setattr(installer, 'systemd_services_in_use', lambda: True)
+    assert installer.autostart_is_switched_off() is False
+    # Units of the same names that are not the ones an earlier install left in the user's folder
+    monkeypatch.setenv('PATH', install.env['PATH'])
+    with open(tmp_path / 'bin' / 'systemctl', 'w', encoding='utf-8') as tool_file:
+        tool_file.write('#!/bin/sh\necho disabled\nexit 1\n')
+    assert installer.autostart_is_switched_off() is True
+    os.unlink(os.path.join(install.user_units, SESSMON))
+    assert installer.autostart_is_switched_off() is False
+    monkeypatch.setattr(installer, 'systemd_services_in_use', lambda: False)
+    for stored in (True, False, True):
+        monkeypatch.setattr(installer, 'cnfg', types.SimpleNamespace(nonsystemd_autostart_off=stored), raising=False)
+        assert installer.autostart_is_switched_off() is stored
+
+
 def test_the_installer_asks_to_keep_autostart_off(monkeypatch, tmp_path):
     commands = []
     monkeypatch.setattr(installer, 'cnfg', types.SimpleNamespace(

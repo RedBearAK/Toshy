@@ -123,6 +123,7 @@ class _Scene:
             if gnome_later:
                 cnfg.reboot_reasons.append('gnome_ext_later')
             installer.autostart_config_nonsystemd()
+            self.autostart_off = installer.autostart_is_switched_off()
             for reason_word in reasons:
                 installer.add_reboot_reason(reason_word)
             self.capsys.readouterr()
@@ -176,6 +177,7 @@ def test_login_start_follows_the_preference(scene, command_name, preference, log
         scene.store_preference(preference)
     _assert_says(scene.closing(command_name), login_text, START_THERE)
     assert os.path.lexists(scene.autostart / ENTRY_NAME) == (login_text == IF_ENTRIES_RUN)
+    assert scene.autostart_off == (login_text == SWITCHED_OFF)
 
 
 @pytest.mark.parametrize('command_name', COMMANDS)

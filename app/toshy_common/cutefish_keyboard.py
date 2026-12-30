@@ -250,16 +250,21 @@ def _reload_running_config():
         pass
 
 
-def apply_tweaks(python_path, again_command, config_starts_later=False) -> 'bool':
+def apply_tweaks(python_path, again_command, config_starts_later=False, autostart_is_off=False) -> 'bool':
     """Make Cutefish's keyboard settings the ones Toshy needs, and say what was done. True if the
     mode is right now. 'python_path' is the Python that has the keymapper, 'again_command' does
     this again. With 'config_starts_later' the caller starts the config after this, so that a
-    running one is left alone here."""
+    running one is left alone here. With 'autostart_is_off' another mode than 'pc' is the user's
+    choice of Cutefish's shortcuts over Toshy's, and stays: Toshy won't run after the next login."""
     if _keymapper_lacks_cutefish(python_path):
         print("Cutefish's keyboard settings are left as they are: the installed keymapper does not\n"
                 "support this version of Cutefish, so its own shortcuts stay in use.")
         return False
     mode_before = read_mode()
+    if autostart_is_off and mode_before not in (None, PC_MODE):
+        print(f"Cutefish's keyboard mode stays '{mode_before}', as 'Autostart Toshy' is off. To use Toshy's "
+                f"shortcuts, run '{again_command}'.")
+        return False
     if not _set_pc_mode(again_command):
         return False
     has_changed = _move_launchpad_key() or mode_before != PC_MODE

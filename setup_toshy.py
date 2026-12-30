@@ -51,6 +51,7 @@ from toshy_common import gnome_own_extension
 from toshy_common import cosmic_xkb_config
 from toshy_common import desktop_session_startup
 from toshy_common.autostart_folders import autostart_folders
+from toshy_common.autostart_manager import AUTOSTART_SERVICES
 from toshy_common.env_context import (EnvironmentContext, detect_environment, detect_own_session,
                                         in_another_users_shell, is_gamescope_env, open_paths,
                                         own_pids_with_program, window_mgr_identified,
@@ -381,6 +382,7 @@ class InstallerSettings:
         # Whether Toshy starts at login on a system without systemd, for the closing. Set by
         # autostart_config_nonsystemd() ('': the step did not run).
         self.login_start_line       = ''
+        self.nonsystemd_autostart_off = False   # The same step found "Autostart Toshy" switched off
         # False when the 'uinput' module could not be set to load at boot (setup_uinput_module())
         self.uinput_loads_at_boot   = None
         # Shell files the bincommands script named in "Needs a look:" lines (exit status 3)
@@ -8350,6 +8352,25 @@ def cleanup_legacy_kwin_dbus_autostart():
             debug(f'Problem removing old D-Bus service desktop entry autostart:\n\t{e}')
 
 
+def autostart_is_switched_off() -> bool:
+    """True if this is an update and the user has switched "Autostart Toshy" off, which the update
+    keeps. With systemd this is the rule of 'toshy-systemd-setup.sh --keep-autostart-off': both
+    units are there and both say 'disabled'. That script renews the units, so ask before it runs."""
+    if not systemd_services_in_use():
+        return cnfg.nonsystemd_autostart_off
+    for service_name in AUTOSTART_SERVICES:
+        if not os.path.isfile(os.path.join(home_dir, '.config', 'systemd', 'user', service_name)):
+            return False
+        try:
+            result = subprocess.run(['systemctl', '--user', 'is-enabled', service_name], stdin=DEVNULL,
+                                    stdout=PIPE, stderr=DEVNULL, timeout=30, universal_newlines=True)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if result.stdout.strip() != 'disabled':
+            return False
+    return True
+
+
 def setup_systemd_services():
     """Invoke the systemd setup script to install the systemd service units"""
     print(f'\n\n§  Setting up the Toshy systemd services...\n{cnfg.separator}')
@@ -8439,6 +8460,7 @@ def autostart_config_nonsystemd():
     report_desktop_session_startup(outcome, message)
 
     no_startup_block = outcome in (desktop_session_startup.ABSENT, desktop_session_startup.REFUSED)
+    cnfg.nonsystemd_autostart_off = not autostart_preference
     if not autostart_preference:
         cnfg.login_start_line = "Toshy does not start at login: 'Autostart Toshy' is switched off."
     elif shutil.which('pgrep') is None:
@@ -9543,7 +9565,9 @@ def cutefish_tweak_command() -> str:
 def apply_cutefish_tweaks(during_install=False):
     """Cutefish's keyboard settings, if this is the new Cutefish. The install sequences call this
     before they start Toshy's services: a config that starts while Cutefish still remaps the keys
-    itself warns about it. The keymapper and the terminal commands have to be installed by then."""
+    itself warns about it. The keymapper and the terminal commands have to be installed by then.
+    With 'during_install' (not for "apply-tweaks") Cutefish's own shortcuts stay in use
+    where the user has switched Toshy's autostart off."""
     if not on_new_cutefish():
         return
     print(f"\n\n§  Applying Cutefish's keyboard settings...\n{cnfg.separator}")
@@ -9551,7 +9575,8 @@ def apply_cutefish_tweaks(during_install=False):
         print('Not applying tweaks due to barebones config flag or file.')
     else:
         cutefish_keyboard.apply_tweaks(os.path.join(cnfg.venv_path, 'bin', 'python'), cutefish_tweak_command(),
-                                        config_starts_later=during_install)
+                                        config_starts_later=during_install,
+                                        autostart_is_off=during_install and autostart_is_switched_off())
         cnfg.tweak_applied = True
     show_task_completed_msg()
 

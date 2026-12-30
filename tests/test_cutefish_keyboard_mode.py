@@ -385,7 +385,8 @@ class _Settings:
     venv_path = '/nonexistent'
     toshy_dir_path = '/nonexistent'
     separator = '-' * 20
-    barebones_config = fancy_pants = tweak_applied = None
+    barebones_config = fancy_pants = tweak_applied = systemctl_present = None
+    nonsystemd_autostart_off = False
     polo_entries_reconciled = True
 
 
@@ -457,6 +458,27 @@ def test_a_running_config_starts_again_in_the_final_mode(cutefish, monkeypatch):
     for step in ('apply', 'remove'):
         _installer_step(f'{step}_cutefish_tweaks', **NEW_CUTEFISH)
     assert modes_at_start == ['pc', 'command']
+
+
+def test_an_update_leaves_cutefishs_shortcuts_to_who_switched_toshy_off(cutefish, monkeypatch):
+    monkeypatch.setattr(cutefish_keyboard, '_keymapper_lacks_cutefish', lambda python_path: False)
+    for mode, is_off, during_install, wanted in (
+            ('command', True, True, 'command'), ('other-mode', True, True, 'other-mode'), ('pc', True, True, 'pc'),
+            ('command', False, True, 'pc'), ('command', True, False, 'pc')):       # the last: "apply-tweaks"
+        cutefish.has(mode)
+        with _StandIn(autostart_is_switched_off=lambda: is_off):
+            text = _installer_step('apply_cutefish_tweaks', during_install=during_install, **NEW_CUTEFISH)
+        case = (mode, is_off, during_install, text)
+        assert cutefish.mode == wanted, case
+        assert cutefish.launchpad == [TOSHY_LAUNCHPAD_KEY if wanted == 'pc' else SUPER_TAP], case
+        line = (f"Cutefish's keyboard mode stays '{mode}', as 'Autostart Toshy' is off. To use Toshy's shortcuts, "
+                f"run './setup_toshy.py apply-tweaks'.")
+        assert (line in text.splitlines()) == (wanted != 'pc'), case
+        cutefish.run(lambda command: cutefish_keyboard.remove_tweaks(command))
+    # Not to be asked: the usual words on what to do
+    cutefish.has(None)
+    with _StandIn(autostart_is_switched_off=lambda: True):
+        assert 'was not changed' in _installer_step('apply_cutefish_tweaks', during_install=True, **NEW_CUTEFISH)
 
 
 def _calls_in(function_name):
