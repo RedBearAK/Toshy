@@ -55,9 +55,10 @@ from toshy_common.env_context import (EnvironmentContext, detect_environment, de
                                         in_another_users_shell, is_gamescope_env, open_paths,
                                         own_pids_with_program, window_mgr_identified,
                                         OWN_SESSION_LOCAL_DISPLAY)
+from toshy_common import cutefish_keyboard
 from toshy_common.logger import debug, error, warn, info
 from toshy_common.toshy_folders import config_folder, program_folder
-from toshy_common.user_services import systemd_lacks_user_services
+from toshy_common.user_services import AUTOSTART_SERVICES, systemd_lacks_user_services
 from toshy_installer import polo_helper
 from toshy_installer import trinity_shortcuts
 
@@ -380,6 +381,7 @@ class InstallerSettings:
         # Whether Toshy starts at login on a system without systemd, for the closing. Set by
         # autostart_config_nonsystemd() ('': the step did not run).
         self.login_start_line       = ''
+        self.nonsystemd_autostart_off = False   # The same step found "Autostart Toshy" switched off
         # False when the 'uinput' module could not be set to load at boot (setup_uinput_module())
         self.uinput_loads_at_boot   = None
         # Shell files the bincommands script named in "Needs a look:" lines (exit status 3)
@@ -2470,6 +2472,7 @@ distro_groups_map = {
     # normalizes to 'mint' for matching in the config file.
     'debian-based': [
         'antix',                # Debian, but no systemd (os-release says 'debian')
+        'cutefish',             # Cutefish 1.0 and later, on Debian 13
         'debian',
         'deepin',
         'devuan',               # Debian, but no systemd
@@ -8348,6 +8351,25 @@ def cleanup_legacy_kwin_dbus_autostart():
             debug(f'Problem removing old D-Bus service desktop entry autostart:\n\t{e}')
 
 
+def autostart_is_switched_off() -> bool:
+    """True if this is an update and the user has switched "Autostart Toshy" off, which the update
+    keeps. With systemd this is the rule of 'toshy-systemd-setup.sh --keep-autostart-off': both
+    units are there and both say 'disabled'. That script renews the units, so ask before it runs."""
+    if not systemd_services_in_use():
+        return cnfg.nonsystemd_autostart_off
+    for service_name in AUTOSTART_SERVICES:
+        if not os.path.isfile(os.path.join(home_dir, '.config', 'systemd', 'user', service_name)):
+            return False
+        try:
+            result = subprocess.run(['systemctl', '--user', 'is-enabled', service_name], stdin=DEVNULL,
+                                    stdout=PIPE, stderr=DEVNULL, timeout=30, universal_newlines=True)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if result.stdout.strip() != 'disabled':
+            return False
+    return True
+
+
 def setup_systemd_services():
     """Invoke the systemd setup script to install the systemd service units"""
     print(f'\n\n§  Setting up the Toshy systemd services...\n{cnfg.separator}')
@@ -8437,6 +8459,7 @@ def autostart_config_nonsystemd():
     report_desktop_session_startup(outcome, message)
 
     no_startup_block = outcome in (desktop_session_startup.ABSENT, desktop_session_startup.REFUSED)
+    cnfg.nonsystemd_autostart_off = not autostart_preference
     if not autostart_preference:
         cnfg.login_start_line = "Toshy does not start at login: 'Autostart Toshy' is switched off."
     elif shutil.which('pgrep') is None:
@@ -9521,6 +9544,52 @@ def _show_cinnamon_menu_hotkey_reminder():
 ###################################################################################################
 
 
+def on_new_cutefish() -> bool:
+    """True on Cutefish 1.0 or later, which has a compositor of its own. The process list shows
+    that one in an ssh login too; with nobody logged in to the desktop only the distro is known."""
+    if env_ctx.WINDOW_MGR == cutefish_keyboard.CUTEFISH_COMPOSITOR:
+        return True
+    return env_ctx.DISTRO_ID == 'cutefish' and not window_mgr_identified(env_ctx.WINDOW_MGR)
+
+
+def cutefish_tweak_command() -> str:
+    """The command that repeats Cutefish's part of the desktop tweaks: the installed one, or this
+    program's where Toshy (with that command) is not installed yet"""
+    tweak_path = os.path.join(program_folder(cnfg.toshy_dir_path), 'scripts', 'toshy-cutefish-keys.sh')
+    if os.path.isfile(tweak_path) and os.path.exists(os.path.join(home_dir, '.local', 'bin', 'toshy-tweaks')):
+        return cutefish_keyboard.TWEAK_COMMAND
+    return f'./{this_file_name} apply-tweaks'
+
+
+def apply_cutefish_tweaks(during_install=False):
+    """Cutefish's keyboard settings, if this is the new Cutefish. The install sequences call this
+    before they start Toshy's services: a config that starts while Cutefish still remaps the keys
+    itself warns about it. The keymapper and the terminal commands have to be installed by then.
+    With 'during_install' (not for "apply-tweaks") Cutefish's own shortcuts stay in use
+    where the user has switched Toshy's autostart off."""
+    if not on_new_cutefish():
+        return
+    print(f"\n\n§  Applying Cutefish's keyboard settings...\n{cnfg.separator}")
+    if cnfg.barebones_config or is_barebones_config_file():
+        print('Not applying tweaks due to barebones config flag or file.')
+    else:
+        cutefish_keyboard.apply_tweaks(os.path.join(cnfg.venv_path, 'bin', 'python'), cutefish_tweak_command(),
+                                        config_starts_later=during_install,
+                                        autostart_is_off=during_install and autostart_is_switched_off())
+        cnfg.tweak_applied = True
+    show_task_completed_msg()
+
+
+def remove_cutefish_tweaks():
+    """Put Cutefish's keyboard settings back when there is something to put back, whatever config
+    is installed now and wherever this runs. The uninstall calls this after it stopped Toshy: a
+    config that is still running would start again, and warn, once Cutefish remaps the keys."""
+    if cutefish_keyboard.changes_are_remembered() or on_new_cutefish():
+        print(f"\n\n§  Putting Cutefish's keyboard settings back...\n{cnfg.separator}")
+        cutefish_keyboard.remove_tweaks(f'./{this_file_name} remove-tweaks')
+        show_task_completed_msg()
+
+
 def apply_desktop_tweaks(polo_install_offered=True):
     """
     Fix things like Meta key activating overview in GNOME or KDE Plasma
@@ -9851,6 +9920,8 @@ def uninstall_toshy():
         print('There are no systemd user services here. Skipping removal of services.')
         # Without systemd, 'toshy-config-start' starts these with 'nohup' and nothing stops them
         stop_nonsystemd_dbus_services()
+
+    remove_cutefish_tweaks()    # after Toshy stopped: from here on Cutefish remaps the keys again
 
     if env_ctx.DESKTOP_ENV in ['kde', 'plasma']:
         # unload/uninstall/remove KWin script(s)
@@ -10514,6 +10585,9 @@ def run_install_sequence(cnfg: InstallerSettings):
         # Some users might still have an older KWin D-Bus service desktop autostart file
         cleanup_legacy_kwin_dbus_autostart()
 
+        # Before the config starts, which warns while Cutefish remaps the keys itself
+        apply_cutefish_tweaks(during_install=True)
+
         setup_systemd_services()
 
         apply_desktop_tweaks()
@@ -10567,6 +10641,9 @@ def install_user_files_steps():
 
     # Some users might still have an older KWin D-Bus service desktop autostart file
     cleanup_legacy_kwin_dbus_autostart()
+
+    # Before the config starts, as in run_install_sequence()
+    apply_cutefish_tweaks(during_install=True)
 
     setup_systemd_services()
 
@@ -11638,6 +11715,7 @@ def main():
             cnfg.app_switcher_wanted = args.app_switcher == 'yes'
             cnfg.app_switcher = cnfg.task_switcher_setup = cnfg.app_switcher_wanted
         get_environment_info()
+        apply_cutefish_tweaks()
         apply_desktop_tweaks()
         if cnfg.should_reboot:
             lb = cnfg.sep_char * 2      # shorter variable name for left border chars
@@ -11652,6 +11730,7 @@ def main():
 
     elif args.command == 'remove-tweaks':
         get_environment_info()
+        remove_cutefish_tweaks()
         remove_desktop_tweaks()
         safe_shutdown(0)
 

@@ -9,6 +9,7 @@ from toshy_common.logger import debug, error
 from toshy_common import desktop_session_startup
 from toshy_common.autostart_folders import autostart_folders
 from toshy_common.runtime_utils import ToshyRuntime
+from toshy_common.user_services import AUTOSTART_SERVICES
 
 
 # Names of the XDG autostart entries Toshy manages in ~/.config/autostart (and, where the desktop
@@ -19,12 +20,6 @@ from toshy_common.runtime_utils import ToshyRuntime
 # and is linked straight from Toshy's program folder, like the kickstart.
 TRAY_ICON_DT_FILE_NAME      = 'Toshy_Tray.desktop'
 CONFIG_AUTOSTART_DT_FILE_NAME = 'Toshy_Config_Autostart.desktop'
-
-# Services whose 'enabled' state stands for "Autostart Toshy" on systemd
-AUTOSTART_SERVICES = [
-    'toshy-config.service',
-    'toshy-session-monitor.service',
-]
 
 
 def is_service_enabled(service_name: str, runtime: ToshyRuntime) -> bool:

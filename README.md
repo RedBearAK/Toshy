@@ -543,6 +543,7 @@ You will find these distro groupings in the Wiki article:
     - **Budgie 10.1 or later** - _[via `wlroots` method for `labwc`]_
     - **Cinnamon 6.0 or later** - _[uses custom shell extension]_
     - **COSMIC desktop environment** - _[uses D-Bus service]_
+    - **Cutefish 1.0 or later** - _[uses D-Bus queries to a debug service of its compositor, which may change]_
     - **GNOME 3.32 or later** - _[uses custom shell extension, see [**Requirements**](#requirements)]_
     - **Hyprland** - _[via its IPC command socket]_
     - **LXQt** - _[via `wlroots` method, or the KWin script and D-Bus service when the compositor is `kwin_wayland`]_

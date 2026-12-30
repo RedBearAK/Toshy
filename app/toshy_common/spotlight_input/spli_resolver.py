@@ -15,6 +15,7 @@ from toshy_common.shortcut_detect import (
 )
 from toshy_common.spotlight_input.spli_defaults import (
     INPUT_DEFAULTS_DCT,
+    LAUNCHER_CUTEFISH_COMPOSITOR,
     LAUNCHER_DEFAULTS_DCT,
     LAUNCHER_GNOME_PRE45,
     LAUNCHER_KDE4,
@@ -24,6 +25,7 @@ from toshy_common.spotlight_input.spli_defaults import (
 )
 from toshy_common.spotlight_input.spli_readers import (
     READERS_DCT,
+    read_cutefish,
     read_lxqt,
     read_mate_distro_menu,
 )
@@ -46,6 +48,8 @@ def _defaults_for(env_ctx) -> dict:
         launcher_combo = LAUNCHER_KDE4
     if env_ctx.DESKTOP_ENV == 'lxqt' and env_ctx.SESSION_TYPE == 'wayland':
         launcher_combo = LAUNCHER_LXQT_WAYLAND_DCT.get(env_ctx.WINDOW_MGR, launcher_combo)
+    if env_ctx.WINDOW_MGR == 'cutefish-compositor':
+        launcher_combo = LAUNCHER_CUTEFISH_COMPOSITOR
     if launcher_combo:
         table_dct[SLOT_LAUNCHER_UI] = launcher_combo
     return table_dct
@@ -73,6 +77,8 @@ def resolve_outputs(env_ctx, combo_fn=None) -> dict:
         live_dct.update(read_mate_distro_menu(env_ctx.DISTRO_ID))
     if env_ctx.DESKTOP_ENV == 'lxqt' and env_ctx.SESSION_TYPE != 'wayland':
         live_dct = read_lxqt()
+    if env_ctx.WINDOW_MGR == 'cutefish-compositor':
+        live_dct = read_cutefish()
     table_dct = _defaults_for(env_ctx)
 
     results_dct = resolve_slot_tiers(SLOT_NAMES, live_dct, table_dct, SOURCE_DEFAULTS_TABLE)

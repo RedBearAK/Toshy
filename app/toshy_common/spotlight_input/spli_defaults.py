@@ -69,6 +69,11 @@ LAUNCHER_LXQT_WAYLAND_DCT = {
     'wayfire':      'Super',            # panel menu
 }
 
+# Cutefish 1.0 and later (its own compositor): the Launchpad's key as the Toshy installer sets it.
+# Cutefish's own is a Super tap, which the live reader finds where the installer has not changed
+# it. Not in the table above, because older versions, which run KWin, have the same desktop name.
+LAUNCHER_CUTEFISH_COMPOSITOR = 'Super-Esc'
+
 # Input switching defaults per DE: slot -> combo. KDE matches macOS
 # (primary = last-used); GNOME-family offers forward/backward cycling.
 INPUT_DEFAULTS_DCT = {

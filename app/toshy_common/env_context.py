@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261228'
+__version__ = '20261229'
 
 import os
 import re
@@ -1050,7 +1050,9 @@ class EnvironmentInfo:
             'budgie':           ['budgie-wm', 'labwc'],
             'cinnamon':         ['cinnamon'],
             'cosmic':           ['cosmic-comp'],
-            'cutefish':         ['kwin', 'kwin_x11'],
+            # Cutefish 1.0 and later has its own compositor (kernel name 'cutefish-compos'), older
+            # versions run KWin. Both have the same desktop name.
+            'cutefish':         ['cutefish-compositor', 'kwin', 'kwin_x11'],
             'dwm':              ['dwm'],
             'enlightenment':    ['enlightenment'],
             'hyprland':         ['Hyprland'],           # Capitalization important

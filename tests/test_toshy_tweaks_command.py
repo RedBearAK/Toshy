@@ -11,7 +11,7 @@ tweak runs. The menu they share is tested in 'test_toshy_tools_command.py'.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261228'
+__version__ = '20261229'
 
 import os
 import sys
@@ -49,8 +49,9 @@ def _table_rows() -> 'list[tuple[str, str]]':
 class _Scratch:
     """'command' starts the copy of 'toshy-tweaks' with an environment of its own."""
 
-    def __init__(self, kde_version: str = '6'):
+    def __init__(self, kde_version: str = '6', desktop: str = 'Cutefish'):
         self.kde_version = kde_version
+        self.desktop = desktop
 
     def __enter__(self):
         self.root = tempfile.mkdtemp(prefix='toshy-tweaks-command-')
@@ -73,6 +74,8 @@ class _Scratch:
         self.env_words = ['env', '-i', f'PATH={tool_dir}', f'HOME={self.root}', 'TERM=dumb']
         if self.kde_version:
             self.env_words.append(f'KDE_SESSION_VERSION={self.kde_version}')
+        if self.desktop:
+            self.env_words.append(f'XDG_CURRENT_DESKTOP={self.desktop}')
         self.command = os.path.join(self.root, 'toshy-tweaks')
         self._write(self.command, '#!/bin/sh\nexec ' + shlex.join(
             [*self.env_words, os.path.join(bin_dir, 'toshy-tweaks.sh')]) + ' "$@"\n')
@@ -163,6 +166,20 @@ def test_plasma_tweaks_are_refused_elsewhere():
             assert 'not Plasma' in result.stderr, (name, result)
         assert scratch.run('touchbar', typed='y\n').returncode == 0
         assert scratch.log() == ['toshy-touchbar.sh']
+    return True
+
+
+def test_the_cutefish_tweak_is_refused_elsewhere():
+    for desktop in ('', 'KDE', 'cutefish-like'):
+        with _Scratch(desktop=desktop) as scratch:
+            assert 'this session is not Cutefish' in scratch.run('--list').stdout, desktop
+            result = scratch.run('cutefish-keys', typed='y\n')
+            assert (result.returncode, scratch.log()) == (1, []), (desktop, result)
+            assert 'not Cutefish' in result.stderr, (desktop, result)
+    with _Scratch(kde_version='') as scratch:
+        assert 'not Cutefish' not in scratch.run('--list').stdout
+        assert scratch.run('cutefish-keys', typed='y\n').returncode == 0
+        assert scratch.log() == ['toshy-cutefish-keys.sh']
     return True
 
 
@@ -281,6 +298,7 @@ def main() -> int:
         test_direct_run_only_after_yes,
         test_tweaks_that_need_a_value,
         test_plasma_tweaks_are_refused_elsewhere,
+        test_the_cutefish_tweak_is_refused_elsewhere,
         test_menu_asks_before_it_runs,
         test_menus_change_to_each_other,
         test_fixer_main_from_any_folder_and_with_failures,

@@ -60,7 +60,7 @@ mkdir -p "$USER_SYSD_PATH"
 mkdir -p "${TOSHY_AUTOSTART_FOLDERS[@]}"
 
 # Asked before the units are removed. Only a clear answer counts as the user's choice: the two
-# units that stand for "Autostart Toshy" (AUTOSTART_SERVICES in 'autostart_manager.py') are both
+# units that stand for "Autostart Toshy" (AUTOSTART_SERVICES in 'user_services.py') are both
 # there and both 'disabled'. Anything else (a first install, a unit that is missing after a
 # removal that stopped halfway, 'linked', 'masked', no answer) enables them as usual.
 AUTOSTART_STAYS_OFF='no'
