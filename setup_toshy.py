@@ -51,7 +51,6 @@ from toshy_common import gnome_own_extension
 from toshy_common import cosmic_xkb_config
 from toshy_common import desktop_session_startup
 from toshy_common.autostart_folders import autostart_folders
-from toshy_common.autostart_manager import AUTOSTART_SERVICES
 from toshy_common.env_context import (EnvironmentContext, detect_environment, detect_own_session,
                                         in_another_users_shell, is_gamescope_env, open_paths,
                                         own_pids_with_program, window_mgr_identified,
@@ -59,7 +58,7 @@ from toshy_common.env_context import (EnvironmentContext, detect_environment, de
 from toshy_common import cutefish_keyboard
 from toshy_common.logger import debug, error, warn, info
 from toshy_common.toshy_folders import config_folder, program_folder
-from toshy_common.user_services import systemd_lacks_user_services
+from toshy_common.user_services import AUTOSTART_SERVICES, systemd_lacks_user_services
 from toshy_installer import polo_helper
 from toshy_installer import trinity_shortcuts
 

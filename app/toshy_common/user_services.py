@@ -12,6 +12,13 @@ __version__ = '20261229'
 
 OS_RELEASE_PATH = '/etc/os-release'
 
+# Services whose 'enabled' state stands for "Autostart Toshy" on systemd. Here, and not in
+# 'autostart_manager.py', because the installer needs the list and cannot import that module.
+AUTOSTART_SERVICES = [
+    'toshy-config.service',
+    'toshy-session-monitor.service',
+]
+
 
 def systemd_lacks_user_services(os_release_path: 'str' = OS_RELEASE_PATH) -> 'bool':
     """True only on CentOS 7. A file that is missing or can't be read means False."""

@@ -4,14 +4,19 @@ tests/test_installer_python36.py
 
 The installer starts with the distro's own 'python3', which is 3.6 on RHEL 8 types, CentOS 7 and
 Leap 15. One line of newer syntax in it, or in a module it imports, stops it there before it can
-look for a newer Python.
+look for a newer Python. So does an import of a standard module that Python 3.6 does not have.
 
 The parser with 'feature_version' finds most of the newer syntax. Of what it lets through, the
 forms most likely to be written are looked for here: newer f-string forms, parentheses around the
 parts of a 'with' line, newer '__future__' names, and the two 'subprocess' arguments that came with
-3.7. A few rare forms ('return *names, last') and other newer library functions are not found.
+3.7. The newer standard modules are in a list here (NEWER_MODULES), and their imports are found at the
+level of the module, where they run at once. An import inside a function is not looked at, nor is one
+that a 'try' with 'except ImportError' guards.
+
+Not found: a few rare forms ('return *names, last'), and newer functions or names of modules that
+Python 3.6 has.
 """
-__version__ = '20261228'
+__version__ = '20261229'
 
 import ast
 import io
@@ -29,6 +34,16 @@ OLDEST = (3, 6)
 FUTURE_NAMES_37 = {'annotations'}
 SUBPROCESS_ARGUMENTS_37 = {'capture_output', 'text'}
 SUBPROCESS_CALLS = {'run', 'Popen', 'call', 'check_call', 'check_output'}
+# The standard modules that came after Python 3.6, with what is inside them
+NEWER_MODULES = {
+    'contextvars', 'dataclasses', 'importlib.resources', 'asyncio.runners',             # 3.7
+    'importlib.metadata', 'multiprocessing.shared_memory', 'multiprocessing.resource_tracker',
+    'asyncio.exceptions', 'unittest.async_case',                                        # 3.8
+    'graphlib', 'zoneinfo', 'asyncio.threads',                                          # 3.9
+    'tomllib', 'asyncio.taskgroups', 'asyncio.timeouts', 'wsgiref.types', 're._parser', # 3.11
+    'annotationlib', 'compression', 'concurrent.interpreters', 'pathlib.types', 'string.templatelib',  # 3.14
+}
+IMPORT_ERRORS = {'ImportError', 'ModuleNotFoundError', 'Exception', 'BaseException'}
 
 
 def _new_in_fstrings(source: 'str'):
@@ -82,13 +97,42 @@ def _parenthesized_with(source: 'str'):
     return found
 
 
+def _catches_import_error(handler: 'ast.ExceptHandler'):
+    names = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+    return any(name is None or getattr(name, 'id', None) in IMPORT_ERRORS for name in names)
+
+
+def _newer_modules(tree: 'ast.Module'):
+    """Imports of newer standard modules that run when the file is imported, except guarded ones."""
+    found, waiting = [], [(node, False) for node in tree.body]
+    while waiting:
+        node, is_guarded = waiting.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            continue
+        names = []
+        if isinstance(node, ast.Import):
+            names = [name.name for name in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            names = [node.module] + [f'{node.module}.{name.name}' for name in node.names]
+        elif isinstance(node, ast.Try):
+            body_is_guarded = is_guarded or any(map(_catches_import_error, node.handlers))
+            waiting += [(child, body_is_guarded) for child in node.body]
+            waiting += [(child, is_guarded) for child in node.handlers + node.orelse + node.finalbody]
+            continue
+        newer = {module for module in NEWER_MODULES for name in names if f'{name}.'.startswith(f'{module}.')}
+        if not is_guarded:
+            found += [(node.lineno, f"the module '{module}', which is newer") for module in newer]
+        waiting += [(child, is_guarded) for child in ast.iter_child_nodes(node)]
+    return found
+
+
 def newer_than_36(source: 'str'):
     """What Python 3.6 can't read in 'source', as (line, reason)."""
     try:
         tree = ast.parse(source, feature_version=OLDEST)
     except SyntaxError as syntax_err:
         return [(syntax_err.lineno, syntax_err.msg)]
-    found = _new_in_fstrings(source) + _parenthesized_with(source)
+    found = _new_in_fstrings(source) + _parenthesized_with(source) + _newer_modules(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module == '__future__':
             found += [(node.lineno, f"'{name.name}' from '__future__'")
@@ -159,6 +203,16 @@ def test_the_modules_of_the_installer_are_found():
     'print(f"{names["first"]}")\n',
     'print(f"{chr(10).join(names) + "\\n"}")\n',
     "print(f'{sep.join(\"\\n\")}')\n",
+    'import os, dataclasses\n',
+    'from dataclasses import dataclass, field\n',
+    'from importlib import metadata\n',
+    'import importlib.resources as files\n',
+    'from zoneinfo._common import load_data\n',
+    'if True:\n    import tomllib\n',
+    'class Reader:\n    import graphlib\n',
+    'try:\n    import contextvars\nexcept OSError:\n    pass\n',
+    'try:\n    import tomli\nexcept ImportError:\n    import tomllib\n',
+    'try:\n    import json\nexcept ImportError:\n    pass\nelse:\n    import tomllib\n',
 ])
 def test_newer_syntax_is_found(source):
     if re.search(r'f["\'].*=[!}]', source) and sys.version_info < (3, 12):
@@ -172,6 +226,10 @@ def test_newer_syntax_is_found(source):
     'import subprocess\nsubprocess.run(["ls"], universal_newlines=True, stdout=subprocess.PIPE)\n',
     'with (open(a)) as one, open((b)) as two:\n    pass\n',
     'name: str = "x"\nbig = 1_000\nshow(text="x")\n',
+    'import importlib.util, asyncio, dataclasses_of_ours\nfrom importlib import machinery\n',
+    'try:\n    import tomllib\nexcept ImportError:\n    tomllib = None\n',
+    'try:\n    if True:\n        from importlib import metadata\nexcept (OSError, ModuleNotFoundError):\n    pass\n',
+    'def read():\n    import tomllib\n    return tomllib\n',
 ])
 def test_python_36_syntax_is_left_alone(source):
     assert newer_than_36(source) == []
