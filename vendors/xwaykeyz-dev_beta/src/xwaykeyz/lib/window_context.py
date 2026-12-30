@@ -1161,6 +1161,179 @@ class Wl_Hyprland_WindowContext(WindowContextProviderInterface):
         return self.get_active_wdw_ctx_hypr_ipc()
 
 
+class _CutefishWindowsUnusable(Exception):
+    """An answer of Cutefish's debug service that does not name the active window reliably. The
+    text says what is wrong with its form, and never repeats what is in it (window titles)."""
+
+
+class Wl_Cutefish_WindowContext(WindowContextProviderInterface):
+    """
+    Window context provider object for Cutefish 1.0 and later (the Wayland desktop with a
+    compositor of its own, 'cutefish-compositor'; the earlier Cutefish ran KWin on X11).
+
+    Asks the compositor's window debug service on D-Bus for its list of windows, at each query,
+    and takes the active one. Nothing else tells which window is active there, but this service is
+    meant for debugging and may change or go away without notice. So what is used
+    of its answer is checked, and any other form than the one known is an error, never a guess.
+    'ListWindows' is the only one of its methods called: it can also move windows and press keys.
+
+    get_window_context() is where a supported interface can go in front of this one.
+    """
+
+    DEBUG_SERVICE_NAME          = 'org.cutefish.WindowDebug1'
+    DEBUG_SERVICE_PATH          = '/org/cutefish/WindowDebug1'
+    DEBUG_SERVICE_IFACE         = 'org.cutefish.WindowDebug1'
+
+    # The longest wait for one answer (seconds). It takes about 2 ms, but more than 200 ms
+    # was seen once while windows opened in a virtual machine. The keyboard is not read meanwhile,
+    # and libdbus would wait 25 s.
+    CALL_TIMEOUT_SECONDS        = 0.5
+    # Seconds after a call without an answer during which the service is not asked: a compositor
+    # that hangs then costs one timeout per back-off period, not one per key press. Short, because
+    # keys pass through unmapped until it ends, also after a single late answer.
+    BACKOFF_SECONDS             = 1.0
+    # Longest answer used, in characters. A window takes one to two thousand.
+    MAX_ANSWER_CHARS            = 2 * 1024 * 1024
+
+    # Names of the D-Bus errors of a call that got no answer in time. 'NoReply' is also the one
+    # when the service goes away during the call.
+    NO_ANSWER_ERRORS            = ('org.freedesktop.DBus.Error.NoReply',
+                                    'org.freedesktop.DBus.Error.Timeout',
+                                    'org.freedesktop.DBus.Error.TimedOut')
+
+    # Answer while no window is active (the bare desktop): general remaps apply, as with sway
+    _NO_WINDOW = {"wm_class": "cutefish-no-active-window", "wm_name": "cutefish-no-active-window",
+                    "wndw_ctxt_error": False}
+
+    def __init__(self):
+        from dbus.exceptions import DBusException
+
+        self.DBusException      = DBusException
+        self.session_bus        = dbus.SessionBus()
+        self.init_query_state()
+
+        # The object itself is not kept: it stays tied to the compositor process of this moment
+        wait_for_dbus_object(self.session_bus, self.DEBUG_SERVICE_NAME, self.DEBUG_SERVICE_PATH,
+                                "the window debug service of Cutefish's compositor",
+                                self.DBusException)
+
+    def init_query_state(self):
+        """Starting state of the queries and of their log lines."""
+        # Kinds of problems logged since the last usable answer
+        self.problems_logged    = set()
+        # time.monotonic() before which the service is not asked, after it gave no answer
+        self.backoff_until      = 0.0
+
+    @classmethod
+    def get_supported_environments(cls):
+        """This class supports the compositor of Cutefish 1.0 and later on Wayland."""
+        return [
+            ('wayland', 'cutefish-compositor'),
+            # The kernel cuts process names to 15 characters
+            ('wayland', 'cutefish-compos'),
+            ('wayland', 'cutefish'),
+        ]
+
+    def get_window_context(self):
+        """Return window context to KeyContext"""
+        return self.get_debug_service_context()
+
+    def get_debug_service_context(self):
+        """The context from the compositor's window debug service."""
+        if time.monotonic() < self.backoff_until:
+            return NO_CONTEXT_WAS_ERROR     # logged when the back-off started
+        try:
+            # By name, not through an object: after a restart of the compositor the name leads
+            # to the new one
+            answer = self.session_bus.call_blocking(
+                self.DEBUG_SERVICE_NAME, self.DEBUG_SERVICE_PATH, self.DEBUG_SERVICE_IFACE,
+                'ListWindows', '', (), timeout=self.CALL_TIMEOUT_SECONDS)
+        except self.DBusException as dbus_error:
+            return self._call_failed(dbus_error)
+
+        try:
+            active_window = self._find_active_window(answer)
+        except _CutefishWindowsUnusable as unusable:
+            return self._report_problem('form',
+                f'the debug service answered in an unknown form ({unusable}). It may have '
+                f'changed with an update of Cutefish.')
+
+        if self.problems_logged:
+            info("CTX_CUTEFISH: Window context from Cutefish's debug service works again.")
+            self.problems_logged.clear()
+
+        if active_window is None:
+            debug("CTX_CUTEFISH: No window is active, general remaps apply.", ctx='CX')
+            return self._NO_WINDOW
+        debug(f"CTX_CUTEFISH: Using D-Bus interface '{self.DEBUG_SERVICE_NAME}' for window context",
+                ctx='CX')
+        wm_class, wm_name = active_window
+        return {"wm_class": wm_class, "wm_name": wm_name, "wndw_ctxt_error": False}
+
+    def _call_failed(self, dbus_error):
+        """No answer from the service: log it, and leave it alone for a while if it hangs."""
+        get_name = getattr(dbus_error, 'get_dbus_name', None)
+        error_name = get_name() if callable(get_name) else None
+        if error_name in self.NO_ANSWER_ERRORS:
+            self.backoff_until = time.monotonic() + self.BACKOFF_SECONDS
+            return self._report_problem('no answer',
+                f'the debug service gave no answer (the wait for one ends after '
+                f'{self.CALL_TIMEOUT_SECONDS * 1000:.0f} ms); trying again after '
+                f'{self.BACKOFF_SECONDS:.0f} s, until it answers.')
+        if _dbus_wait_not_running(dbus_error):
+            return self._report_problem('not running',
+                'the debug service is not on the session bus. The compositor may be restarting.')
+        return self._report_problem('call', f'the debug service cannot be asked ({error_name!a}).')
+
+    def _report_problem(self, kind, detail):
+        """Log a problem the first time its kind comes up since the last usable answer, not on
+        every query."""
+        if kind not in self.problems_logged:
+            error(f"CTX_CUTEFISH: No window context from Cutefish's compositor, keys pass through "
+                    f"unmapped until this is resolved.\n\t'{self.DEBUG_SERVICE_NAME}': {detail}")
+            # Recorded only once the line is out: a log call that raised is tried again
+            self.problems_logged.add(kind)
+        return NO_CONTEXT_WAS_ERROR
+
+    @classmethod
+    def _find_active_window(cls, answer):
+        """The app ID and title of the active window in the service's answer, or None when no
+        window is active. Raises _CutefishWindowsUnusable for anything but the form known."""
+        if not isinstance(answer, str):
+            raise _CutefishWindowsUnusable('not a text')
+        if len(answer) > cls.MAX_ANSWER_CHARS:
+            raise _CutefishWindowsUnusable(f'more than {cls.MAX_ANSWER_CHARS} characters')
+        try:
+            # Not strict: a tab or a line break in some window's title is no reason to refuse all
+            windows = json.loads(answer, strict=False)
+        except (ValueError, RecursionError):
+            # RecursionError: nested deeper than the parser's recursion limit
+            raise _CutefishWindowsUnusable('not JSON') from None
+        if not isinstance(windows, list):
+            raise _CutefishWindowsUnusable('not a list of windows')
+
+        active_windows = []
+        for window in windows:
+            # Asked of every window: if 'active' were renamed, no window would seem to be active
+            if not isinstance(window, dict) or not isinstance(window.get('active'), bool):
+                raise _CutefishWindowsUnusable("a window without a usable 'active'")
+            if window['active']:
+                active_windows.append(window)
+        if not active_windows:
+            return None
+        if len(active_windows) > 1:
+            raise _CutefishWindowsUnusable('more than one active window')
+
+        texts = []
+        for key in ('appId', 'title'):
+            text = active_windows[0].get(key)
+            if not isinstance(text, str):
+                raise _CutefishWindowsUnusable(f"an active window without a usable '{key}'")
+            # JSON can hold half a character pair ("\ud83d"), which cannot be printed
+            texts.append(text.encode('utf-8', 'replace').decode('utf-8'))
+        return tuple(texts)
+
+
 class Wl_KWin_WindowContext(WindowContextProviderInterface):
     """Window context provider object for kwin_wayland environments, such
     as KDE Plasma, LXQt and other DEs that can use kwin_wayland."""

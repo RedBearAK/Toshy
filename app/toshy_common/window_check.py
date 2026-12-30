@@ -60,6 +60,7 @@ METHOD_DESCRIPTIONS = {
     'Wl_Cinnamon_WindowContext':    "its Cinnamon extension",
     'Wl_Pantheon_WindowContext':    "the D-Bus interface of Pantheon's window manager",
     'Wl_Polo_WindowContext':        "its Polo D-Bus service",
+    'Wl_Cutefish_WindowContext':    "the debug service of Cutefish's compositor",
     'Wl_sway_WindowContext':        "sway's own IPC interface",
     'Wl_Hyprland_WindowContext':    "Hyprland's own IPC interface",
 }
