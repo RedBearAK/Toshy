@@ -2694,13 +2694,15 @@ pkg_groups_map = {
     # Names checked against the ALT p11 package index. 'libwayland-client-devel' pulls in
     # 'wayland-devel' (the scanner). ALT ships Python's 'sqlite3' module separately, and the
     # GTK-4 and libadwaita typelibs (preferences app) in the '-gir' packages.
+    # So is the tray icon's typelib: 'libayatana-appindicator3-gir' brings GTK 3's with it.
+    # 'libappindicator-gtk3' holds only a library here, which nothing in Toshy uses.
     'alt-based': [
         'evtest',
         'gcc',
         'git',
         'gobject-introspection-devel',
         'libadwaita-gir',
-        'libappindicator-gtk3',
+        'libayatana-appindicator3-gir',
         'libcairo-devel',
         'libcairo-gobject-devel',
         'libdbus-devel',
