@@ -35,6 +35,9 @@ from tests.companion_gate_standins import SessionWorld                  # noqa: 
 from tests.test_omarchy_distro_id import (_detected_id_and_version, _installer_dispatch_method,
                                             _installer_package_group, installer)     # noqa: E402
 from toshy_common.env_context import EnvironmentContext, detect_environment          # noqa: E402
+from toshy_common.screenshots.sshot_defaults import (SLOT_AREA_TO_FILE, SLOT_FULLSCREEN_TO_FILE,
+                                                        SLOT_INTERACTIVE_UI, SLOT_WINDOW_TO_FILE)   # noqa: E402
+from toshy_common.screenshots.sshot_resolver import resolve_outputs as resolve_screenshots    # noqa: E402
 from toshy_common.spotlight_input import SLOT_LAUNCHER_UI, resolve_outputs           # noqa: E402
 
 CONFIG_PATH = os.path.join(SHIPPED_DIR, 'default-toshy-config', 'toshy_config.py')
@@ -84,14 +87,26 @@ def test_the_distro_is_installed_like_debian():
     assert _installer_dispatch_method('cutefish') == _installer_dispatch_method('debian') is not None
 
 
-def test_the_launcher_key_belongs_to_the_new_compositor():
+def test_the_launcher_key_belongs_to_the_new_compositor(tmp_path, monkeypatch):
+    monkeypatch.setenv('PATH', str(tmp_path))       # no D-Bus tool, so no answer from a real desktop
     combos = {}
     for window_mgr in (NEW_COMPOSITOR, 'kwin_x11', 'kwin'):
         with contextlib.redirect_stdout(io.StringIO()):
             results = resolve_outputs(EnvironmentContext(DESKTOP_ENV='cutefish', WINDOW_MGR=window_mgr))
         combos[window_mgr] = results[SLOT_LAUNCHER_UI].combo
-    assert combos[NEW_COMPOSITOR] == 'Super'
-    assert 'Super' not in (combos['kwin_x11'], combos['kwin']), combos
+    assert combos[NEW_COMPOSITOR] == 'Super-Esc'
+    assert 'Super-Esc' not in (combos['kwin_x11'], combos['kwin']), combos
+
+
+def test_the_screenshot_keys_belong_to_the_new_compositor():
+    combos = {}
+    for window_mgr in (NEW_COMPOSITOR, 'kwin_x11', None):
+        with contextlib.redirect_stdout(io.StringIO()):
+            results = resolve_screenshots(EnvironmentContext(DESKTOP_ENV='cutefish', WINDOW_MGR=window_mgr))
+        combos[window_mgr] = [results[slot].combo for slot in (
+            SLOT_FULLSCREEN_TO_FILE, SLOT_AREA_TO_FILE, SLOT_INTERACTIVE_UI, SLOT_WINDOW_TO_FILE)]
+    assert combos[NEW_COMPOSITOR] == ['Shift-Print', 'Shift-Super-Print', 'Print', None]
+    assert combos['kwin_x11'] == combos[None] == ['Print', 'Shift-Print', None, 'Alt-Print']
 
 
 WANTED_NAMES = {'toRgxStr', 'terminals', 'termStr', 'hmp_is_terminal', 'hmp_is_term_cutefish_term',
@@ -171,9 +186,7 @@ def test_shortcuts_in_apps_do_not_meet_cutefishs_own(cutefish):
         for shortcut, target in expected.items():
             wanted = target if target == 'ignored' else C(target)
             assert cutefish.sent(shortcut, wm_class) == wanted, (wm_class, shortcut)
-        assert config_api.Key.LEFT_META in [
-            item for keymap in cutefish.keymaps if keymap.name == 'GenGUI overrides: Cutefish'
-            for item in keymap.mappings[C('RC-Space')]]
+        assert cutefish.sent('RC-Space', wm_class) == C('Super-Esc')
 
 
 def test_super_is_held_back_so_that_the_launchpad_stays_closed(cutefish):

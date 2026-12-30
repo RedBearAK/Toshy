@@ -2,11 +2,13 @@
 """
 tests/test_cutefish_keyboard_mode.py
 
-The installer's change of Cutefish's keyboard mode to 'pc', and the way back at uninstall
-('toshy_installer/cutefish_keyboard.py'), and where the installer calls them.
+The installer's change of Cutefish's keyboard mode to 'pc' and of its Launchpad's key, and the way
+back at uninstall ('toshy_installer/cutefish_keyboard.py'), and where the installer calls them. And
+the config's reading of the Launchpad's key ('toshy_common/cutefish_shortcuts.py').
 
-The D-Bus tools are stand-ins in a temporary folder that is the whole PATH. They keep the mode in
-a file, write down each call, and answer in the form of the real 'busctl', 'gdbus' or 'dbus-send'.
+The D-Bus tools are stand-ins in a temporary folder that is the whole PATH. They keep the mode and
+the shortcuts in a file, write down each call, and answer in the form of the real 'busctl', 'gdbus'
+or 'dbus-send', with the rules of Cutefish's own shortcuts service.
 """
 __version__ = '20261229'
 
@@ -23,6 +25,9 @@ from tests import shipped_paths     # noqa: E402, F401 (puts Toshy's folders on 
 
 from tests.test_setup_polo_provider import installer, _StandIn     # noqa: E402
 from toshy_common.env_context import WM_UNIDENTIFIED_BY_LOGIC     # noqa: E402
+from toshy_common.cutefish_shortcuts import SUPER_TAP, TOSHY_LAUNCHPAD_KEY           # noqa: E402
+from toshy_common.env_context import EnvironmentContext            # noqa: E402
+from toshy_common.spotlight_input import SLOT_LAUNCHER_UI, resolve_outputs           # noqa: E402
 from toshy_installer import cutefish_keyboard                      # noqa: E402
 
 TOOL_TEXT = '''#!{python}
@@ -35,6 +40,37 @@ with open(folder + '/service') as service_file:
     service = json.load(service_file)
 if service['mode'] is None:
     sys.exit('The name org.cutefish.Keyboard1 was not provided by any .service files')
+if any('Shortcuts1' in arg for arg in args):
+    # Each mode has its own keys. In 'command' the Launchpad has none.
+    keys = service['keys'].setdefault(service['mode'], {{'toggle-app-list': [], 'lock-screen': [[113, 10]]}})
+    names = {{0xffeb: 'Super_L', 0xff1b: 'Escape', 113: 'q', 0x20: 'space', 0x1008ff41: 'XF86Launch1'}}
+    if any('replaceAccelerator' in arg for arg in args):
+        action, *numbers = [arg.split(':')[-1] for arg in args[-6:]]
+        old, new = [int(number) for number in numbers[:2]], [int(number) for number in numbers[3:]]
+        holders = [name for name, held in keys.items() if new in held]
+        if old not in keys.get(action, []):
+            result = 'not-found'
+        elif holders and service.get('asked') != [action, new]:
+            result, service['asked'] = 'conflict-can-override', [action, new]
+        elif service['refuses_keys']:
+            result = 'key-not-allowed'
+        else:
+            result = 'success'
+            for name in holders:
+                keys[name].remove(new)
+            keys[action][keys[action].index(old)] = new
+        with open(folder + '/service', 'w') as service_file:
+            json.dump(service, service_file)
+        answer = json.dumps({{'result': result}})
+    else:
+        answer = json.dumps({{'actions': [{{'name': name, 'defaults': [], 'accelerators': [
+            {{'keysym': key[0], 'modifiers': key[1], 'keyName': names[key[0]], 'keyText': "'"}} for key in held]}}
+            for name, held in keys.items()]}})
+    if service['shortcuts_answer'] is not None:
+        answer = service['shortcuts_answer']
+    print({{'busctl': json.dumps({{'type': 's', 'data': [answer]}}), 'gdbus': repr((answer,)),
+            'dbus-send': '   ' + answer}}[tool])
+    sys.exit()
 setting = any('setShortcutConvention' in arg for arg in args)
 if setting:
     wanted = args[-1].replace('string:', '')
@@ -72,8 +108,22 @@ class Cutefish:
             tool.write_text(TOOL_TEXT.format(python=sys.executable, folder=str(self.folder)))
             tool.chmod(0o755)
 
-    def has(self, mode, accepts=('pc', 'command', 'other-mode'), answer=None):
-        (self.folder / 'service').write_text(json.dumps({'mode': mode, 'accepts': accepts, 'answer': answer}))
+    def has(self, mode, accepts=('pc', 'command', 'other-mode'), answer=None, launchpad=(SUPER_TAP,), others=None,
+            refuses_keys=False, shortcuts_answer=None):
+        keys = {'toggle-app-list': launchpad, 'stop-screen-recording': [[0xff1b, 10]], **(others or {})}
+        (self.folder / 'service').write_text(json.dumps({
+            'mode': mode, 'accepts': accepts, 'answer': answer, 'keys': {'pc': keys}, 'refuses_keys': refuses_keys,
+            'shortcuts_answer': shortcuts_answer}))
+
+    @property
+    def launchpad(self):
+        """The Launchpad's keys in the mode 'pc'."""
+        keys = json.loads((self.folder / 'service').read_text())['keys']['pc']['toggle-app-list']
+        return [tuple(key) for key in keys]
+
+    @property
+    def launchpad_remembered(self):
+        return (self.state_path.parent / 'cutefish-launchpad-key').exists()
 
     @property
     def mode(self):
@@ -214,20 +264,137 @@ def test_a_mode_that_cannot_be_saved_is_not_changed(cutefish):
     assert cutefish.mode == 'command'
 
 
+def _move(cutefish):
+    return cutefish.run(lambda command: cutefish_keyboard.move_launchpad_key())
+
+
+def _restore(cutefish):
+    return cutefish.run(cutefish_keyboard.restore_launchpad_key, './setup_toshy.py remove-tweaks')
+
+
+@pytest.mark.parametrize('tool', ['busctl', 'gdbus', 'dbus-send'])
+def test_the_launchpad_key_is_moved_and_put_back(cutefish, tool):
+    cutefish.tools(tool)
+    # The second time with a further key of the user's, which stays
+    for more_keys in ([], [(0x20, 12)]):
+        cutefish.has('pc', launchpad=[SUPER_TAP] + more_keys)
+        assert 'to Super+Escape' in _move(cutefish)
+        assert (cutefish.launchpad, cutefish.launchpad_remembered) == ([TOSHY_LAUNCHPAD_KEY] + more_keys, True)
+        assert 'already' in _move(cutefish) and cutefish.launchpad_remembered
+        assert 'opens Cutefish\'s Launchpad again' in _restore(cutefish)
+        assert (cutefish.launchpad, cutefish.launchpad_remembered) == ([SUPER_TAP] + more_keys, False)
+    assert {call[0] for call in cutefish.calls()} == {tool}
+
+
+def test_the_users_own_launchpad_key_stays(cutefish):
+    for own_keys, words in (([(0x20, 8)], 'Super+space'), ([(0x1008ff41, 0), (0x20, 6)], 'XF86Launch1 or Ctrl+Alt+space'),
+                            ([], 'no key')):
+        cutefish.has('pc', launchpad=own_keys)
+        assert f'set by hand: {words}.' in _move(cutefish)
+        assert (cutefish.launchpad, cutefish.launchpad_remembered) == (own_keys, False)
+        # Set after Toshy's change
+        cutefish.has('pc')
+        _move(cutefish)
+        cutefish.has('pc', launchpad=own_keys)
+        assert 'left as it was set' in _restore(cutefish)
+        assert (cutefish.launchpad, cutefish.launchpad_remembered) == (own_keys, False)
+    # The Super key, put back by the user, is a choice too: the next install leaves it
+    cutefish.has('pc')
+    _move(cutefish)
+    cutefish.has('pc')
+    assert 'set by hand: Super_L.' in _move(cutefish)
+    assert cutefish.launchpad == [SUPER_TAP]
+
+
+def test_a_key_that_does_something_else_is_not_taken(cutefish):
+    for _ in range(3):
+        cutefish.has('pc', others={'custom-command-2': [TOSHY_LAUNCHPAD_KEY]})
+        for _ in range(2):      # Cutefish takes a second identical request as the confirmation
+            assert "something else ('custom-command-2')" in _move(cutefish)
+        assert (cutefish.launchpad, cutefish.launchpad_remembered) == ([SUPER_TAP], False)
+    cutefish.has('pc')
+    _move(cutefish)
+    cutefish.has('pc', launchpad=[TOSHY_LAUNCHPAD_KEY], others={'custom-command-2': [SUPER_TAP]})
+    assert 'left as it was set' in _restore(cutefish)
+    assert cutefish.launchpad == [TOSHY_LAUNCHPAD_KEY]
+
+
+def test_unknown_answers_change_no_key(cutefish):
+    good_key = {'keysym': 0xffeb, 'modifiers': 0, 'keyName': 'Super_L'}
+    for answer in ('', 'no json', '[]', '7', '{}', '{"actions": 7}', '{"actions": ["toggle-app-list"]}',
+                    json.dumps({'actions': [{'name': 'toggle-overview', 'accelerators': [good_key]}]}),
+                    json.dumps({'actions': [{'name': 'toggle-app-list', 'keys': [good_key]}]}),
+                    json.dumps({'actions': [{'name': 'toggle-app-list', 'accelerators': [dict(good_key, keysym='x')]}]}),
+                    json.dumps({'actions': [{'name': 'toggle-app-list', 'accelerators': [dict(good_key, modifiers=[])]}]})):
+        cutefish.has('pc', shortcuts_answer=answer)
+        cutefish.calls()
+        assert 'was not changed' in _move(cutefish), answer
+        assert not [call for call in cutefish.calls() if any('replaceAccelerator' in arg for arg in call)], answer
+        assert not cutefish.launchpad_remembered, answer
+
+
+def test_a_refused_key_is_no_success(cutefish):
+    cutefish.has('pc', refuses_keys=True)
+    text = _move(cutefish)
+    assert 'did not accept' in text and 'Changed' not in text and not cutefish.launchpad_remembered
+    cutefish.has('pc')
+    _move(cutefish)
+    cutefish.has('pc', launchpad=[TOSHY_LAUNCHPAD_KEY], refuses_keys=True)
+    assert 'did not accept' in _restore(cutefish) and cutefish.launchpad_remembered
+
+
+def test_a_key_that_cannot_be_reached_is_put_back_later(cutefish):
+    cutefish.has('pc')
+    _move(cutefish)
+    for mode, words in ((None, './setup_toshy.py remove-tweaks'), ('command', "only in the keyboard mode 'pc'")):
+        cutefish.has(mode, launchpad=[TOSHY_LAUNCHPAD_KEY])
+        assert words in _restore(cutefish)
+        assert (cutefish.launchpad, cutefish.launchpad_remembered) == ([TOSHY_LAUNCHPAD_KEY], True)
+    cutefish.has('pc', launchpad=[TOSHY_LAUNCHPAD_KEY])
+    _restore(cutefish)
+    assert (cutefish.launchpad, cutefish.launchpad_remembered) == ([SUPER_TAP], False)
+
+
+def test_a_launchpad_key_that_cannot_be_saved_is_not_changed(cutefish):
+    cutefish.has('pc')
+    (cutefish.folder / 'state').write_text('a file where the folder should be')
+    assert 'could not be saved' in _move(cutefish)
+    assert cutefish.launchpad == [SUPER_TAP]
+
+
+def test_cmd_space_sends_the_key_that_is_set(cutefish):
+    session = EnvironmentContext(DESKTOP_ENV='cutefish', WINDOW_MGR='cutefish-compositor', SESSION_TYPE='wayland')
+
+    def launcher():
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return resolve_outputs(session)[SLOT_LAUNCHER_UI].combo
+
+    for keys, combo in (([SUPER_TAP], 'Super'), ([TOSHY_LAUNCHPAD_KEY], 'Super-Esc'), ([(0x20, 12)], 'Alt-Super-Space'),
+                        ([(0x20, 16), (0x20, 3)], 'Shift-C-Space'), ([], None)):
+        cutefish.has('pc', launchpad=keys)
+        assert launcher() == combo, keys
+    # No answer: the key that the installer sets
+    cutefish.has(None)
+    assert launcher() == 'Super-Esc'
+
+
 class _Settings:
+    venv_path = '/nonexistent'
     separator = '-' * 20
     barebones_config = fancy_pants = tweak_applied = None
     polo_entries_reconciled = True
 
 
-def _installer_step(step, barebones=False, **environment):
+def _installer_step(step, barebones=False, reloads=None, **environment):
     """What the installer's step prints on this desktop, with everything but Cutefish's part replaced."""
+    reloads = [] if reloads is None else reloads
     others = {name: lambda *args, **kwargs: None for name in (
         'apply_tweaks_Cinnamon', 'apply_tweaks_GNOME', 'apply_tweaks_KDE', 'remove_tweaks_Cinnamon',
         'remove_tweaks_GNOME', 'remove_tweaks_KDE', 'show_task_completed_msg')}
     output = io.StringIO()
     with _StandIn(cnfg=_Settings(), env_ctx=installer.EnvironmentContext(**environment),
                     is_barebones_config_file=lambda: barebones,
+                    reload_config_for_launchpad_key=lambda: reloads.append(step),
                     polo_gsettings_schema_installed=lambda: False, **others):
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
             getattr(installer, step)()
@@ -252,9 +419,30 @@ def test_the_installer_changes_it_on_the_new_cutefish_only(cutefish):
     for changes in ({}, {'DISTRO_ID': 'debian'}, {'DESKTOP_ENV': 'none_detected', 'SESSION_TYPE': 'tty'}):
         cutefish.has('command')
         _installer_step('apply_desktop_tweaks', **dict(NEW_CUTEFISH, **changes))
-        assert cutefish.mode == 'pc', changes
+        assert (cutefish.mode, cutefish.launchpad) == ('pc', [TOSHY_LAUNCHPAD_KEY]), changes
         _installer_step('remove_desktop_tweaks', **dict(NEW_CUTEFISH, **changes))
-        assert cutefish.mode == 'command', changes
+        assert (cutefish.mode, cutefish.launchpad) == ('command', [SUPER_TAP]), changes
+
+
+def test_the_running_config_is_restarted_only_after_a_change(cutefish):
+    reloads = []
+    for step in ('apply_desktop_tweaks', 'apply_desktop_tweaks', 'remove_desktop_tweaks', 'remove_desktop_tweaks'):
+        _installer_step(step, reloads=reloads, **NEW_CUTEFISH)
+    assert reloads == ['apply_desktop_tweaks', 'remove_desktop_tweaks']
+
+
+def test_a_keymapper_without_cutefish_leaves_the_keyboard_alone(cutefish, tmp_path, monkeypatch):
+    venv_python = tmp_path / 'venv' / 'bin' / 'python'
+    venv_python.parent.mkdir(parents=True)
+    monkeypatch.setattr(_Settings, 'venv_path', str(tmp_path / 'venv'))
+    for script, mode in (('echo False', 'command'), ('echo True', 'pc'), ('exit 1', 'pc'), ('echo False; exit 1', 'pc'),
+                            ('echo other words', 'pc')):
+        cutefish.has('command')
+        venv_python.write_text(f'#!/bin/sh\n{script}\n')
+        venv_python.chmod(0o755)
+        text = _installer_step('apply_desktop_tweaks', **NEW_CUTEFISH)
+        assert cutefish.mode == mode, script
+        assert ('does not\nsupport' in text) == (mode == 'command'), script
 
 
 def test_nobody_logged_in_on_cutefish(cutefish):

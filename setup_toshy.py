@@ -9531,6 +9531,49 @@ def on_new_cutefish() -> bool:
     return env_ctx.DISTRO_ID == 'cutefish' and not window_mgr_identified(env_ctx.WINDOW_MGR)
 
 
+def keymapper_lacks_cutefish() -> bool:
+    """True if the installed keymapper has no window context method for the new Cutefish. Only its
+    clear "no" counts: False also when there is no venv, or the keymapper cannot be asked."""
+    check_code = ("from xwaykeyz.lib.window_context import WindowContextProviderInterface as providers; "
+                    f"print(('wayland', '{cutefish_keyboard.CUTEFISH_COMPOSITOR}') in providers._environment_registry)")
+    venv_python = os.path.join(cnfg.venv_path, 'bin', 'python')
+    try:
+        result = subprocess.run([venv_python, '-I', '-c', check_code], stdin=DEVNULL, stdout=PIPE, stderr=DEVNULL,
+                                timeout=30, universal_newlines=True)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0 and result.stdout.strip() == 'False'
+
+
+def reload_config_for_launchpad_key():
+    """The running config read the Launchpad's key when it started, so it has to read it again."""
+    if systemd_services_in_use():
+        # Does nothing when the service is not running
+        subprocess.run(['systemctl', '--user', 'try-restart', config_service_name], stdout=DEVNULL, stderr=DEVNULL)
+    else:
+        print('If Toshy is running, restart it, so that Cmd+Space sends the new key.')
+
+
+def apply_tweaks_Cutefish():
+    """Utility function to add desktop tweaks to Cutefish 1.0 and later"""
+    if keymapper_lacks_cutefish():
+        print("Cutefish's keyboard settings are left as they are: the installed keymapper does not\n"
+                "support this version of Cutefish, so its own shortcuts stay in use.")
+        return
+    cutefish_keyboard.set_pc_mode(f'./{this_file_name} apply-tweaks')
+    if cutefish_keyboard.move_launchpad_key():
+        reload_config_for_launchpad_key()
+
+
+def remove_tweaks_Cutefish():
+    """Utility function to remove the tweaks applied to Cutefish"""
+    remove_command = f'./{this_file_name} remove-tweaks'
+    # In this order: the key can be reached only while the mode is still Toshy's
+    if cutefish_keyboard.restore_launchpad_key(remove_command):
+        reload_config_for_launchpad_key()
+    cutefish_keyboard.restore_mode(remove_command)
+
+
 def apply_desktop_tweaks(polo_install_offered=True):
     """
     Fix things like Meta key activating overview in GNOME or KDE Plasma
@@ -9563,7 +9606,7 @@ def apply_desktop_tweaks(polo_install_offered=True):
 
     if on_new_cutefish():
         print(f'Applying Cutefish desktop tweaks...')
-        cutefish_keyboard.set_pc_mode(f'./{this_file_name} apply-tweaks')
+        apply_tweaks_Cutefish()
         cnfg.tweak_applied = True
 
     if env_ctx.DESKTOP_ENV == 'gnome':
@@ -9608,11 +9651,11 @@ def remove_desktop_tweaks():
     if polo_helper.polo_gsettings_schema_installed():
         polo_helper.polo_update_trusted_components(add=False)
 
-    # The same goes for the keyboard mode: it is put back when there is one to put back, whatever
-    # config is installed now and wherever this runs.
-    if cutefish_keyboard.mode_is_remembered() or on_new_cutefish():
+    # The same goes for Cutefish's keyboard settings: they are put back when there is something to
+    # put back, whatever config is installed now and wherever this runs.
+    if cutefish_keyboard.changes_are_remembered() or on_new_cutefish():
         print(f'Removing Cutefish desktop tweaks...')
-        cutefish_keyboard.restore_mode(f'./{this_file_name} remove-tweaks')
+        remove_tweaks_Cutefish()
 
     if cnfg.barebones_config or is_barebones_config_file():
         print('Not removing tweaks due to barebones config flag or file.')

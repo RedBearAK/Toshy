@@ -82,6 +82,8 @@ control_texts_path      = os.path.join(toshy_dir_path,
                             'toshy_common', 'control_texts.py')
 cosmic_xkb_config_path  = os.path.join(toshy_dir_path,
                             'toshy_common', 'cosmic_xkb_config.py')
+cutefish_shortcuts_path = os.path.join(toshy_dir_path,
+                            'toshy_common', 'cutefish_shortcuts.py')
 env_context_path        = os.path.join(toshy_dir_path,
                             'toshy_common', 'env_context.py')
 machine_context_path    = os.path.join(toshy_dir_path,
@@ -237,6 +239,7 @@ components = [
     ("Autostart Manager",           autostart_mgr_path),
     ("Control Texts",               control_texts_path),
     ("COSMIC XKB Config",           cosmic_xkb_config_path),
+    ("Cutefish Shortcuts",          cutefish_shortcuts_path),
     ("Environment Context",         env_context_path),
     ("Machine Context",             machine_context_path),
     ("Modifier Modes",              modifier_modes_path),

@@ -1519,8 +1519,9 @@ timeouts(suspend = 1, when = hmp_is_firefox_browser,  name = "firefox_menu_guard
 timeouts(suspend = 1, when = hmp_is_vscode,           name = "vscode_menu_guard")
 
 # Cutefish 1.0 and later opens its Launchpad when Super was pressed and released with no other key
-# in between, which is what it would see of the physical Ctrl key in any remapped shortcut. Not
-# needed in terminals, where that key is Ctrl.
+# in between, which is what it would see of the physical Ctrl key in any remapped shortcut. The
+# Toshy installer gives the Launchpad another key; this is for sessions where the Super tap is still
+# set. Not needed in terminals, where that key is Ctrl.
 if WINDOW_MGR == 'cutefish-compositor':
     timeouts(suspend = 1, when = lambda ctx: not hmp_is_terminal(ctx), name = "cutefish_launchpad_guard")
 
@@ -6386,7 +6387,7 @@ if DESKTOP_ENV in ['cosmic', 'pop']:
 # For the compositor's keyboard mode 'pc', which the Toshy installer sets.
 if WINDOW_MGR == 'cutefish-compositor':
     keymap("GenGUI overrides: Cutefish", {
-        C("RC-Space"):             [iEF2NT(),Key.LEFT_META],        # Open the Launchpad
+        C("RC-Space"):             [iEF2NT(),C("Super-Esc")],       # Open the Launchpad (key set by the Toshy installer)
         C("RC-H"):                  C("Super-Down"),                # Minimize window (there is no key that hides an app)
         C("RC-M"):                  C("Super-Down"),                # Minimize window
         C("RC-Grave"):              ignore_combo,                   # No key switches in-app: keep Alt+Grave from the app

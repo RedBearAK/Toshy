@@ -10,10 +10,12 @@ __version__ = '20261229'
 import os
 import json
 
+from toshy_common import cutefish_shortcuts
 from toshy_common.logger import debug, error
 from toshy_common.shortcut_detect import (
     STATUS_DISABLED,
     STATUS_RESOLVED,
+    keyname_from_keysym,
     normalize_gtk_accel,
     read_gsettings_family,
     read_kde_component,
@@ -274,6 +276,38 @@ def read_lxqt() -> dict:
     if launcher_result is None:
         return {}
     return {SLOT_LAUNCHER_UI: launcher_result}
+
+
+# Cutefish 1.0 and later: the Launchpad's key, from the compositor. The
+# installer changes it from a Super tap to Super+Escape; the user can set
+# another. Read at each start of the config, which waits for the answer.
+_CUTEFISH_ANSWER_LIMIT_SECS = 3
+_CUTEFISH_MODIFIERS = (
+    (cutefish_shortcuts.SHIFT,      'Shift'),
+    (cutefish_shortcuts.CONTROL,    'C'),
+    (cutefish_shortcuts.ALT,        'Alt'),
+    (cutefish_shortcuts.META,       'Super'),
+)
+
+
+def read_cutefish() -> dict:
+    shortcuts = cutefish_shortcuts.read_shortcuts(_CUTEFISH_ANSWER_LIMIT_SECS)
+    keys_dct = (shortcuts or {}).get(cutefish_shortcuts.LAUNCHPAD_ACTION)
+    if keys_dct is None:
+        debug("SPOTL: The key of Cutefish's Launchpad could not be read; using the default.", ctx='DT')
+        return {}
+    note_str = "Cutefish's Launchpad"
+    if not keys_dct:
+        error("SPOTL: Cutefish's Launchpad has no key; Cmd+Space has nothing to emit.", ctx='DT')
+        return {SLOT_LAUNCHER_UI: (STATUS_DISABLED, None, '', note_str)}
+    known_bits = sum(bit for bit, _ in _CUTEFISH_MODIFIERS)
+    for (_, modifiers), keysym_name in keys_dct.items():
+        key_name = keyname_from_keysym(keysym_name)
+        if key_name is None or modifiers & ~known_bits:
+            continue
+        combo_str = '-'.join([word for bit, word in _CUTEFISH_MODIFIERS if modifiers & bit] + [key_name])
+        return {SLOT_LAUNCHER_UI: (STATUS_RESOLVED, combo_str, keysym_name, note_str)}
+    return {}
 
 
 # Window managers whose users write their own bindings: the binding that
