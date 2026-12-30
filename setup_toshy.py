@@ -2929,6 +2929,8 @@ pkg_groups_map = {
         'zenity',
     ],
 
+    # NOTE: 'zenity' is only a name that other packages provide here: 'dnf' takes 'zenity-gtk' for it
+    # on Rolling and 'qarma' on Rock. 'zenity-gtk' also brings in the 'zenity' command, a wrapper.
     # TODO: Verify the correct package for libinput quirks support
     'mandriva-based': [
         'cairo-devel',
@@ -2955,7 +2957,7 @@ pkg_groups_map = {
         'wayland-devel',
         'wayland-protocols-devel',
         'xset',
-        'zenity',
+        'zenity-gtk',
     ],
 
     # NOTE: This is a copy of Tumbleweed-based package list! For use with 'transactional-update'.
