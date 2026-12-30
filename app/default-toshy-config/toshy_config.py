@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '20261228'
+__version__ = '20261229'
 ###############################################################################
 ############################   Welcome to Toshy!   ############################
 ###
@@ -5992,6 +5992,18 @@ if DESKTOP_ENV == 'sway':
         cnfg.screen_has_focus and
         ctx_ovl_terminal_ergo and
         ctx_app_is_terminal and not ctx_vscode_in_terminal
+    )
+
+if DESKTOP_ENV == 'trinity':
+    # The installer gives Trinity's Konsole the other shortcuts it lacks
+    keymap("GenTerms overrides: Trinity Konsole", {
+        C("RC-T"):                  C("C-Alt-n"),                   # Open new tab (its own shortcut)
+        C("RC-F"):                  C("C-Alt-f"),                   # Find in History (Ctrl+Shift+F is Full Screen)
+        C("RC-V"):                  C("Shift-Insert"),              # Paste (its own shortcut)
+    }, when = lambda ctx:
+        cnfg.screen_has_focus and
+        ctx_ovl_terminal_ergo and
+        hmp_is_term_konsole(ctx)
     )
 
 if DESKTOP_ENV == 'xfce':
