@@ -307,7 +307,8 @@ def test_task_end_line_names_skips():
 
 
 def _kde_env(session_type):
-    return types.SimpleNamespace(DESKTOP_ENV='kde', DE_MAJ_VER='6', SESSION_TYPE=session_type)
+    return types.SimpleNamespace(DESKTOP_ENV='kde', DE_MAJ_VER='6', SESSION_TYPE=session_type,
+                                    WINDOW_MGR='kwin_wayland', DISTRO_ID='fedora')
 
 
 def test_remove_desktop_tweaks_reports_skips():

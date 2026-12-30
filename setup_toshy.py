@@ -60,6 +60,7 @@ from toshy_common.toshy_folders import config_folder, program_folder
 from toshy_common.user_services import systemd_lacks_user_services
 from toshy_installer import polo_helper
 from toshy_installer import trinity_shortcuts
+from toshy_installer import cutefish_keyboard
 
 logger.FLUSH = True
 
@@ -2470,6 +2471,7 @@ distro_groups_map = {
     # normalizes to 'mint' for matching in the config file.
     'debian-based': [
         'antix',                # Debian, but no systemd (os-release says 'debian')
+        'cutefish',             # Cutefish 1.0 and later, on Debian 13
         'debian',
         'deepin',
         'devuan',               # Debian, but no systemd
@@ -9521,6 +9523,14 @@ def _show_cinnamon_menu_hotkey_reminder():
 ###################################################################################################
 
 
+def on_new_cutefish() -> bool:
+    """True on Cutefish 1.0 or later, which has a compositor of its own. The process list shows
+    that one in an ssh login too; with nobody logged in to the desktop only the distro is known."""
+    if env_ctx.WINDOW_MGR == cutefish_keyboard.CUTEFISH_COMPOSITOR:
+        return True
+    return env_ctx.DISTRO_ID == 'cutefish' and not window_mgr_identified(env_ctx.WINDOW_MGR)
+
+
 def apply_desktop_tweaks(polo_install_offered=True):
     """
     Fix things like Meta key activating overview in GNOME or KDE Plasma
@@ -9549,6 +9559,11 @@ def apply_desktop_tweaks(polo_install_offered=True):
     if env_ctx.DESKTOP_ENV == 'cinnamon':
         print(f'Applying Cinnamon desktop tweaks...')
         apply_tweaks_Cinnamon()
+        cnfg.tweak_applied = True
+
+    if on_new_cutefish():
+        print(f'Applying Cutefish desktop tweaks...')
+        cutefish_keyboard.set_pc_mode(f'./{this_file_name} apply-tweaks')
         cnfg.tweak_applied = True
 
     if env_ctx.DESKTOP_ENV == 'gnome':
@@ -9592,6 +9607,12 @@ def remove_desktop_tweaks():
     # barebones early return below applies. Never 'gsettings reset': that drops other entries.
     if polo_helper.polo_gsettings_schema_installed():
         polo_helper.polo_update_trusted_components(add=False)
+
+    # The same goes for the keyboard mode: it is put back when there is one to put back, whatever
+    # config is installed now and wherever this runs.
+    if cutefish_keyboard.mode_is_remembered() or on_new_cutefish():
+        print(f'Removing Cutefish desktop tweaks...')
+        cutefish_keyboard.restore_mode(f'./{this_file_name} remove-tweaks')
 
     if cnfg.barebones_config or is_barebones_config_file():
         print('Not removing tweaks due to barebones config flag or file.')

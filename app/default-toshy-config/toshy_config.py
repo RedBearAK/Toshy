@@ -941,6 +941,7 @@ thunderbird_compose_Str         = toRgxStr(thunderbird_compose_names)
 filemanagers = [
     "caja",
     "com.system76.CosmicFiles",
+    "cutefish-filemanager",
     "dde-file-manager",
     "dolphin",
     "io.elementary.files",
@@ -1516,6 +1517,12 @@ hmp_is_dialog_closewin          = lambda ctx: any(c(ctx) for c in _dialog_closew
 # timeout stays at zero for instant modifier response everywhere else.
 timeouts(suspend = 1, when = hmp_is_firefox_browser,  name = "firefox_menu_guard")
 timeouts(suspend = 1, when = hmp_is_vscode,           name = "vscode_menu_guard")
+
+# Cutefish 1.0 and later opens its Launchpad when Super was pressed and released with no other key
+# in between, which is what it would see of the physical Ctrl key in any remapped shortcut. Not
+# needed in terminals, where that key is Ctrl.
+if WINDOW_MGR == 'cutefish-compositor':
+    timeouts(suspend = 1, when = lambda ctx: not hmp_is_terminal(ctx), name = "cutefish_launchpad_guard")
 
 
 # # Boolean variable to toggle Enter key state between F2 and Enter
@@ -4508,6 +4515,20 @@ keymap("Overrides for COSMIC Files - Finder Mods", {
     ctx_ovl_finder_mods and
     hmp_is_cosmic_files(ctx) )
 
+# Keybindings overrides for Cutefish File Manager
+# (overrides some bindings from general file manager code block below)
+hmp_is_cutefish_filemgr         = matchProps(clas="^cutefish-filemanager$")
+keymap("Overrides for Cutefish File Manager - Finder Mods", {
+    C("RC-comma"):              None,                           # Disable preferences shortcut (no shortcut available)
+    C("Shift-RC-Left_Brace"):  [bind,C("C-Shift-Tab")],         # Go to prior tab
+    C("Shift-RC-Right_Brace"): [bind,C("C-Tab")],               # Go to next tab
+    C("Shift-RC-Left"):        [bind,C("C-Shift-Tab")],         # Go to prior tab
+    C("Shift-RC-Right"):       [bind,C("C-Tab")],               # Go to next tab
+}, when = lambda ctx:
+    cnfg.screen_has_focus and
+    ctx_ovl_finder_mods and
+    hmp_is_cutefish_filemgr(ctx) )
+
 # Keybindings overrides for DDE (Deepin) File Manager
 # (overrides some bindings from general file manager code block below)
 hmp_is_dde_filemgr              = matchProps(clas="^dde-file-manager$")
@@ -4813,6 +4834,7 @@ keymap("XDG file dialogs", {
 ##
 ##  Caja File Browser       (MATE file manager, fork of Nautilus)
 ##  COSMIC Files            (Pop!_OS COSMIC desktop environment file manager)
+##  Cutefish File Manager   (Cutefish 1.0 file manager)
 ##  DDE File Manager        (Deepin Linux file manager)
 ##  Dolphin                 (KDE file manager)
 ##  Findolph                (Fork of Dolphin with Finder habits built in)
@@ -5808,6 +5830,14 @@ keymap("COSMIC Terminal overrides", {
     ctx_ovl_terminal_ergo and
     hmp_is_term_cosmic_term(ctx) )
 
+hmp_is_term_cutefish_term       = matchProps(clas="^cutefish-terminal$")
+keymap("Cutefish Terminal overrides", {
+    C("RC-K"):                  C("Shift-C-K"),                 # Clear screen and scrollback
+}, when = lambda ctx:
+    cnfg.screen_has_focus and
+    ctx_ovl_terminal_ergo and
+    hmp_is_term_cutefish_term(ctx) )
+
 hmp_is_term_deepin_term         = matchProps(clas="^deepin-terminal$")
 keymap("Deepin Terminal overrides", {
     C("RC-w"):                  C("Alt-w"),                     # Close only current tab, instead of all other tabs
@@ -5956,6 +5986,20 @@ if DESKTOP_ENV == 'budgie':
 if DESKTOP_ENV in ['cosmic', 'pop']:
     keymap("GenTerms overrides: COSMIC", {
         C("LC-RC-F"):               C("Super-M"),                   # Maximize window toggle (overrides General terminals)
+    }, when = lambda ctx:
+        cnfg.screen_has_focus and
+        ctx_ovl_terminal_ergo and
+        ctx_app_is_terminal
+    )
+
+# Cutefish 1.0 and later, by its compositor: older versions, which run KWin, have the same desktop name.
+if WINDOW_MGR == 'cutefish-compositor':
+    keymap("GenTerms overrides: Cutefish", {
+        C("LC-Right"):             [bind,C("Super-Right_Brace")],   # Change workspace (cutefish)
+        C("LC-Left"):              [bind,C("Super-Left_Brace")],    # Change workspace (cutefish)
+        C("LC-RC-F"):               C("Super-Up"),                  # Maximize window toggle (overrides General terminals)
+        C("LC-RC-Q"):               C("Super-L"),                   # Lock screen
+        C("LC-RC-V"):               C("Super-V"),                   # Clipboard history
     }, when = lambda ctx:
         cnfg.screen_has_focus and
         ctx_ovl_terminal_ergo and
@@ -6332,6 +6376,31 @@ if DESKTOP_ENV in ['cosmic', 'pop']:
         C("RC-Space"):             [Key.LEFT_META,iEF2NT()],        # Launcher or Workspaces or Applications (user choice)
         C("RC-Q"):                  C("Super-Q"),                   # Close window/Quit (overrides Alt+F4 from General GUI)
         C("Super-RC-F"):            C("Super-M"),                   # Maximize window toggle (overrides General GUI)
+    }, when = lambda ctx:
+        cnfg.screen_has_focus and
+        ctx_ovl_macos_globals and
+        not ctx_app_is_remote
+    )
+
+# Cutefish 1.0 and later, by its compositor: older versions, which run KWin, have the same desktop name.
+# For the compositor's keyboard mode 'pc', which the Toshy installer sets.
+if WINDOW_MGR == 'cutefish-compositor':
+    keymap("GenGUI overrides: Cutefish", {
+        C("RC-Space"):             [iEF2NT(),Key.LEFT_META],        # Open the Launchpad
+        C("RC-H"):                  C("Super-Down"),                # Minimize window (there is no key that hides an app)
+        C("RC-M"):                  C("Super-Down"),                # Minimize window
+        C("RC-Grave"):              ignore_combo,                   # No key switches in-app: keep Alt+Grave from the app
+        C("Shift-RC-Grave"):        ignore_combo,                   # No key switches in-app: keep Alt+Grave from the app
+        C("Super-RC-F"):            C("Super-Up"),                  # Maximize window toggle (overrides General GUI)
+        C("Super-RC-Q"):            C("Super-L"),                   # Lock screen
+        # The physical Ctrl key is Super here, and Cutefish snaps, maximizes and minimizes with Super+Arrows
+        C("Super-Right"):          [bind,C("Super-Right_Brace")],   # Change workspace (cutefish)
+        C("Super-Left"):           [bind,C("Super-Left_Brace")],    # Change workspace (cutefish)
+        C("Super-Up"):             [bind,C("Super-Tab")],           # Overview, like Mission Control
+        C("Super-Down"):            ignore_combo,                   # Block minimizing the window
+        # Super+V opens the clipboard history
+        C("Super-V"):               C("Page_Down"),                 # Ctrl+V is Page Down in macOS
+        C("Super-RC-V"):            C("Super-V"),                   # Clipboard history
     }, when = lambda ctx:
         cnfg.screen_has_focus and
         ctx_ovl_macos_globals and

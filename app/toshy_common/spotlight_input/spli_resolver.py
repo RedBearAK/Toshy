@@ -15,6 +15,7 @@ from toshy_common.shortcut_detect import (
 )
 from toshy_common.spotlight_input.spli_defaults import (
     INPUT_DEFAULTS_DCT,
+    LAUNCHER_CUTEFISH_COMPOSITOR,
     LAUNCHER_DEFAULTS_DCT,
     LAUNCHER_GNOME_PRE45,
     LAUNCHER_KDE4,
@@ -46,6 +47,8 @@ def _defaults_for(env_ctx) -> dict:
         launcher_combo = LAUNCHER_KDE4
     if env_ctx.DESKTOP_ENV == 'lxqt' and env_ctx.SESSION_TYPE == 'wayland':
         launcher_combo = LAUNCHER_LXQT_WAYLAND_DCT.get(env_ctx.WINDOW_MGR, launcher_combo)
+    if env_ctx.WINDOW_MGR == 'cutefish-compositor':
+        launcher_combo = LAUNCHER_CUTEFISH_COMPOSITOR
     if launcher_combo:
         table_dct[SLOT_LAUNCHER_UI] = launcher_combo
     return table_dct

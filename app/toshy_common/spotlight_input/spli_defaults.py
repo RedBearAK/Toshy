@@ -69,6 +69,10 @@ LAUNCHER_LXQT_WAYLAND_DCT = {
     'wayfire':      'Super',            # panel menu
 }
 
+# Cutefish 1.0 and later (its own compositor): a Super tap opens the Launchpad. Not in the table
+# above, because older versions, which run KWin, have the same desktop name.
+LAUNCHER_CUTEFISH_COMPOSITOR = 'Super'
+
 # Input switching defaults per DE: slot -> combo. KDE matches macOS
 # (primary = last-used); GNOME-family offers forward/backward cycling.
 INPUT_DEFAULTS_DCT = {

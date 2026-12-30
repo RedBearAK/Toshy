@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261225'
+__version__ = '20261229'
 
 # The start gate of the window context D-Bus services ("companions": COSMIC, KWin, Polo,
 # wlroots). Each companion asks here whether to start, to exit because the session is another
@@ -191,6 +191,7 @@ KNOWN_COMPOSITOR_NAMES = (
     'cosmic-comp', 'kwin_wayland', 'kwin_x11', 'gnome-shell', 'mutter', 'sway', 'Hyprland',
     'labwc', 'wayfire', 'river', 'niri', 'polo', 'miriway-shell', 'miracle-wm', 'treeland',
     'cwc', 'driftwm', 'kylin-wlcom', 'mango', 'phoc', 'pinnacle', 'scroll', 'somewm',
+    'cutefish-compos',      # 'cutefish-compositor', as the kernel cuts it
     'gamescope', 'Xwayland', 'Xorg',
 )
 

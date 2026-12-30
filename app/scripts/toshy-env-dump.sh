@@ -97,7 +97,7 @@ PROC_DIR=/proc
 # Desktop, window manager and distro names, and words that say nothing about a person. A user
 # or host name that is one of these is not replaced as a word, which would garble the data.
 COMMON_WORDS=" acer address admin administrator antix arch archlinux asus awesome budgie cachyos cinnamon
-    compiz cosmic cwc dde debian deepin dell default desktop driftwm dwm endeavouros
+    compiz cosmic cutefish cwc dde debian deepin dell default desktop driftwm dwm endeavouros
     enlightenment fedora framework gala gamescope garuda gentoo gnome guest home host hyprland
     i3 icewm imac kde kubuntu kwin labwc laptop lenovo linux live liveuser localhost lxde lxqt
     lubuntu macbook mango manjaro marco mate mint miriway mutter name neon niri nixos nobara
@@ -184,7 +184,7 @@ is_desktop_program() {
         Xorg|X|Xwayland|xwayland-satellite|xwaykeyz|keyszer|\
         gnome-shell|gnome-session*|mutter|plasmashell|startplasma*|plasma_session|ksmserver|\
         kwin|kwin_*|deepin-kwin*|treeland|dde-session|cinnamon|cinnamon-session*|\
-        cosmic-comp|cosmic-session|budgie-wm|budgie-panel|mate-session|marco|polo|\
+        cutefish-compos*|cutefish-session|cosmic-comp|cosmic-session|budgie-wm|budgie-panel|mate-session|marco|polo|\
         xfce4-session|xfwm4|xfwl4|lxsession|lxqt-session|openbox|labwc|gala|unity|compiz|\
         ukwm|ukui-session|kylin-wlcom|twin|enlightenment|phoc|phosh|\
         Hyprland|hyprland|sway|swaywm|scroll|i3|niri|niri-session|river|wayfire|weston|\

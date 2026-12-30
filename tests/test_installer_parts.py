@@ -3,7 +3,7 @@
 tests/test_installer_parts.py
 
 Tests for the seam between 'setup_toshy.py' and the modules split off from it into
-'toshy_installer/', shown on 'polo_helper.py':
+'toshy_installer/' ('polo_helper.py', and 'cutefish_keyboard.py' for the first point):
 
 - The seam is narrow in both directions. The installer uses only the names in the module's
   __all__, through the module, and uses all of them; the module never imports the installer,
@@ -40,7 +40,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from tests.shipped_paths import REPO_DIR, SHIPPED_DIR, SHIPPED_NAMES, file_named     # noqa: E402
 
 from tests.test_setup_polo_provider import installer, _StandIn     # noqa: E402
-from toshy_installer import polo_helper                            # noqa: E402
+from toshy_installer import cutefish_keyboard, polo_helper         # noqa: E402
 
 SETUP_PATH = os.path.join(REPO_DIR, 'setup_toshy.py')
 MODULE_PATH = os.path.join(REPO_DIR, 'toshy_installer', 'polo_helper.py')
@@ -67,10 +67,13 @@ def test_installer_uses_the_public_names_through_the_module():
     imports = [node for node in ast.walk(setup_tree) if isinstance(node, (ast.Import, ast.ImportFrom))
                 and 'toshy_installer' in ast.unparse(node)]
     assert [ast.unparse(node) for node in imports] == [
-        'from toshy_installer import polo_helper', 'from toshy_installer import trinity_shortcuts']
-    used_names = {node.attr for node in ast.walk(setup_tree) if isinstance(node, ast.Attribute)
-                    and isinstance(node.value, ast.Name) and node.value.id == 'polo_helper'}
-    assert used_names == set(polo_helper.__all__), used_names ^ set(polo_helper.__all__)
+        'from toshy_installer import polo_helper', 'from toshy_installer import trinity_shortcuts',
+        'from toshy_installer import cutefish_keyboard']
+    for part in (polo_helper, cutefish_keyboard):
+        part_name = part.__name__.split('.')[-1]
+        used_names = {node.attr for node in ast.walk(setup_tree) if isinstance(node, ast.Attribute)
+                        and isinstance(node.value, ast.Name) and node.value.id == part_name}
+        assert used_names == set(part.__all__), used_names ^ set(part.__all__)
     # The module is only ever the start of 'polo_helper.<name>': not passed on, not rebound
     all_uses = [node for node in ast.walk(setup_tree) if isinstance(node, ast.Name) and node.id == 'polo_helper']
     through_module = [node for node in ast.walk(setup_tree) if isinstance(node, ast.Attribute)
