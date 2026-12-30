@@ -8,7 +8,9 @@ preferences app needs, in 'setup_toshy.py':
 - the package lists of the three openSUSE groups hold both typelib packages, on Leap 15.x and
   Leap 16 after the Leap quirks handler too;
 - on RHEL 9 the quirks handler adds 'gtk4' and 'libadwaita' only when 'dnf' knows them, and on
-  RHEL 8 it does not ask for them.
+  RHEL 8 it does not ask for them;
+- on Mageia 'dnf install' gets the libadwaita typelib by the name that its package provides,
+  since the name of the package differs between releases.
 
 No package manager is run: 'subprocess.run' of the installer module is a recorder.
 
@@ -18,7 +20,7 @@ does it: the environment, print(), sys.path and sys.prefix are put back right af
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (test functions assert, and return True for the standalone score).
 """
-__version__ = '20261226'
+__version__ = '20261229'
 
 import os
 import sys
@@ -146,12 +148,35 @@ def test_rhel_8_does_not_get_gtk4_packages():
     return True
 
 
+########################################################################################
+# Mageia: the libadwaita typelib by the name that both package names provide
+
+def test_mageia_installs_the_libadwaita_typelib_by_its_provided_name():
+    recorded = []
+    fake_installer = types.SimpleNamespace(
+        install_pkg_list=lambda cmd_lst, pkg_lst: recorded.append(cmd_lst + pkg_lst))
+    for mjr_ver in ['9', '10', '11']:
+        fake_env = installer.env_ctx.replace(DISTRO_ID='mageia', distro_mjr_ver=mjr_ver)
+        fake_cnfg = types.SimpleNamespace(priv_elev_cmd='sudo', systemctl_present=True)
+        with _Patched(env_ctx=fake_env, cnfg=fake_cnfg, native_pkg_installer=fake_installer,
+                        call_attn_to_pwd_prompt_if_needed=_quiet, print=_quiet):
+            fake_cnfg.pkgs_for_distro = installer.build_distro_pkg_list('mageia-based', _quiet)
+            installer.PackageInstallDispatcher.install_on_dnf_distro()
+        cmd_lst = recorded.pop()
+        assert cmd_lst[:4] == ['sudo', 'dnf', 'install', '-y'], (mjr_ver, cmd_lst)
+        assert cmd_lst.count('typelib(Adw)') == 1, (mjr_ver, cmd_lst)
+        # Either package name stops 'dnf' on the releases that have the other one
+        assert not {'lib64adwaita-gir1', 'lib64adw-gir1'} & set(cmd_lst), (mjr_ver, cmd_lst)
+    return True
+
+
 def main():
     tests = [
         test_opensuse_lists_hold_both_typelibs,
         test_leap_quirks_keep_both_typelibs,
         test_rhel_9_adds_only_available_gtk4_packages,
         test_rhel_8_does_not_get_gtk4_packages,
+        test_mageia_installs_the_libadwaita_typelib_by_its_provided_name,
     ]
     passed = 0
     for test in tests:
