@@ -3885,39 +3885,6 @@ class DistroQuirksHandler:
             safe_shutdown(1)
 
     @staticmethod
-    def handle_quirks_CentOS_Stream_8():
-        print('Doing prep/checks for CentOS Stream 8...')
-
-        # Tell user to handle this with external script
-        # self.update_centos_repos_to_vault()
-
-        min_mnr_ver = cnfg.curr_py_rel_ver_mnr - 3           # check up to 2 vers before current
-        max_mnr_ver = cnfg.curr_py_rel_ver_mnr + 3           # check up to 3 vers after current
-        py_minor_ver_rng = range(max_mnr_ver, min_mnr_ver, -1)
-        if py_interp_ver_tup < cnfg.curr_py_rel_ver_tup:
-            print(f"Checking for appropriate Python version on system...")
-            for check_py_minor_ver in py_minor_ver_rng:
-                if shutil.which(f'python3.{check_py_minor_ver}'):
-                    cnfg.py_interp_path = shutil.which(f'python3.{check_py_minor_ver}')
-                    cnfg.py_interp_ver_str = f'3.{check_py_minor_ver}'
-                    print(f'Found Python version {cnfg.py_interp_ver_str} available.')
-                    break
-            else:
-                error(  f'ERROR: Did not find any appropriate Python interpreter version.')
-                safe_shutdown(1)
-        try:
-            # for dbus-python
-            subprocess.run([cnfg.priv_elev_cmd, 'dnf', 'install', '-y',
-                            f'python{cnfg.py_interp_ver_str}-devel'], check=True)
-            # for Toshy Preferences GUI app
-            subprocess.run([cnfg.priv_elev_cmd, 'dnf', 'install', '-y',
-                            f'python{cnfg.py_interp_ver_str}-tkinter'], check=True)
-        except subprocess.CalledProcessError as proc_err:
-            error(f'ERROR: Problem installing necessary packages on CentOS Stream 8:'
-                    f'\n\t{proc_err}')
-            safe_shutdown(1)
-
-    @staticmethod
     def handle_quirks_Chimera():
         """
         Detect Ayatana AppIndicator package availability on Chimera Linux and
@@ -4198,6 +4165,13 @@ class DistroQuirksHandler:
                 if shutil.which(f'python{version}'):
                     cnfg.py_interp_path     = f'/usr/bin/python{version}'
                     cnfg.py_interp_ver_str  = version
+                    # It may be there without the packages for dbus-python and the preferences app
+                    for pkg in [f'python{version}-devel', f'python{version}-tkinter']:
+                        cmd_lst = [cnfg.priv_elev_cmd, 'dnf', 'install', '-y', pkg]
+                        if subprocess.run(cmd_lst).returncode != 0:
+                            # No reason to stop: a Python from elsewhere can have its own files
+                            print(f"Could not install '{pkg}' for the Python {version} that is "
+                                    "already installed. Continuing without it.")
                     break
                 # try to install the corresponding packages
                 cmd_lst = [cnfg.priv_elev_cmd, 'dnf', 'install', '-y']
@@ -4276,6 +4250,11 @@ class DistroQuirksHandler:
                 print("CRB (CodeReady Builder) repo is already enabled. (Repo name: 'powertools'.)")
 
             # Get a much newer Python version than the default 3.6 currently on RHEL 8 and clones
+            get_newest_python_version()
+
+        elif is_RHEL_8:
+
+            # CentOS Stream 8 has all the packages, and the newer Python, in the repos it has enabled
             get_newest_python_version()
 
         elif is_RHEL_9:
@@ -4651,7 +4630,6 @@ class PackageInstallDispatcher:
         def install_on_rhel_based():
 
             is_CentOS_7         = env_ctx.DISTRO_ID == 'centos' and env_ctx.distro_mjr_ver == '7'
-            is_CentOS_Stream_8  = env_ctx.DISTRO_ID == 'centos' and env_ctx.distro_mjr_ver == '8'
 
             is_RHEL_8_or_9      = (env_ctx.DISTRO_ID in distro_groups_map['rhel-based']
                                     and env_ctx.distro_mjr_ver in ['8', '9'])
@@ -4659,8 +4637,7 @@ class PackageInstallDispatcher:
                                     and env_ctx.distro_mjr_ver in ['10'])
 
             # Native package install command can immediately proceed after prepping CentOS 7, so
-            # this block that was all "if" layers has been changed to if/elif/elif logic. The
-            # handling of CentOS Stream 8 was logically embedded in the RHEL 8/9 elif branch.
+            # this block that was all "if" layers has been changed to if/elif/elif logic.
             # Changed because order-sensitive "if" layers could be broken by re-ordering.
 
             if True is False: pass
@@ -4669,9 +4646,6 @@ class PackageInstallDispatcher:
                 # Do prep steps specific to CentOS 7, then proceed to native install command
                 DistroQuirksHandler.handle_quirks_CentOS_7()
             elif is_RHEL_8_or_9:
-                if is_CentOS_Stream_8:
-                    # Special prep steps must happen on CentOS Stream 8 before general RHEL 8 prep
-                    DistroQuirksHandler.handle_quirks_CentOS_Stream_8()
                 # Do prep steps for general RHEL 8/9 type distros (CentOS, AlmaLinux, Rocky, etc.)
                 DistroQuirksHandler.handle_quirks_RHEL_8_and_9()
             elif is_RHEL_10:
@@ -7616,31 +7590,6 @@ class PythonVenvQuirksHandler():
         pip_pkgs = [pkg if pkg != "pygobject" else "pygobject<=3.44.1" for pkg in pip_pkgs]
         print('  PyGObject pinned to <=3.44.1 for compatibility with distro')
 
-    def handle_venv_quirks_CentOS_Stream_8(self):
-        print('Handling Python virtual environment quirks in CentOS Stream 8...')
-
-        # TODO: Add higher version if ever necessary (keep minimum 3.8)
-        min_mnr_ver = cnfg.curr_py_rel_ver_mnr - 3           # check up to 2 vers before current
-        max_mnr_ver = cnfg.curr_py_rel_ver_mnr + 3           # check up to 3 vers after current
-
-        py_minor_ver_rng = range(max_mnr_ver, min_mnr_ver, -1)
-        if py_interp_ver_tup < cnfg.curr_py_rel_ver_tup:
-            print(f"Checking for appropriate Python version on system...")
-            for check_py_minor_ver in py_minor_ver_rng:
-                if shutil.which(f'python3.{check_py_minor_ver}'):
-                    cnfg.py_interp_path = shutil.which(f'python3.{check_py_minor_ver}')
-                    cnfg.py_interp_ver_str = f'3.{check_py_minor_ver}'
-                    print(f'Found Python version {cnfg.py_interp_ver_str} available.')
-                    break
-            else:
-                error(  f'ERROR: Did not find any appropriate Python interpreter version.')
-                safe_shutdown(1)
-
-        # Pin 'pygobject' to <=3.44.1 for CentOS Stream 8 compatibility
-        global pip_pkgs
-        pip_pkgs = [pkg if pkg != "pygobject" else "pygobject<=3.44.1" for pkg in pip_pkgs]
-        print('  PyGObject pinned to <=3.44.1 for compatibility with distro')
-
     def handle_venv_quirks_Leap(self):
         print('Handling Python virtual environment quirks in Leap...')
         if is_Leap_16_or_later():
@@ -7674,6 +7623,12 @@ class PythonVenvQuirksHandler():
                 cnfg.py_interp_path     = shutil.which(f'python{version}')
                 cnfg.py_interp_ver_str  = version
                 break
+        # NOTE: This 'else' is part of the 'for' loop above, not an 'if' condition! Don't indent!
+        else:
+            # The native packages step gets a newer Python, but it can be skipped
+            if py_interp_ver_tup < (3, 8):
+                error('ERROR: Did not find any appropriate Python interpreter version.')
+                safe_shutdown(1)
 
         # Pin 'pygobject' to <=3.44.1 for RHEL 8.x compatibility
         # Only needed for RHEL 8, not 9+
@@ -7760,8 +7715,6 @@ def setup_python_vir_env():
 
         # Define clear condition variables with short names
         is_CentOS_7             = env_ctx.DISTRO_ID == 'centos' and env_ctx.distro_mjr_ver == '7'
-        is_CentOS_8             = env_ctx.DISTRO_ID == 'centos' and env_ctx.distro_mjr_ver == '8'
-        is_CentOS_7_or_8        = env_ctx.DISTRO_ID == 'centos' and env_ctx.distro_mjr_ver in ['7', '8']
         is_Leap_based           = env_ctx.DISTRO_ID in distro_groups_map['leap-based']
         is_RHEL_based           = env_ctx.DISTRO_ID in distro_groups_map['rhel-based']
 
@@ -7772,13 +7725,10 @@ def setup_python_vir_env():
         elif is_CentOS_7:
             venv_quirks_handler.handle_venv_quirks_CentOS_7()
 
-        elif is_CentOS_8:
-            venv_quirks_handler.handle_venv_quirks_CentOS_Stream_8()
-
         elif is_Leap_based:
             venv_quirks_handler.handle_venv_quirks_Leap()
 
-        elif is_RHEL_based and not is_CentOS_7_or_8:
+        elif is_RHEL_based:
             venv_quirks_handler.handle_venv_quirks_RHEL()
 
         # Pin PyGObject if GLib is too old (< 2.80) for PyGObject >= 3.51.0
