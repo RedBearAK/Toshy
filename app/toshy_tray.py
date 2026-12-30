@@ -115,7 +115,7 @@ except (ValueError, ImportError) as e:
     except (ValueError, ImportError) as indicator_err:
         exit_without_library(
             'the AppIndicator library',
-            "'libayatana-appindicator', 'libappindicator-gtk3', "
+            "'libayatana-appindicator', 'libappindicator-gtk3', 'libayatana-appindicator3-gir', "
             "'gir1.2-ayatanaappindicator3-0.1', 'typelib-1_0-AyatanaAppIndicator3-0_1'",
             indicator_err)
 
