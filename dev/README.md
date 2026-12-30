@@ -12,6 +12,7 @@ a checkout, for example `dev/sync_vendors.sh`.
 | `check_outside_changes.py` | Once a month: which package names, pip packages and GNOME versions changed outside the project, compared with what the installer and the GNOME extension expect. Exit status 0: nothing new, 1: something new, 2: something could not be checked |
 | `gnome-extension-test/` | Runs Toshy's GNOME Shell extension in the shells of 15 GNOME releases, in containers, and checks the source of a new GNOME beta |
 | `polo_build_install_fedora.sh` | Builds and installs the Polo compositor on Fedora, for testing |
+| `cutefish_build_install_fedora.sh` | Builds and installs the Cutefish desktop on Fedora, for testing, and removes it again |
 | `protocols/` | Wayland protocol files (XML), and the script that generates the Polo modules |
 | `old-experiments/` | Drafts, early versions and backups that nothing uses |
 
