@@ -7,7 +7,9 @@ run by hand about once a month. It only reads public indexes, and takes a few mi
 300 MB of downloads:
 
   - the native package names in the installer's lists, in the package indexes of the distros in
-    RELEASES below: missing, or only another name for a package
+    RELEASES below: missing, or only another name for a package. A name such as 'typelib(Gtk) = 4.0'
+    is not a package but something that one provides: missing, provided by several packages, or by
+    another one than in the last run
   - the installer's pip packages on PyPI: a new major version, a newest release that our version
     limit keeps out, a yanked release, no wheel for the newest Python where there used to be one
   - the newest GNOME Shell, and a beta or release candidate, against the version lists of Toshy's
@@ -49,6 +51,7 @@ import tarfile
 import argparse
 import datetime
 import tempfile
+import itertools
 import threading
 import contextlib
 import collections
@@ -87,7 +90,8 @@ limit_rgx           = re.compile(r'(<=|>=|==|!=|~=|<|>)\s*(\d+(?:\.\d+)*)(\.\*)?
 pip_entry_rgx       = re.compile(r'([A-Za-z0-9][A-Za-z0-9._-]*)\s*([<>=!~].*)?')
 placeholder_rgx     = re.compile(r'\{[^}]*\}')
 rpm_name_rgx        = re.compile(r'<name>([^<]+)</name>')
-rpm_entry_rgx       = re.compile(r'<rpm:entry\b[^>]*?\bname="([^"]+)"')
+rpm_entry_rgx       = re.compile(r'<rpm:entry\b[^>]*?\bname="([^"]+)"(?:[^>]*?\bver="([^"]+)")?')
+capability_rgx      = re.compile(r'([^\s()<>=~]+\(\S*\))(?:\s*=\s*(\d[^\s-]*)(?:-\S+)?)?')    # 'name(x) = 1.0-2'
 xbps_package_rgx    = re.compile(r'\t<key>([^<]+)</key>')
 solus_name_rgx      = re.compile(r'<Name>([^<]+)</Name>')
 rpm_primary_rgx     = re.compile(r'<data type="primary">.*?<location href="(repodata/[\w.-]+)"', re.S)
@@ -119,6 +123,11 @@ MALFORMED = (ValueError, LookupError, TypeError, AttributeError, EOFError, OSErr
 def clean(value, limit: int = 200) -> str:
     """Text from outside as one printable line."""
     return ''.join(char if char.isprintable() else ' ' for char in str(value))[:limit]
+
+
+def quoted(names) -> str:
+    """The first three, each in quotes."""
+    return ', '.join(f"'{clean(name)}'" for name in sorted(names)[:3])
 
 
 def status(text: str) -> None:
@@ -382,8 +391,15 @@ def unpacked_zstd(handle):
 # Package indexes
 #############################################################################
 
+def capability(entry: str) -> 'tuple[str, str] | None':
+    """('name(x)', 'name(x) = version') for such an entry, with or without a version. None for others."""
+    found = capability_rgx.fullmatch(entry.strip())
+    return found and (found[1], f'{found[1]} = {found[2]}' if found[2] else found[1])
+
+
 class PackageIndex:
-    """The package names of a distro release, and the other names that packages answer to."""
+    """The package names of a distro release, and the other names that packages answer to. One like
+    'name(x)' is kept with its version, too."""
 
     def __init__(self) -> None:
         self.names      = set()
@@ -392,9 +408,9 @@ class PackageIndex:
     def add(self, package: str, provided=()) -> None:
         self.names.add(package)
         for entry in provided:
-            name = re.split('[<>=~ ]', entry.strip(), maxsplit=1)[0]
-            if name and name != package:
-                self.providers.setdefault(name, set()).add(package)
+            for name in capability(entry) or re.split('[<>=~ ]', entry.strip(), maxsplit=1)[:1]:
+                if name and name != package:
+                    self.providers.setdefault(name, set()).add(package)
 
 
 def read_deb(index: PackageIndex, stream) -> None:
@@ -421,7 +437,7 @@ def read_rpm(index: PackageIndex, stream) -> None:
         if '<rpm:provides>' in line:
             in_provides = True
         if in_provides and package:
-            index.add(package, rpm_entry_rgx.findall(line))
+            index.add(package, [' = '.join(filter(None, entry)) for entry in rpm_entry_rgx.findall(line)])
         if '</rpm:provides>' in line:
             in_provides = False
 
@@ -437,10 +453,11 @@ def read_rpm_headers(index: PackageIndex, stream) -> None:
             raise ValueError('the last RPM header is cut off')
         fields = {}
         for tag, _kind, offset, count in struct.iter_unpack('>4I', table):
-            if tag in (1000, 1047):     # name, provides
+            if tag in (1000, 1047, 1113):       # name, provides, the versions of those
                 fields[tag] = texts[offset:].split(b'\0', count)[:count]
         name, *_rest = fields[1000]
-        index.add(name.decode(), [entry.decode('utf-8', 'replace') for entry in fields.get(1047, [])])
+        index.add(name.decode(), [b' = '.join(filter(None, entry)).decode('utf-8', 'replace') for entry
+                                  in itertools.zip_longest(fields.get(1047, []), fields.get(1113, []))])
 
 
 def tar_members(stream, wanted):
@@ -702,14 +719,14 @@ def check_release(release: Release, installer: Installer, downloader: Downloader
             raise NotChecked(f'{what}: no package in it')
     if len(index.names) < MIN_PACKAGES and release.reader is not read_gentoo:
         raise NotChecked(f'only {len(index.names)} packages in the index, so it is not the whole one')
-    findings, facts = compare_names(label, index, wanted, optional, old_facts)
-    return findings, facts, []
+    return compare_names(label, index, wanted, optional, old_facts)
 
 
 def compare_names(label: str, index: PackageIndex, wanted: 'dict[str, list[str]]', optional: 'list[str]',
-                  old_facts: 'dict[str, str]') -> 'tuple[dict, dict]':
-    """The findings for one release, and what to remember. 'wanted' has the lists each name is in."""
-    findings = {}
+                  old_facts: 'dict[str, str]') -> 'tuple[dict, dict, list]':
+    """The findings for one release, what to remember, and what is news once. 'wanted' has the lists
+    each name is in."""
+    findings, facts, events = {}, {}, []
     for list_name, groups in wanted.items():
         name = list_name
         if '{py_pkg_ver_str}' in name:
@@ -724,15 +741,27 @@ def compare_names(label: str, index: PackageIndex, wanted: 'dict[str, list[str]]
         if name in index.names:
             continue
         in_lists = 'in ' + ' and '.join(f"'{group}'" for group in groups)
-        others = sorted(index.providers.get(name, ()))
+        wanted_capability = capability(name)
+        others = sorted(index.providers.get(wanted_capability[1] if wanted_capability else name, ()))
+        shown, note = quoted(others), ''
+        if wanted_capability:
+            if other_versions := index.providers.get(wanted_capability[0]):
+                note = f', but there with another version or none, from {quoted(other_versions)}'
+            # What is remembered stays while nobody provides it, for a comparison with the next provider
+            before, now = old_facts.get(f'provider {list_name}', ''), ' '.join(others)
+            facts[f'provider {list_name}'] = now or before
+            if len(others) > 1:
+                findings[f'several {list_name}'] = f"{label}: '{name}' has several providers: {shown} ({in_lists})"
+            if now and before and now != before:
+                events.append(f"{label}: '{name}' is now provided by {shown}, before by '{clean(before)}' "
+                              f'({in_lists})')
         # Two ways of naming that are meant to be used by the other name: 'python313-tk' on openSUSE,
         # 'lib64cairo-devel' on Mageia and OpenMandriva
         usual = re.compile((r'python\d+' + re.escape(name[7:]) if re.match('python3(-|$)', name) else '$')
                            + '|lib64.*')
         if not others:
-            findings[f'missing {list_name}'] = f"{label}: '{name}' is missing ({in_lists})"
-        elif not any(usual.fullmatch(other) for other in others):
-            shown = ', '.join(f"'{clean(other)}'" for other in others[:3])
+            findings[f'missing {list_name}'] = f"{label}: '{name}' is missing{note} ({in_lists})"
+        elif not wanted_capability and not any(usual.fullmatch(other) for other in others):
             findings[f'alias {list_name}'] = (f"{label}: '{name}' is not a package, only another name "
                                               f'for {shown} ({in_lists})')
 
@@ -748,7 +777,7 @@ def compare_names(label: str, index: PackageIndex, wanted: 'dict[str, list[str]]
     for name in sorted(seen - index.names):
         findings[f'optional {name}'] = (f"{label}: '{name}' was there in an earlier run and is gone "
                                         f'(added by a quirks handler where found)')
-    return findings, {'optional': ' '.join(sorted(seen))}
+    return findings, {**facts, 'optional': ' '.join(sorted(seen))}, events
 
 
 #############################################################################

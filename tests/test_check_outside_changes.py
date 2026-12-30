@@ -104,11 +104,18 @@ def deb(*packages):
     return lzma.compress(text.encode())
 
 
+def with_version(entry):
+    """('name(x)', '4.0') for 'name(x)=4.0'."""
+    return entry.partition('=')[::2]
+
+
 def rpm(*packages):
     text = '<?xml version="1.0"?>\n<metadata>\n'
     for package in packages:
         name, _colon, provided = package.partition(': ')
-        entries = ''.join(f'      <rpm:entry name="{entry}" flags="EQ"/>\n' for entry in provided.split())
+        entries = ''.join(f'      <rpm:entry name="{entry}"' + (
+            f' flags="EQ" epoch="0" ver="{version}" rel="2"/>\n' if version else '/>\n')
+            for entry, version in map(with_version, provided.split()))
         text += (f'<package type="rpm">\n  <name>{name}</name>\n  <format>\n    <rpm:provides>\n{entries}'
                  '    </rpm:provides>\n    <rpm:requires>\n      <rpm:entry name="only-required"/>\n'
                  '    </rpm:requires>\n  </format>\n</package>\n')
@@ -184,12 +191,14 @@ def solus(*packages):
 def rpm_headers(*packages):
     data = b''
     for name, provided in split_up(packages):
-        texts = [name.encode() + b'\0', b'1.0\0', b''.join(entry.encode() + b'\0' for entry in provided)]
+        names, versions = zip(*map(with_version, provided)) if provided else ((), ())
+        texts = [name.encode() + b'\0', b'1.0\0', *(b''.join(entry.encode() + b'\0' for entry in entries)
+                                                   for entries in (names, versions))]
         table, offset = b'', 0
-        for tag, text, count in zip((1000, 1001, 1047), texts, (1, 1, len(provided))):
+        for tag, text, count in zip((1000, 1001, 1047, 1113), texts, (1, 1, len(provided), len(provided))):
             table += struct.pack('>4I', tag, 8, offset, count)
             offset += len(text)
-        data += b'\x8e\xad\xe8\x01' + struct.pack('>4x2I', 3, offset) + table + b''.join(texts)
+        data += b'\x8e\xad\xe8\x01' + struct.pack('>4x2I', 4, offset) + table + b''.join(texts)
     return lzma.compress(data)
 
 
@@ -657,6 +666,80 @@ def test_each_format_names_what_is_missing_and_what_is_another_name(world):
         ('aerynos', "AerynOS: 'clang' is not a package, only another name for 'llvm'"),
         ('aerynos', "AerynOS: 'evtest' is missing"),
         ('gentoo', "Gentoo: 'dev-libs/wayland' is missing"))]
+
+
+MAGEIA_CAULDRON = outside.MAGEIA + 'cauldron/x86_64/media/core/release/' + PRIMARY
+MAGEIA_REST = ('lib64cairo-devel: cairo-devel', 'evtest', 'tkinter3', 'glibc: libc.so.6(GLIBC_2.4)(64bit)')
+
+
+@pytest.fixture
+def typelib_world(world, tmp_path):
+    """The Mageia list asks for three typelibs, and the ALT list for one without spaces."""
+    text = INSTALLER.replace("'mageia-based': [", "'mageia-based': ['typelib(Gtk) = 4.0', 'typelib(Adw) = 1', "
+                             "'typelib(Tray)', ")
+    text = text.replace("'alt-based': [", "'alt-based': ['typelib(Gtk)=4.0', ")
+    (tmp_path / 'project' / 'setup_toshy.py').write_text(text)
+    world.pages[ALT.format('noarch')] = rpm_headers(
+        'fonts', 'xset', 'gtk3-gir: typelib(Gtk)=3.0', 'gtk4-gir: typelib(Gtk)=4.0-alt1 libgtk.so=set:kB4')
+
+    def serve(*packages):
+        for release_url in (outside.MAGEIA + '10/x86_64/media/core/release/' + PRIMARY, MAGEIA_CAULDRON):
+            world.pages[release_url] = rpm(*MAGEIA_REST, *packages)
+    world.serve_mageia = serve
+    serve('gir4: typelib(Gtk)=4.0 gir4=4.22', 'gir3: typelib(Gtk)=3.0', 'adw: typelib(Adw)=1', 'tray: typelib(Tray)=0.1')
+    return world
+
+
+def test_a_provided_name_with_its_version_is_no_finding(typelib_world):
+    exit_status, report = typelib_world.run()
+    assert (exit_status, report['First']) == (0, ['nothing']) and 'NOT' not in report
+
+
+@pytest.mark.parametrize('packages, finding', [
+    (('gir3: typelib(Gtk)=3.0', 'gir5: typelib(Gtk)=4.0.1', 'gir2: typelib(Gtk)=2.0'),
+     "is missing, but there with another version or none, from 'gir2', 'gir3', 'gir5'"),
+    # 'dnf' takes this one for any version, so also for a wrong one
+    (('gir4: typelib(Gtk)', 'gtk-docs'), "is missing, but there with another version or none, from 'gir4'"),
+    (('gtk-docs', 'typelibs: typelib(Gdk)=4.0'), 'is missing'),
+    (('gir4: typelib(Gtk)=4.0', 'gir3: typelib(Gtk)=3.0', 'gir4-next: typelib(Gtk)=4.0'),
+     "has several providers: 'gir4', 'gir4-next'"),
+], ids=['other-versions', 'no-version', 'nobody', 'two-providers'])
+def test_a_provided_name_is_missing_or_has_several_providers(typelib_world, packages, finding):
+    typelib_world.serve_mageia('adw: typelib(Adw)=1', 'tray: typelib(Tray)=0.1', *packages)
+    exit_status, report = typelib_world.run()
+    lines = [f"Mageia {release}: 'typelib(Gtk) = 4.0' {finding} (in 'mageia-based')" for release in ('10', 'cauldron')]
+    assert (exit_status, report['First']) == (1, lines)
+    exit_status, report = typelib_world.run()
+    assert (exit_status, [line.split(' [')[0] for line in report['Still']]) == (0, lines)
+
+
+def test_another_provider_is_news_once(typelib_world):
+    others = ('adw: typelib(Adw)=1', 'tray: typelib(Tray)=0.1')
+    assert typelib_world.run()[0] == 0
+    state = json.loads(typelib_world.state.read_text())
+    typelib_world.serve_mageia('gir4-new: typelib(Gtk)=4.0', 'gir3: typelib(Gtk)=3.0', *others)
+    exit_status, report = typelib_world.run()
+    assert (exit_status, report['Still']) == (1, ['nothing'])
+    assert report['Changed'] == [f"Mageia {release}: 'typelib(Gtk) = 4.0' is now provided by 'gir4-new', before by "
+                                 "'gir4' (in 'mageia-based')" for release in ('10', 'cauldron')]
+    exit_status, report = typelib_world.run()
+    assert (exit_status, report['Changed'], report['Still']) == (0, ['nothing'], ['nothing'])
+
+    # Nobody provides it for a while, and then a third one
+    typelib_world.serve_mageia(*others)
+    assert all("' is missing" in line for line in typelib_world.run()[1]['Changed'])
+    typelib_world.serve_mageia('gir4-third: typelib(Gtk)=4.0', *others)
+    news = typelib_world.run()[1]['Changed']
+    assert len([line for line in news if "by 'gir4-third', before by 'gir4-new'" in line]) == 2 and len(news) == 4
+
+    # The state file of an earlier version of the script knows no providers
+    for source in state['sources'].values():
+        source['facts'] = {key: value for key, value in source['facts'].items() if not key.startswith('provider ')}
+    typelib_world.state.write_text(json.dumps(state))
+    exit_status, report = typelib_world.run()
+    assert (exit_status, report['Changed'], report['Still']) == (0, ['nothing'], ['nothing'])
+    assert json.loads(typelib_world.state.read_text())['sources']['Mageia current']['facts'][
+        'provider typelib(Gtk) = 4.0'] == 'gir4-third'
 
 
 @pytest.mark.parametrize('providers', [(), ('python313: python3', 'python314: python3')])

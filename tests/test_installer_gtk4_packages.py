@@ -9,8 +9,9 @@ preferences app needs, in 'setup_toshy.py':
   Leap 16 after the Leap quirks handler too;
 - on RHEL 9 the quirks handler adds 'gtk4' and 'libadwaita' only when 'dnf' knows them, and on
   RHEL 8 it does not ask for them;
-- on Mageia 'dnf install' gets the libadwaita typelib by the name that its package provides,
-  since the name of the package differs between releases.
+- on Mageia, OpenMandriva and PCLinuxOS 'dnf install' gets the typelibs as what packages provide,
+  each with its version and as one argument, since the names of the packages differ between releases;
+- the lists that 'rpm -q' is asked about hold no such entry.
 
 No package manager is run: 'subprocess.run' of the installer module is a recorder.
 
@@ -149,24 +150,43 @@ def test_rhel_8_does_not_get_gtk4_packages():
 
 
 ########################################################################################
-# Mageia: the libadwaita typelib by the name that both package names provide
+# Mageia, OpenMandriva, PCLinuxOS: the typelibs as what packages provide
 
-def test_mageia_installs_the_libadwaita_typelib_by_its_provided_name():
-    recorded = []
-    fake_installer = types.SimpleNamespace(
-        install_pkg_list=lambda cmd_lst, pkg_lst: recorded.append(cmd_lst + pkg_lst))
-    for mjr_ver in ['9', '10', '11']:
-        fake_env = installer.env_ctx.replace(DISTRO_ID='mageia', distro_mjr_ver=mjr_ver)
+PROVIDED_TYPELIBS = ['typelib(Adw) = 1', 'typelib(AyatanaAppIndicator3) = 0.1', 'typelib(Gtk) = 4.0']
+
+
+def test_typelibs_reach_dnf_as_one_argument_each():
+    cases = [
+        ('mageia-based', 'mageia', '9'),
+        ('mageia-based', 'mageia', '11'),
+        ('mandriva-based', 'openmandriva', '26'),
+        ('pclinuxos-based', 'pclinuxos', '2027'),
+    ]
+    for group, distro_id, mjr_ver in cases:
+        commands = []
+        fake_subprocess = types.SimpleNamespace(
+            run=lambda cmd_lst, **kwargs: commands.append(cmd_lst),
+            CalledProcessError=installer.subprocess.CalledProcessError)
+        fake_env = installer.env_ctx.replace(DISTRO_ID=distro_id, distro_mjr_ver=mjr_ver)
         fake_cnfg = types.SimpleNamespace(priv_elev_cmd='sudo', systemctl_present=True)
-        with _Patched(env_ctx=fake_env, cnfg=fake_cnfg, native_pkg_installer=fake_installer,
+        with _Patched(env_ctx=fake_env, cnfg=fake_cnfg, subprocess=fake_subprocess,
+                        native_pkg_installer=installer.NativePackageInstaller(),
+                        shutil=types.SimpleNamespace(which=lambda cmd: f'/usr/bin/{cmd}'),
                         call_attn_to_pwd_prompt_if_needed=_quiet, print=_quiet):
-            fake_cnfg.pkgs_for_distro = installer.build_distro_pkg_list('mageia-based', _quiet)
+            fake_cnfg.pkgs_for_distro = installer.build_distro_pkg_list(group, _quiet)
             installer.PackageInstallDispatcher.install_on_dnf_distro()
-        cmd_lst = recorded.pop()
-        assert cmd_lst[:4] == ['sudo', 'dnf', 'install', '-y'], (mjr_ver, cmd_lst)
-        assert cmd_lst.count('typelib(Adw)') == 1, (mjr_ver, cmd_lst)
-        # Either package name stops 'dnf' on the releases that have the other one
-        assert not {'lib64adwaita-gir1', 'lib64adw-gir1'} & set(cmd_lst), (mjr_ver, cmd_lst)
+        assert len(commands) == 1 and commands[0][:4] == ['sudo', 'dnf', 'install', '-y'], commands
+        typelibs = [word for word in commands[0] if 'typelib' in word]
+        assert typelibs == PROVIDED_TYPELIBS, (distro_id, mjr_ver, typelibs)
+        # The package names have a library version in them, and stop 'dnf' where they differ
+        assert not [word for word in commands[0] if 'adwaita' in word or 'gtk-gir' in word], commands[0]
+    return True
+
+
+def test_lists_checked_with_rpm_q_hold_package_names_only():
+    for group in ['microos-based', 'fedora-immutables']:
+        pkg_list = installer.pkg_groups_map[group]
+        assert not [pkg for pkg in pkg_list if '(' in pkg or '=' in pkg], (group, pkg_list)
     return True
 
 
@@ -176,7 +196,8 @@ def main():
         test_leap_quirks_keep_both_typelibs,
         test_rhel_9_adds_only_available_gtk4_packages,
         test_rhel_8_does_not_get_gtk4_packages,
-        test_mageia_installs_the_libadwaita_typelib_by_its_provided_name,
+        test_typelibs_reach_dnf_as_one_argument_each,
+        test_lists_checked_with_rpm_q_hold_package_names_only,
     ]
     passed = 0
     for test in tests:

@@ -2629,6 +2629,12 @@ distros_with_own_install_path_lst = [
 # later, or 'mount.pc' on Solus and 'devmapper.pc' on Mageia (needed by way of GObject introspection).
 # There the distro's own packages bring them in as a dependency, except on ALT, whose 'pkg-config'
 # is patched to do without them.
+
+# NOTE: An entry such as 'typelib(Gtk) = 4.0' is not a package name. It says what Toshy needs, here the
+# typelib file of GTK 4, and the package manager finds the package that provides it, whatever its name
+# is in that release. The version belongs to the need: without it a package with the typelib of GTK 2
+# or 3 would do, too. Only for lists that go to the package manager as they are: 'rpm -q', which
+# checks the lists of MicroOS and the Fedora Atomic desktops, does not find such an entry.
 pkg_groups_map = {
 
     # TODO: Verify the correct package for libinput quirks support
@@ -2905,9 +2911,6 @@ pkg_groups_map = {
         'zenity',
     ],
 
-    # NOTE: 'typelib(Adw)' is what the libadwaita typelib package provides on every Mageia release.
-    # The package itself is 'lib64adwaita-gir1' up to Mageia 10 and 'lib64adw-gir1' after that.
-    # 'dnf install' takes such a name, but 'rpm -q' finds it only with '--whatprovides'.
     'mageia-based': [
         'cairo-devel',
         'dbus-devel',
@@ -2916,9 +2919,7 @@ pkg_groups_map = {
         'git',
         'gobject-introspection-devel',
         'libappindicator-gtk3',
-        'lib64ayatanaappindicator3-gir0.1',
         'lib64cairo-gir1.0',
-        'lib64gtk-gir4.0',
         'libinput-tools',
         'libnotify',
         'libxkbcommon-devel',
@@ -2926,7 +2927,9 @@ pkg_groups_map = {
         'python3-devel',
         'python3-pip',
         'python3-tkinter',
-        'typelib(Adw)',
+        'typelib(Adw) = 1',
+        'typelib(AyatanaAppIndicator3) = 0.1',
+        'typelib(Gtk) = 4.0',
         'unzip',
         'wayland-devel',
         'wayland-protocols-devel',
@@ -2943,10 +2946,7 @@ pkg_groups_map = {
         'dbus-devel',
         'git',
         'gobject-introspection-devel',
-        'gtk4-devel',
-        'lib64adwaita-devel',
         'lib64ayatana-appindicator3_1',
-        'lib64ayatana-appindicator3-gir0.1',
         'lib64cairo-gobject2',
         'lib64python-devel',
         'lib64wayland-devel',
@@ -2958,6 +2958,9 @@ pkg_groups_map = {
         'python3-pip',
         'task-devel',
         'tkinter',
+        'typelib(Adw) = 1',
+        'typelib(AyatanaAppIndicator3) = 0.1',
+        'typelib(Gtk) = 4.0',
         'unzip',
         'wayland-devel',
         'wayland-protocols-devel',
@@ -3008,19 +3011,15 @@ pkg_groups_map = {
         'STEAMOS-PKGS-COME-FROM-NIX-FLAKE-SEE-nix-README',
     ],
 
-    # Names checked against the PCLinuxOS 2026.12 repos with dnf. The AppIndicator, GTK-4 and
-    # libadwaita libraries ship their typelibs in the library package. No 'evtest' package
+    # Names checked against the PCLinuxOS 2026.12 repos with dnf. No 'evtest' package
     # exists there. 'lib64glib2.0-devel' has 'girepository-2.0.pc' for newer PyGObject builds.
     'pclinuxos-based': [
         'gcc',
         'git',
-        'lib64adwaita1_0',
-        'lib64ayatana-appindicator3_1',
         'lib64cairo-devel',
         'lib64dbus-1-devel',
         'lib64girepository-devel',
         'lib64glib2.0-devel',
-        'lib64gtk+4_1',
         'lib64python3-devel',
         'lib64wayland-devel',
         'lib64xkbcommon-devel',
@@ -3030,6 +3029,9 @@ pkg_groups_map = {
         'python3-dbus',
         'python3-pip',
         'tkinter3',
+        'typelib(Adw) = 1',
+        'typelib(AyatanaAppIndicator3) = 0.1',
+        'typelib(Gtk) = 4.0',
         'unzip',
         'wayland-protocols-devel',
         'xset',
