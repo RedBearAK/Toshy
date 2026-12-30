@@ -245,6 +245,11 @@ flowchart TD
 - `Toshy_Config_Autostart.desktop` is for systems without systemd, and for CentOS 7, whose systemd has no user services. It does nothing on others.
 - `Toshy_Tray.desktop` starts the tray icon, which shows and controls the services.
 
+The entries are in `~/.config/autostart`. A session can have another folder for them: Q4OS sets
+`XDG_CONFIG_HOME` to `~/.configtde` for Trinity, which then reads `~/.configtde/autostart`. Toshy
+writes the entries to both folders and removes them from both. `toshy_common/autostart_folders.py`
+and `scripts/toshy-autostart-folders.sh` say which folders these are.
+
 ### The commands
 
 | Command | What it does |

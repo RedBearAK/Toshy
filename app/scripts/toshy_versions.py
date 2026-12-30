@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-__version__ = '20261226'
+__version__ = '20261229'
 
 
 # Script to get and print out the versions of various Toshy components. 
@@ -74,6 +74,8 @@ terminal_menu_path      = os.path.join(toshy_dir_path,
 tray_indicator_path     = os.path.join(toshy_dir_path,
                             'toshy_tray.py')
 
+autostart_folders_path  = os.path.join(toshy_dir_path,
+                            'toshy_common', 'autostart_folders.py')
 autostart_mgr_path      = os.path.join(toshy_dir_path,
                             'toshy_common', 'autostart_manager.py')
 control_texts_path      = os.path.join(toshy_dir_path,
@@ -231,6 +233,7 @@ components = [
     (None, None, True),             # Spacing (detailed output only)
     ("Tray Indicator",              tray_indicator_path),
     (None, None),                   # Spacing
+    ("Autostart Folders",           autostart_folders_path),
     ("Autostart Manager",           autostart_mgr_path),
     ("Control Texts",               control_texts_path),
     ("COSMIC XKB Config",           cosmic_xkb_config_path),

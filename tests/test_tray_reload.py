@@ -166,6 +166,7 @@ def _run(command_name, processes_fn=lambda home: [], preference=None, reboot_due
         cnfg.prep_only = False
         cnfg.skip_update_check = True
         os.environ['HOME'] = home
+        os.environ.pop('XDG_CONFIG_HOME', None)     # it names another home's folder
         os.environ['TOSHY_RUNTIME_DIR'] = runtime_dir
         sequence_fn = {'install': installer.run_install_sequence, 'nix-install': installer.run_nix_install_sequence,
                         'install-user-files': installer.run_user_files_sequence}[command_name]

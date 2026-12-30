@@ -48,10 +48,16 @@ DELAY=0.5
 
 export PATH="$LOCAL_BIN_PATH:$PATH"
 
+# The user's autostart folders, in TOSHY_AUTOSTART_FOLDERS
+script_path="$(readlink -f -- "${BASH_SOURCE[0]}")"
+# shellcheck disable=SC1091
+source "${script_path%/*}/../toshy-autostart-folders.sh" || exit 1
+toshy_autostart_folders
+
 echo -e "\nSetting up Toshy service unit files in '$USER_SYSD_PATH'..."
 
 mkdir -p "$USER_SYSD_PATH"
-mkdir -p "$HOME/.config/autostart"
+mkdir -p "${TOSHY_AUTOSTART_FOLDERS[@]}"
 
 # Asked before the units are removed. Only a clear answer counts as the user's choice: the two
 # units that stand for "Autostart Toshy" (AUTOSTART_SERVICES in 'autostart_manager.py') are both
@@ -85,7 +91,9 @@ cp -f "$SYSD_UNIT_PATH/toshy-session-env.service"           "$USER_SYSD_PATH/"
 # Off unless the user turned it on; then only its unit files are renewed ('toshy-remote-keys').
 "$TOSHY_PROGRAM_FOLDER/scripts/bin/toshy-remote-keys.sh" refresh
 
-cp -f "$TOSHY_PROGRAM_FOLDER/desktop-files/Toshy_Import_Vars.desktop"   "$HOME/.config/autostart/"
+for autostart_folder in "${TOSHY_AUTOSTART_FOLDERS[@]}"; do
+    cp -f "$TOSHY_PROGRAM_FOLDER/desktop-files/Toshy_Import_Vars.desktop"   "$autostart_folder/"
+done
 
 # No pauses between the 'systemctl' calls up to the status display: each one returns when its
 # job is done ('daemon-reload' when the manager has reloaded, a plain 'start' when the unit

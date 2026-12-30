@@ -5,7 +5,7 @@ Simple terminal emulator detection and command execution with optional
 desktop environment awareness for optimal terminal selection.
 """
 
-__version__ = "20260615"
+__version__ = "20261229"
 
 import os
 import re
@@ -30,7 +30,7 @@ class TerminalNotFoundError(RuntimeError):
 TERMINAL_APPS = [
     ('gnome-terminal',          ['--'],     ['gnome', 'unity', 'cinnamon']     ),
     ('ptyxis',                  ['--'],     ['gnome', 'unity', 'cinnamon']     ),
-    ('konsole',                 ['-e'],     ['kde']                            ),
+    ('konsole',                 ['-e'],     ['kde', 'trinity']                 ),
     ('xfce4-terminal',          ['-e'],     ['xfce']                           ),
     ('mate-terminal',           ['-e'],     ['mate']                           ),
     ('qterminal',               ['-e'],     ['lxqt']                           ),

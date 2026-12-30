@@ -397,6 +397,7 @@ def test_the_scan_sees_a_dangling_command_link_and_the_startup_block():
     """toshy_pieces_in_home() counts a dangling 'toshy-*' link and an antiX startup script
     that holds the Toshy block, and not the kept '~/.config/toshy' folder."""
     system = ScratchSystem()
+    saved_config_home = os.environ.pop('XDG_CONFIG_HOME', None)     # it names another home's folder
     try:
         os.makedirs(system.toshy)
         with _Patched(home_dir=system.home, home_local_bin=system.local_bin,
@@ -421,6 +422,8 @@ def test_the_scan_sees_a_dangling_command_link_and_the_startup_block():
             open(tray_icon, 'w').close()
             assert installer.toshy_pieces_in_home() == [tray_icon, startup]
     finally:
+        if saved_config_home is not None:
+            os.environ['XDG_CONFIG_HOME'] = saved_config_home
         system.close()
 
 # End of file #

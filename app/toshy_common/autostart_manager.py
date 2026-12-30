@@ -1,4 +1,4 @@
-__version__ = '20261225'
+__version__ = '20261229'
 
 import os
 import shutil
@@ -7,10 +7,12 @@ from subprocess import DEVNULL
 
 from toshy_common.logger import debug, error
 from toshy_common import desktop_session_startup
+from toshy_common.autostart_folders import autostart_folders
 from toshy_common.runtime_utils import ToshyRuntime
 
 
-# Names of the XDG autostart entries Toshy manages in ~/.config/autostart.
+# Names of the XDG autostart entries Toshy manages in ~/.config/autostart (and, where the desktop
+# reads another folder, there too: 'autostart_folders.py').
 # The tray icon entry is a copy processed by the desktop apps setup script
 # (the '$HOME' placeholder replaced), so its link target is the processed
 # copy in ~/.local/share/applications. The config autostart entry is static
@@ -49,36 +51,35 @@ def are_services_enabled(runtime: ToshyRuntime) -> bool:
     return all(is_service_enabled(svc, runtime) for svc in AUTOSTART_SERVICES)
 
 
-def _set_autostart_link(enable: bool, target_path: str, link_path: str, what: str):
-    """Create or remove a symlink in the XDG autostart folder."""
-    if enable:
-        cmd_lst = ['ln', '-sf', target_path, link_path]
-    else:
-        cmd_lst = ['rm', '-f', link_path]
-    try:
-        os.makedirs(os.path.dirname(link_path), exist_ok=True)
-        subprocess.run(cmd_lst, check=True)
-        debug(f"{what} autostart {'enabled' if enable else 'disabled'}: '{link_path}'")
-    except (subprocess.CalledProcessError, OSError) as err:
-        error(f"Problem {'enabling' if enable else 'disabling'} {what} autostart:\n\t{err}")
+def _set_autostart_link(enable: bool, target_path: str, home_dir: str, what: str):
+    """Create or remove a symlink to 'target_path' in each of the user's autostart folders. A
+    folder where that fails does not keep the others from it."""
+    for folder in autostart_folders(home_dir):
+        link_path = os.path.join(folder, os.path.basename(target_path))
+        try:
+            if enable:
+                os.makedirs(folder, exist_ok=True)
+                subprocess.run(['ln', '-sf', target_path, link_path], check=True)
+            else:
+                subprocess.run(['rm', '-f', link_path], check=True)
+            debug(f"{what} autostart {'enabled' if enable else 'disabled'}: '{link_path}'")
+        except (subprocess.CalledProcessError, OSError) as err:
+            error(f"Problem {'enabling' if enable else 'disabling'} {what} autostart:\n\t{err}")
 
 
 def set_tray_icon_autostart(enable: bool, runtime: ToshyRuntime):
-    """Create or remove the tray icon autostart entry (~/.config/autostart/Toshy_Tray.desktop)."""
+    """Create or remove the tray icon autostart entry ('Toshy_Tray.desktop')."""
     target_path = os.path.join(runtime.home_dir, '.local', 'share', 'applications',
                                 TRAY_ICON_DT_FILE_NAME)
-    link_path   = os.path.join(runtime.home_dir, '.config', 'autostart', TRAY_ICON_DT_FILE_NAME)
-    _set_autostart_link(enable, target_path, link_path, 'Tray icon')
+    _set_autostart_link(enable, target_path, runtime.home_dir, 'Tray icon')
 
 
 def set_config_autostart(enable: bool, runtime: ToshyRuntime):
     """Create or remove the config autostart entry for systems without systemd user services
-    (~/.config/autostart/Toshy_Config_Autostart.desktop), and Toshy's block in the
+    ('Toshy_Config_Autostart.desktop'), and Toshy's block in the
     antiX desktop-session startup script (~/.desktop-session/startup) when there is one."""
     target_path = os.path.join(runtime.program_dir, 'desktop-files', CONFIG_AUTOSTART_DT_FILE_NAME)
-    link_path   = os.path.join(runtime.home_dir, '.config', 'autostart',
-                                CONFIG_AUTOSTART_DT_FILE_NAME)
-    _set_autostart_link(enable, target_path, link_path, 'Config')
+    _set_autostart_link(enable, target_path, runtime.home_dir, 'Config')
     # antiX's desktop-session runs the user's startup script instead of XDG autostart entries
     outcome, message = desktop_session_startup.sync_startup_block(enable, runtime.home_dir)
     if outcome == desktop_session_startup.REFUSED:

@@ -61,6 +61,7 @@ class _Scene:
         self.toshy_dir.mkdir(parents=True)
         self.autostart = self.home / '.config' / 'autostart'
         self.monkeypatch, self.capsys = monkeypatch, capsys
+        monkeypatch.delenv('XDG_CONFIG_HOME', raising=False)    # it names another home's folder
         self.commands_found = {'pgrep'}
         self.proc_root = tmp_path / 'proc'
         env_context = sys.modules[installer.own_pids_with_program.__module__]
