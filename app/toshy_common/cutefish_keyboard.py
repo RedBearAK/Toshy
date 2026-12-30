@@ -250,10 +250,11 @@ def _reload_running_config():
         pass
 
 
-def apply_tweaks(python_path, again_command) -> 'bool':
+def apply_tweaks(python_path, again_command, config_starts_later=False) -> 'bool':
     """Make Cutefish's keyboard settings the ones Toshy needs, and say what was done. True if the
     mode is right now. 'python_path' is the Python that has the keymapper, 'again_command' does
-    this again."""
+    this again. With 'config_starts_later' the caller starts the config after this, so that a
+    running one is left alone here."""
     if _keymapper_lacks_cutefish(python_path):
         print("Cutefish's keyboard settings are left as they are: the installed keymapper does not\n"
                 "support this version of Cutefish, so its own shortcuts stay in use.")
@@ -261,16 +262,19 @@ def apply_tweaks(python_path, again_command) -> 'bool':
     mode_before = read_mode()
     if not _set_pc_mode(again_command):
         return False
-    if _move_launchpad_key() or mode_before != PC_MODE:
+    has_changed = _move_launchpad_key() or mode_before != PC_MODE
+    if has_changed and not config_starts_later:
         _reload_running_config()
     return True
 
 
 def remove_tweaks(again_command):
-    """Put back what apply_tweaks() changed, and say so."""
-    if _restore_launchpad_key(again_command):
-        _reload_running_config()
+    """Put back what apply_tweaks() changed, and say so. A config that is still running starts
+    again only then, so that it finds the mode it will work with."""
+    has_changed = _restore_launchpad_key(again_command)
     _restore_mode(again_command)
+    if has_changed:
+        _reload_running_config()
 
 
 def _notice_is_due() -> 'bool':

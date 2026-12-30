@@ -49,7 +49,7 @@ STEPS_BEFORE = {
     'install-user-files':   ['install_toshy_files', 'install_bin_commands', 'install_desktop_apps'],
 }
 STEPS_AFTER = ['setup_kwin_dbus_script', 'cleanup_legacy_kwin_dbus_autostart',
-               'setup_systemd_services', 'apply_desktop_tweaks']
+               'apply_cutefish_tweaks', 'setup_systemd_services', 'apply_desktop_tweaks']
 # Every other step of the sequences, which must not run here
 OTHER_STEPS = [
     'get_environment_info', 'ask_admin_capability', 'dot_Xmodmap_warning', 'ask_is_distro_updated',

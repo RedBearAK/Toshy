@@ -15,6 +15,7 @@ __version__ = '20261229'
 
 import io
 import os
+import ast
 import sys
 import json
 import contextlib
@@ -396,7 +397,7 @@ def reloads(monkeypatch):
     return calls
 
 
-def _installer_step(step, barebones=False, **environment):
+def _installer_step(step, barebones=False, during_install=None, **environment):
     """What the installer's step prints on this desktop, with everything but Cutefish's part replaced."""
     others = {name: lambda *args, **kwargs: None for name in (
         'apply_tweaks_Cinnamon', 'apply_tweaks_GNOME', 'apply_tweaks_KDE', 'remove_tweaks_Cinnamon',
@@ -406,7 +407,7 @@ def _installer_step(step, barebones=False, **environment):
                     is_barebones_config_file=lambda: barebones,
                     polo_gsettings_schema_installed=lambda: False, **others):
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            getattr(installer, step)()
+            getattr(installer, step)(**({} if during_install is None else {'during_install': during_install}))
     return output.getvalue()
 
 
@@ -420,28 +421,75 @@ def test_the_installer_changes_it_on_the_new_cutefish_only(cutefish):
                     {'WINDOW_MGR': 'kwin_wayland', 'DESKTOP_ENV': 'lxqt'},
                     {'WINDOW_MGR': 'sway', 'DESKTOP_ENV': 'sway', 'DISTRO_ID': 'arch'}):
         environment = dict(NEW_CUTEFISH, **changes)
-        text = _installer_step('apply_desktop_tweaks', **environment)
-        text += _installer_step('remove_desktop_tweaks', **environment)
+        text = _installer_step('apply_cutefish_tweaks', **environment)
+        text += _installer_step('remove_cutefish_tweaks', **environment)
         assert 'Cutefish' not in text, changes
     assert cutefish.calls() == []
     # Another distro with the new desktop; and an ssh login, where the desktop has no name
     for changes in ({}, {'DISTRO_ID': 'debian'}, {'DESKTOP_ENV': 'none_detected', 'SESSION_TYPE': 'tty'}):
         cutefish.has('command')
-        _installer_step('apply_desktop_tweaks', **dict(NEW_CUTEFISH, **changes))
+        _installer_step('apply_cutefish_tweaks', **dict(NEW_CUTEFISH, **changes))
         assert (cutefish.mode, cutefish.launchpad) == ('pc', [TOSHY_LAUNCHPAD_KEY]), changes
-        _installer_step('remove_desktop_tweaks', **dict(NEW_CUTEFISH, **changes))
+        _installer_step('remove_cutefish_tweaks', **dict(NEW_CUTEFISH, **changes))
         assert (cutefish.mode, cutefish.launchpad) == ('command', [SUPER_TAP]), changes
 
 
 def test_the_running_config_is_restarted_only_after_a_change(cutefish, reloads):
     for step, wanted in (('apply', 1), ('apply', 0), ('remove', 1), ('remove', 0)):
-        _installer_step(f'{step}_desktop_tweaks', **NEW_CUTEFISH)
+        _installer_step(f'{step}_cutefish_tweaks', **NEW_CUTEFISH)
         assert len(reloads) == wanted, step
         reloads.clear()
     # The user's own key, and only the mode is wrong
     cutefish.has('command', launchpad=[(0x20, 8)])
-    _installer_step('apply_desktop_tweaks', **NEW_CUTEFISH)
+    _installer_step('apply_cutefish_tweaks', **NEW_CUTEFISH)
     assert reloads == ['reload']
+
+
+def test_an_install_changes_nothing_that_runs(cutefish, reloads):
+    """The install sequence starts the config after this step."""
+    _installer_step('apply_cutefish_tweaks', during_install=True, **NEW_CUTEFISH)
+    assert (cutefish.mode, cutefish.launchpad, reloads) == ('pc', [TOSHY_LAUNCHPAD_KEY], [])
+
+
+def test_a_running_config_starts_again_in_the_final_mode(cutefish, monkeypatch):
+    modes_at_start = []
+    monkeypatch.setattr(cutefish_keyboard, '_reload_running_config', lambda: modes_at_start.append(cutefish.mode))
+    for step in ('apply', 'remove'):
+        _installer_step(f'{step}_cutefish_tweaks', **NEW_CUTEFISH)
+    assert modes_at_start == ['pc', 'command']
+
+
+def _calls_in(function_name):
+    """The calls of this function of the installer, and the names it uses, in the order of the source:
+    two lists of (line, name, keyword arguments)."""
+    with open(installer.__file__, encoding='utf-8') as source_file:
+        (function,) = [node for node in ast.parse(source_file.read()).body
+                        if isinstance(node, ast.FunctionDef) and node.name == function_name]
+    calls = [(node.lineno, node.func.id, [keyword.arg for keyword in node.keywords])
+                for node in ast.walk(function) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)]
+    names = [(node.lineno, node.id, None) for node in ast.walk(function) if isinstance(node, ast.Name)]
+    return sorted(calls, key=lambda call: call[0]), sorted(names, key=lambda name: name[0])
+
+
+def test_the_mode_is_set_before_the_config_starts():
+    """Else the first start warns about a mode that the installer is about to change."""
+    for sequence, before in (('run_install_sequence', ['install_pip_packages', 'install_bin_commands']),
+                                ('install_user_files_steps', ['install_toshy_files', 'install_bin_commands'])):
+        calls, _names = _calls_in(sequence)
+        lines = {name: line for line, name, _keywords in calls}
+        (keywords,) = [keywords for _line, name, keywords in calls if name == 'apply_cutefish_tweaks']
+        assert keywords == ['during_install'], sequence
+        for name in before:
+            assert lines[name] < lines['apply_cutefish_tweaks'], (sequence, name)
+        assert lines['apply_cutefish_tweaks'] < lines['setup_systemd_services'], sequence
+
+
+def test_the_uninstall_puts_the_mode_back_after_toshy_stopped():
+    """Else a config that is still running starts again in a mode that it warns about."""
+    calls, names = _calls_in('uninstall_toshy')
+    (restore_line,) = [line for line, name, _keywords in calls if name == 'remove_cutefish_tweaks']
+    for name in ('toshy_cfg_stop_cmd', 'toshy_svcs_stop_cmd', 'sysd_rm_cmd'):
+        assert max(line for line, used, _none in names if used == name) < restore_line, name
 
 
 def test_the_hint_names_the_installed_command_when_there_is_one(cutefish, tmp_path, monkeypatch):
@@ -451,10 +499,10 @@ def test_the_hint_names_the_installed_command_when_there_is_one(cutefish, tmp_pa
     cutefish.has(None)
     with _StandIn(home_dir=str(tmp_path / 'home')):
         for path in installed:
-            assert 'apply-tweaks' in _installer_step('apply_desktop_tweaks', **NEW_CUTEFISH)
+            assert 'apply-tweaks' in _installer_step('apply_cutefish_tweaks', **NEW_CUTEFISH)
             path.parent.mkdir(parents=True)
             path.write_text('')
-        text = _installer_step('apply_desktop_tweaks', **NEW_CUTEFISH)
+        text = _installer_step('apply_cutefish_tweaks', **NEW_CUTEFISH)
     assert 'toshy-tweaks cutefish-keys' in text and 'apply-tweaks' not in text
 
 
@@ -472,14 +520,14 @@ def _tweak(monkeypatch, tmp_path, window_mgr='cutefish-compositor', config_text=
 
 def test_the_tweak_does_what_the_installer_does(cutefish, tmp_path, monkeypatch, reloads):
     monkeypatch.setattr(cutefish_keyboard, '_keymapper_lacks_cutefish', lambda python_path: False)
-    _installer_step('apply_desktop_tweaks', **NEW_CUTEFISH)
+    _installer_step('apply_cutefish_tweaks', **NEW_CUTEFISH)
     # The user chooses the other mode in the settings; the Launchpad's key in 'pc' is still ours
     cutefish.has('command', launchpad=[TOSHY_LAUNCHPAD_KEY])
     reloads.clear()
     status, text = _tweak(monkeypatch, tmp_path)
     assert (status, cutefish.mode, reloads) == (0, 'pc', ['reload']), text
     assert _tweak(monkeypatch, tmp_path)[0] == 0 and reloads == ['reload']
-    _installer_step('remove_desktop_tweaks', **NEW_CUTEFISH)
+    _installer_step('remove_cutefish_tweaks', **NEW_CUTEFISH)
     assert (cutefish.mode, cutefish.launchpad) == ('command', [SUPER_TAP])
 
 
@@ -554,24 +602,24 @@ def test_a_keymapper_without_cutefish_leaves_the_keyboard_alone(cutefish, tmp_pa
         cutefish.has('command')
         venv_python.write_text(f'#!/bin/sh\n{script}\n')
         venv_python.chmod(0o755)
-        text = _installer_step('apply_desktop_tweaks', **NEW_CUTEFISH)
+        text = _installer_step('apply_cutefish_tweaks', **NEW_CUTEFISH)
         assert cutefish.mode == mode, script
         assert ('does not\nsupport' in text) == (mode == 'command'), script
 
 
 def test_nobody_logged_in_on_cutefish(cutefish):
     cutefish.has(None)
-    text = _installer_step('apply_desktop_tweaks', DESKTOP_ENV='none_detected', SESSION_TYPE='tty',
+    text = _installer_step('apply_cutefish_tweaks', DESKTOP_ENV='none_detected', SESSION_TYPE='tty',
                             WINDOW_MGR=WM_UNIDENTIFIED_BY_LOGIC, DISTRO_ID='cutefish')
     assert 'was not changed' in text and 'apply-tweaks' in text
 
 
 def test_a_barebones_config_leaves_it_but_the_way_back_stays(cutefish):
-    text = _installer_step('apply_desktop_tweaks', barebones=True, **NEW_CUTEFISH)
+    text = _installer_step('apply_cutefish_tweaks', barebones=True, **NEW_CUTEFISH)
     assert 'barebones' in text and cutefish.calls() == []
-    _installer_step('apply_desktop_tweaks', **NEW_CUTEFISH)
+    _installer_step('apply_cutefish_tweaks', **NEW_CUTEFISH)
     assert cutefish.mode == 'pc'
-    _installer_step('remove_desktop_tweaks', barebones=True, **NEW_CUTEFISH)
+    _installer_step('remove_cutefish_tweaks', barebones=True, **NEW_CUTEFISH)
     assert cutefish.mode == 'command'
 
 # End of file #

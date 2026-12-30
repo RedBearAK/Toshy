@@ -9540,6 +9540,32 @@ def cutefish_tweak_command() -> str:
     return f'./{this_file_name} apply-tweaks'
 
 
+def apply_cutefish_tweaks(during_install=False):
+    """Cutefish's keyboard settings, if this is the new Cutefish. The install sequences call this
+    before they start Toshy's services: a config that starts while Cutefish still remaps the keys
+    itself warns about it. The keymapper and the terminal commands have to be installed by then."""
+    if not on_new_cutefish():
+        return
+    print(f"\n\n§  Applying Cutefish's keyboard settings...\n{cnfg.separator}")
+    if cnfg.barebones_config or is_barebones_config_file():
+        print('Not applying tweaks due to barebones config flag or file.')
+    else:
+        cutefish_keyboard.apply_tweaks(os.path.join(cnfg.venv_path, 'bin', 'python'), cutefish_tweak_command(),
+                                        config_starts_later=during_install)
+        cnfg.tweak_applied = True
+    show_task_completed_msg()
+
+
+def remove_cutefish_tweaks():
+    """Put Cutefish's keyboard settings back when there is something to put back, whatever config
+    is installed now and wherever this runs. The uninstall calls this after it stopped Toshy: a
+    config that is still running would start again, and warn, once Cutefish remaps the keys."""
+    if cutefish_keyboard.changes_are_remembered() or on_new_cutefish():
+        print(f"\n\n§  Putting Cutefish's keyboard settings back...\n{cnfg.separator}")
+        cutefish_keyboard.remove_tweaks(f'./{this_file_name} remove-tweaks')
+        show_task_completed_msg()
+
+
 def apply_desktop_tweaks(polo_install_offered=True):
     """
     Fix things like Meta key activating overview in GNOME or KDE Plasma
@@ -9568,11 +9594,6 @@ def apply_desktop_tweaks(polo_install_offered=True):
     if env_ctx.DESKTOP_ENV == 'cinnamon':
         print(f'Applying Cinnamon desktop tweaks...')
         apply_tweaks_Cinnamon()
-        cnfg.tweak_applied = True
-
-    if on_new_cutefish():
-        print(f'Applying Cutefish desktop tweaks...')
-        cutefish_keyboard.apply_tweaks(os.path.join(cnfg.venv_path, 'bin', 'python'), cutefish_tweak_command())
         cnfg.tweak_applied = True
 
     if env_ctx.DESKTOP_ENV == 'gnome':
@@ -9616,12 +9637,6 @@ def remove_desktop_tweaks():
     # barebones early return below applies. Never 'gsettings reset': that drops other entries.
     if polo_helper.polo_gsettings_schema_installed():
         polo_helper.polo_update_trusted_components(add=False)
-
-    # The same goes for Cutefish's keyboard settings: they are put back when there is something to
-    # put back, whatever config is installed now and wherever this runs.
-    if cutefish_keyboard.changes_are_remembered() or on_new_cutefish():
-        print(f'Removing Cutefish desktop tweaks...')
-        cutefish_keyboard.remove_tweaks(f'./{this_file_name} remove-tweaks')
 
     if cnfg.barebones_config or is_barebones_config_file():
         print('Not removing tweaks due to barebones config flag or file.')
@@ -9881,6 +9896,8 @@ def uninstall_toshy():
         print('There are no systemd user services here. Skipping removal of services.')
         # Without systemd, 'toshy-config-start' starts these with 'nohup' and nothing stops them
         stop_nonsystemd_dbus_services()
+
+    remove_cutefish_tweaks()    # after Toshy stopped: from here on Cutefish remaps the keys again
 
     if env_ctx.DESKTOP_ENV in ['kde', 'plasma']:
         # unload/uninstall/remove KWin script(s)
@@ -10544,6 +10561,9 @@ def run_install_sequence(cnfg: InstallerSettings):
         # Some users might still have an older KWin D-Bus service desktop autostart file
         cleanup_legacy_kwin_dbus_autostart()
 
+        # Before the config starts, which warns while Cutefish remaps the keys itself
+        apply_cutefish_tweaks(during_install=True)
+
         setup_systemd_services()
 
         apply_desktop_tweaks()
@@ -10597,6 +10617,9 @@ def install_user_files_steps():
 
     # Some users might still have an older KWin D-Bus service desktop autostart file
     cleanup_legacy_kwin_dbus_autostart()
+
+    # Before the config starts, as in run_install_sequence()
+    apply_cutefish_tweaks(during_install=True)
 
     setup_systemd_services()
 
@@ -11668,6 +11691,7 @@ def main():
             cnfg.app_switcher_wanted = args.app_switcher == 'yes'
             cnfg.app_switcher = cnfg.task_switcher_setup = cnfg.app_switcher_wanted
         get_environment_info()
+        apply_cutefish_tweaks()
         apply_desktop_tweaks()
         if cnfg.should_reboot:
             lb = cnfg.sep_char * 2      # shorter variable name for left border chars
@@ -11682,6 +11706,7 @@ def main():
 
     elif args.command == 'remove-tweaks':
         get_environment_info()
+        remove_cutefish_tweaks()
         remove_desktop_tweaks()
         safe_shutdown(0)
 

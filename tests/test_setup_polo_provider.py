@@ -938,7 +938,8 @@ _real_paths_fn = installer.polo_install_paths
 # The steps of install_user_files_steps() other than the desktop tweaks
 _USER_FILES_STEPS = ['backup_toshy_config', 'install_toshy_files', 'install_bin_commands',
                      'install_desktop_apps', 'setup_kwin_dbus_script',
-                     'cleanup_legacy_kwin_dbus_autostart', 'setup_systemd_services',
+                     'cleanup_legacy_kwin_dbus_autostart', 'apply_cutefish_tweaks',
+                     'setup_systemd_services',
                      'autostart_systemd_kickstarter', 'autostart_config_nonsystemd',
                      'autostart_tray_icon', 'reload_running_tray_icon']
 
