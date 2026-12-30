@@ -4619,6 +4619,26 @@ keymap("Overrides for Pantheon - Finder Mods", {
     ctx_ovl_finder_mods and
     hmp_is_elementary_files(ctx) )
 
+# Keybindings for Konqueror on the Trinity desktop (file manager and web browser in one)
+# Its windows have the same class for a folder and for a web page, and titles that don't tell which
+# it is, so all of this is active in web pages too. Konqueror is mainly the file manager there, so
+# Cmd+Up goes to the parent folder, and in a web page it leaves the page for the parent address, even
+# from a text field. It is not in the file managers list, because Enter must not become F2 in a page,
+# and there is no Cmd+Backspace here, because Delete would remove the next character in a text field.
+hmp_is_konqueror                = matchProps(clas="^konqueror$")
+if DESKTOP_ENV == 'trinity':
+    keymap("Konqueror on Trinity - Finder Mods", {
+        C("RC-Left_Brace"):         C("Alt-Left"),                  # Go Back
+        C("RC-Right_Brace"):        C("Alt-Right"),                 # Go Forward
+        C("RC-Up"):                 C("Alt-Up"),                    # Go Up dir
+        C("Shift-RC-n"):            C("F10"),                       # Create new folder
+    }, when = lambda ctx:
+        cnfg.screen_has_focus and
+        ctx_ovl_finder_mods and
+        hmp_is_konqueror(ctx)
+    )
+
+
 # Keybindings overrides for Krusader (alternative/old KDE file manager)
 # (overrides some bindings from general file manager code block below)
 hmp_is_krusader                 = matchProps(clas="^org.kde.krusader$|^krusader$")
