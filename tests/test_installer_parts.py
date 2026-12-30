@@ -3,7 +3,7 @@
 tests/test_installer_parts.py
 
 Tests for the seam between 'setup_toshy.py' and the modules split off from it into
-'toshy_installer/' (so far 'polo_helper.py'):
+'toshy_installer/', shown on 'polo_helper.py':
 
 - The seam is narrow in both directions. The installer uses only the names in the module's
   __all__, through the module, and uses all of them; the module never imports the installer,
@@ -22,7 +22,7 @@ Tests for the seam between 'setup_toshy.py' and the modules split off from it in
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (test functions assert, and return True for the standalone score).
 """
-__version__ = '20261225'
+__version__ = '20261229'
 
 import os
 import ast
@@ -66,7 +66,8 @@ def test_installer_uses_the_public_names_through_the_module():
     setup_tree = ast.parse(_source(SETUP_PATH))
     imports = [node for node in ast.walk(setup_tree) if isinstance(node, (ast.Import, ast.ImportFrom))
                 and 'toshy_installer' in ast.unparse(node)]
-    assert [ast.unparse(node) for node in imports] == ['from toshy_installer import polo_helper']
+    assert [ast.unparse(node) for node in imports] == [
+        'from toshy_installer import polo_helper', 'from toshy_installer import trinity_shortcuts']
     used_names = {node.attr for node in ast.walk(setup_tree) if isinstance(node, ast.Attribute)
                     and isinstance(node.value, ast.Name) and node.value.id == 'polo_helper'}
     assert used_names == set(polo_helper.__all__), used_names ^ set(polo_helper.__all__)
