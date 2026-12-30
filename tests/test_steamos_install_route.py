@@ -224,7 +224,7 @@ def _run_install_sequence(detected_id, override_distro=None, prep_only=False):
 
 def _run_install_sequence_in_settings(detected_id, prep_only):
     patched_names = ('env_ctx', 'detect_environment', 'ask_admin_capability',
-                        'ask_is_distro_updated', 'elevate_privileges')
+                        'ask_is_distro_updated', 'decide_logout_delay', 'elevate_privileges')
     saved = {name: getattr(installer, name) for name in patched_names}
     saved_environ = dict(os.environ)
     questions = []
@@ -244,6 +244,7 @@ def _run_install_sequence_in_settings(detected_id, prep_only):
     installer.detect_environment = lambda: detected_ctx
     installer.ask_admin_capability = _ask_admin
     installer.ask_is_distro_updated = _ask_updated
+    installer.decide_logout_delay = lambda: None    # it asks this computer's systemd-logind
     installer.elevate_privileges = _elevate
     ended = None
     try:

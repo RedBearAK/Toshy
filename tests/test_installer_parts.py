@@ -67,7 +67,8 @@ def test_installer_uses_the_public_names_through_the_module():
     imports = [node for node in ast.walk(setup_tree) if isinstance(node, (ast.Import, ast.ImportFrom))
                 and 'toshy_installer' in ast.unparse(node)]
     assert [ast.unparse(node) for node in imports] == [
-        'from toshy_installer import polo_helper', 'from toshy_installer import trinity_shortcuts']
+        'from toshy_installer import logout_delay', 'from toshy_installer import polo_helper',
+        'from toshy_installer import trinity_shortcuts']
     used_names = {node.attr for node in ast.walk(setup_tree) if isinstance(node, ast.Attribute)
                     and isinstance(node.value, ast.Name) and node.value.id == 'polo_helper'}
     assert used_names == set(polo_helper.__all__), used_names ^ set(polo_helper.__all__)

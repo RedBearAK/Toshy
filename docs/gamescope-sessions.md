@@ -72,7 +72,8 @@ The user's service manager survives because the user is without a session only b
 stops it only after the user has had no session at all for `UserStopDelaySec` (10 seconds, the
 default, unchanged on SteamOS), and a switch leaves a gap of a fraction of a second. "Linger"
 (`loginctl enable-linger`, which a user may turn on for themselves on SteamOS) made no difference:
-the service manager survived with and without it.
+the service manager survived with and without it. For the same reason, Toshy's installer does not
+offer to set that time to 0 (`--end-services-at-logout`) on a system with gamescope sessions.
 
 Booting straight into Desktop Mode is a setting of SteamOS:
 
