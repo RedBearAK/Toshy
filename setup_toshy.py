@@ -2900,6 +2900,9 @@ pkg_groups_map = {
         'zenity',
     ],
 
+    # NOTE: 'typelib(Adw)' is what the libadwaita typelib package provides on every Mageia release.
+    # The package itself is 'lib64adwaita-gir1' up to Mageia 10 and 'lib64adw-gir1' after that.
+    # 'dnf install' takes such a name, but 'rpm -q' finds it only with '--whatprovides'.
     'mageia-based': [
         'cairo-devel',
         'dbus-devel',
@@ -2908,7 +2911,6 @@ pkg_groups_map = {
         'git',
         'gobject-introspection-devel',
         'libappindicator-gtk3',
-        'lib64adwaita-gir1',
         'lib64ayatanaappindicator3-gir0.1',
         'lib64cairo-gir1.0',
         'lib64gtk-gir4.0',
@@ -2919,6 +2921,7 @@ pkg_groups_map = {
         'python3-devel',
         'python3-pip',
         'python3-tkinter',
+        'typelib(Adw)',
         'unzip',
         'wayland-devel',
         'wayland-protocols-devel',
@@ -2926,6 +2929,8 @@ pkg_groups_map = {
         'zenity',
     ],
 
+    # NOTE: 'zenity' is only a name that other packages provide here: 'dnf' takes 'zenity-gtk' for it
+    # on Rolling and 'qarma' on Rock. 'zenity-gtk' also brings in the 'zenity' command, a wrapper.
     # TODO: Verify the correct package for libinput quirks support
     'mandriva-based': [
         'cairo-devel',
@@ -2952,7 +2957,7 @@ pkg_groups_map = {
         'wayland-devel',
         'wayland-protocols-devel',
         'xset',
-        'zenity',
+        'zenity-gtk',
     ],
 
     # NOTE: This is a copy of Tumbleweed-based package list! For use with 'transactional-update'.
