@@ -7,12 +7,12 @@ the command was typed in. With '-m' Python puts the current directory first on s
 ahead of PYTHONPATH and the standard library, so the launchers change to '/' first through
 toshy_leave_start_folder in 'scripts/toshy-runtime-env.sh'.
 
-- Each '-m' launcher in 'scripts/bin/' is run with a scratch HOME (the real
+- Each '-m' launcher in 'scripts/' and 'scripts/bin/' is run with a scratch HOME (the real
   'toshy-runtime-env.sh' and a stand-in interpreter that runs the real Python), from a
   folder that holds decoy 'json.py', 'subprocess.py', 'argparse.py' and a 'platform'
   package. A stand-in module under the launched name imports those modules and reports
   where they came from, os.getcwd(), sys.path[0] and its arguments.
-- A fence: any script in 'scripts/bin/' that starts Python with '-m' or '-c' (without '-I'
+- A fence: any script in those two folders that starts Python with '-m' or '-c' (without '-I'
   or '-P') must call toshy_leave_start_folder on an earlier line. A failure names the file
   and line.
 
@@ -35,6 +35,7 @@ SCRIPTS_DIR = os.path.join(SHIPPED_DIR, 'scripts')
 BIN_DIR = os.path.join(SCRIPTS_DIR, 'bin')
 RUNTIME_ENV_PATH = os.path.join(SCRIPTS_DIR, 'toshy-runtime-env.sh')
 LEAVE_CALL = 'toshy_leave_start_folder'
+SOURCED_FILES = ('toshy-runtime-env.sh',)       # run by nobody: launchers load it, and the fence reads it
 
 # A line that starts Python: the interpreter word, then options, then '-m' or '-c'. The
 # options are captured so '-I' (isolated) and '-P' (safe path), which already keep the
@@ -79,13 +80,21 @@ def _python_runs(file_path):
     return found
 
 
+def _script_paths():
+    """The files in 'scripts/' and 'scripts/bin/'."""
+    return [os.path.join(folder, file_name) for folder in (SCRIPTS_DIR, BIN_DIR)
+            for file_name in sorted(os.listdir(folder)) if os.path.isfile(os.path.join(folder, file_name))]
+
+
 def _module_launchers():
-    """{file name: module} for the scripts in 'scripts/bin/' that start Python with '-m'."""
+    """{file path: module} for the scripts that start Python with '-m'."""
     launchers = {}
-    for file_name in sorted(os.listdir(BIN_DIR)):
-        for _line_no, _stripped, match_obj in _python_runs(os.path.join(BIN_DIR, file_name)):
+    for file_path in _script_paths():
+        if os.path.basename(file_path) in SOURCED_FILES:
+            continue
+        for _line_no, _stripped, match_obj in _python_runs(file_path):
             if match_obj.group('mode') == 'm' and match_obj.group('module'):
-                launchers[file_name] = match_obj.group('module')
+                launchers[file_path] = match_obj.group('module')
     return launchers
 
 
@@ -129,8 +138,9 @@ def _make_decoy_folder(scratch_path):
 
 
 def test_module_launchers_found():
-    launchers = _module_launchers()
-    for file_name in ('toshy-detector-check.sh', 'toshy-gui.sh', 'toshy-kblayout-check.sh'):
+    launchers = [os.path.relpath(file_path, SCRIPTS_DIR) for file_path in _module_launchers()]
+    for file_name in ('bin/toshy-detector-check.sh', 'bin/toshy-gui.sh', 'bin/toshy-kblayout-check.sh',
+                        'toshy-cutefish-keys.sh'):
         assert file_name in launchers, (file_name, launchers)
     return True
 
@@ -139,29 +149,30 @@ def test_module_launchers_ignore_start_folder():
     launchers = _module_launchers()
     assert len(launchers) >= 3, launchers
     launch_args = ['--all', 'second arg with space']
-    for file_name, module_name in launchers.items():
+    for file_path, module_name in launchers.items():
+        rel_path = short_name(file_path)
         scratch_path = tempfile.mkdtemp(prefix='toshy_start_folder_')
         try:
             home_dir, _config_dir = _make_scratch_home(scratch_path, module_name)
             start_dir = _make_decoy_folder(scratch_path)
             run_env = {'PATH': '/usr/bin:/bin', 'HOME': home_dir, 'USER': 'someone',
                        'PYTHONDONTWRITEBYTECODE': '1'}
-            proc = subprocess.run(['bash', os.path.join(BIN_DIR, file_name)] + launch_args,
+            proc = subprocess.run(['bash', file_path] + launch_args,
                                   cwd=start_dir, env=run_env, capture_output=True, text=True,
                                   check=False, timeout=30)
-            assert proc.returncode == 0, (f"'scripts/bin/{file_name}'", proc.stdout, proc.stderr)
+            assert proc.returncode == 0, (f"'{rel_path}'", proc.stdout, proc.stderr)
             report = dict(line.split('=', 1) for line in proc.stdout.splitlines()
                           if line.startswith(('cwd=', 'path0=')))
-            assert report.get('cwd') == '/', (f"'scripts/bin/{file_name}'", proc.stdout)
-            assert report.get('path0') == '/', (f"'scripts/bin/{file_name}'", proc.stdout)
+            assert report.get('cwd') == '/', (f"'{rel_path}'", proc.stdout)
+            assert report.get('path0') == '/', (f"'{rel_path}'", proc.stdout)
             module_lines = [line for line in proc.stdout.splitlines() if line.startswith('module=')]
             assert len(module_lines) == len(DECOY_NAMES), proc.stdout
             for line in module_lines:
-                assert start_dir not in line, (f"'scripts/bin/{file_name}'", line)
-            # The kblayout launcher passes no arguments on; the others pass them through.
+                assert start_dir not in line, (f"'{rel_path}'", line)
+            # Some launchers pass no arguments on; the others pass them through.
             args_line = [line for line in proc.stdout.splitlines() if line.startswith('args=')]
             assert args_line, proc.stdout
-            if '"$@"' in open(os.path.join(BIN_DIR, file_name), encoding='utf-8').read():
+            if '"$@"' in open(file_path, encoding='utf-8').read():
                 assert args_line[0] == 'args=["--all", "second arg with space"]', args_line
         finally:
             shutil.rmtree(scratch_path, ignore_errors=True)
@@ -171,20 +182,20 @@ def test_module_launchers_ignore_start_folder():
 def test_fence_python_start_leaves_start_folder():
     problems = []
     scanned_cnt = 0
-    for file_name in sorted(os.listdir(BIN_DIR)):
-        file_path = os.path.join(BIN_DIR, file_name)
+    for file_path in _script_paths():
         scanned_cnt += 1
         runs = _python_runs(file_path)
         if not runs:
             continue
         with open(file_path, 'r', encoding='utf-8', errors='replace') as script_file:
             call_lines = [line_no for line_no, line_text in enumerate(script_file, start=1)
-                          if line_text.strip().startswith(LEAVE_CALL)]
+                          if line_text.strip().startswith(LEAVE_CALL)
+                          and not line_text.startswith(LEAVE_CALL + '()')]      # its definition
         rel_path = short_name(file_path)
         for line_no, stripped, _match_obj in runs:
             if not any(call_no < line_no for call_no in call_lines):
                 problems.append(f"'{rel_path}' line {line_no}: {stripped}")
-    assert scanned_cnt > 30, f'only {scanned_cnt} scripts listed in scripts/bin: the listing is broken'
+    assert scanned_cnt > 60, f'only {scanned_cnt} scripts listed in the two folders: the listing is broken'
     assert not problems, (
         "Python started with '-m' or '-c' without a '" + LEAVE_CALL + "' call before it; with "
         "'-m' or '-c' Python puts the current directory first on sys.path. Call "

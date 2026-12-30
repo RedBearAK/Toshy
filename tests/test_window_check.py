@@ -173,8 +173,7 @@ def test_every_method_of_the_keymapper_has_its_words():
         return True
     methods = {window_check.keymapper_method(window_mgr) for session_type, window_mgr
                 in WindowContextProviderInterface.get_all_supported_environments() if session_type == 'wayland'}
-    # Toshy knows Cutefish's method before every keymapper release in use has it
-    assert methods | {'Wl_Cutefish_WindowContext'} == set(window_check.METHOD_DESCRIPTIONS), methods
+    assert methods == set(window_check.METHOD_DESCRIPTIONS), methods
     assert window_check.keymapper_method('labwc') == WLROOTS_METHOD
     assert window_check.keymapper_method('cosmic-comp') == COSMIC_METHOD
     assert window_check.keymapper_method('obscurewm') is None

@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from tests import shipped_paths     # noqa: E402, F401 (puts Toshy's folders on sys.path)
 
 from tests.test_setup_polo_provider import installer, _StandIn     # noqa: E402
+from tests.test_window_check import _run_command                   # noqa: E402
 from toshy_common.env_context import WM_UNIDENTIFIED_BY_LOGIC     # noqa: E402
 from toshy_common import cutefish_keyboard                         # noqa: E402
 from toshy_common.cutefish_service import SUPER_TAP, TOSHY_LAUNCHPAD_KEY           # noqa: E402
@@ -390,6 +391,9 @@ class _Settings:
     polo_entries_reconciled = True
 
 
+RELOAD_RUNNING_CONFIG = cutefish_keyboard._reload_running_config
+
+
 @pytest.fixture(autouse=True)
 def reloads(monkeypatch):
     """How often the running config was told to start again."""
@@ -479,6 +483,21 @@ def test_an_update_leaves_cutefishs_shortcuts_to_who_switched_toshy_off(cutefish
     cutefish.has(None)
     with _StandIn(autostart_is_switched_off=lambda: True):
         assert 'was not changed' in _installer_step('apply_cutefish_tweaks', during_install=True, **NEW_CUTEFISH)
+
+
+def test_the_restart_is_of_the_config_service_if_it_runs(tmp_path, monkeypatch, capsys):
+    calls_path, systemctl = tmp_path / 'systemctl-calls', tmp_path / 'bin' / 'systemctl'
+    systemctl.parent.mkdir()
+    monkeypatch.setenv('PATH', str(systemctl.parent))
+    RELOAD_RUNNING_CONFIG()
+    assert "restart it ('toshy-config-restart')" in capsys.readouterr().out     # no 'systemctl' here
+    for exit_status in (0, 5):
+        systemctl.write_text(f'#!/bin/sh\necho "$*" >> "{calls_path}"\nexit {exit_status}\n')
+        systemctl.chmod(0o755)
+        RELOAD_RUNNING_CONFIG()
+    # 'try-restart' starts nothing that the user has stopped
+    assert calls_path.read_text().splitlines() == ['--user try-restart toshy-config.service'] * 2
+    assert os.path.isfile(os.path.join(shipped_paths.SHIPPED_DIR, 'systemd-user-service-units', 'toshy-config.service'))
 
 
 def _calls_in(function_name):
@@ -618,6 +637,17 @@ def test_the_report_names_the_mode(cutefish):
                         ('other-mode', "'other-mode' (not known to Toshy)"), (None, 'could not be read')):
         cutefish.has(mode)
         assert words in cutefish_keyboard.mode_report()
+
+
+def test_the_window_check_shows_the_mode_on_the_new_cutefish(cutefish, tmp_path):
+    for window_mgr, mode, line in (('cutefish-compositor', 'pc', "Keyboard mode:   'pc' (as Toshy needs it)"),
+                                    ('cutefish-compositor', 'command', "Keyboard mode:   'command' (Cutefish remaps the "
+                                                                "keys too: run 'toshy-tweaks cutefish-keys')"),
+                                    ('kwin_wayland', 'command', None)):
+        cutefish.has(mode)
+        _status, printed, _errors = _run_command(str(tmp_path), 'wayland', window_mgr, WAYLAND_DISPLAY='wayland-gone',
+                                                    PATH=os.environ['PATH'])
+        assert [text for text in printed.splitlines() if 'mode' in text] == ([line] if line else []), printed
 
 
 def test_a_keymapper_without_cutefish_leaves_the_keyboard_alone(cutefish, tmp_path, monkeypatch):
