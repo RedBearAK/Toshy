@@ -57,6 +57,7 @@ SETTINGS_WORDS          = "choose \"Ctrl\" as the shortcut key on the Keyboard p
 # The config reads the Launchpad's key when it starts, and in the mode 'command' there is none
 RESTART_WORDS           = "then restart Toshy with 'toshy-services-restart'"
 TURN_OFF_COMMANDS       = ('toshy-services-stop', 'toshy-services-disable')    # now, and at the next logins
+TURN_ON_COMMANDS        = ('toshy-services-enable', 'toshy-services-start')     # the way back from those
 CANNOT_ASK              = 'Cutefish cannot be asked from here (an ssh login, or no Cutefish session)'
 
 START_CHECK_LIMIT_SECS  = 3
@@ -266,7 +267,9 @@ def apply_tweaks(python_path, again_command, config_starts_later=False, autostar
     mode_before = read_mode()
     if autostart_is_off and mode_before not in (None, PC_MODE):
         print(f"Cutefish's keyboard mode stays '{mode_before}', as 'Autostart Toshy' is off. To use Toshy's "
-                f"shortcuts, run '{again_command}'.")
+                f"shortcuts, run '{again_command}'.\n"
+                f"This update still starts Toshy, which then runs until the next logout. To stop it now, run "
+                f"'{TURN_OFF_COMMANDS[0]}'.")
         return False
     if not _set_pc_mode(again_command):
         return False
@@ -356,8 +359,8 @@ def main() -> 'int':
         return 1
     if not apply_tweaks(sys.executable, TWEAK_COMMAND):
         return 1
-    # In mode 'pc' nothing remaps the keys while Toshy is off
-    print("If you had turned Toshy's autostart off, turn it on again with 'toshy-services-enable'.")
+    # In mode 'pc' nothing remaps the keys while Toshy is off, and a stopped one was not started here
+    print(f"If you had turned Toshy off, turn it on again with '{' ; '.join(TURN_ON_COMMANDS)}'.")
     return 0
 
 

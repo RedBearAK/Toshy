@@ -475,9 +475,12 @@ def test_an_update_leaves_cutefishs_shortcuts_to_who_switched_toshy_off(cutefish
         case = (mode, is_off, during_install, text)
         assert cutefish.mode == wanted, case
         assert cutefish.launchpad == [TOSHY_LAUNCHPAD_KEY if wanted == 'pc' else SUPER_TAP], case
-        line = (f"Cutefish's keyboard mode stays '{mode}', as 'Autostart Toshy' is off. To use Toshy's shortcuts, "
-                f"run './setup_toshy.py apply-tweaks'.")
-        assert (line in text.splitlines()) == (wanted != 'pc'), case
+        lines = (f"Cutefish's keyboard mode stays '{mode}', as 'Autostart Toshy' is off. To use Toshy's shortcuts, "
+                    f"run './setup_toshy.py apply-tweaks'.\n"
+                    f"This update still starts Toshy, which then runs until the next logout. To stop it now, run "
+                    f"'toshy-services-stop'.\n")
+        assert (lines in text) == (wanted != 'pc'), case
+        assert ('This update still starts Toshy' in text) == (wanted != 'pc'), case
         cutefish.run(lambda command: cutefish_keyboard.remove_tweaks(command))
     # Not to be asked: the usual words on what to do
     cutefish.has(None)
@@ -567,7 +570,7 @@ def test_the_tweak_does_what_the_installer_does(cutefish, tmp_path, monkeypatch,
     reloads.clear()
     status, text = _tweak(monkeypatch, tmp_path)
     assert (status, cutefish.mode, reloads) == (0, 'pc', ['reload']), text
-    assert 'toshy-services-enable' in text
+    assert "with 'toshy-services-enable ; toshy-services-start'" in text
     assert _tweak(monkeypatch, tmp_path)[0] == 0 and reloads == ['reload']
     _installer_step('remove_cutefish_tweaks', **NEW_CUTEFISH)
     assert (cutefish.mode, cutefish.launchpad) == ('command', [SUPER_TAP])
