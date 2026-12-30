@@ -517,8 +517,10 @@ def _calls_in(function_name):
 
 def test_the_mode_is_set_before_the_config_starts():
     """Else the first start warns about a mode that the installer is about to change."""
-    for sequence, before in (('run_install_sequence', ['install_pip_packages', 'install_bin_commands']),
-                                ('install_user_files_steps', ['install_toshy_files', 'install_bin_commands'])):
+    # 'autostart_config_nonsystemd' reads the autostart setting that this step asks for
+    for sequence, before in (
+            ('run_install_sequence', ['autostart_config_nonsystemd', 'install_pip_packages', 'install_bin_commands']),
+            ('install_user_files_steps', ['install_toshy_files', 'autostart_config_nonsystemd', 'install_bin_commands'])):
         calls, _names = _calls_in(sequence)
         lines = {name: line for line, name, _keywords in calls}
         (keywords,) = [keywords for _line, name, keywords in calls if name == 'apply_cutefish_tweaks']
@@ -526,6 +528,25 @@ def test_the_mode_is_set_before_the_config_starts():
         for name in before:
             assert lines[name] < lines['apply_cutefish_tweaks'], (sequence, name)
         assert lines['apply_cutefish_tweaks'] < lines['setup_systemd_services'], sequence
+
+
+@pytest.mark.parametrize('command, steps', [
+    ('apply-tweaks', [('apply_cutefish_tweaks', {}), ('apply_desktop_tweaks', {})]),
+    ('remove-tweaks', [('remove_cutefish_tweaks', {}), ('remove_desktop_tweaks', {})])])
+def test_the_tweaks_commands_include_cutefish(monkeypatch, command, steps):
+    """Without 'during_install': the command is the user's word, and restarts a running config."""
+    steps_run = []
+
+    def recorder(name):
+        return lambda **options: steps_run.append((name, options))
+
+    monkeypatch.setattr(sys, 'argv', ['setup_toshy.py', command])
+    stand_ins = {f'{verb}_{what}_tweaks': recorder(f'{verb}_{what}_tweaks')
+                    for verb in ('apply', 'remove') for what in ('cutefish', 'desktop')}
+    with _StandIn(cnfg=installer.InstallerSettings(), get_environment_info=lambda: None, safe_shutdown=lambda status: None, **stand_ins):
+        with contextlib.redirect_stdout(io.StringIO()):
+            installer.main()
+    assert steps_run == steps
 
 
 def test_the_uninstall_puts_the_mode_back_after_toshy_stopped():
