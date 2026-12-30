@@ -354,7 +354,11 @@ def main() -> 'int':
         print("Nothing was changed: the barebones config remaps nothing by itself, so Cutefish's own\n"
                 "shortcuts stay in use.", file=sys.stderr)
         return 1
-    return 0 if apply_tweaks(sys.executable, TWEAK_COMMAND) else 1
+    if not apply_tweaks(sys.executable, TWEAK_COMMAND):
+        return 1
+    # In mode 'pc' nothing remaps the keys while Toshy is off
+    print("If you had turned Toshy's autostart off, turn it on again with 'toshy-services-enable'.")
+    return 0
 
 
 if __name__ == '__main__':

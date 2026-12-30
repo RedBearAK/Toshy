@@ -567,6 +567,7 @@ def test_the_tweak_does_what_the_installer_does(cutefish, tmp_path, monkeypatch,
     reloads.clear()
     status, text = _tweak(monkeypatch, tmp_path)
     assert (status, cutefish.mode, reloads) == (0, 'pc', ['reload']), text
+    assert 'toshy-services-enable' in text
     assert _tweak(monkeypatch, tmp_path)[0] == 0 and reloads == ['reload']
     _installer_step('remove_cutefish_tweaks', **NEW_CUTEFISH)
     assert (cutefish.mode, cutefish.launchpad) == ('command', [SUPER_TAP])
@@ -586,6 +587,7 @@ def test_the_tweak_says_why_it_does_nothing(cutefish, tmp_path, monkeypatch):
     status, text = _tweak(monkeypatch, tmp_path)
     assert status == 1 and 'toshy-tweaks cutefish-keys' in text and 'Keyboard page' in text
     assert "restart Toshy with 'toshy-services-restart'" in text
+    assert 'toshy-services-enable' not in text
 
 
 def _start(notices):
