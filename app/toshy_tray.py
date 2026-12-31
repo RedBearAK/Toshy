@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-__version__ = '20261229'
+__version__ = '20261230'
 
 # Indicator tray icon menu app for Toshy, using pygobject/gi
 TOSHY_PART      = 'tray'   # CUSTOMIZE TO SPECIFIC TOSHY COMPONENT! (gui, tray, config)
@@ -228,8 +228,8 @@ main_menu = Gtk.Menu()
 tray_gets_status = bool(runtime.is_systemd and shutil.which('systemctl'))
 tray_icon_state  = 'undefined'      # until the first report from the service monitor
 
-# The set the icon is made with below, and the set asked for last
-tray_icon_set_shown     = resolve_icon_set(cnfg.get_tray_icon_set(env_ctx.DESKTOP_ENV), env_ctx.DESKTOP_ENV)
+# The preference ('auto' or a set) the icon is made with below, and the one chosen last
+tray_icon_set_shown     = cnfg.get_tray_icon_set(env_ctx.DESKTOP_ENV)
 tray_icon_set_wanted    = tray_icon_set_shown
 # The steps through the icons when the set changes (see start_icon_steps())
 TRAY_ICON_STEP_MS       = 200
@@ -264,7 +264,7 @@ def show_state_icon():
         GLib.source_remove(tray_icon_steps_timer)
         tray_icon_steps_timer = None
     preference = cnfg.get_tray_icon_set(env_ctx.DESKTOP_ENV)
-    tray_icon_set_shown = tray_icon_set_wanted = resolve_icon_set(preference, env_ctx.DESKTOP_ENV)
+    tray_icon_set_shown = tray_icon_set_wanted = preference
     tray_indicator.set_icon_full(
         tray_icon_name(preference, env_ctx.DESKTOP_ENV, tray_gets_status, tray_icon_state),
         tray_icon_description())
@@ -285,14 +285,16 @@ def show_next_icon_step():
     return False
 
 
-def start_icon_steps(new_set):
-    """A flourish for a new icon set: through the icons of the set shown so far, of those that
-    were not chosen, and of the new one, to the state's icon. Not on the desktops in
+def start_icon_steps(preference):
+    """A flourish for a new choice of the icon set: through the icons of the set shown so far, of
+    those that were not chosen, and of the new one, to the state's icon. Also when both choices mean
+    the same set ('auto' and 'color' on most desktops). Not on the desktops in
     NO_ICON_STEPS_DESKTOPS, nor when the desktop's animations are switched off."""
     global tray_icon_steps, tray_icon_steps_timer
-    old_set = tray_icon_set_shown
+    old_set = resolve_icon_set(tray_icon_set_shown, env_ctx.DESKTOP_ENV)
+    new_set = resolve_icon_set(preference, env_ctx.DESKTOP_ENV)
     gtk_settings = Gtk.Settings.get_default()
-    if new_set == old_set or env_ctx.DESKTOP_ENV in NO_ICON_STEPS_DESKTOPS or not gtk_settings \
+    if preference == tray_icon_set_shown or env_ctx.DESKTOP_ENV in NO_ICON_STEPS_DESKTOPS or not gtk_settings \
             or not gtk_settings.get_property('gtk-enable-animations'):
         show_state_icon()
         return
@@ -315,10 +317,10 @@ def update_tray_icon(new_state=None, at_startup=False):
     global tray_icon_state, tray_icon_set_wanted
     if new_state is not None:
         tray_icon_state = new_state
-    icon_set = resolve_icon_set(cnfg.get_tray_icon_set(env_ctx.DESKTOP_ENV), env_ctx.DESKTOP_ENV)
-    if icon_set != tray_icon_set_wanted and not at_startup:
-        tray_icon_set_wanted = icon_set
-        start_icon_steps(icon_set)
+    preference = cnfg.get_tray_icon_set(env_ctx.DESKTOP_ENV)
+    if preference != tray_icon_set_wanted and not at_startup:
+        tray_icon_set_wanted = preference
+        start_icon_steps(preference)
     elif tray_icon_steps_timer is None:
         show_state_icon()
     return False    # Don't repeat (GLib.idle_add)

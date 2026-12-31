@@ -26,7 +26,7 @@ it the same way is checked only in guests.
 Runnable standalone (accumulates a score in main) and collectable by
 pytest (bool-returning test functions).
 """
-__version__ = '20261225'
+__version__ = '20261230'
 
 import os
 import re
@@ -630,7 +630,8 @@ def _run_setup_main(scenario: 'dict') -> 'tuple':
             if os.path.exists(kickstart_log):
                 with open(kickstart_log) as log_file:
                     runs = log_file.read().split()
-                break
+                if runs:        # the file is there before its line is
+                    break
             if not any('kickstart' in line for line in printed):
                 break
             time.sleep(0.05)
