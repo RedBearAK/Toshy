@@ -13,13 +13,14 @@ The tray icon's icon sets and their preference, which is stored for each desktop
     from the source and run, with its main(), against stand-in widgets, a stand-in main loop
     queue and the real Settings class. A change of the set, made in the menu or by another program, shows the icon
     of the current state in the new set.
-  - Where animations are on, a new set is shown in steps through all sets.
+  - Where animations are on, a new choice is shown in steps through all sets, also between
+    'auto' and the set that it means.
   - The preferences app's dropdown handlers, taken from the source in the same way.
   - The icon files: each name has a file, the setup script installs all of them and the removal
     script removes them, and each parses and has no filters. The color
     and grayscale ones are opaque.
 """
-__version__ = '20261228'
+__version__ = '20261230'
 
 import os
 import re
@@ -459,8 +460,7 @@ def test_new_set_is_shown_in_steps():
     with tempfile.TemporaryDirectory() as folder:
         tray = _Tray(folder, animations=True)
         tray.services('Inactive', 'Inactive')
-        tray.another_program_sets('color')          # what 'auto' already means
-        assert not tray.timeouts, 'not for a state, or the same set'
+        assert not tray.timeouts, 'not for a state'
         for value, steps, final in (('symbolic', _steps(COLOR, SYMBOLIC), SYMBOLIC),
                                     ('auto', _steps(SYMBOLIC, COLOR), COLOR)):
             tray.indicator.shown.clear()
@@ -470,6 +470,36 @@ def test_new_set_is_shown_in_steps():
             tray.run_timeouts()
             assert [icon for icon, _text in tray.indicator.shown] == steps + [final['inactive']]
             assert {text for _icon, text in tray.indicator.shown} == {'Toshy Tray Icon Inactive'}
+
+
+def test_steps_between_auto_and_the_set_it_means():
+    """The icon ends up the same, but the choice is new"""
+    through_all = {
+        ('kde', 'color'): [
+            COLOR['active'], COLOR['inactive'], COLOR['undefined'],
+            GRAYSCALE['undefined'], GRAYSCALE['inactive'], GRAYSCALE['active'],
+            SYMBOLIC['active'], SYMBOLIC['inactive'], SYMBOLIC['undefined'],
+            COLOR['undefined'], COLOR['inactive'], COLOR['active']],
+        ('cosmic', 'symbolic'): [
+            SYMBOLIC['active'], SYMBOLIC['inactive'], SYMBOLIC['undefined'],
+            COLOR['undefined'], COLOR['inactive'], COLOR['active'],
+            GRAYSCALE['active'], GRAYSCALE['inactive'], GRAYSCALE['undefined'],
+            SYMBOLIC['undefined'], SYMBOLIC['inactive'], SYMBOLIC['active']],
+    }
+    for (desktop, same_set), steps in through_all.items():
+        with tempfile.TemporaryDirectory() as folder:
+            tray = _Tray(folder, desktop=desktop, animations=True)
+            tray.services('Inactive', 'Inactive')
+            for choose in (lambda value: tray.items[value].set_active(True), tray.another_program_sets):
+                for value in (same_set, 'auto'):
+                    tray.indicator.shown.clear()
+                    choose(value)
+                    tray.on_settings_changed()      # the monitor's echo starts nothing new
+                    tray.run_queue()
+                    tray.run_timeouts()
+                    assert [icon for icon, _text in tray.indicator.shown] == (
+                        steps + [tray_icons.TRAY_ICON_NAMES[same_set]['inactive']]), (desktop, value)
+                    assert tray.active_values() == [value] and _stored(tray.cnfg, desktop=desktop) == value
 
 
 def test_steps_between_all_pairs_of_sets():
@@ -536,7 +566,7 @@ def test_set_changed_during_the_steps():
         tray.another_program_sets('symbolic')
         tray.tick()
         tray.tick()
-        tray.another_program_sets('color')          # back to the set that was shown before
+        tray.another_program_sets('auto')           # back to the choice that was shown before
         assert not tray.timeouts and tray.indicator.icon == COLOR['active']
         tray.another_program_sets('symbolic')
         tray.indicator.shown.clear()
@@ -566,22 +596,18 @@ def test_steps_end_on_the_right_icon_after_a_problem_and_without_status():
         assert tray.indicator.shown[-1] == (SYMBOLIC['active'], 'Toshy Tray Icon')
 
 
-def test_no_steps_at_the_start_or_for_a_set_that_cannot_be_shown():
+def test_no_steps_at_the_start():
     with tempfile.TemporaryDirectory() as folder:
         tray = _Tray(folder, animations=True, stored_before_main='symbolic')
         assert not tray.timeouts and tray.indicator.icon == SYMBOLIC['undefined']
         tray.another_program_sets('color')
         assert len(tray.timeouts) == 1, 'a change after the start'
-    with tempfile.TemporaryDirectory() as folder:
-        tray = _Tray(folder, desktop='lxde', animations=True)
-        tray.another_program_sets('symbolic')
-        assert not tray.timeouts
 
 
 def test_no_steps_on_lxqt():
     with tempfile.TemporaryDirectory() as folder:
         tray = _Tray(folder, desktop='lxqt', animations=True)
-        for icon_set in ('grayscale', 'symbolic', 'color', 'grayscale'):
+        for icon_set in ('grayscale', 'symbolic', 'color', 'grayscale', 'color'):
             tray.another_program_sets(icon_set)
             assert not tray.timeouts, icon_set
             assert tray.indicator.icon == tray_icons.TRAY_ICON_NAMES[icon_set]['undefined'], icon_set
