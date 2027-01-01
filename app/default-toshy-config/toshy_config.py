@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-__version__ = '20261229'
+__version__ = '20261231'
 ###############################################################################
 ############################   Welcome to Toshy!   ############################
 ###
@@ -6395,8 +6395,9 @@ if WINDOW_MGR == 'cutefish-compositor':
         C("RC-Space"):             [iEF2NT(),C("Super-Esc")],       # Open the Launchpad (key set by the Toshy installer)
         C("RC-H"):                  C("Super-Down"),                # Minimize window (there is no key that hides an app)
         C("RC-M"):                  C("Super-Down"),                # Minimize window
-        C("RC-Grave"):              ignore_combo,                   # No key switches in-app: keep Alt+Grave from the app
-        C("Shift-RC-Grave"):        ignore_combo,                   # No key switches in-app: keep Alt+Grave from the app
+        # No key switches between the windows of an app, and Alt+Tab shows one icon for all of them
+        C("RC-Grave"):              C("Super-Tab"),                 # Overview of all windows, to choose one
+        C("Shift-RC-Grave"):        C("Super-Tab"),                 # Overview of all windows, to choose one
         C("Super-RC-F"):            C("Super-Up"),                  # Maximize window toggle (overrides General GUI)
         C("Super-RC-Q"):            C("Super-L"),                   # Lock screen
         # The physical Ctrl key is Super here, and Cutefish snaps, maximizes and minimizes with Super+Arrows
