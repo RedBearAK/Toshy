@@ -16,11 +16,13 @@ set -euo pipefail
 script_name=$0
 
 # ---------------------------------------------------------------------------
-# What is built. These commits were built, installed and used on Fedora 44 and
-# 45 on 2026-12-29. '--newest' takes the newest commits instead, untried.
+# What is built. These commits were built, installed and used on Fedora 44 on
+# 2026-12-31. With the compositor's commit before this one, and all the others the
+# same, they were used on Fedora 44 and 45 on 2026-12-29. '--newest' takes the
+# newest commits instead, untried.
 # ---------------------------------------------------------------------------
 
-pinned_date='2026-12-29'
+pinned_date='2026-12-31'
 tried_releases=(44 45)
 repo_base_url='https://github.com/cutefishos'
 
@@ -37,7 +39,7 @@ components=(
     'terminal                    263de86ac4e396c95d19fc889e7a41155e3ce242 desktop'
     'xdg-desktop-portal-cutefish 00b5828a55b5f103cfbe84dc91ee7011c965b1bb desktop'
     'settings                    af7816e4c4ed0f44afbb34aed36d8de6eacf1cf3 desktop'
-    'cutefish-compositor         1140e1204f21f9ba75d1221a5c87db1da2d8cf66 desktop'
+    'cutefish-compositor         f1c5c57c9e568bedfbdda40887c6b5fcda099dee desktop'
     'wallpapers                  d0e37fb7e9a6498b0d5f31c51a7df3facbae15c9 desktop'
     'system-monitor              30991b89ad2345632716cc5d8ff7b3cb9a1e3ad1 apps'
     'text-editor                 8761b5b90c4117fc5eb5248e9ebe0ba5b34fa4eb apps'
