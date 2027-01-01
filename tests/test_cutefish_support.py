@@ -183,7 +183,7 @@ def test_shortcuts_in_apps_do_not_meet_cutefishs_own(cutefish):
         'RC-H': 'Super-Down', 'RC-M': 'Super-Down', 'Super-RC-F': 'Super-Up', 'Super-RC-Q': 'Super-L',
         'Super-Right': 'Super-Right_Brace', 'Super-Left': 'Super-Left_Brace', 'Super-Up': 'Super-Tab',
         'Super-V': 'Page_Down', 'Super-RC-V': 'Super-V', 'RC-Q': 'Alt-F4', 'RC-Tab': 'Alt-Tab',
-        'RC-Grave': 'ignored', 'Shift-RC-Grave': 'ignored', 'Super-Down': 'ignored',
+        'RC-Grave': 'Super-Tab', 'Shift-RC-Grave': 'Super-Tab', 'Super-Down': 'ignored',
     }
     for wm_class in ('org.gnome.TextEditor', 'cutefish-settings', 'cutefish-filemanager'):
         for shortcut, target in expected.items():
@@ -211,7 +211,7 @@ def test_the_start_checks_the_keyboard_mode_there_only(cutefish):
 def test_shortcuts_in_terminals(cutefish):
     expected = {'LC-Right': 'Super-Right_Brace', 'LC-Left': 'Super-Left_Brace', 'LC-RC-F': 'Super-Up',
                 'LC-RC-Q': 'Super-L', 'LC-RC-V': 'Super-V', 'RC-C': 'C-Shift-C', 'RC-V': 'C-Shift-V',
-                'RC-M': 'Super-Down', 'RC-H': 'Super-Down'}
+                'RC-M': 'Super-Down', 'RC-H': 'Super-Down', 'RC-Grave': 'Super-Tab'}
     for wm_class in ('cutefish-terminal', 'org.kde.konsole'):
         for shortcut, target in expected.items():
             assert cutefish.sent(shortcut, wm_class) == C(target), (wm_class, shortcut)
