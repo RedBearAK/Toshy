@@ -7,7 +7,7 @@ backend means writing its module and appending the class here - nothing else
 in the package changes.
 """
 
-__version__ = '20261201'
+__version__ = '20261231'
 
 from toshy_common.env_context import detect_environment
 from toshy_common.kblayout_detect.kbld_backend_base import (
@@ -51,8 +51,9 @@ def select_backend(desktop_env, session_type):
 
     for cls in candidates:
         backend = cls()
-        # Hand the environment to the instance; only the generic Wayland reader
-        # consumes it (for its placeholder layout label), the rest ignore it.
+        # Hand the environment to the instance. The generic Wayland reader uses it
+        # for its placeholder layout label, and the KDE backend needs the session
+        # type to know where Plasma's layouts come from; the rest ignore it.
         backend.desktop_env = desktop_env
         backend.session_type = session_type
         if backend.available():
