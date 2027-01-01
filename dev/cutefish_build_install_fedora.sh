@@ -119,11 +119,13 @@ backup_dir="$HOME/cutefish-backups"
 restore_from=''
 undo=false
 backup_excludes=()
+backup_includes=()
 assume_yes=false
 dry_run=false
 newest=false
 
 scratch_file=''
+backup_target=''
 container_name=''
 container_started=false
 job_pid=''
@@ -150,7 +152,10 @@ Commands:
   (none)      walk through it: build, offer a backup, install
   build       build Cutefish in a podman container and make the packages;
               changes nothing on the system
-  backup      copy the settings, logins and app data of your home folder
+  backup      copy the settings, password stores and logins in your home
+              folder, for the way back from Cutefish; shows the size first and asks.
+              Not a full backup: documents, Thunderbird's mail, games, themes and
+              caches are not in it
   install     install the packages made by 'build'
   restore     put a backup back; asks first, and keeps what it replaces;
               after a stop, offers to carry on or to take it back
@@ -165,6 +170,9 @@ Options:
   --backup-dir DIR   where backups are kept (default: '\$HOME/cutefish-backups')
   --exclude PATH     leave PATH, relative to your home folder, out of the backup;
                      may be given more than once
+  --include PATH     take PATH into the backup, with all that is in it, although it
+                     is usually left out; 'backup --dry-run' lists what is left
+                     out. May be given more than once
   --from DIR         the backup that 'restore' puts back (default: the last one)
   --undo             with 'restore': take the last restore back
   --newest           build the newest commits of Cutefish instead of the ones of
@@ -193,6 +201,8 @@ while (( $# > 0 )); do
         --backup-dir=*) backup_dir=${1#--backup-dir=} ;;
         --exclude) (( $# >= 2 )) || fail "'--exclude' needs a value"; backup_excludes+=("$2"); shift ;;
         --exclude=*) backup_excludes+=("${1#--exclude=}") ;;
+        --include) (( $# >= 2 )) || fail "'--include' needs a value"; backup_includes+=("$2"); shift ;;
+        --include=*) backup_includes+=("${1#--include=}") ;;
         --from) (( $# >= 2 )) || fail "'--from' needs a value"; restore_from=$2; shift ;;
         --from=*) restore_from=${1#--from=} ;;
         build|backup|install|restore|uninstall|status)
@@ -1295,100 +1305,247 @@ check_packages() {
 # backup and restore
 # ---------------------------------------------------------------------------
 
-# Everything hidden in the home folder is copied: settings, wallets and keyrings,
-# browser profiles, app data. Left out is what Cutefish does not touch and what
-# can be large, can be downloaded again, or should not have a second copy.
-default_excludes=(
-    .cache .ssh .gnupg .local/share/containers .local/share/flatpak .local/share/Trash
-    .local/share/Steam .steam .local/share/baloo '.var/app/*/cache'
-    '.cutefish-restore-*'
+# The backup is for the way back from Cutefish: the settings of the desktop, the
+# password stores, and the logins of apps that a login to another desktop can
+# damage. Everything hidden in the home folder is copied, so that an app this
+# script does not know is never missed without a word. Left out is what no desktop
+# touches, or a program makes or downloads again. A restore does not change what was
+# left out. The caches inside app profiles, stored mail, Wine prefixes and
+# the extensions of VS Code are found by 'survey', in the restore tool below.
+usually_left_out=(
+    # caches, the trash and the file index
+    .cache '.var/app/*/cache' .local/share/Trash .local/share/baloo
+    # keys that should not have a second copy
+    .ssh .gnupg
+    # containers, Flatpak's apps, virtual machines
+    .local/share/containers .local/share/flatpak .local/share/gnome-boxes/images .local/share/libvirt/images .android/avd
+    .var/app/org.gnome.Boxes/data/gnome-boxes/images
+    # Bottles, games and launchers; Steam as a whole, of the others the settings and logins are copied
+    .local/share/bottles .var/app/com.usebottles.bottles/data/bottles
+    .steam .local/share/Steam .var/app/com.valvesoftware.Steam/{.steam,.local/share/Steam,data/Steam}
+    .local/share/lutris/{runners,runtime} .var/app/net.lutris.Lutris/data/lutris/{runners,runtime}
+    .config/heroic/tools .var/app/com.heroicgameslauncher.hgl/config/heroic/tools
+    .local/share/PrismLauncher/{instances,libraries,assets}
+    .var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher/{instances,libraries,assets}
+    # icons, cursors, fonts, themes and wallpapers
+    .icons .themes .fonts .local/share/{icons,themes,fonts,wallpapers,backgrounds}
+    # what developer tools and Ollama download again; their settings and logins are copied
+    .cargo/registry .cargo/git .rustup/toolchains .rustup/downloads .npm/_cacache
+    .gradle/caches .gradle/wrapper/dists .gradle/jdks .m2/repository .ollama/models
 )
 
-# The patterns for tar. What the user names is a path, so its '*', '?', '[' and
-# backslashes are escaped.
-all_excludes() {
+# What is never in a backup, as patterns for tar: what the user names, and the
+# script's own files. A named path can have '*', '?', '[' and backslashes in it, so
+# they are escaped. The script's notes tell what is installed now, so a restore
+# leaves them as they are.
+always_left_out() {
     local path
-    printf '%s\n' "${default_excludes[@]}"
-    # The script's own notes tell what is installed now, so a restore leaves them.
+    printf '%s\n' '.cutefish-restore-*'
     for path in "${backup_excludes[@]}" "$build_dir" "$backup_dir" "${XDG_STATE_HOME:-$HOME/.local/state}/cutefish-local"; do
         path=${path#"$HOME"/}
         [[ $path == /* ]] || printf '%s\n' "$path" | sed 's/[][\\*?]/\\&/g'
     done
 }
 
-check_excludes() {
+# clean_paths <option> <its array>: checks the paths, and makes them relative to the home folder
+clean_paths() {
+    local -n paths=$2
     local number path
-    for number in "${!backup_excludes[@]}"; do
-        path=${backup_excludes[number]#"$HOME"/}
+    for number in "${!paths[@]}"; do
+        path=${paths[number]#"$HOME"/}
+        while [[ $path == *//* ]]; do path=${path//\/\//\/}; done
+        while [[ $path == */./* ]]; do path=${path//\/.\//\/}; done
         while [[ $path == ./* ]]; do path=${path#./}; done
         while [[ $path == */ ]]; do path=${path%/}; done
         [[ -n $path && $path != /* && /$path/ != */../* && $path != *$'\n'* ]] ||
-            fail "'--exclude' needs a path inside your home folder, got '${backup_excludes[number]}'"
+            fail "'$1' needs a path inside your home folder, got '${paths[number]}'"
         [[ -e $HOME/$path || -L $HOME/$path ]] ||
-            fail "'--exclude' names '$path', which is not in your home folder; it is a path, not a pattern"
-        [[ $path == .* ]] || note "'$path' is not hidden, so it is not in the backup anyway"
-        backup_excludes[number]=$path
+            fail "'$1' names '$path', which is not in your home folder; it is a path, not a pattern"
+        [[ $path == .* ]] || note "'$1' names '$path', which is not hidden, so it is not in the backup anyway"
+        paths[number]=$path
     done
 }
 
-run_backup() {
-    local sessions excludes=() entries=() options=() path size_mib target result=0 folder
-    local tar_rules=(--anchored --no-wildcards-match-slash)
-    say "Backup of the settings, logins and app data in '$HOME'"
-    check_excludes
-    sessions=$(desktop_sessions)
-    if [[ -n $sessions ]]; then
-        warn "you are logged in to a desktop. Browsers, wallets and other running programs write their files at any time, so this backup can be incomplete or have a file in the middle of a change. For a complete one: log out, press Ctrl+Alt+F3, log in there, and run '$script_name backup'."
-        if ! $dry_run && ! ask "Make the backup now anyway?" true; then
-            note "no backup was made."
-            return 1
-        fi
+check_backup_paths() {
+    clean_paths '--exclude' backup_excludes
+    clean_paths '--include' backup_includes
+}
+
+# shellcheck disable=SC2317,SC2329  # called by the traps
+stop_running_backup() {
+    trap '' INT TERM HUP
+    set +e
+    if [[ -z $backup_target ]]; then
+        printf '\n\n*** Stopped. No backup was made, and nothing was changed.\n' >&2
+        exit 130
     fi
-    for path in .config .local .local/share; do
-        [[ -L $HOME/$path ]] && warn "'$HOME/$path' is a link: only the link is in the backup, not the files it leads to"
+    printf '\n\n*** Stopped. Ending the packing, and deleting the unfinished backup ...\n' >&2
+    if [[ -n $job_pid ]]; then
+        kill "$job_pid" 2>/dev/null
+        wait "$job_pid" 2>/dev/null
+    fi
+    # Only the files that this run makes, by their names
+    local name
+    for name in home.tar.zst.partial home.tar.zst home.tar.zst.sha256 left-out.txt packages.txt messages.txt; do
+        rm -f -- "${backup_target:?}/$name"
     done
-    mapfile -t excludes < <(all_excludes)
-    for path in "${excludes[@]}"; do options+=("--exclude=$path"); done
-    while IFS= read -r -d '' path; do entries+=("$path"); done < <(find "$HOME" -mindepth 1 -maxdepth 1 -name '.*' -printf '%P\0')
-    (( ${#entries[@]} )) || fail "found no settings in '$HOME'"
-    note "left out: ${excludes[*]}"
-    note "adding up the size ..."
-    # tar's own count, so that exactly the same files are meant
-    size_mib=$( { LC_ALL=C tar --create --totals "${tar_rules[@]}" "${options[@]}" -C "$HOME" --one-file-system --file=/dev/null -- "${entries[@]}" 2>&1 >/dev/null || true; } |
-        awk '/^Total bytes written:/ {print int($4 / 1048576) + 1}')
+    if rmdir -- "$backup_target"; then
+        printf "    No backup was made; the unfinished one in '%s' was deleted. Earlier backups were not touched.\n" "$backup_target" >&2
+    else
+        printf "    No backup was made. The folder '%s' is not empty and stays; what is in it is not a usable backup.\n" "$backup_target" >&2
+    fi
+    exit 130
+}
+
+# survey_home: looks at the home folder, and puts what the tool prints into 'survey'
+survey_home() {
+    local path options=()
+    while IFS= read -r path; do options+=(--own "$path"); done < <(always_left_out)
+    for path in "${usually_left_out[@]}"; do options+=(--usual "$path"); done
+    for path in "${backup_includes[@]}"; do options+=(--include "$path"); done
+    survey=$(restore_tool survey "$HOME" "${options[@]}") || exit 1
+}
+
+# wait_for_job <what>: waits for the job in 'job_pid', with a line every 30 seconds; returns its result
+wait_for_job() {
+    local started=$SECONDS shown=$SECONDS result=0 written
+    while kill -0 "$job_pid" 2>/dev/null; do
+        sleep 0.5
+        if (( SECONDS - shown >= 30 )); then
+            written=$(du -m --apparent-size "$backup_target"/home.tar.zst* 2>/dev/null | sort -rn | head -n 1 | cut -f1)
+            note "[$(minutes_since "$started")] still $1: the packed file has $(readable_size "${written:-0}")"
+            shown=$SECONDS
+        fi
+    done
+    wait "$job_pid" || result=$?
+    job_pid=''
+    return "$result"
+}
+
+# Returns 1 when the user says no, or goes on without a backup in the walk-through.
+run_backup() {
+    local patterns=() left_paths=() parts=() elsewhere=() links=() entries=() sessions='' survey='' line value path
+    local size_mib='' unreadable=0 free target result=0 folder question
+    say "Backup of the settings, password stores and logins in '$HOME'"
+    note "It is for the way back, if a login to Cutefish damages the settings of your"
+    note "desktop or the logins of your apps. It is not a full backup of your home folder."
+    note "Not in it, and not touched by a restore: documents, caches, Thunderbird's mail,"
+    note "Wine, Bottles, Steam and games, virtual machines, icons, fonts, themes, wallpapers,"
+    note "VS Code's extensions, downloads of developer tools, and SSH and GnuPG keys."
+    check_backup_paths
+    trap stop_running_backup INT TERM HUP
+    note "Adding up the size, file by file; nothing is copied yet. This can take some minutes ..."
+    survey_home
+    while IFS= read -r line; do
+        value=${line#* }
+        case ${line%% *} in
+            pattern) patterns+=("$value") ;;
+            path) left_paths+=("$value") ;;
+            part) parts+=("$value") ;;
+            size) size_mib=$value ;;
+            unreadable) unreadable=$value ;;
+            elsewhere) elsewhere+=("$value") ;;
+            link) links+=("$value") ;;
+        esac
+    done <<< "$survey"
     [[ $size_mib =~ ^[0-9]+$ ]] || fail "could not add up the size of '$HOME'"
-    note "$(readable_size "$size_mib") before packing; the largest parts:"
-    { cd "$HOME" && du -sm --one-file-system "${options[@]}" -- .config/* .local/share/* .mozilla .thunderbird .var/app/* 2>/dev/null || true; } |
-        sort -rn | head -n 5 | awk -F'\t' '{printf "      %6d MiB  \"%s\"\n", $1, $2}'
-    check_space 'the backup' "$backup_dir" $(( size_mib + 200 )) "leave a large part out with '--exclude', or name another drive with '--backup-dir'"
+    free=$(free_mib "$backup_dir")
+    [[ $free =~ ^[0-9]+$ ]] || fail "cannot read how much space is free for '$backup_dir'"
+
+    printf '\n    Size:  %s, less when packed\n' "$(readable_size "$size_mib")"
+    note "Place: '$backup_dir/', with $(readable_size "$free") free"
+    if (( ${#parts[@]} )); then
+        note "The largest parts:"
+        printf '      %s\n' "${parts[@]}"
+        note "To leave one out, start again with '--exclude PATH', with a path from this list;"
+        note "its settings and logins are then not in the backup."
+    fi
+    (( unreadable == 0 )) || note "Files or folders that you cannot read, and that will be missing: $unreadable"
+    for path in "${elsewhere[@]}"; do note "On another filesystem or btrfs subvolume, and not in the backup: '$path'"; done
+    if (( ${#links[@]} )); then
+        warn "these folders are links. Only the links are in the backup, not the files they lead to; if a browser or an app keeps its logins there, they are not in it:"
+        printf "      '%s'\n" "${links[@]:0:12}" >&2
+        (( ${#links[@]} <= 12 )) || printf '      and %d more\n' $(( ${#links[@]} - 12 )) >&2
+    fi
     if $dry_run; then
+        if (( ${#left_paths[@]} )); then
+            note "Left out, and to be taken in with '--include' if you want:"
+            printf "      '%s'\n" "${left_paths[@]}"
+        fi
+    else
+        note "The list of all that is left out is shown by: $script_name backup --dry-run"
+    fi
+    if (( free < size_mib + 200 )) && [[ $command_name == walkthrough ]] && ! $dry_run; then
+        trap - INT TERM HUP
+        warn "there is too little space for the backup: $(readable_size $(( size_mib + 200 ))) needed, $(readable_size "$free") free. You can stop here and run '$script_name' again with '--exclude' or '--backup-dir'; the finished build is kept."
+        ask "Go on without a backup?" false || fail "stopped; no backup was made, and nothing was installed"
+        return 1
+    fi
+    (( free >= size_mib + 200 )) ||
+        check_space 'the backup' "$backup_dir" $(( size_mib + 200 )) "leave a large part out with '--exclude', or name another drive with '--backup-dir'"
+    if $dry_run; then
+        trap - INT TERM HUP
         note "dry run: no backup is made."
         return 0
     fi
+    question="Make this backup now?"
+    sessions=$(desktop_sessions)
+    if [[ -n $sessions ]]; then
+        warn "you are logged in to a desktop. Browsers, wallets and other running programs write their files at any time, so this backup can be incomplete or have a file in the middle of a change. For a complete one: log out, press Ctrl+Alt+F3, log in there, and run '$script_name backup'."
+        question="Make this backup now, although you are logged in to a desktop?"
+    fi
+    if ! ask "$question" true; then
+        trap - INT TERM HUP
+        note "no backup was made."
+        return 1
+    fi
+
+    for path in "${patterns[@]}"; do entries+=("--exclude=$path"); done
+    entries+=(-C "$HOME" --one-file-system --acls --xattrs)
     target="$backup_dir/$(date +%Y-%m-%d_%H%M%S)"
     (
         umask 077
         mkdir -p "$backup_dir" && mkdir "$target"
     ) || fail "cannot make the folder '$target'"
+    backup_target=$target
     # Only the folder made just now. Five digits also take away a group rule that
     # it got from the folder above.
     chmod 00700 "$target"
     folder=$(stat -c '%a %u' "$target")
     [[ $folder == "700 $EUID" ]] || fail "the folder '$target' cannot be kept private (it has '$folder'): its filesystem has no permissions. Name another place with '--backup-dir'."
-    note "packing into '$target'; this waits for the drive, about a minute for each 5 GB ..."
+    note "packing into '$target'; this waits for the drive, about a minute for each 5 GB. Ctrl+C stops it ..."
+    # In the background, so that a stop is answered at once
     (
         umask 077
-        printf '%s\n' "${excludes[@]}" > "$target/left-out.txt"
+        exec 9>&-
+        printf '%s\n' "${patterns[@]}" > "$target/left-out.txt"
         rpm -qa --qf '%{NAME} %{EVR} %{ARCH}\n' | LC_ALL=C sort > "$target/packages.txt"
-        LC_ALL=C tar --create --zstd "${tar_rules[@]}" "${options[@]}" -C "$HOME" --one-file-system --acls --xattrs \
-            --file="$target/home.tar.zst.partial" -- "${entries[@]}" 2> "$target/messages.txt"
-    ) || result=$?
+        cd "$HOME" || exit 3
+        hidden=()
+        while IFS= read -r -d '' path; do hidden+=("$path"); done < <(find . -mindepth 1 -maxdepth 1 -name '.*' -printf '%P\0')
+        export LC_ALL=C
+        exec tar --create --zstd --anchored --no-wildcards-match-slash "${entries[@]}" \
+            --file="$target/home.tar.zst.partial" -- "${hidden[@]}" 2> "$target/messages.txt"
+    ) </dev/null &
+    job_pid=$!
+    wait_for_job 'packing' || result=$?
     # 1: a file changed while it was read; 2: something could not be read
-    if (( result > 2 )) || ! tar --list --file="$target/home.tar.zst.partial" > /dev/null 2>&1; then
-        fail "the backup failed; what tar said is in '$target/messages.txt'. It is not a usable backup."
+    if (( result <= 2 )); then
+        note "reading the packed file twice more, to see that it is whole and for its checksum ..."
+        tar --list --file="$target/home.tar.zst.partial" > /dev/null 2>&1 </dev/null &
+        job_pid=$!
+        wait_for_job 'reading it' || result=3
     fi
-    ( cd "$target" && mv home.tar.zst.partial home.tar.zst && umask 077 && sha256sum home.tar.zst > home.tar.zst.sha256 ) ||
-        fail "the backup in '$target' could not be finished. It is not a usable backup."
+    if (( result > 2 )); then
+        rm -f -- "$target/home.tar.zst.partial"
+        fail "the backup failed, and its unfinished file was deleted; what tar said is in '$target/messages.txt'"
+    fi
+    mv "$target/home.tar.zst.partial" "$target/home.tar.zst" || fail "the backup in '$target' could not be finished. It is not a usable backup."
+    ( cd "$target" && umask 077 && exec sha256sum home.tar.zst > home.tar.zst.sha256 ) </dev/null &
+    job_pid=$!
+    wait_for_job 'adding up its checksum' || fail "the checksum of '$target/home.tar.zst' could not be written. It is not a usable backup."
+    trap - INT TERM HUP
+    backup_target=''
     grep -v 'socket ignored' "$target/messages.txt" > "$target/problems.txt" || true
     if (( result != 0 )); then
         warn "some files changed while they were read, or could not be read; they may be missing or broken in the backup. They are named in '$target/problems.txt'; the first ones:"
@@ -1396,6 +1553,7 @@ run_backup() {
     fi
     say "The backup is '$target/'"
     note "size: $(readable_size "$(du -sm "$target" | cut -f1)"). Only you can open the folder: it holds your logins."
+    note "What was left out is listed in '$target/left-out.txt'."
     note "Put it back with: $script_name restore --from '$target'"
     note "It stays until you delete it."
 }
@@ -1408,9 +1566,10 @@ last_backup() {
 
 write_restore_tool() {
     cat <<'EOF'
-"""plan ARCHIVE HOME LEFT_OUT | apply ARCHIVE HOME LEFT_OUT | unfinished HOME | finish HOME | undo HOME
+"""survey HOME OPTIONS | plan ARCHIVE HOME LEFT_OUT | apply ARCHIVE HOME LEFT_OUT |
+unfinished HOME | finish HOME | undo HOME
 
-Puts a backup back. All of it happens in one folder, '.cutefish-restore-<date>',
+'survey' looks at a home folder before a backup. The others put a backup back. All of it happens in one folder, '.cutefish-restore-<date>',
 in the home folder:
   new/      the unpacked backup; its parts move from here to the home folder
   before/   the parts that were in their places, moved away and kept
@@ -1427,6 +1586,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 
 sys.stdout.reconfigure(errors="backslashreplace", line_buffering=True)
@@ -1434,6 +1594,22 @@ sys.stdout.reconfigure(errors="backslashreplace", line_buffering=True)
 # not in the backup stays where it is; everything else is exchanged as a whole.
 OPENED = ("", ".config", ".local", ".local/share", ".var", ".var/app")
 SHOWN = 12
+# A link to a folder in one of these leads to what a package installed, not to data of the user's.
+SYSTEM = ("/usr/", "/etc/", "/opt/", "/proc/", "/sys/", "/dev/", "/var/lib/", "/nix/")
+
+# Folders that a program fills again by itself. The name alone proves nothing, as
+# 'Cache' can be a folder of the user's: one of the files or folders that the program
+# keeps beside it has to be there too. Cookies, 'Local Storage', 'IndexedDB',
+# 'Service Worker/Database' and the like hold logins and data, and are never named here.
+MADE_AGAIN = (
+    # Chromium, Electron and Qt WebEngine, in every profile; the last two are VS Code's
+    (("Preferences", "Local State", "Local Storage", "Cookies", "Network Persistent State"),
+     ("Cache", "Code Cache", "GPUCache", "DawnCache", "DawnGraphiteCache", "DawnWebGPUCache", "ShaderCache",
+      "GrShaderCache", "GraphiteDawnCache", "GPUPersistentCache", "Service Worker/CacheStorage",
+      "CachedData", "CachedExtensionVSIXs")),
+    # Firefox and Thunderbird. The mail is not made again, but no desktop touches it, and it stays in its place.
+    (("prefs.js",), ("cache2", "startupCache", "shader-cache", "OfflineCache", "ImapMail", "Mail", "News")),
+)
 
 
 def say(text=""):
@@ -1525,6 +1701,163 @@ def matches(base, pattern):
     return sorted(paths)
 
 
+def left_out_below(base, patterns):
+    """What the patterns mean below base, without what is inside of another one"""
+    roots = []
+    for path in sorted({path for pattern in patterns for path in matches(base, pattern)}, key=lambda path: path.split("/")):
+        if not roots or not is_inside(path, roots[-1]):
+            roots.append(path)
+    return roots
+
+
+def is_inside(path, folder):
+    return path.startswith(folder + "/")
+
+
+def readable_size(size):
+    mib = size // 2**20 + 1
+    return "%d MiB" % mib if mib < 1024 else "%.1f GiB" % (mib / 1024)
+
+
+def printable(path):
+    return "".join(letter if letter.isprintable() else "?" for letter in path)
+
+
+def find_made_again(home, skipped, wanted):
+    """(the caches, stored mail, Wine prefixes and VS Code extensions in the hidden folders, wherever they are;
+    the folders on other filesystems, also btrfs subvolumes; the links to folders that are not in the backup)"""
+    found, elsewhere, links = [], [], []
+    device, top, count, shown = os.stat(home).st_dev, os.path.realpath(home), 0, time.monotonic()
+    folders = [name for name in os.listdir(home) if name.startswith(".")]
+    while folders:
+        path = folders.pop()
+        full = os.path.join(home, path)
+        # A line break cannot be written in the list of patterns: such a folder is copied.
+        if path in skipped or "\n" in path:
+            continue
+        if os.path.islink(full) and os.path.isdir(full):
+            target = os.path.realpath(full)
+            if not target.startswith(top + "/.") and not target.startswith(SYSTEM):
+                links.append(path)
+        if not real_folder(full):
+            continue
+        try:
+            if os.lstat(full).st_dev != device:
+                elsewhere.append(path)
+                continue
+            entries = {entry.name: entry for entry in os.scandir(full)}
+            inside = {name: entry.is_dir(follow_symlinks=False) for name, entry in entries.items()}
+        except OSError:
+            continue
+        count += 1
+        if time.monotonic() - shown > 10:
+            print("    still looking for caches: %d folders so far, now in '%s'" % (count, printable(path)), file=sys.stderr)
+            shown = time.monotonic()
+        folders += [path + "/" + name for name, entry in entries.items() if inside[name] or entry.is_symlink()]
+        if any(path == one or is_inside(path, one) for one in wanted):
+            continue
+        wine = inside.get("drive_c") and ("system.reg" in inside or "user.reg" in inside)
+        extensions = os.path.basename(path) == "extensions" and inside.get("extensions.json") is False
+        if (wine or extensions) and path not in OPENED:
+            found.append(path)
+            skipped = skipped | {path + "/" + name for name in entries}
+            continue
+        here = set()
+        for signs, names in MADE_AGAIN:
+            if any(sign in inside for sign in signs):
+                here.update(path + "/" + name for name in names if real_folder(full + "/" + name))
+        here -= skipped.union(wanted)
+        found += here
+        skipped = skipped | here
+    return sorted(found), sorted(elsewhere), sorted(links)
+
+
+def survey(home, options):
+    """Prints, a line each: what a backup leaves out as patterns and as paths, its size in MiB, and its parts.
+
+    Options: --own PATTERN (always left out), --usual PATTERN (left out unless included), --include PATH"""
+    given = {"--own": [], "--usual": [], "--include": []}
+    for option, value in zip(options[::2], options[1::2]):
+        given[option].append(value)
+    wanted, patterns, skipped = given["--include"], [], set()
+
+    def refuse_inside(folders):
+        for path in wanted:
+            for folder in folders:
+                if is_inside(path, folder):
+                    stop("'--include' names '%s', which is inside of '%s'. That is left out as a whole; take it in "
+                         "as a whole, or not at all. Nothing was copied." % (path, folder))
+
+    for pattern in given["--own"]:
+        meant = matches(home, pattern)
+        for path in wanted:
+            if path in meant:
+                stop("'%s' cannot be taken in: it is left out by '--exclude', or belongs to this script. Nothing was copied." % path)
+        refuse_inside(meant)
+        patterns.append(pattern)
+        skipped.update(meant)
+    for pattern in given["--usual"]:
+        meant = matches(home, pattern)
+        refuse_inside(meant)
+        others = [path for path in meant if not any(path == one or is_inside(path, one) for one in wanted)]
+        # A pattern that also means an included path is replaced by the other paths it means.
+        patterns += [pattern] if others == meant else [escape(path) for path in others if "\n" not in path]
+        skipped.update(others)
+    # Nothing in an included folder is left out, except what is on another filesystem.
+    found, elsewhere, links = find_made_again(home, skipped, wanted)
+    refuse_inside(found + elsewhere)
+    # Named here, so that an empty folder in its place is not in the backup, and a restore leaves it alone.
+    usual = left_out_below(home, patterns[len(given["--own"]):] + [escape(path) for path in found])
+    patterns += [escape(path) for path in found + elsewhere]
+    size, parts, unreadable = add_up(home, patterns)
+    lines = ["pattern " + pattern for pattern in patterns]
+    lines += ["path " + printable(path) for path in usual]
+    lines += ["elsewhere " + printable(path) for path in elsewhere] + ["link " + printable(path) for path in links]
+    lines += ["unreadable %d" % unreadable, "size %d" % (size // 2**20 + 1)]
+    largest = sorted(parts.items(), key=lambda part: -part[1])[:6]
+    lines += ["part %8s  '%s'" % (readable_size(size), printable(name)) for name, size in largest if size >= 2**20]
+    sys.stdout.buffer.write(os.fsencode("\n".join(lines) + "\n"))
+
+
+def escape(path):
+    return re.sub(r"([][\\*?])", r"\\\1", path)
+
+
+def add_up(home, patterns):
+    """(size, {part: size}, number of unreadable files) of a backup. tar itself counts, so that exactly the
+    same files are meant, and each with the size it has in the backup, also one with holes."""
+    entries = sorted(name for name in os.listdir(home) if name.startswith("."))
+    if not entries:
+        stop("found no settings in '%s'" % home)
+    line_form = re.compile(rb"[-dlhbcps][-rwxsStT]{9}\S* \S+ +(\d+) \S+ \S+ (.+)")
+    parts, part_names, files, total, shown = {}, {}, 0, 0, time.monotonic()
+    with tempfile.TemporaryFile() as messages:
+        command = ["tar", "--create", "-vv", "--totals", "--quoting-style=literal", "--anchored", "--no-wildcards-match-slash"]
+        command += ["--exclude=" + pattern for pattern in patterns]
+        command += ["-C", home, "--one-file-system", "--file=/dev/null", "--"] + entries
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=messages, env=dict(os.environ, LC_ALL="C")) as tar:
+            for line in tar.stdout:
+                entry = line_form.match(line)
+                if not entry:
+                    continue
+                size, pieces = int(entry[1]), entry[2].rstrip(b"/").split(b"/", 3)
+                start = b"/".join(pieces[:3])
+                if start not in part_names:
+                    part_names[start] = parts_of({os.fsdecode(start): ("file",)})[0]
+                part = part_names[start]
+                parts[part] = parts.get(part, 0) + size
+                files, total = files + 1, total + size
+                if time.monotonic() - shown > 10:
+                    print("    still adding up: %d files, %s so far, now in '%s'" % (files, readable_size(total), printable(part)), file=sys.stderr)
+                    shown = time.monotonic()
+        messages.seek(0)
+        told = messages.read()
+    counted = re.search(rb"^Total bytes written: (\d+)", told, re.MULTILINE)
+    if not counted:
+        stop("could not add up the size of '%s': %s" % (home, os.fsdecode(told[-300:])))
+    return int(counted[1]), parts, len(re.findall(rb"(?:Cannot|Permission denied)[^\n]*$", told, re.MULTILINE))
+
+
 def files_below(base, part, skipped=()):
     """The files and links in a part, without the skipped paths"""
     if part in skipped or not os.path.lexists(os.path.join(base, part)):
@@ -1568,12 +1901,25 @@ def cannot_move(home, part):
             return "'%s' belongs to another account, probably root" % path
         if info.st_uid != os.geteuid() and os.stat(parent).st_mode & stat.S_ISVTX and os.stat(parent).st_uid != os.geteuid():
             return "'%s' belongs to another account" % path
+        inside = [place for place in mounted() if is_inside(place, os.path.join(os.path.realpath(home), part))]
+        if inside:
+            return "'%s' is another filesystem; unmount it first" % inside[0]
     return None
+
+
+def mounted():
+    """Where other filesystems are mounted. One inside of a folder would move away with it."""
+    try:
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="surrogateescape") as file:
+            places = [line.split(" ")[4] for line in file]
+    except OSError:
+        return []
+    return [re.sub(r"\\([0-7]{3})", lambda code: chr(int(code[1], 8)), place) for place in places]
 
 
 def compare(found, home, parts, left_out):
     """What in the parts is not in the backup, and what is another version there"""
-    skipped = {path for pattern in left_out for path in matches(home, pattern)}
+    skipped = set(left_out_below(home, left_out))
     new, changed = [], []
     for part in parts:
         for path in files_below(home, part, skipped):
@@ -1693,15 +2039,13 @@ def finish(work, home):
             else:
                 move(place, before)
         move(new, place)
-    # What the backup left out inside an exchanged folder goes back to its place.
-    returned = plan.setdefault("returned", [])
-    for pattern in plan["left_out"]:
-        for path in matches(work + "/before", pattern):
-            if os.path.lexists(os.path.join(home, path)):
-                continue
-            returned.append(path)
-            save(work + "/plan.json", json.dumps(plan))
-            move(work + "/before/" + path, os.path.join(home, path))
+    # What the backup left out inside an exchanged folder goes back to its place, by
+    # renaming, whatever its size. All of it is noted first; 'undo' looks at what moved.
+    back = [path for path in left_out_below(work + "/before", plan["left_out"]) if place_is_free(home, path)]
+    plan["returned"] = sorted(set(plan.get("returned", []) + back))
+    save(work + "/plan.json", json.dumps(plan))
+    for path in back:
+        move(work + "/before/" + path, os.path.join(home, path))
     close_again(home, plan["modes_new"])
     close_again(work + "/before", plan["modes_before"])
     if shutil.which("restorecon"):
@@ -1709,6 +2053,17 @@ def finish(work, home):
                        stderr=subprocess.DEVNULL, check=False)
     save(work + "/state", "done\n")
     report(work, home, plan)
+
+
+def place_is_free(home, path):
+    """Nothing is there, and no link or file is where a folder above it should be"""
+    if os.path.lexists(os.path.join(home, path)):
+        return False
+    while path:
+        path = os.path.dirname(path)
+        if os.path.lexists(os.path.join(home, path)) and not real_folder(os.path.join(home, path)):
+            return False
+    return True
 
 
 def report(work, home, plan):
@@ -1811,6 +2166,9 @@ def main():
             describe(found, home, parts, left_out)
         return
     home = rest[0]
+    if command == "survey":
+        survey(home, rest[1:])
+        return
     if command == "unfinished":
         for work in restores(home, "moving", "undoing")[-1:]:
             print(state_of(work) + "\t" + work)
@@ -1824,6 +2182,8 @@ def main():
 try:
     main()
 except KeyboardInterrupt:
+    if sys.argv[1] == "survey":
+        sys.exit(130)
     stop("stopped. If files were being moved already: the same command again offers to carry on, or to take it all back.")
 except OSError as error:
     stop("%s. If files were being moved already: the same command again offers to carry on, or to take it all back." % error)
@@ -2249,7 +2609,7 @@ check_system
 case $command_name in
     walkthrough)
         check_other_cutefish
-        check_excludes
+        check_backup_paths
         checks_for_build
         check_space 'the install' /usr "$min_install_mib"
         if $dry_run; then
@@ -2258,19 +2618,21 @@ case $command_name in
             dry_run_install
             exit 0
         fi
+        if (( ${#backup_includes[@]} )); then
+            note "looking whether '--include' can be used ..."
+            survey_home
+        fi
         say "What this script will do"
         note "1. Build Cutefish from source in a container: 25 minutes to over an hour, about 4 GB."
         note "   Your system is not changed by that. Ctrl+C stops it; the same command carries on."
-        note "2. Offer a backup of the settings and logins in your home folder."
+        note "2. Offer a backup of the settings and logins in your home folder. Its size is shown"
+        note "   before anything is copied, and then you decide. Recommended if you will log in to"
+        note "   Cutefish with this account."
         note "3. Install the packages with 'sudo dnf', after one more question."
         note "Your present desktop and login screen stay. '$script_name uninstall' removes Cutefish again."
         ask "Start?" true || fail "stopped; nothing was changed"
         run_build
-        if ask "Make a backup of your settings and logins now? Recommended if you will log in to Cutefish with this account." true; then
-            run_backup || true
-        else
-            note "no backup was made; '$script_name backup' makes one at any time."
-        fi
+        run_backup || note "'$script_name backup' makes one at any time."
         run_install
         report_install ;;
     build)
