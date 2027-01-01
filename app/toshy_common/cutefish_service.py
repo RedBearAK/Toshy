@@ -13,7 +13,7 @@ Toshy sets there, and when, is in 'cutefish_keyboard.py'.
 It must load on Python 3.6 or later before Toshy's venv exists, so it imports only the standard
 library.
 """
-__version__ = '20261229'
+__version__ = '20261231'
 
 import ast
 import json
@@ -49,6 +49,10 @@ SHIFT, CONTROL, ALT, META = 1, 2, 4, 8
 SUPER_TAP               = (0xffeb, 0)                   # Super_L: Cutefish's own key for the Launchpad
 TOSHY_LAUNCHPAD_KEY     = (0xff1b, META)                # Super+Escape: what the installer sets
 
+# The bus itself. Asking it about a name starts no service, unlike a call to the name.
+BUS_NAME                = 'org.freedesktop.DBus'
+BUS_PATH                = '/org/freedesktop/DBus'
+
 DBUS_TOOLS              = ('busctl', 'gdbus', 'dbus-send')
 CALL_TIMEOUT_SECONDS    = 10
 
@@ -68,6 +72,21 @@ def run_dbus_tool(cmd_lst, limit=CALL_TIMEOUT_SECONDS) -> 'str | None':
     except (OSError, subprocess.SubprocessError):
         return None
     return result.stdout if result.returncode == 0 else None
+
+
+def name_has_owner(name, limit=CALL_TIMEOUT_SECONDS) -> 'bool':
+    """True if a program has the name on the session bus now. Starts none for it."""
+    tool = dbus_tool()
+    method = 'NameHasOwner'
+    cmd_lst = {
+        'busctl':       ['busctl', '--user', 'call', BUS_NAME, BUS_PATH, BUS_NAME, method, 's', name],
+        'gdbus':        ['gdbus', 'call', '--session', '--dest', BUS_NAME, '--object-path', BUS_PATH,
+                            '--method', f'{BUS_NAME}.{method}', name],
+        'dbus-send':    ['dbus-send', '--session', '--print-reply=literal', f'--dest={BUS_NAME}', BUS_PATH,
+                            f'{BUS_NAME}.{method}', f'string:{name}'],
+    }.get(tool)
+    output = run_dbus_tool(cmd_lst, limit) if cmd_lst else None
+    return (output or '').strip() in ('b true', '(true,)', 'boolean true')
 
 
 def mode_or_none(text) -> 'str | None':

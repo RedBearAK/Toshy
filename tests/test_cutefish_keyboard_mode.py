@@ -4,14 +4,15 @@ tests/test_cutefish_keyboard_mode.py
 
 Toshy's change of Cutefish's keyboard mode to 'pc' and of its Launchpad's key, and the way back at
 uninstall ('toshy_common/cutefish_keyboard.py' and 'cutefish_service.py'); where the installer and
-the tweak 'cutefish-keys' use them; the warning when the config starts in the mode 'command'; and
-the config's reading of the Launchpad's key.
+the tweak 'cutefish-keys' use them; the warning when the config starts in the mode 'command', also
+when Cutefish answers or shows notifications only later; and the config's reading of the Launchpad's key.
 
 The D-Bus tools are stand-ins in a temporary folder that is the whole PATH. They keep the mode and
 the shortcuts in a file, write down each call, and answer in the form of the real 'busctl', 'gdbus'
-or 'dbus-send', with the rules of Cutefish's own shortcuts service.
+or 'dbus-send', with the rules of Cutefish's own shortcuts service. 'notify-send' is one too, and the
+pauses of the warning are on a clock that only the test moves.
 """
-__version__ = '20261229'
+__version__ = '20261231'
 
 import io
 import os
@@ -19,6 +20,10 @@ import ast
 import sys
 import json
 import contextlib
+import subprocess
+import time
+
+from types import SimpleNamespace
 
 import pytest
 
@@ -29,6 +34,7 @@ from tests.test_setup_polo_provider import installer, _StandIn     # noqa: E402
 from tests.test_window_check import _run_command                   # noqa: E402
 from toshy_common.env_context import WM_UNIDENTIFIED_BY_LOGIC     # noqa: E402
 from toshy_common import cutefish_keyboard                         # noqa: E402
+from toshy_common.notification_manager import NotificationManager       # noqa: E402
 from toshy_common.cutefish_service import SUPER_TAP, TOSHY_LAUNCHPAD_KEY           # noqa: E402
 from toshy_common.env_context import EnvironmentContext            # noqa: E402
 from toshy_common.spotlight_input import SLOT_LAUNCHER_UI, resolve_outputs           # noqa: E402
@@ -41,6 +47,12 @@ with open(folder + '/calls', 'a') as calls:
     calls.write(json.dumps([tool] + args) + '\\n')
 with open(folder + '/service') as service_file:
     service = json.load(service_file)
+if any('NameHasOwner' in arg for arg in args):
+    # The bus answers this, also when Cutefish does not
+    assert args[-1].replace('string:', '') == 'org.freedesktop.Notifications'
+    has_owner = str(service['shows_notices']).lower()
+    print({{'busctl': 'b ' + has_owner, 'gdbus': '(%s,)' % has_owner, 'dbus-send': '   boolean ' + has_owner}}[tool])
+    sys.exit()
 if service['mode'] is None:
     sys.exit('The name org.cutefish.Keyboard1 was not provided by any .service files')
 if any('Shortcuts1' in arg for arg in args):
@@ -110,13 +122,16 @@ class Cutefish:
             tool = self.folder / 'bin' / name
             tool.write_text(TOOL_TEXT.format(python=sys.executable, folder=str(self.folder)))
             tool.chmod(0o755)
+        # Only looked for, where a test gives the config a sender of its own
+        (self.folder / 'bin' / 'notify-send').write_text('#!/bin/sh\nexit 1\n')
+        (self.folder / 'bin' / 'notify-send').chmod(0o755)
 
     def has(self, mode, accepts=('pc', 'command', 'other-mode'), answer=None, launchpad=(SUPER_TAP,), others=None,
-            refuses_keys=False, shortcuts_answer=None):
+            refuses_keys=False, shortcuts_answer=None, shows_notices=True):
         keys = {'toggle-app-list': launchpad, 'stop-screen-recording': [[0xff1b, 10]], **(others or {})}
         (self.folder / 'service').write_text(json.dumps({
             'mode': mode, 'accepts': accepts, 'answer': answer, 'keys': {'pc': keys}, 'refuses_keys': refuses_keys,
-            'shortcuts_answer': shortcuts_answer}))
+            'shortcuts_answer': shortcuts_answer, 'shows_notices': shows_notices}))
 
     @property
     def launchpad(self):
@@ -618,7 +633,7 @@ def _start(notices):
     """What the config logs when it starts; its notifications go to 'notices'."""
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
-        cutefish_keyboard.start_mode_check(lambda **notice: notices.append(notice)).join(timeout=30)
+        cutefish_keyboard.start_mode_check(lambda **notice: notices.append(notice) or True).join(timeout=30)
     return output.getvalue()
 
 
@@ -651,11 +666,183 @@ def test_a_start_in_the_mode_command_warns(cutefish, tmp_path, monkeypatch):
 def test_a_start_in_any_other_state_is_silent(cutefish, tmp_path, monkeypatch):
     monkeypatch.setenv('XDG_RUNTIME_DIR', str(tmp_path))
     notices = []
-    for settings in ({'mode': 'pc'}, {'mode': 'other-mode'}, {'mode': None}, {'mode': 'command', 'answer': 'u 7'}):
+    for settings in ({'mode': 'pc'}, {'mode': 'other-mode'}):
         cutefish.has(**settings)
         assert (_start(notices), notices) == ('', []), settings
+
+
+class _Login:
+    """A login on a clock that only the config's pauses move: after each, 'changes' has what is new by then."""
+
+    def __init__(self, cutefish, tmp_path, monkeypatch):
+        self.now, self.changes, self.cutefish = 0, {}, cutefish
+        monkeypatch.setenv('XDG_RUNTIME_DIR', str(tmp_path))
+        monkeypatch.setattr(cutefish_keyboard, 'time', SimpleNamespace(
+            sleep=self.sleep, monotonic=lambda: self.now, time=time.time))
+
+    def sleep(self, seconds):
+        assert seconds >= 1, 'a busy loop'
+        self.now += seconds
+        for moment in sorted(moment for moment in self.changes if moment <= self.now):
+            self.cutefish.has(**self.changes.pop(moment))
+
+
+@pytest.fixture
+def login(cutefish, tmp_path, monkeypatch):
+    return _Login(cutefish, tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize('tool', ['busctl', 'gdbus', 'dbus-send'])
+def test_a_cutefish_that_answers_late_still_gets_the_notice(cutefish, login, tool):
+    cutefish.tools(tool)
+    cutefish.has(None, shows_notices=False)
+    login.changes = {9: {'mode': 'command', 'shows_notices': False}, 31: {'mode': 'command'}}
+    notices = []
+    text = _start(notices)
+    assert len(notices) == 1 and 31 <= login.now <= 33
+    in_order = [text.index(words) for words in (
+        "Waiting for Cutefish's answer about its keyboard mode, for about 60 s", "keyboard mode: command",
+        'Cutefish is remapping the keys too', "Waiting for a program that shows notifications", ': there.')]
+    assert in_order == sorted(in_order), text
+    # The question is to the bus: a call to the name could start another desktop's service
+    assert not [call for call in cutefish.calls() if 'org.freedesktop.Notifications' in ' '.join(call)
+                and 'NameHasOwner' not in ' '.join(call)]
+
+
+def test_a_late_answer_that_is_pc_gives_no_warning(cutefish, login):
+    cutefish.has(None)
+    login.changes = {9: {'mode': 'pc'}}
+    notices = []
+    text = _start(notices)
+    assert notices == [] and '(EE)' not in text and 'keyboard mode: pc' in text
+
+
+def test_no_answer_ends_the_wait(cutefish, login):
+    notices = []
+    for settings in ({'mode': None}, {'mode': 'command', 'answer': 'u 7'}):
+        cutefish.has(**settings)
+        login.now = 0
+        text = _start(notices)
+        assert notices == [] and 60 <= login.now <= 62 and 'given up' in text and '(EE)' not in text, settings
+    cutefish.has('command', shows_notices=False)
+    login.now = 0
+    text = _start(notices)
+    assert notices == [] and 60 <= login.now <= 62 and 'given up' in text and text.count('(EE)') == 1
+    # Nothing was shown, so the next start may show it
+    cutefish.has('command')
+    _start(notices)
+    assert len(notices) == 1
+
+
+def test_a_mode_changed_during_the_wait_needs_no_notice(cutefish, login):
+    cutefish.has('command', shows_notices=False)
+    login.changes = {9: {'mode': 'pc', 'shows_notices': False}, 31: {'mode': 'pc'}}
+    notices = []
+    text = _start(notices)
+    assert notices == [] and 31 <= login.now <= 33 and "it is 'pc' now" in text
+
+
+def test_a_notification_that_fails_or_hangs_is_sent_again(cutefish, login, tmp_path, monkeypatch):
+    """With the real NotificationManager and a stand-in for 'notify-send'."""
+    monkeypatch.setattr(cutefish_keyboard, 'SEND_LIMIT_SECS', 1)
+    sent_path = tmp_path / 'sent'
+    notify_send = tmp_path / 'bin' / 'notify-send'
+    for trouble in ('exit 1', 'exec /bin/sleep 20', None):
+        sent_path.write_text('')
+        cutefish.tools('busctl')
+        # Its first notification has the trouble. It takes '-p', with which the config's would be replaced
+        notify_send.write_text(f"""#!/bin/sh
+[ "$1" = --help ] && echo --print-id && exit
+echo "$*" >> '{sent_path}'
+[ -e '{tmp_path}/troubled' ] && exit
+: > '{tmp_path}/troubled'
+{trouble}
+""")
+        notify_send.chmod(0o755)
+        if trouble is None:
+            notify_send.unlink()
+        for name in ('troubled', cutefish_keyboard.NOTICE_FILE):
+            if (tmp_path / name).exists():
+                (tmp_path / name).unlink()
+        output = io.StringIO()
+        login.now = 0
+        with contextlib.redirect_stdout(output):
+            thread = cutefish_keyboard.start_mode_check(NotificationManager(title='Toshy').send_notification)
+            thread.join(timeout=30)
+        assert not thread.is_alive()
+        sent = [line for line in sent_path.read_text().splitlines() if line]
+        text = output.getvalue()
+        if trouble is None:
+            assert sent == [] and login.now == 0 and "'notify-send' is not installed" in text, text
+            continue
+        assert len(sent) == 2 and login.now == 2 and ': sent.' in text, (trouble, sent, text)
+        assert all('--urgency=critical' in line and ' -r ' not in line for line in sent), sent
+
+
+def test_a_config_that_starts_again_at_once_shows_one_notice(cutefish, login, tmp_path):
+    """At a login the first start can end before anything can show the notice."""
+    notices = []
+    cutefish.has('command', shows_notices=False)
+    _start(notices)
+    cutefish.has('command')
+    _start(notices)
+    assert len(notices) == 1
+    # Each start counts from the one before, so that a longer row shows no second one
+    notice_path = tmp_path / cutefish_keyboard.NOTICE_FILE
+    for pause in (5, 20, 25):
+        earlier = notice_path.stat().st_mtime - pause
+        os.utime(notice_path, (earlier, earlier))
+        text = _start(notices)
+        assert len(notices) == 1 and 'one was sent a moment ago' in text, pause
+
+
+def _start_with(outcomes):
+    """How often a start sends, and what it logs. Each outcome is an exception or what the sender
+    returns; the last one stays."""
+    attempts = []
+
+    def sender(**_notice):
+        outcome = outcomes[min(len(attempts), len(outcomes) - 1)]
+        attempts.append(outcome)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    with contextlib.redirect_stdout(io.StringIO()) as output:
+        cutefish_keyboard.start_mode_check(sender).join(timeout=30)
+    return len(attempts), output.getvalue()
+
+
+def test_a_failed_notification_leaves_it_to_the_next_start(cutefish, login, tmp_path):
+    for failure in (False, OSError('no such program')):
+        login.now = 0
+        attempts, text = _start_with([failure])
+        assert attempts > 2 and 'given up' in text and text.count("'notify-send' failed") == 1, text
+        assert not (tmp_path / cutefish_keyboard.NOTICE_FILE).exists()
+    assert _start_with([True])[0] == 1
+
+
+def test_a_notification_without_an_answer_is_sent_at_most_twice(cutefish, login, tmp_path):
+    """It can have arrived each time."""
+    hangs = subprocess.TimeoutExpired('notify-send', 10)
+    for outcomes, total in (([hangs], 2), ([hangs, False], 2), ([False, False, hangs], 4)):
+        attempts, text = _start_with(outcomes)
+        assert attempts == total and 'given up after a second try' in text and 'did not end within' in text, text
+        assert _start_with([True])[0] == 0, 'the next start shows it again'
+        (tmp_path / cutefish_keyboard.NOTICE_FILE).unlink()
+
+
+def test_what_is_missing_is_named_without_a_wait(cutefish, login):
     cutefish.tools()
-    assert (_start(notices), notices) == ('', [])
+    attempts, text = _start_with([True])
+    assert (attempts, login.now) == (0, 0) and "none of 'busctl', 'gdbus', 'dbus-send' is installed" in text
+
+
+def test_a_cutefish_that_stops_answering_is_named(cutefish, login, monkeypatch):
+    answers = ['command', None, None, 'command']
+    monkeypatch.setattr(cutefish_keyboard, 'read_mode', lambda limit: answers.pop(0))
+    attempts, text = _start_with([True])
+    assert attempts == 1 and text.count('Cutefish did not answer') == 1 and "'notify-send' failed" not in text
 
 
 def test_the_report_names_the_mode(cutefish):

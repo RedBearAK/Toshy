@@ -29,7 +29,7 @@ the Launchpad's key was changed.
 It must load on Python 3.6 or later before Toshy's venv exists, so it imports only the standard
 library and modules of 'toshy_common' that do the same.
 """
-__version__ = '20261229'
+__version__ = '20261231'
 
 import os
 import re
@@ -43,8 +43,8 @@ from subprocess import DEVNULL, PIPE
 
 from toshy_common import cutefish_service
 from toshy_common.cutefish_service import (CUTEFISH_COMPOSITOR, LAUNCHPAD_ACTION, SUPER_TAP, TOSHY_LAUNCHPAD_KEY,
-                                            key_text, mode_or_none, read_mode, set_mode)
-from toshy_common.logger import error
+                                            key_text, mode_or_none, name_has_owner, read_mode, set_mode)
+from toshy_common.logger import error, log
 from toshy_common.toshy_folders import config_folder
 
 PC_MODE                 = 'pc'
@@ -61,6 +61,12 @@ TURN_ON_COMMANDS        = ('toshy-services-enable', 'toshy-services-start')     
 CANNOT_ASK              = 'Cutefish cannot be asked from here (an ssh login, or no Cutefish session)'
 
 START_CHECK_LIMIT_SECS  = 3
+# At a login the config can be ready before Cutefish is: its compositor has the name of the keyboard
+# service early, and answers only when its displays are up
+WAIT_LIMIT_SECS         = 60        # for each step: the mode, a program that shows notifications, the sending
+WAIT_PAUSE_SECS         = 2
+SEND_LIMIT_SECS         = 10
+NOTIFICATIONS_NAME      = 'org.freedesktop.Notifications'
 NOTICE_PAUSE_SECS       = 30        # longer than the pause between two starts of a service that keeps failing
 NOTICE_FILE             = 'toshy-cutefish-mode-notice'
 CONFIG_SERVICE          = 'toshy-config.service'
@@ -288,44 +294,125 @@ def remove_tweaks(again_command):
         _reload_running_config()
 
 
-def _notice_is_due() -> 'bool':
-    """False if the last one was a moment ago: a service that keeps failing starts again and again.
-    Every start counts, so that a longer row of them shows only the first."""
+def _notice_path() -> 'str | None':
     runtime_dir = os.environ.get('XDG_RUNTIME_DIR', '')
-    if not os.path.isabs(runtime_dir):
-        return True
-    notice_path = os.path.join(runtime_dir, NOTICE_FILE)
-    try:
-        is_due = not 0 <= time.time() - os.stat(notice_path).st_mtime < NOTICE_PAUSE_SECS
-    except OSError:
-        is_due = True
+    return os.path.join(runtime_dir, NOTICE_FILE) if os.path.isabs(runtime_dir) else None
+
+
+def _mark_notice():
+    notice_path = _notice_path()
+    if notice_path is None:
+        return
     try:
         with open(notice_path, 'w', encoding='utf-8'):
             pass
         os.utime(notice_path, None)
     except OSError:
         pass
-    return is_due
+
+
+def _notice_is_due() -> 'bool':
+    """False if one was shown a moment ago: a service that keeps failing starts again and again.
+    Each start after a shown one counts too, so that a longer row of them shows only the first."""
+    notice_path = _notice_path()
+    if notice_path is None:
+        return True
+    try:
+        return not 0 <= time.time() - os.stat(notice_path).st_mtime < NOTICE_PAUSE_SECS
+    except OSError:
+        return True
+
+
+def _ask_until_answered(ask, awaited) -> 'str | None':
+    """What ask() returns, asked again with pauses while that is None, for a limited time. The log
+    says what is waited for and how it ended, if the first answer was None."""
+    started = time.monotonic()
+    answer = ask()
+    if answer is not None:
+        return answer
+    log(f"Waiting for {awaited}, for about {WAIT_LIMIT_SECS} s.")
+    while answer is None and time.monotonic() - started < WAIT_LIMIT_SECS:
+        time.sleep(WAIT_PAUSE_SECS)
+        answer = ask()
+    log(f"Waited {time.monotonic() - started:.0f} s for {awaited}: {answer or 'given up'}.")
+    return answer
+
+
+def _send_notice(send_notification, troubles) -> 'str | None':
+    """Send the notification if the mode is still 'command'. How that ended, or None if it has to
+    be tried again. 'troubles' is a list for what went wrong in the tries so far; each is logged once."""
+    def note(trouble):
+        if trouble not in troubles:
+            troubles.append(trouble)
+            log(f"The notification about Cutefish's keyboard mode was not sent: {trouble}.")
+
+    timed_out = f"'notify-send' did not end within {SEND_LIMIT_SECS} s"
+    # Cutefish's compositor has both the mode and the notifications, so its answer also says that it
+    # is not too busy for one
+    mode = read_mode(START_CHECK_LIMIT_SECS)
+    if mode is None:
+        note('Cutefish did not answer')
+        return None
+    if mode != COMMAND_MODE:
+        log(f"No notification about Cutefish's keyboard mode: it is '{mode}' now.")
+        return 'not needed'
+    is_last_try = timed_out in troubles
+    try:
+        # Not one that replaces another, so that the config's next notification does not replace it.
+        # Has to fit the four lines of Cutefish's notifications.
+        was_sent = send_notification(message=f"Cutefish remaps the keys too, so shortcuts are wrong. To fix it: "
+                                                f"'{TWEAK_COMMAND}'. To keep Cutefish's keys: "
+                                                f"'{' ; '.join(TURN_OFF_COMMANDS)}'.",
+                                        urgency='critical', replace_previous=False, limit=SEND_LIMIT_SECS)
+    except subprocess.TimeoutExpired:
+        # It may have arrived all the same, so it counts as shown, and there is only one more try
+        _mark_notice()
+        note(timed_out)
+        was_sent = False
+    except (OSError, subprocess.SubprocessError):
+        was_sent = False
+    if was_sent:
+        _mark_notice()
+        return 'sent'
+    if is_last_try:
+        return 'given up after a second try'
+    if timed_out not in troubles:
+        note("'notify-send' failed")
+    return None
 
 
 def _check_mode(send_notification):
-    if read_mode(START_CHECK_LIMIT_SECS) != COMMAND_MODE:
+    if cutefish_service.dbus_tool() is None:
+        tools_text = "', '".join(cutefish_service.DBUS_TOOLS)
+        log(f"Cutefish's keyboard mode cannot be read: none of '{tools_text}' is installed.")
+        return
+    mode = _ask_until_answered(lambda: read_mode(START_CHECK_LIMIT_SECS), "Cutefish's answer about its keyboard mode")
+    if mode != COMMAND_MODE:
         return
     error(f"Cutefish is remapping the keys too, so shortcuts will be wrong. Choose one of the two:\n"
             f"       Toshy's remapping: run '{TWEAK_COMMAND}',\n"
             f"         or {SETTINGS_WORDS},\n"
             f"         {RESTART_WORDS}\n"
             f"       Cutefish's own remapping: turn Toshy off with '{' ; '.join(TURN_OFF_COMMANDS)}'")
-    if _notice_is_due():
-        # Has to fit the four lines of Cutefish's notifications
-        send_notification(message=f"Cutefish remaps the keys too, so shortcuts are wrong. To fix it: "
-                                    f"'{TWEAK_COMMAND}'. To keep Cutefish's keys: "
-                                    f"'{' ; '.join(TURN_OFF_COMMANDS)}'.", urgency='critical')
+    if not _notice_is_due():
+        _mark_notice()
+        log("No notification about Cutefish's keyboard mode: one was sent a moment ago.")
+        return
+    if not shutil.which('notify-send'):
+        log("No notification about Cutefish's keyboard mode: 'notify-send' is not installed.")
+        return
+    troubles = []
+    # Sent before, it could be lost, or start the notification service of another desktop
+    if _ask_until_answered(lambda: 'there' if name_has_owner(NOTIFICATIONS_NAME, START_CHECK_LIMIT_SECS) else None,
+                            f"a program that shows notifications ('{NOTIFICATIONS_NAME}')"):
+        _ask_until_answered(lambda: _send_notice(send_notification, troubles),
+                            "the notification about Cutefish's keyboard mode to be sent")
 
 
 def start_mode_check(send_notification) -> 'threading.Thread':
-    """Warn if Cutefish remaps the keys itself now. Read once, in a thread of its own, so that the
-    config does not wait for it. An unknown mode or no answer gives no warning."""
+    """Warn if Cutefish remaps the keys itself now. In a thread of its own, so that the config does
+    not wait for it: at a login Cutefish may answer, and show notifications, only later. An unknown
+    mode or no answer gives no warning. 'send_notification' is NotificationManager's."""
     thread = threading.Thread(target=_check_mode, args=(send_notification,), name='cutefish-mode-check', daemon=True)
     thread.start()
     return thread
