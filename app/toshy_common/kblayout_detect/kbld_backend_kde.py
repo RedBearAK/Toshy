@@ -2,17 +2,20 @@
 """KDE Plasma keyboard-layout backend.
 
 Resolves the active layout via org.kde.KeyboardLayouts (getLayout plus the
-layoutChanged signal) and maps the index to (layout, variant) through kxkbrc,
-or through the system keyboard configuration (systemd-localed, then
-/etc/default/keyboard) when kxkbrc lists no layouts.
-Split out verbatim from the former single-module kblayout_detect; behavior is
-unchanged. Backends never import each other - only kbld_backend_base and the
-shared kblayout_common types.
+layoutChanged signal) and maps the index to (layout, variant) through kxkbrc.
+When kxkbrc lists no layouts, Plasma uses the system keyboard settings, and so
+does this backend: on Wayland as Plasma passed them on at login
+(XKB_DEFAULT_LAYOUT and XKB_DEFAULT_VARIANT), then from systemd-localed, or from
+/etc/default/keyboard where localed can't tell.
+
+Backends never import each other - only kbld_backend_base and the shared
+kblayout_common types.
 """
 
 __version__ = '20261231'
 
 import os
+import shlex
 import threading
 
 
@@ -47,19 +50,31 @@ LOCALE1_DBUS_INTERFACE  = 'org.freedesktop.locale1'
 SYSTEM_KEYBOARD_PATH    = '/etc/default/keyboard'
 
 
+def split_xkb_layouts(layouts_str, variants_str):
+    """Split comma-separated XKB layout and variant strings into parallel lists.
+
+    Returns (layout_lst, variant_lst), both the same length, where a missing or
+    empty variant is the empty string, or ([], []) when no layout is given.
+    """
+    if not layouts_str.strip():
+        return [], []
+    layout_lst = [item.strip() for item in layouts_str.split(',')]
+    variant_lst = [item.strip() for item in variants_str.split(',')]
+    variant_lst += [''] * (len(layout_lst) - len(variant_lst))
+    return layout_lst, variant_lst[:len(layout_lst)]
+
+
 def parse_kxkbrc_layouts(text):
     """Parse a kxkbrc file's [Layout] section into parallel lists.
 
-    Returns (layout_lst, variant_lst), both the same length, where a missing
-    or empty variant is the empty string. Returns ([], []) if there is no
-    usable [Layout] section. KDE writes LayoutList and VariantList as
-    positionally-parallel, comma-separated values, e.g.
+    Returns (layout_lst, variant_lst) as split_xkb_layouts does, or ([], [])
+    if there is no usable [Layout] section. KDE writes LayoutList and
+    VariantList as positionally-parallel, comma-separated values, e.g.
 
         LayoutList=us,us,fr
         VariantList=,mac-iso,azerty
     """
-    layout_lst = []
-    variant_lst = []
+    values = {'LayoutList': '', 'VariantList': ''}
     in_layout_section = False
 
     for raw_line in text.splitlines():
@@ -74,49 +89,28 @@ def parse_kxkbrc_layouts(text):
 
         key, _, value = line.partition('=')
         key = key.strip()
-        value = value.strip()
+        if key in values:
+            values[key] = value.strip()
 
-        if key == 'LayoutList':
-            layout_lst = [item.strip() for item in value.split(',')] if value else []
-        elif key == 'VariantList':
-            variant_lst = [item.strip() for item in value.split(',')] if value else []
-
-    # Keep the variant list aligned to the layout list length.
-    while len(variant_lst) < len(layout_lst):
-        variant_lst.append('')
-    variant_lst = variant_lst[:len(layout_lst)]
-
-    return layout_lst, variant_lst
-
-
-def split_xkb_layouts(layouts_str, variants_str):
-    """Split comma-separated XKB layout and variant strings into parallel lists.
-
-    Same shape as parse_kxkbrc_layouts: the variant list is padded with empty
-    strings (or cut) to the layout list's length.
-    """
-    layout_lst = [item.strip() for item in layouts_str.split(',')] if layouts_str.strip() else []
-    variant_lst = [item.strip() for item in variants_str.split(',')] if variants_str.strip() else []
-    while len(variant_lst) < len(layout_lst):
-        variant_lst.append('')
-    return layout_lst, variant_lst[:len(layout_lst)]
+    return split_xkb_layouts(values['LayoutList'], values['VariantList'])
 
 
 def parse_etc_default_keyboard(text):
     """Parse XKBLAYOUT and XKBVARIANT from /etc/default/keyboard text.
 
-    Returns (layout_lst, variant_lst) as split_xkb_layouts does, or ([], [])
-    when the file sets no layout.
+    The file holds shell assignments, so values can be quoted and followed by a
+    comment. Returns (layout_lst, variant_lst) as split_xkb_layouts does.
     """
     values = {'XKBLAYOUT': '', 'XKBVARIANT': ''}
     for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith('#') or '=' not in line:
+        try:
+            words = shlex.split(raw_line, comments=True)
+        except ValueError:          # a quote that is not closed
             continue
-        key, _, value = line.partition('=')
-        key = key.strip()
-        if key in values:
-            values[key] = value.strip().strip('"\'')
+        for word in words:
+            key, _, value = word.partition('=')
+            if key in values:
+                values[key] = value
     return split_xkb_layouts(values['XKBLAYOUT'], values['XKBVARIANT'])
 
 
@@ -130,6 +124,9 @@ class KdeBackend(LayoutBackend):
     that the D-Bus longName only describes in prose. getLayoutsList() is used
     as a cross-check (its shortNames must match the leading slice of kxkbrc's
     LayoutList) and as the source of the human-readable label.
+
+    When kxkbrc lists no layouts, the system keyboard settings take its place,
+    with the same cross-check; see _read_layout_sources.
     """
 
     name = 'kde-dbus'
@@ -141,6 +138,7 @@ class KdeBackend(LayoutBackend):
 
     def __init__(self):
         self._init_watch_state()
+        self.session_type = None    # the registry sets it
         self._table = []        # list of LayoutSpec, indexed by layout index
         self._sub_ids = []
 
@@ -187,59 +185,75 @@ class KdeBackend(LayoutBackend):
             return [], []
         return parse_kxkbrc_layouts(text)
 
-    def _read_locale1_xkb(self):
-        """Read the system XKB layouts from systemd-localed (org.freedesktop.locale1)."""
-        try:
-            system_bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
-            values = []
-            for prop_name in ('X11Layout', 'X11Variant'):
-                reply = system_bus.call_sync(
-                    LOCALE1_DBUS_SERVICE, LOCALE1_DBUS_PATH,
-                    'org.freedesktop.DBus.Properties', 'Get',
-                    GLib.Variant('(ss)', (LOCALE1_DBUS_INTERFACE, prop_name)),
-                    GLib.VariantType.new('(v)'),
-                    Gio.DBusCallFlags.NONE, KDE_DBUS_TIMEOUT_MS, None,
-                )
-                values.append(reply.unpack()[0])
-        except Exception:
+    def _read_login_env(self):
+        """Read the system layouts as Plasma passed them to KWin at login.
+
+        startplasma-wayland sets these variables from systemd-localed, and the
+        session's services inherit them. Unlike localed itself, they don't
+        change when the system settings are changed during the session, and
+        neither does the layout that KWin uses. Plasma on X11 doesn't use them.
+        """
+        if (self.session_type or '').casefold() != 'wayland':
             return [], []
-        return split_xkb_layouts(values[0], values[1])
+        return split_xkb_layouts(
+            os.environ.get('XKB_DEFAULT_LAYOUT', ''),
+            os.environ.get('XKB_DEFAULT_VARIANT', ''),
+        )
+
+    def _read_localed(self):
+        """Read the current system layouts from systemd-localed."""
+        try:
+            reply = Gio.bus_get_sync(Gio.BusType.SYSTEM, None).call_sync(
+                LOCALE1_DBUS_SERVICE, LOCALE1_DBUS_PATH,
+                'org.freedesktop.DBus.Properties', 'GetAll',
+                GLib.Variant('(s)', (LOCALE1_DBUS_INTERFACE,)),
+                GLib.VariantType.new('(a{sv})'),
+                Gio.DBusCallFlags.NONE, KDE_DBUS_TIMEOUT_MS, None,
+            )
+            props = reply.unpack()[0]
+        except Exception:           # no systemd, or localed can't be reached
+            return [], []
+        return split_xkb_layouts(props.get('X11Layout', ''), props.get('X11Variant', ''))
 
     def _read_etc_default_keyboard(self):
-        """Read the system XKB layouts from /etc/default/keyboard (Debian family)."""
-        if not os.path.isfile(SYSTEM_KEYBOARD_PATH):
-            return [], []
+        """Read the system layouts from /etc/default/keyboard (Debian family)."""
         try:
             with open(SYSTEM_KEYBOARD_PATH, 'r') as keyboard_file:
                 text = keyboard_file.read()
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             return [], []
         return parse_etc_default_keyboard(text)
 
-    def _read_system_xkb(self):
-        """Layouts and variants of the system keyboard configuration.
+    def _read_layout_sources(self):
+        """Yield (source name, layouts, variants) of the settings Plasma can be using.
 
-        With no layouts of its own in kxkbrc, KWin uses the system keyboard
-        configuration, which systemd-localed publishes; /etc/default/keyboard
-        is read when localed is not reachable.
+        Only kxkbrc when it lists layouts. Otherwise the system settings, the
+        ones that KWin started with first.
         """
-        layout_lst, variant_lst = self._read_locale1_xkb()
+        layout_lst, variant_lst = self._read_kxkbrc()
+        if layout_lst:
+            yield 'kxkbrc', layout_lst, variant_lst
+            return
+
+        layout_lst, variant_lst = self._read_login_env()
+        if layout_lst:
+            yield 'XKB_DEFAULT_LAYOUT', layout_lst, variant_lst
+
+        source = 'systemd-localed'
+        layout_lst, variant_lst = self._read_localed()
         if not layout_lst:
+            source = SYSTEM_KEYBOARD_PATH
             layout_lst, variant_lst = self._read_etc_default_keyboard()
-        return layout_lst, variant_lst
+        if layout_lst:
+            yield source, layout_lst, variant_lst
 
     def _build_table(self):
-        """Build the index -> LayoutSpec table from kxkbrc + D-Bus list."""
+        """Build the index -> LayoutSpec table from the D-Bus list and the settings."""
         dbus_list = self._call_get_layouts_list()
-        layout_lst, variant_lst = self._read_kxkbrc()
+        dbus_names = [entry[0] for entry in dbus_list]
+        mismatches = []
 
-        # No layouts configured in Plasma's settings: KWin then loads the
-        # system keyboard configuration, so its variants describe the D-Bus
-        # list just as kxkbrc's would (the order check below still applies).
-        if not layout_lst:
-            layout_lst, variant_lst = self._read_system_xkb()
-
-        # Preferred path: kxkbrc supplies precise variant codes. getLayout()
+        # Preferred path: the settings supply precise variant codes. getLayout()
         # indexes the live (loaded) set that getLayoutsList returns, and that
         # set is the leading slice of kxkbrc: KDE loads only the first few
         # layouts as XKB groups (the "main layouts") and leaves any extras as
@@ -247,24 +261,19 @@ class KdeBackend(LayoutBackend):
         # normally *longer* than the D-Bus list, which is expected, not a
         # mismatch. Trust the variants as long as the layout codes line up with
         # the D-Bus order across that leading slice.
-        if layout_lst and len(layout_lst) >= len(dbus_list):
-            order_matches = all(
-                dbus_list[i][0] == layout_lst[i] for i in range(len(dbus_list))
-            )
-            if order_matches:
-                table = []
-                for i, entry in enumerate(dbus_list):
-                    long_name = entry[2]
-                    variant = variant_lst[i] if i < len(variant_lst) else ''
-                    table.append(make_layout_spec(layout_lst[i], variant, long_name or None))
-                self._table = table
+        for source, layout_lst, variant_lst in self._read_layout_sources():
+            if layout_lst[:len(dbus_names)] == dbus_names:
+                self._table = [
+                    make_layout_spec(entry[0], variant, entry[2] or None)
+                    for entry, variant in zip(dbus_list, variant_lst)
+                ]
                 return
-            _warn('kxkbrc layout codes do not match the D-Bus order; falling '
-                  'back to layout-only resolution (variants unavailable).')
-        elif layout_lst:
-            _warn(f'kxkbrc lists {len(layout_lst)} layouts, fewer than the '
-                  f'{len(dbus_list)} reported on D-Bus; falling back to '
-                  f'layout-only resolution.')
+            mismatches.append(f"{source} has '{','.join(layout_lst)}'")
+
+        if mismatches:
+            _warn(f"Plasma reports the layouts '{','.join(dbus_names)}', but "
+                  f"{' and '.join(mismatches)}; falling back to layout-only "
+                  f"resolution (variants unavailable).")
 
         # Degraded fallback: D-Bus shortName as the layout, no variant. Wrong
         # about the variant, but never wrong about which base layout is active.
