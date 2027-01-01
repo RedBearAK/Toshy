@@ -1424,7 +1424,7 @@ wait_for_job() {
 
 # Returns 1 when the user says no, or goes on without a backup in the walk-through.
 run_backup() {
-    local patterns=() left_paths=() parts=() elsewhere=() links=() entries=() sessions='' survey='' line value path
+    local patterns=() left_paths=() parts=() elsewhere=() links=() other_links=() entries=() sessions='' survey='' line value path
     local size_mib='' unreadable=0 free target result=0 folder question
     say "Backup of the settings, password stores and logins in '$HOME'"
     note "It is for the way back, if a login to Cutefish damages the settings of your"
@@ -1446,6 +1446,7 @@ run_backup() {
             unreadable) unreadable=$value ;;
             elsewhere) elsewhere+=("$value") ;;
             link) links+=("$value") ;;
+            otherlink) other_links+=("$value") ;;
         esac
     done <<< "$survey"
     [[ $size_mib =~ ^[0-9]+$ ]] || fail "could not add up the size of '$HOME'"
@@ -1462,10 +1463,12 @@ run_backup() {
     fi
     (( unreadable == 0 )) || note "Files or folders that you cannot read, and that will be missing: $unreadable"
     for path in "${elsewhere[@]}"; do note "On another filesystem or btrfs subvolume, and not in the backup: '$path'"; done
-    if (( ${#links[@]} )); then
+    $dry_run && links+=("${other_links[@]}") other_links=()
+    if (( ${#links[@]} + ${#other_links[@]} )); then
         warn "these folders are links. Only the links are in the backup, not the files they lead to; if a browser or an app keeps its logins there, they are not in it:"
-        printf "      '%s'\n" "${links[@]:0:12}" >&2
-        (( ${#links[@]} <= 12 )) || printf '      and %d more\n' $(( ${#links[@]} - 12 )) >&2
+        (( ${#links[@]} == 0 )) || printf "      '%s'\n" "${links[@]}" >&2
+        (( ${#other_links[@]} == 0 )) ||
+            printf "      %d in other places, where apps don't usually keep logins; '%s backup --dry-run' names them\n" "${#other_links[@]}" "$script_name" >&2
     fi
     if $dry_run; then
         if (( ${#left_paths[@]} )); then
@@ -1596,6 +1599,9 @@ OPENED = ("", ".config", ".local", ".local/share", ".var", ".var/app")
 SHOWN = 12
 # A link to a folder in one of these leads to what a package installed, not to data of the user's.
 SYSTEM = ("/usr/", "/etc/", "/opt/", "/proc/", "/sys/", "/dev/", "/var/lib/", "/nix/")
+# Where the settings and logins of apps lie, and what a browser or mail profile has in it
+APP_FOLDERS = (".config", ".local/share", ".mozilla", ".thunderbird", ".var/app")
+PROFILE_SIGNS = {"prefs.js", "profiles.ini", "logins.json", "key4.db", "Preferences", "Local State", "Cookies"}
 
 # Folders that a program fills again by itself. The name alone proves nothing, as
 # 'Cache' can be a folder of the user's: one of the files or folders that the program
@@ -1733,13 +1739,13 @@ def find_made_again(home, skipped, wanted):
         path = folders.pop()
         full = os.path.join(home, path)
         # A line break cannot be written in the list of patterns: such a folder is copied.
-        if path in skipped or "\n" in path:
+        if path in skipped:
             continue
         if os.path.islink(full) and os.path.isdir(full):
             target = os.path.realpath(full)
             if not target.startswith(top + "/.") and not target.startswith(SYSTEM):
                 links.append(path)
-        if not real_folder(full):
+        if "\n" in path or not real_folder(full):
             continue
         try:
             if os.lstat(full).st_dev != device:
@@ -1770,6 +1776,17 @@ def find_made_again(home, skipped, wanted):
         found += here
         skipped = skipped | here
     return sorted(found), sorted(elsewhere), sorted(links)
+
+
+def may_hold_logins(home, path):
+    """Whether a link lies where apps keep settings and logins, or leads to a profile. One at the top of the home
+    folder, or right below that, always counts: it can belong to a program that is not known here."""
+    if path.count("/") < 2 or any(is_inside(path, folder) for folder in APP_FOLDERS):
+        return True
+    try:
+        return not PROFILE_SIGNS.isdisjoint(os.listdir(os.path.join(home, path)))
+    except OSError:
+        return True
 
 
 def survey(home, options):
@@ -1812,7 +1829,8 @@ def survey(home, options):
     size, parts, unreadable = add_up(home, patterns)
     lines = ["pattern " + pattern for pattern in patterns]
     lines += ["path " + printable(path) for path in usual]
-    lines += ["elsewhere " + printable(path) for path in elsewhere] + ["link " + printable(path) for path in links]
+    lines += ["elsewhere " + printable(path) for path in elsewhere]
+    lines += [("link " if may_hold_logins(home, path) else "otherlink ") + printable(path) for path in links]
     lines += ["unreadable %d" % unreadable, "size %d" % (size // 2**20 + 1)]
     largest = sorted(parts.items(), key=lambda part: -part[1])[:6]
     lines += ["part %8s  '%s'" % (readable_size(size), printable(name)) for name, size in largest if size >= 2**20]
