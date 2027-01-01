@@ -311,7 +311,7 @@ stop_running_build() {
 check_line() { printf '    check %-20s %s\n' "$1:" "$2"; }
 
 check_user() {
-    check_line 'user' "'$(id -un)' (uid '$EUID')"
+    check_line 'user' "'$(id -un)' (uid $EUID)"
     (( EUID != 0 )) || fail "run this script as your normal user, not as root; it calls sudo itself for the steps that need it"
     [[ -d $HOME && -w $HOME ]] || fail "the home folder '$HOME' is missing or not writable"
 }
@@ -361,13 +361,20 @@ device_of() {
     stat -c '%d' "$probe"
 }
 
+# readable_size <MiB>: '812 MiB', or from 1 GiB up '39.6 GiB', rounded down
+readable_size() {
+    if [[ ! $1 =~ ^[0-9]+$ ]]; then printf 'unknown size'
+    elif (( $1 < 1024 )); then printf '%d MiB' "$1"
+    else printf '%d.%d GiB' $(( $1 / 1024 )) $(( $1 % 1024 * 10 / 1024 )); fi
+}
+
 # check_space <what for> <folder> <MiB needed>
 check_space() {
     local free
     free=$(free_mib "$2")
     [[ $free =~ ^[0-9]+$ ]] || fail "cannot read how much space is free for '$2'"
-    check_line "space for $1" "'$free' MiB free for '$2', '$3' MiB needed"
-    (( free >= $3 )) || fail "too little space for $1: '$free' MiB free on the filesystem of '$2', and '$3' MiB are needed. Free some space${4:+, or $4}. Nothing was changed."
+    check_line "space for $1" "$(readable_size "$free") of disk space free for '$2', $(readable_size "$3") needed"
+    (( free >= $3 )) || fail "too little space for $1: $(readable_size "$free") free on the filesystem of '$2', and $(readable_size "$3") are needed. Free some space${4:+, or $4}. Nothing was changed."
 }
 
 check_podman() {
@@ -1205,7 +1212,7 @@ run_build() {
     jobs=$(( memory_mib / 1024 ))
     (( jobs > $(nproc) )) && jobs=$(nproc)
     (( jobs >= 1 )) || jobs=1
-    say "Step 3 of 4: the build, without network, '$jobs' compiler(s) at a time (25 minutes to over an hour)"
+    say "Step 3 of 4: the build, without network, $jobs compiler(s) at a time (25 minutes to over an hour)"
     build_key="recipe $build_recipe image $image_id"
     start_container 'building' build.log false build.sh --env "BUILD_KEY_START=$build_key" --env "JOBS=$jobs" \
         --env "ZIG_VERSION=$zig_version" --env "GHOSTTY_VERSION=$ghostty_version"
@@ -1350,7 +1357,7 @@ run_backup() {
     size_mib=$( { LC_ALL=C tar --create --totals "${tar_rules[@]}" "${options[@]}" -C "$HOME" --one-file-system --file=/dev/null -- "${entries[@]}" 2>&1 >/dev/null || true; } |
         awk '/^Total bytes written:/ {print int($4 / 1048576) + 1}')
     [[ $size_mib =~ ^[0-9]+$ ]] || fail "could not add up the size of '$HOME'"
-    note "$size_mib MiB before packing; the largest parts:"
+    note "$(readable_size "$size_mib") before packing; the largest parts:"
     { cd "$HOME" && du -sm --one-file-system "${options[@]}" -- .config/* .local/share/* .mozilla .thunderbird .var/app/* 2>/dev/null || true; } |
         sort -rn | head -n 5 | awk -F'\t' '{printf "      %6d MiB  \"%s\"\n", $1, $2}'
     check_space 'the backup' "$backup_dir" $(( size_mib + 200 )) "leave a large part out with '--exclude', or name another drive with '--backup-dir'"
@@ -1388,7 +1395,7 @@ run_backup() {
         head -n 5 "$target/problems.txt" | sed 's/^/    | /' >&2
     fi
     say "The backup is '$target/'"
-    note "size: $(du -sm "$target" | cut -f1) MiB. Only you can open the folder: it holds your logins."
+    note "size: $(readable_size "$(du -sm "$target" | cut -f1)"). Only you can open the folder: it holds your logins."
     note "Put it back with: $script_name restore --from '$target'"
     note "It stays until you delete it."
 }
@@ -2131,7 +2138,7 @@ run_uninstall() {
         note "the packages are not installed."
     fi
     count=$(run_home_files_tool count)
-    note "settings files in your home folder with Cutefish's look in them: '$count'"
+    note "settings files in your home folder with Cutefish's look in them: $count"
     if $dry_run; then
         note "dry run: nothing is removed. Without it, the list of packages is shown before the question."
         return 0
@@ -2144,7 +2151,7 @@ run_uninstall() {
     note "Another account that used Cutefish can run '$script_name uninstall' too, for its own settings."
 
     if [[ -e $build_dir/.made-by-cutefish-build ]] &&
-        ask "Delete the build folder '$build_dir' ($(du -sm "$build_dir" 2>/dev/null | cut -f1) MiB) and the build container too? A new build then starts from the beginning." false; then
+        ask "Delete the build folder '$build_dir' ($(readable_size "$(du -sm "$build_dir" 2>/dev/null | cut -f1)")) and the build container too? A new build then starts from the beginning." false; then
         delete_build
     fi
     say "Cutefish is removed"
@@ -2183,7 +2190,7 @@ run_status() {
     elif [[ -d $work_dir/stamps ]]; then
         built=0 total=$(( ${#components[@]} + 1 ))
         for stamp in "$work_dir"/stamps/*; do [[ -s $stamp && $stamp != *.partial ]] && built=$((built + 1)); done
-        check_line 'packages' "not made yet; '$built' of '$total' components are built"
+        check_line 'packages' "not made yet; $built of $total components are built"
     else
         check_line 'packages' "none for Fedora '$release'; '$script_name build' makes them"
     fi
@@ -2192,12 +2199,12 @@ run_status() {
     else
         check_line 'build container' "'none'"
     fi
-    [[ -d $build_dir ]] && check_line 'build folder' "'$build_dir', '$(du -sm "$build_dir" 2>/dev/null | cut -f1)' MiB"
+    [[ -d $build_dir ]] && check_line 'build folder' "'$build_dir', $(readable_size "$(du -sm "$build_dir" 2>/dev/null | cut -f1)")"
     local backups=0
     for folder in "$backup_dir"/*/; do
         [[ -s ${folder}home.tar.zst.sha256 ]] || continue
         backups=$((backups + 1))
-        check_line 'backup' "'${folder}', '$(du -sm "$folder" | cut -f1)' MiB"
+        check_line 'backup' "'$folder', $(readable_size "$(du -sm "$folder" | cut -f1)")"
     done
     (( backups )) || check_line 'backup' "'none' in '$backup_dir'"
     check_line 'home settings' "'$(run_home_files_tool count)' settings files have Cutefish's look in them now"
