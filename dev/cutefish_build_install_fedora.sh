@@ -1106,6 +1106,15 @@ lock_build_folder() {
     rm -f "$probe"
 }
 
+# The commits of this script, as lines of '<repository> <commit> <package>'
+pinned_commits() {
+    local line name commit package
+    for line in "${components[@]}"; do
+        read -r name commit package <<< "$line"
+        printf '%s %s %s\n' "$name" "$commit" "$package"
+    done
+}
+
 # With --newest: look up the commits once, and keep them until they are packed,
 # so that a build that was stopped carries on with the same ones.
 choose_commits() {
@@ -1127,10 +1136,7 @@ choose_commits() {
         fi
         cp "$list" "$work_dir/components.txt"
     else
-        for line in "${components[@]}"; do
-            read -r name commit package <<< "$line"
-            printf '%s %s %s\n' "$name" "$commit" "$package"
-        done > "$work_dir/components.txt"
+        pinned_commits > "$work_dir/components.txt"
     fi
 }
 
@@ -1171,6 +1177,23 @@ packages_are_ready() {
     [[ -s $work_dir/rpms/build-key && -s $work_dir/build-key ]] || return 1
     cmp -s "$work_dir/rpms/build-key" "$work_dir/build-key" || return 1
     compgen -G "$work_dir/rpms/$desktop_package-1*.rpm" >/dev/null && compgen -G "$work_dir/rpms/$apps_package-1*.rpm" >/dev/null
+}
+
+# packages_origin: which commits the finished packages were made from: 'newest', by
+# '--newest'; 'same', the ones of this script; 'other'; or 'unknown', by a script that
+# did not write them down yet, or that was stopped right before it did. Not read from
+# "$work_dir/components.txt": a build that was stopped leaves its new list there, beside
+# the old packages.
+packages_origin() {
+    if [[ -s $work_dir/rpms/newest-commits.txt ]]; then
+        printf 'newest'
+    elif [[ ! -s $work_dir/rpms/components.txt ]]; then
+        printf 'unknown'
+    elif cmp -s "$work_dir/rpms/components.txt" <(pinned_commits); then
+        printf 'same'
+    else
+        printf 'other'
+    fi
 }
 
 run_build() {
@@ -1242,7 +1265,12 @@ run_build() {
             --env "RECOMMENDED_FOR_APPS=${recommended_for_apps[*]}"
         recipes_key > "$work_dir/rpms/recipes-key"
     fi
-    if $newest; then mv -f "$build_dir/newest-commits.txt" "$work_dir/rpms/newest-commits.txt"; fi
+    if $newest; then
+        mv -f "$build_dir/newest-commits.txt" "$work_dir/rpms/newest-commits.txt"
+    else
+        rm -f "$work_dir/rpms/newest-commits.txt"
+    fi
+    cp "$work_dir/components.txt" "$work_dir/rpms/components.txt"
     check_packages false
     trap - INT TERM HUP
     say "The build is finished, after $(minutes_since "$started")"
@@ -2349,10 +2377,20 @@ remember_added_packages() {
     fi
 }
 
+# Without this, 'install' of a new version of this script would say that Cutefish is
+# already installed, and mean the old one.
+refuse_packages_of_other_commits() {
+    case $(packages_origin) in
+        other) fail "nothing was installed: the finished packages in '$work_dir/rpms/' were made from other commits than the ones in this script, usually by an older version of it. Run '$script_name build' first; it keeps what is already built and still fits." ;;
+        unknown) fail "nothing was installed: it isn't known which commits the finished packages in '$work_dir/rpms/' were made from; probably an older version of this script made them. Run '$script_name build' first; it keeps what is already built and still fits." ;;
+    esac
+}
+
 run_install() {
     local packages=() plan='' result=0 new_packages problem keyrings found dnf_yes=() packages_before
     say "Installing the packages of Cutefish"
     packages_are_ready || fail "no finished packages for Fedora $release in '$work_dir/rpms/'; run '$script_name build' first"
+    refuse_packages_of_other_commits
     mapfile -t packages < <(package_files)
     if [[ $(installed_version "$desktop_package") == "$(rpm -qp --qf '%{VERSION}-%{RELEASE}' "${packages[0]}" 2>/dev/null)" ]] && rpm -q "$apps_package" >/dev/null 2>&1; then
         note "this build is already installed."
@@ -2566,7 +2604,11 @@ run_status() {
     fi
     [[ -s $work_dir/rpms/newest-commits.txt ]] && newest_note=' (from the newest commits at that time)'
     if packages_are_ready; then
-        check_line 'packages' "ready in '$work_dir/rpms/'$newest_note"
+        case $(packages_origin) in
+            other) check_line 'packages' "made from other commits than the ones in this script, usually by an older version of it; '$script_name build' makes new ones" ;;
+            unknown) check_line 'packages' "it isn't known from which commits, probably made by an older version of this script; '$script_name build' makes sure" ;;
+            *) check_line 'packages' "ready in '$work_dir/rpms/'$newest_note" ;;
+        esac
     elif [[ -d $work_dir/stamps ]]; then
         built=0 total=$(( ${#components[@]} + 1 ))
         for stamp in "$work_dir"/stamps/*; do [[ -s $stamp && $stamp != *.partial ]] && built=$((built + 1)); done
@@ -2663,7 +2705,11 @@ case $command_name in
     install)
         check_other_cutefish
         check_space 'the install' /usr "$min_install_mib"
-        if $dry_run; then dry_run_install; exit 0; fi
+        if $dry_run; then
+            ! packages_are_ready || refuse_packages_of_other_commits
+            dry_run_install
+            exit 0
+        fi
         run_install
         report_install ;;
     backup) run_backup || exit 1 ;;
